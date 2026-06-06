@@ -1,0 +1,84 @@
+/* tslint:disable */
+/* eslint-disable */
+
+export class WasmSimulation {
+    free(): void;
+    [Symbol.dispose](): void;
+    add_controller(): number;
+    add_drone(preset_name: string): number;
+    add_drone_from_json(json: string): number;
+    arm_drone(drone_id: number): void;
+    bind_controller(controller_id: number, drone_id: number): boolean;
+    disarm_drone(drone_id: number): void;
+    drone_count(): number;
+    get_drone_config(drone_id: number): any;
+    get_drone_state(drone_id: number): any;
+    list_drones(): Uint32Array;
+    static list_presets(): any[];
+    constructor();
+    remove_controller(id: number): boolean;
+    remove_drone(id: number): boolean;
+    reset_drone(drone_id: number): void;
+    set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
+    set_drone_config(drone_id: number, json: string): void;
+    step(dt: number): void;
+    unbind_controller(controller_id: number): void;
+}
+
+export function init(): void;
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly __wbg_wasmsimulation_free: (a: number, b: number) => void;
+    readonly init: () => void;
+    readonly wasmsimulation_add_controller: (a: number) => number;
+    readonly wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmsimulation_arm_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
+    readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_drone_count: (a: number) => number;
+    readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
+    readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
+    readonly wasmsimulation_list_drones: (a: number) => [number, number];
+    readonly wasmsimulation_list_presets: () => [number, number];
+    readonly wasmsimulation_new: () => number;
+    readonly wasmsimulation_remove_controller: (a: number, b: number) => number;
+    readonly wasmsimulation_remove_drone: (a: number, b: number) => number;
+    readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly wasmsimulation_step: (a: number, b: number) => void;
+    readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

@@ -1,0 +1,168 @@
+pub mod config;
+pub mod controller;
+pub mod drone;
+pub mod physics;
+pub mod presets;
+pub mod simulation;
+
+use wasm_bindgen::prelude::*;
+
+use controller::ControllerInput;
+use simulation::{DroneId, Simulation};
+
+#[wasm_bindgen]
+pub struct WasmSimulation {
+    sim: Simulation,
+}
+
+#[wasm_bindgen]
+impl WasmSimulation {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self {
+            sim: Simulation::new(),
+        }
+    }
+
+    pub fn add_drone(&mut self, preset_name: &str) -> Result<DroneId, JsError> {
+        let config = presets::get_preset(preset_name)
+            .ok_or_else(|| JsError::new(&format!("Unknown preset: {}", preset_name)))?;
+        Ok(self.sim.add_drone(config))
+    }
+
+    pub fn add_drone_from_json(&mut self, json: &str) -> Result<DroneId, JsError> {
+        let config: drone::DroneConfig = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid config JSON: {}", e)))?;
+        Ok(self.sim.add_drone(config))
+    }
+
+    pub fn remove_drone(&mut self, id: DroneId) -> bool {
+        self.sim.remove_drone(id).is_some()
+    }
+
+    pub fn drone_count(&self) -> usize {
+        self.sim.drone_count()
+    }
+
+    pub fn list_drones(&self) -> Vec<DroneId> {
+        self.sim.list_drones()
+    }
+
+    pub fn add_controller(&mut self) -> u32 {
+        self.sim.add_controller()
+    }
+
+    pub fn remove_controller(&mut self, id: u32) -> bool {
+        self.sim.remove_controller(id).is_some()
+    }
+
+    pub fn bind_controller(&mut self, controller_id: u32, drone_id: DroneId) -> bool {
+        self.sim.bind_controller(controller_id, drone_id)
+    }
+
+    pub fn unbind_controller(&mut self, controller_id: u32) {
+        self.sim.unbind_controller(controller_id)
+    }
+
+    pub fn set_controller_input(
+        &mut self,
+        controller_id: u32,
+        throttle: f32,
+        yaw: f32,
+        pitch: f32,
+        roll: f32,
+        armed: bool,
+        aux1: f32,
+        aux2: f32,
+    ) {
+        let input = ControllerInput {
+            throttle,
+            yaw,
+            pitch,
+            roll,
+            armed,
+            aux1,
+            aux2,
+        };
+        self.sim.set_controller_input(controller_id, input);
+    }
+
+    pub fn step(&mut self, dt: f64) {
+        self.sim.step(dt);
+    }
+
+    pub fn get_drone_state(&self, drone_id: DroneId) -> Result<JsValue, JsError> {
+        let drone = self
+            .sim
+            .get_drone(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        let state = drone.get_state();
+        serde_wasm_bindgen::to_value(state)
+            .map_err(|e| JsError::new(&format!("Failed to serialize state: {}", e)))
+    }
+
+    pub fn get_drone_config(&self, drone_id: DroneId) -> Result<JsValue, JsError> {
+        let drone = self
+            .sim
+            .get_drone(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        let config = drone.get_config();
+        serde_wasm_bindgen::to_value(config)
+            .map_err(|e| JsError::new(&format!("Failed to serialize config: {}", e)))
+    }
+
+    pub fn set_drone_config(&mut self, drone_id: DroneId, json: &str) -> Result<(), JsError> {
+        let config: drone::DroneConfig = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid config JSON: {}", e)))?;
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.set_config(config);
+        Ok(())
+    }
+
+    pub fn reset_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.reset();
+        Ok(())
+    }
+
+    pub fn arm_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.arm();
+        Ok(())
+    }
+
+    pub fn disarm_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.disarm();
+        Ok(())
+    }
+
+    pub fn list_presets() -> Vec<JsValue> {
+        presets::list_presets()
+            .into_iter()
+            .map(|s| JsValue::from_str(s))
+            .collect()
+    }
+}
+
+impl Default for WasmSimulation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen(start)]
+pub fn init() {
+}

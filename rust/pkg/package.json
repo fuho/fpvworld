@@ -1,0 +1,15 @@
+{
+  "name": "fpv_physics",
+  "type": "module",
+  "version": "0.1.0",
+  "files": [
+    "fpv_physics_bg.wasm",
+    "fpv_physics.js",
+    "fpv_physics.d.ts"
+  ],
+  "main": "fpv_physics.js",
+  "types": "fpv_physics.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

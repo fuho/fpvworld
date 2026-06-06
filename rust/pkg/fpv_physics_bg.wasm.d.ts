@@ -1,0 +1,31 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_wasmsimulation_free: (a: number, b: number) => void;
+export const init: () => void;
+export const wasmsimulation_add_controller: (a: number) => number;
+export const wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
+export const wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];
+export const wasmsimulation_arm_drone: (a: number, b: number) => [number, number];
+export const wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
+export const wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
+export const wasmsimulation_drone_count: (a: number) => number;
+export const wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
+export const wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
+export const wasmsimulation_list_drones: (a: number) => [number, number];
+export const wasmsimulation_list_presets: () => [number, number];
+export const wasmsimulation_new: () => number;
+export const wasmsimulation_remove_controller: (a: number, b: number) => number;
+export const wasmsimulation_remove_drone: (a: number, b: number) => number;
+export const wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
+export const wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
+export const wasmsimulation_step: (a: number, b: number) => void;
+export const wasmsimulation_unbind_controller: (a: number, b: number) => void;
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __externref_drop_slice: (a: number, b: number) => void;
+export const __wbindgen_start: () => void;
