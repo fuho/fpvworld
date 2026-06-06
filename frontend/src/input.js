@@ -31,6 +31,22 @@ export function initInput() {
   window.addEventListener('keyup', (e) => {
     keyboardState[e.code] = false;
   });
+
+  window.addEventListener('gamepadconnected', (e) => {
+    console.log('Gamepad connected:', e.gamepad.id, 'with', e.gamepad.buttons.length, 'buttons and', e.gamepad.axes.length, 'axes');
+  });
+
+  window.addEventListener('gamepaddisconnected', (e) => {
+    console.log('Gamepad disconnected:', e.gamepad.id);
+  });
+
+  // Check for already connected gamepads
+  const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gamepads) {
+    if (gp) {
+      console.log('Gamepad already connected:', gp.id, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
+    }
+  }
 }
 
 export function readInput() {

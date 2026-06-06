@@ -97,6 +97,9 @@ function gameLoop(now) {
   const droneIds = sim.list_drones();
   for (const id of droneIds) {
     const state = sim.get_drone_state(id);
+    if (id === 0) {
+      console.log('Drone state sample:', state);
+    }
     renderer.updateDrone(id, state);
   }
 

@@ -16,6 +16,11 @@ export function updateUI(state, droneName, cameraMode, armed) {
   const rightY = -sticks.right.y * 50;
   stickRight.style.transform = `translate(calc(-50% + ${rightX}px), calc(-50% + ${rightY}px))`;
 
+  if (!state || !state.position) {
+    console.error('Invalid state object:', state);
+    return;
+  }
+
   const pos = state.position;
   const vel = state.linear_velocity;
   const speed = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);

@@ -97,7 +97,8 @@ impl WasmSimulation {
             .get_drone(drone_id)
             .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
         let state = drone.get_state();
-        serde_wasm_bindgen::to_value(state)
+        let state_repr = state.to_repr();
+        serde_wasm_bindgen::to_value(&state_repr)
             .map_err(|e| JsError::new(&format!("Failed to serialize state: {}", e)))
     }
 

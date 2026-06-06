@@ -80,6 +80,67 @@ pub struct DroneState {
     pub on_ground: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vec3Repr {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuatRepr {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DroneStateRepr {
+    pub position: Vec3Repr,
+    pub orientation: QuatRepr,
+    pub linear_velocity: Vec3Repr,
+    pub angular_velocity: Vec3Repr,
+    pub motors: Vec<MotorState>,
+    pub battery_voltage: f64,
+    pub battery_remaining_mah: f64,
+    pub armed: bool,
+    pub on_ground: bool,
+}
+
+impl DroneState {
+    pub fn to_repr(&self) -> DroneStateRepr {
+        DroneStateRepr {
+            position: Vec3Repr {
+                x: self.position.x,
+                y: self.position.y,
+                z: self.position.z,
+            },
+            orientation: QuatRepr {
+                x: self.orientation.x,
+                y: self.orientation.y,
+                z: self.orientation.z,
+                w: self.orientation.w,
+            },
+            linear_velocity: Vec3Repr {
+                x: self.linear_velocity.x,
+                y: self.linear_velocity.y,
+                z: self.linear_velocity.z,
+            },
+            angular_velocity: Vec3Repr {
+                x: self.angular_velocity.x,
+                y: self.angular_velocity.y,
+                z: self.angular_velocity.z,
+            },
+            motors: self.motors.clone(),
+            battery_voltage: self.battery_voltage,
+            battery_remaining_mah: self.battery_remaining_mah,
+            armed: self.armed,
+            on_ground: self.on_ground,
+        }
+    }
+}
+
 impl Default for DroneState {
     fn default() -> Self {
         Self {
