@@ -3,6 +3,15 @@ export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'toggleEngi
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';
+const STICK_DEADZONE = 0.05;
+
+// Deadzone with rescale so output still spans the full [-1, 1] range.
+// Applied to rotation axes only -- never throttle.
+function applyDeadzone(v) {
+  const a = Math.abs(v);
+  if (a < STICK_DEADZONE) return 0;
+  return Math.sign(v) * (a - STICK_DEADZONE) / (1 - STICK_DEADZONE);
+}
 
 export class ControllerMapping {
   constructor(controllerId, axisCount, buttonCount) {
@@ -132,13 +141,13 @@ export class ControllerMapping {
           input.throttle = (val + 1) / 2;
           break;
         case 'yaw':
-          input.yaw = val;
+          input.yaw = applyDeadzone(val);
           break;
         case 'pitch':
-          input.pitch = val;
+          input.pitch = applyDeadzone(val);
           break;
         case 'roll':
-          input.roll = val;
+          input.roll = applyDeadzone(val);
           break;
         case 'aux1':
           input.aux1 = val;

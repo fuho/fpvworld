@@ -3,6 +3,7 @@ import { initInput, readInput, consumeJustPressed, getControllerMapping, setAxis
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
+import { toggleTuningPanel } from './tuning-panel.js';
 
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
@@ -105,6 +106,16 @@ function gameLoop(now) {
   if (mergedActions.toggleEngine) {
     const current = sim.get_drone_engine(activeDroneId);
     sim.set_drone_engine(activeDroneId, current === 'simple' ? 'realistic' : 'simple');
+  }
+
+  if (mergedActions.toggleTuning) {
+    toggleTuningPanel(
+      () => sim.get_drone_config(activeDroneId),
+      (cfg) => {
+        sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
+        droneConfigs[activeDroneId] = sim.get_drone_config(activeDroneId);
+      },
+    );
   }
 
   if (mergedActions.cameraAnglePresetUp && mapping) {

@@ -18,6 +18,7 @@ const KEY_MAP = {
   'KeyR': 'reset',
   'KeyV': 'switchCamera',
   'KeyP': 'toggleEngine',
+  'KeyT': 'toggleTuning',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
@@ -42,8 +43,15 @@ export function setAxisMultiplier(axis, value) {
   }
 }
 
+// Don't fly the drone while the user is typing in a form field.
+function isTyping(e) {
+  const tag = e.target && e.target.tagName;
+  return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+}
+
 export function initInput() {
   window.addEventListener('keydown', (e) => {
+    if (isTyping(e)) return;
     if (!keyboardState[e.code]) {
       keyJustPressed[e.code] = true;
     }

@@ -5,8 +5,6 @@ pub const GRAVITY: f64 = 9.81;
 pub const AIR_DENSITY: f64 = 1.225;
 pub const GROUND_EFFECT_DISTANCE: f64 = 0.15;
 pub const GROUND_EFFECT_FACTOR: f64 = 1.25;
-pub const LINEAR_DRAG_COEFF: f64 = 0.1;
-pub const QUADRATIC_DRAG_COEFF: f64 = 0.01;
 pub const MOTOR_RESPONSE_TIME: f64 = 0.02;
 /// Exponential decay time constant for angular velocity (rotational aero drag).
 /// Sets the terminal rotation rate: omega_max = alpha * tau.

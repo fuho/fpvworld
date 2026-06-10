@@ -165,6 +165,48 @@
       z-index: 20;
       box-shadow: 0 2px 12px rgba(0,0,0,0.5);
     }
+    #tuning-panel {
+      position: fixed;
+      top: 60px;
+      right: 10px;
+      width: 340px;
+      max-height: 70vh;
+      overflow-y: auto;
+      background: rgba(20, 20, 40, 0.95);
+      border: 1px solid rgba(255, 204, 0, 0.4);
+      border-radius: 6px;
+      padding: 10px;
+      color: #ccc;
+      font-size: 11px;
+      pointer-events: auto;
+      z-index: 30;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      display: none;
+    }
+    .tuning-table { width: 100%; border-collapse: collapse; }
+    .tuning-table th { color: #888; text-align: left; font-size: 10px; padding: 2px; }
+    .tuning-axis { color: #ffcc00; text-transform: uppercase; font-size: 10px; padding-right: 4px; }
+    .tuning-input {
+      width: 64px;
+      background: #0b0b0d;
+      border: 1px solid #333;
+      color: #cfe;
+      font-family: 'Courier New', monospace;
+      font-size: 10px;
+      padding: 2px 3px;
+    }
+    .tuning-btn {
+      background: rgba(255, 204, 0, 0.85);
+      border: none;
+      color: #000;
+      font-weight: bold;
+      padding: 4px 14px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .tuning-hint { color: #888; font-weight: normal; font-size: 10px; }
+    .tuning-status { margin-left: 10px; font-size: 10px; }
     #controller-panel::-webkit-scrollbar {
       width: 6px;
     }
@@ -408,7 +450,7 @@
       <div class="motor-rpm" id="rpm-br" style="bottom: 8px; right: 10px;">BR —</div>
     </div>
     <div id="controls-help">
-      WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | V: Camera (FPV/SPV/Global) | Space: Arm | R: Reset | 1-3: Drone | P: Physics engine<br>
+      WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | V: Camera (FPV/SPV/Global) | Space: Arm | R: Reset | 1-3: Drone | P: Physics engine | T: Tuning<br>
       Use the controller panel (bottom-left) to configure your gamepad axes and buttons.
     </div>
     <div id="sticks">

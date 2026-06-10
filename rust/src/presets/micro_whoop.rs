@@ -1,6 +1,8 @@
 use glam::DVec3;
 
 use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::pid::{PidConfig, PidProfile};
+use crate::rates::{AxisRates, RateConfig};
 
 pub fn create_micro_whoop_config() -> DroneConfig {
     let arm_length = 0.0325;
@@ -63,9 +65,24 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             response_time: 0.02,
         },
         total_mass_g: 28.0,
-        drag_coefficient: 0.8,
-        cross_sectional_area: 0.001,
-        fc: FcConfig::default(),
+        // Ducted whoop frames are draggy: terminal speed ~15 m/s.
+        drag_coefficient: 1.1,
+        cross_sectional_area: 0.003,
+        // Loop gain ~165k deg/s^2 per mix unit on pitch/roll, ~36k on yaw.
+        fc: FcConfig {
+            rates: AxisRates {
+                roll: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.3 },
+                pitch: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.3 },
+                yaw: RateConfig { rc_rate: 0.9, super_rate: 0.6, expo: 0.2 },
+            },
+            pid: PidProfile {
+                roll: PidConfig { p: 0.0020, i: 0.030, d: 0.000005, ff: 0.0001 },
+                pitch: PidConfig { p: 0.0020, i: 0.030, d: 0.000005, ff: 0.0001 },
+                yaw: PidConfig { p: 0.0040, i: 0.060, d: 0.0, ff: 0.0001 },
+            },
+            airmode: true,
+            motor_idle: 0.04,
+        },
     }
 }
 

@@ -130,11 +130,16 @@ impl SimplePhysics {
 
         let gravity = DVec3::new(0.0, 0.0, -config::GRAVITY * self.config.total_mass_kg());
 
+        // Aerodynamic drag from the preset: F = 1/2 * rho * Cd * A * v^2.
         let velocity = self.state.linear_velocity;
         let speed = velocity.length();
         let drag = if speed > 0.001 {
-            let drag_magnitude = config::LINEAR_DRAG_COEFF * speed
-                + config::QUADRATIC_DRAG_COEFF * speed * speed;
+            let drag_magnitude = 0.5
+                * config::AIR_DENSITY
+                * self.config.drag_coefficient
+                * self.config.cross_sectional_area
+                * speed
+                * speed;
             -velocity.normalize() * drag_magnitude
         } else {
             DVec3::ZERO

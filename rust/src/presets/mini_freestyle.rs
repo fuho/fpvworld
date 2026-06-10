@@ -1,6 +1,8 @@
 use glam::DVec3;
 
 use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::pid::{PidConfig, PidProfile};
+use crate::rates::{AxisRates, RateConfig};
 
 pub fn create_mini_freestyle_config() -> DroneConfig {
     let arm_length = 0.110;
@@ -65,7 +67,22 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
         total_mass_g: 650.0,
         drag_coefficient: 1.2,
         cross_sectional_area: 0.01,
-        fc: FcConfig::default(),
+        // Loop gain ~51k deg/s^2 per mix on pitch/roll, ~3k on yaw; freestyle
+        // tune: fast rates (~400 deg/s), strong yaw gains.
+        fc: FcConfig {
+            rates: AxisRates {
+                roll: RateConfig { rc_rate: 1.2, super_rate: 0.78, expo: 0.3 },
+                pitch: RateConfig { rc_rate: 1.2, super_rate: 0.78, expo: 0.3 },
+                yaw: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.25 },
+            },
+            pid: PidProfile {
+                roll: PidConfig { p: 0.0063, i: 0.095, d: 0.000016, ff: 0.0003 },
+                pitch: PidConfig { p: 0.0063, i: 0.095, d: 0.000016, ff: 0.0003 },
+                yaw: PidConfig { p: 0.0300, i: 0.350, d: 0.0, ff: 0.0005 },
+            },
+            airmode: true,
+            motor_idle: 0.05,
+        },
     }
 }
 

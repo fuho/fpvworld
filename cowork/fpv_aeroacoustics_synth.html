@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FPV Aeroacoustics Synth</title>
+<style>
+  :root{
+    --bg:#0d0d12; --panel:#1a1a24; --panel2:#0b0b0d; --accent:#00ffcc;
+    --accent-dim:rgba(0,255,204,0.18); --text:#e0e0e0; --muted:#888; --border:#333;
+  }
+  *{box-sizing:border-box;}
+  body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);
+       margin:0;padding:24px;display:flex;flex-direction:column;align-items:center;user-select:none;}
+  h1{color:var(--accent);margin:0 0 4px;text-align:center;letter-spacing:.5px;}
+  p.subtitle{color:var(--muted);font-size:14px;margin:0 0 22px;text-align:center;}
+  .topbar{display:flex;gap:12px;align-items:center;margin-bottom:24px;flex-wrap:wrap;justify-content:center;}
+  .btn{background:var(--accent);color:#000;border:none;padding:12px 34px;font-size:16px;font-weight:700;
+       border-radius:6px;cursor:pointer;transition:.2s;box-shadow:0 0 15px var(--accent-dim);}
+  .btn.active{background:#ff4a4a;box-shadow:0 0 15px rgba(255,74,74,.3);}
+  .pill{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--border);
+        border-radius:20px;padding:6px 14px;font-size:13px;color:var(--muted);}
+  .pill b{color:var(--accent);}
+  .seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
+  .seg button{background:var(--panel);color:var(--muted);border:none;padding:8px 14px;font-size:13px;
+              cursor:pointer;font-weight:600;}
+  .seg button.on{background:var(--accent);color:#000;}
+
+  .layout{display:grid;grid-template-columns:1fr 1fr;gap:24px;max-width:980px;width:100%;}
+  @media(max-width:760px){.layout{grid-template-columns:1fr;}}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;}
+  .panel h2{font-size:13px;text-transform:uppercase;color:var(--muted);margin:0 0 16px;letter-spacing:1px;}
+
+  /* sticks */
+  .stick-row{display:flex;gap:18px;justify-content:center;}
+  .stick-pad{width:170px;height:170px;background:var(--panel2);border:2px solid var(--border);border-radius:12px;
+             position:relative;cursor:crosshair;overflow:hidden;touch-action:none;}
+  .ch{position:absolute;width:100%;height:1px;background:rgba(255,255,255,.08);top:50%;}
+  .cv{position:absolute;height:100%;width:1px;background:rgba(255,255,255,.08);left:50%;}
+  .thumb{width:16px;height:16px;background:var(--accent);border-radius:50%;position:absolute;
+         transform:translate(-50%,-50%);left:50%;top:100%;pointer-events:none;box-shadow:0 0 10px var(--accent);}
+  .wasd{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:52px 52px;gap:8px;
+        justify-content:center;align-content:center;height:170px;}
+  .key{background:#2a2a30;border-radius:8px;display:flex;justify-content:center;align-items:center;
+       font-weight:700;font-size:17px;color:#555;transition:.1s;}
+  .key.active{background:var(--accent);color:#000;transform:scale(.94);}
+  .k-w{grid-column:2;grid-row:1;}.k-a{grid-column:1;grid-row:2;}.k-s{grid-column:2;grid-row:2;}.k-d{grid-column:3;grid-row:2;}
+  .cap{text-align:center;color:var(--muted);font-size:12px;margin-top:10px;}
+
+  /* motor meters */
+  .motors{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px;}
+  .motor{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;}
+  .motor .lab{display:flex;justify-content:space-between;color:var(--muted);}
+  .motor .lab b{color:var(--accent);font-family:monospace;}
+  .bar{height:6px;background:#222;border-radius:3px;margin-top:6px;overflow:hidden;}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .05s linear;}
+
+  /* sliders */
+  .sg{margin-bottom:18px;}.sg:last-child{margin-bottom:0;}
+  .sl-lab{display:flex;justify-content:space-between;font-size:14px;font-weight:700;margin-bottom:6px;}
+  .sl-lab span:last-child{color:var(--accent);font-family:monospace;}
+  .sl-desc{font-size:12px;color:#777;margin-bottom:8px;line-height:1.35;}
+  input[type=range]{width:100%;-webkit-appearance:none;background:var(--panel2);height:8px;border-radius:4px;
+                    outline:none;border:1px solid var(--border);}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;
+                    background:var(--accent);cursor:pointer;}
+  .api{max-width:980px;width:100%;margin-top:24px;background:var(--panel);border:1px solid var(--border);
+       border-radius:12px;padding:18px 20px;font-size:13px;color:var(--muted);}
+  .api code{color:var(--accent);font-family:monospace;}
+  .api pre{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;
+           color:#cfe;font-size:12px;line-height:1.5;}
+</style>
+</head>
+<body>
+
+<h1>FPV Aeroacoustics Synth</h1>
+<p class="subtitle">Per-motor procedural drone audio — tonal BPF stack + broadband chop + beating + ESC whine</p>
+
+<div class="topbar">
+  <button id="engineBtn" class="btn">START ENGINE</button>
+  <div class="seg" id="srcSeg" title="Input source">
+    <button data-src="manual" class="on">Manual UI</button>
+    <button data-src="external">External API</button>
+  </div>
+  <div class="pill">Mode: <b id="srcLabel">manual</b></div>
+</div>
+
+<div class="layout">
+  <div class="panel">
+    <h2>Flight Controller</h2>
+    <div class="stick-row">
+      <div>
+        <div class="stick-pad" id="leftStick">
+          <div class="ch"></div><div class="cv"></div><div class="thumb" id="leftThumb"></div>
+        </div>
+        <div class="cap">Drag / hover: Throttle + Yaw</div>
+      </div>
+      <div>
+        <div class="wasd">
+          <div class="key k-w" id="keyW">W</div>
+          <div class="key k-a" id="keyA">A</div>
+          <div class="key k-s" id="keyS">S</div>
+          <div class="key k-d" id="keyD">D</div>
+        </div>
+        <div class="cap">Keys: Pitch + Roll</div>
+      </div>
+    </div>
+    <div class="motors" id="motorMeters"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Acoustic Realism Modifiers</h2>
+    <div class="sg">
+      <div class="sl-lab"><span>Pitch Jitter</span><span id="vJitter">0.50</span></div>
+      <div class="sl-desc">Micro-fluctuations in RPM — turbulent air &amp; prop-wash.</div>
+      <input type="range" id="sJitter" min="0" max="1" step="0.01" value="0.50">
+    </div>
+    <div class="sg">
+      <div class="sl-lab"><span>Blade Chop (AM)</span><span id="vChop">0.75</span></div>
+      <div class="sl-desc">Modulates broadband noise at the blade-passing rate — the tearing texture.</div>
+      <input type="range" id="sChop" min="0" max="1" step="0.01" value="0.75">
+    </div>
+    <div class="sg">
+      <div class="sl-lab"><span>ESC / Motor Whine</span><span id="vWhine">0.45</span></div>
+      <div class="sl-desc">Electrical stator tone at eRPM (RPM&times;pole-pairs); swells with ESC effort.</div>
+      <input type="range" id="sWhine" min="0" max="1" step="0.01" value="0.45">
+    </div>
+    <div class="sg">
+      <div class="sl-lab"><span>Soft Overdrive</span><span id="vDrive">0.30</span></div>
+      <div class="sl-desc">Tamed saturation — mic compression at high SPL.</div>
+      <input type="range" id="sDrive" min="0" max="1" step="0.01" value="0.30">
+    </div>
+    <div class="sg">
+      <div class="sl-lab"><span>Comb Filter</span><span id="vComb">0.40</span></div>
+      <div class="sl-desc">Frame &amp; ground reflections (2&nbsp;ms delay) — the hollow FPV body.</div>
+      <input type="range" id="sComb" min="0" max="1" step="0.01" value="0.40">
+    </div>
+  </div>
+</div>
+
+<div class="api">
+  Drive it live from your sim. After pressing START, call:
+  <pre>// rpm: array of 4 actual motor RPMs (0..~32000)
+// escReq (optional): array of 4 ESC-requested RPMs — drives whine "effort"
+fpvSynth.setMotors([12000, 12200, 11900, 12100], [12500, 12500, 12000, 12000]);
+
+fpvSynth.start();              // resume audio context
+fpvSynth.stop();               // suspend
+fpvSynth.setModifier('chop', 0.9);
+fpvSynth.config.polePairs = 7; // tune to your motor (12N14P = 7)</pre>
+  Calling <code>setMotors()</code> auto-switches the source to <b>External API</b>. Switch back with the Manual UI button.
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ---------------- CONFIG & STATE ----------------
+  const config = {
+    maxRPM: 32000, blades: 3, polePairs: 7, inertia: 0.12,
+    offsets: [1.0, 0.985, 1.012, 0.997] // slight desync -> beating between motors
+  };
+  const modifiers = { jitter:0.50, chop:0.75, whine:0.45, drive:0.30, comb:0.40 };
+
+  // actual + requested RPM per motor (the live signals)
+  const motorRPM    = [0,0,0,0];
+  const motorReqRPM = [0,0,0,0];
+  let   source = 'manual';        // 'manual' | 'external'
+  let   extStamp = 0;             // last external update time
+
+  const inputs = { T:0, Y:0, P:0, R:0 };
+  const mixRPM = [0,0,0,0];       // inertia-smoothed manual mixer output
+
+  let audioCtx=null, engineRunning=false;
+  let masterGain, waveShaper, delayNode, delayMixGain, dryGain, limiter;
+  const voices=[];
+
+  // ---------------- DSP HELPERS ----------------
+  function makeDistortionCurve(amount){
+    if(amount<=0) return new Float32Array([0,0]);
+    const k=amount*15, n=2048, curve=new Float32Array(n), deg=Math.PI/180;
+    for(let i=0;i<n;i++){const x=i*2/n-1; curve[i]=(3+k)*x*20*deg/(Math.PI+k*Math.abs(x));}
+    return curve;
+  }
+  function makeNoise(ctx){
+    const size=ctx.sampleRate*2, buf=ctx.createBuffer(1,size,ctx.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<size;i++) d[i]=Math.random()*2-1;
+    return buf;
+  }
+
+  // ---------------- MOTOR VOICE ----------------
+  class MotorVoice{
+    constructor(ctx,offset){
+      this.ctx=ctx; this.offset=offset;
+      this.voiceGain=ctx.createGain(); this.voiceGain.gain.value=0;
+
+      // 1) Tonal harmonic stack (BPF + harmonics)
+      this.osc=[]; this.tonalGain=ctx.createGain(); this.tonalGain.gain.value=0.5;
+      for(let i=1;i<=5;i++){
+        const o=ctx.createOscillator(), g=ctx.createGain();
+        g.gain.value=1/Math.pow(i,1.8);
+        o.connect(g).connect(this.tonalGain); this.osc.push(o); o.start();
+      }
+      this.tonalGain.connect(this.voiceGain);
+
+      // 2) Broadband turbulence + AM chop (crossfade base vs modulated)
+      this.noise=ctx.createBufferSource(); this.noise.buffer=makeNoise(ctx); this.noise.loop=true;
+      this.bp=ctx.createBiquadFilter(); this.bp.type='bandpass';
+      this.amGain=ctx.createGain();        // final broadband multiplier
+      this.amBase=ctx.createGain();        // static floor (unchopped)
+      this.amDepth=ctx.createGain();       // modulation depth
+      this.amOsc=ctx.createOscillator();   // chop at blade-passing rate
+      this.noiseLevel=ctx.createGain(); this.noiseLevel.gain.value=0.6;
+      this.noise.connect(this.bp).connect(this.amGain).connect(this.noiseLevel).connect(this.voiceGain);
+      this.amBase.connect(this.amGain.gain);
+      this.amOsc.connect(this.amDepth).connect(this.amGain.gain);
+      this.noise.start(); this.amOsc.start();
+
+      // 3) ESC / motor electrical whine (eRPM tone + 2nd harmonic)
+      this.whineGain=ctx.createGain(); this.whineGain.gain.value=0;
+      this.whineOsc=ctx.createOscillator(); this.whineOsc.type='sawtooth';
+      this.whineHP=ctx.createBiquadFilter(); this.whineHP.type='highpass'; this.whineHP.frequency.value=800;
+      this.whineOsc.connect(this.whineHP).connect(this.whineGain).connect(this.voiceGain);
+      this.whineOsc.start();
+    }
+    connect(dest){ this.voiceGain.connect(dest); }
+
+    update(rpm, reqRpm){
+      const now=this.ctx.currentTime;
+      const norm=Math.max(0,Math.min(1, rpm/config.maxRPM));
+      if(rpm<200){ this.voiceGain.gain.setTargetAtTime(0,now,0.06); return; }
+      this.voiceGain.gain.setTargetAtTime(0.25,now,0.05);
+
+      // jitter applied to the RPM used for synthesis
+      const jit=(Math.sin(now*15*this.offset)+Math.cos(now*23.3))*0.015*modifiers.jitter;
+      const effRpm=Math.max(0, rpm*(1+jit));
+      const rotHz=effRpm/60;
+      const bpf=rotHz*config.blades;
+
+      // tonal harmonics
+      this.osc.forEach((o,i)=>{
+        const f=bpf*(i+1);
+        if(f>0 && f<this.ctx.sampleRate/2) o.frequency.setTargetAtTime(f,now,0.015);
+      });
+
+      // broadband filter tracks BPF, widens with throttle
+      this.bp.frequency.setTargetAtTime(Math.max(200,bpf*2.5),now,0.015);
+      this.bp.Q.setTargetAtTime(0.5+norm,now,0.015);
+
+      // AM chop at blade-passing rate
+      this.amOsc.frequency.setTargetAtTime(Math.max(1,bpf),now,0.015);
+      this.amBase.gain.setTargetAtTime(1-modifiers.chop,now,0.05);
+      this.amDepth.gain.setTargetAtTime(modifiers.chop,now,0.05);
+
+      // ESC / electrical whine: tone at eRPM = rotHz * polePairs
+      const eHz=rotHz*config.polePairs;
+      this.whineOsc.frequency.setTargetAtTime(Math.min(eHz,this.ctx.sampleRate/2-100),now,0.02);
+      // effort = how hard ESC is pushing beyond current rpm (accel/load)
+      const effort=Math.max(0,Math.min(1,(reqRpm-rpm)/4000));
+      const whineLevel=modifiers.whine*(0.05+0.12*norm+0.18*effort);
+      this.whineGain.gain.setTargetAtTime(whineLevel,now,0.04);
+    }
+  }
+
+  // ---------------- MASTER LOOP ----------------
+  function frame(){
+    // manual mixer -> mixRPM (only used when source==='manual')
+    const t=inputs.T, p=inputs.P*0.3, r=inputs.R*0.3, y=inputs.Y*0.4;
+    const tgt=[
+      Math.max(0,Math.min(1, t-p+r-y)),
+      Math.max(0,Math.min(1, t+p+r+y)),
+      Math.max(0,Math.min(1, t-p-r+y)),
+      Math.max(0,Math.min(1, t+p-r-y))
+    ];
+    for(let i=0;i<4;i++){
+      const target=tgt[i]*config.maxRPM*config.offsets[i];
+      mixRPM[i]+=(target-mixRPM[i])*config.inertia;
+    }
+
+    // pick the live signal
+    if(source==='manual'){
+      for(let i=0;i<4;i++){ motorRPM[i]=mixRPM[i]; motorReqRPM[i]=mixRPM[i]; }
+    }
+    // (external: motorRPM/motorReqRPM written by setMotors)
+
+    if(engineRunning){
+      for(let i=0;i<4;i++) voices[i] && voices[i].update(motorRPM[i], motorReqRPM[i]);
+    }
+    updateMeters();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------- BUILD GRAPH ----------------
+  function build(){
+    audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    masterGain=audioCtx.createGain(); masterGain.gain.value=0.5;
+    waveShaper=audioCtx.createWaveShaper(); waveShaper.curve=makeDistortionCurve(modifiers.drive); waveShaper.oversample='4x';
+    dryGain=audioCtx.createGain(); dryGain.gain.value=1-modifiers.comb*0.5;
+    delayMixGain=audioCtx.createGain(); delayMixGain.gain.value=modifiers.comb*0.8;
+    delayNode=audioCtx.createDelay(); delayNode.delayTime.value=0.002;
+    limiter=audioCtx.createDynamicsCompressor();
+    limiter.threshold.value=-3; limiter.knee.value=6; limiter.ratio.value=12;
+    limiter.attack.value=0.003; limiter.release.value=0.12;
+
+    masterGain.connect(waveShaper);
+    waveShaper.connect(dryGain);
+    waveShaper.connect(delayNode); delayNode.connect(delayMixGain);
+    dryGain.connect(limiter); delayMixGain.connect(limiter);
+    limiter.connect(audioCtx.destination);
+
+    config.offsets.forEach(off=>{ const v=new MotorVoice(audioCtx,off); v.connect(masterGain); voices.push(v); });
+  }
+
+  // ---------------- UI ----------------
+  const btn=document.getElementById('engineBtn');
+  btn.addEventListener('click',()=> engineRunning?stop():start());
+
+  function start(){
+    if(!audioCtx) build(); else audioCtx.resume();
+    engineRunning=true; btn.textContent='STOP ENGINE'; btn.classList.add('active');
+  }
+  function stop(){
+    if(audioCtx) audioCtx.suspend();
+    engineRunning=false; btn.textContent='START ENGINE'; btn.classList.remove('active');
+  }
+
+  // source toggle
+  const srcSeg=document.getElementById('srcSeg'), srcLabel=document.getElementById('srcLabel');
+  function setSource(s){
+    source=s; srcLabel.textContent=s;
+    srcSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.src===s));
+  }
+  srcSeg.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>setSource(b.dataset.src)));
+
+  // left stick
+  const stick=document.getElementById('leftStick'), thumb=document.getElementById('leftThumb');
+  function stickMove(clientX,clientY){
+    const r=stick.getBoundingClientRect();
+    const x=Math.max(0,Math.min(1,(clientX-r.left)/r.width));
+    const y=Math.max(0,Math.min(1,(clientY-r.top)/r.height));
+    inputs.Y=x*2-1; inputs.T=1-y; thumb.style.left=x*100+'%'; thumb.style.top=y*100+'%';
+    if(source!=='manual') setSource('manual');
+  }
+  stick.addEventListener('mousemove',e=>stickMove(e.clientX,e.clientY));
+  stick.addEventListener('mouseleave',()=>{ inputs.Y=0; thumb.style.left='50%'; });
+  stick.addEventListener('touchmove',e=>{e.preventDefault(); const t=e.touches[0]; stickMove(t.clientX,t.clientY);},{passive:false});
+
+  // WASD
+  const keys={w:false,a:false,s:false,d:false};
+  const keyUI={w:document.getElementById('keyW'),a:document.getElementById('keyA'),
+               s:document.getElementById('keyS'),d:document.getElementById('keyD')};
+  function refreshRight(){ inputs.P=(keys.w?1:0)-(keys.s?1:0); inputs.R=(keys.d?1:0)-(keys.a?1:0); }
+  window.addEventListener('keydown',e=>{const k=e.key.toLowerCase(); if(keys.hasOwnProperty(k)&&!keys[k]){keys[k]=true;keyUI[k].classList.add('active');refreshRight();}});
+  window.addEventListener('keyup',e=>{const k=e.key.toLowerCase(); if(keys.hasOwnProperty(k)){keys[k]=false;keyUI[k].classList.remove('active');refreshRight();}});
+
+  // sliders
+  [['Jitter','jitter'],['Chop','chop'],['Whine','whine'],['Drive','drive'],['Comb','comb']].forEach(([id,key])=>{
+    const el=document.getElementById('s'+id), val=document.getElementById('v'+id);
+    el.addEventListener('input',e=>{ const v=parseFloat(e.target.value); val.textContent=v.toFixed(2); applyModifier(key,v); });
+  });
+  function applyModifier(key,v){
+    modifiers[key]=v;
+    if(!audioCtx) return;
+    if(key==='drive') waveShaper.curve=makeDistortionCurve(v);
+    if(key==='comb'){
+      dryGain.gain.setTargetAtTime(1-v*0.5,audioCtx.currentTime,0.1);
+      delayMixGain.gain.setTargetAtTime(v*0.8,audioCtx.currentTime,0.1);
+    }
+  }
+
+  // motor meters
+  const mm=document.getElementById('motorMeters'); const barEls=[];
+  for(let i=0;i<4;i++){
+    const d=document.createElement('div'); d.className='motor';
+    d.innerHTML='<div class="lab"><span>M'+(i+1)+'</span><b data-r="'+i+'">0</b></div><div class="bar"><i data-b="'+i+'"></i></div>';
+    mm.appendChild(d);
+  }
+  const rpmText=[...mm.querySelectorAll('[data-r]')], rpmBar=[...mm.querySelectorAll('[data-b]')];
+  function updateMeters(){
+    for(let i=0;i<4;i++){
+      rpmText[i].textContent=Math.round(motorRPM[i]).toLocaleString();
+      rpmBar[i].style.width=Math.max(0,Math.min(100,motorRPM[i]/config.maxRPM*100))+'%';
+    }
+  }
+
+  // ---------------- PUBLIC LIVE API ----------------
+  window.fpvSynth={
+    config, modifiers,
+    start, stop,
+    setMotors(rpmArr, reqArr){
+      if(!Array.isArray(rpmArr)) return;
+      for(let i=0;i<4;i++){
+        if(rpmArr[i]!=null) motorRPM[i]=rpmArr[i];
+        motorReqRPM[i]=(reqArr&&reqArr[i]!=null)?reqArr[i]:(rpmArr[i]!=null?rpmArr[i]:motorReqRPM[i]);
+      }
+      extStamp=performance.now();
+      if(source!=='external') setSource('external');
+    },
+    setModifier(key,v){
+      if(!(key in modifiers)) return;
+      v=Math.max(0,Math.min(1,v));
+      const el=document.getElementById('s'+key.charAt(0).toUpperCase()+key.slice(1));
+      const val=document.getElementById('v'+key.charAt(0).toUpperCase()+key.slice(1));
+      if(el){el.value=v;} if(val){val.textContent=v.toFixed(2);}
+      applyModifier(key,v);
+    },
+    getState(){ return {source, engineRunning, motorRPM:[...motorRPM], motorReqRPM:[...motorReqRPM], modifiers:{...modifiers}}; }
+  };
+
+  frame();
+})();
+</script>
+</body>
+</html>

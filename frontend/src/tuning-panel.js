@@ -1,0 +1,109 @@
+// Live FC tuning panel (T key): edit the active drone's rates and PID gains
+// mid-flight. Applies via set_drone_config, which preserves the drone state.
+
+const AXES = ['roll', 'pitch', 'yaw'];
+const RATE_FIELDS = [
+  ['rc_rate', 'RC', 0.05],
+  ['super_rate', 'Super', 0.05],
+  ['expo', 'Expo', 0.05],
+];
+const PID_FIELDS = [
+  ['p', 'P', 0.0005],
+  ['i', 'I', 0.005],
+  ['d', 'D', 0.000002],
+  ['ff', 'FF', 0.00005],
+];
+
+let panelEl = null;
+let visible = false;
+
+export function toggleTuningPanel(getConfig, applyConfig) {
+  visible = !visible;
+  if (!visible) {
+    if (panelEl) panelEl.style.display = 'none';
+    return;
+  }
+  if (!panelEl) {
+    panelEl = document.createElement('div');
+    panelEl.id = 'tuning-panel';
+    document.getElementById('ui-overlay').appendChild(panelEl);
+  }
+  render(getConfig, applyConfig);
+  panelEl.style.display = 'block';
+}
+
+export function isTuningPanelVisible() {
+  return visible;
+}
+
+function fieldId(group, axis, key) {
+  return `tune-${group}-${axis}-${key}`;
+}
+
+function render(getConfig, applyConfig) {
+  const config = getConfig();
+  const fc = config.fc;
+
+  let html = `<div class="panel-header">FC Tuning — ${escapeHtml(config.name)} <span class="tuning-hint">(T to close)</span></div>`;
+
+  for (const [group, fields, source] of [
+    ['rates', RATE_FIELDS, fc.rates],
+    ['pid', PID_FIELDS, fc.pid],
+  ]) {
+    html += `<div class="panel-section"><div class="panel-section-title">${group.toUpperCase()}</div>`;
+    html += '<table class="tuning-table"><tr><th></th>';
+    for (const [, label] of fields) html += `<th>${label}</th>`;
+    html += '</tr>';
+    for (const axis of AXES) {
+      html += `<tr><td class="tuning-axis">${axis}</td>`;
+      for (const [key, , step] of fields) {
+        const val = source[axis][key];
+        html += `<td><input type="number" class="tuning-input" id="${fieldId(group, axis, key)}" value="${val}" step="${step}"></td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</table></div>';
+  }
+
+  html += '<div class="panel-section">';
+  html += '<button id="tuning-apply" class="tuning-btn">Apply</button> ';
+  html += '<button id="tuning-revert" class="tuning-btn">Reload</button>';
+  html += '<span id="tuning-status" class="tuning-status"></span>';
+  html += '</div>';
+
+  panelEl.innerHTML = html;
+
+  panelEl.querySelector('#tuning-apply').addEventListener('click', () => {
+    const fresh = getConfig();
+    for (const [group, fields] of [['rates', RATE_FIELDS], ['pid', PID_FIELDS]]) {
+      const target = group === 'rates' ? fresh.fc.rates : fresh.fc.pid;
+      for (const axis of AXES) {
+        for (const [key] of fields) {
+          const el = panelEl.querySelector(`#${CSS.escape(fieldId(group, axis, key))}`);
+          const v = parseFloat(el.value);
+          if (Number.isFinite(v)) target[axis][key] = v;
+        }
+      }
+    }
+    const status = panelEl.querySelector('#tuning-status');
+    try {
+      applyConfig(fresh);
+      status.textContent = 'applied';
+      status.style.color = '#00ff88';
+    } catch (e) {
+      console.error('Failed to apply tuning:', e);
+      status.textContent = 'failed (see console)';
+      status.style.color = '#ff4444';
+    }
+  });
+
+  panelEl.querySelector('#tuning-revert').addEventListener('click', () => {
+    render(getConfig, applyConfig);
+  });
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}

@@ -53,9 +53,13 @@ impl Drone {
         &self.config
     }
 
+    /// Apply a new config while keeping the drone where it is, so PID/rates
+    /// can be tuned live mid-flight.
     pub fn set_config(&mut self, config: DroneConfig) {
         self.config = config.clone();
+        let state = self.engine.get_state().clone();
         self.engine.set_config(config);
+        self.engine.set_state(state);
     }
 
     pub fn reset(&mut self) {

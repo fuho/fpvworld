@@ -26,7 +26,7 @@ pub struct RealisticPhysics {
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 // Lighter passive damping than the simple engine: the PID loop does the
 // stabilizing; this only represents aerodynamic rotation drag.
-const AERO_ANGULAR_DAMPING_TAU: f64 = 0.25;
+const AERO_ANGULAR_DAMPING_TAU: f64 = 0.6;
 
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
@@ -144,11 +144,16 @@ impl RealisticPhysics {
         let thrust_force = up * total_thrust;
         let gravity = DVec3::new(0.0, 0.0, -config::GRAVITY * self.config.total_mass_kg());
 
+        // Aerodynamic drag from the preset: F = 1/2 * rho * Cd * A * v^2.
         let velocity = self.state.linear_velocity;
         let speed = velocity.length();
         let drag = if speed > 0.001 {
-            let drag_magnitude =
-                config::LINEAR_DRAG_COEFF * speed + config::QUADRATIC_DRAG_COEFF * speed * speed;
+            let drag_magnitude = 0.5
+                * config::AIR_DENSITY
+                * self.config.drag_coefficient
+                * self.config.cross_sectional_area
+                * speed
+                * speed;
             -velocity.normalize() * drag_magnitude
         } else {
             DVec3::ZERO
@@ -349,6 +354,50 @@ mod tests {
         assert!(
             (measured_deg_s - target).abs() < target * 0.15,
             "roll rate should track ~{target} deg/s, got {measured_deg_s}"
+        );
+    }
+
+    fn assert_preset_tracks(config: DroneConfig, hover_throttle: f32) {
+        let name = config.name.clone();
+        let roll_target = config.fc.rates.roll.max_rate_deg_s();
+        let yaw_target = -config.fc.rates.yaw.max_rate_deg_s();
+
+        // Roll tracking at full stick.
+        let mut physics = RealisticPhysics::new(config.clone());
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 20.0);
+        let input = input_with(hover_throttle, 0.0, 0.0, 1.0);
+        for _ in 0..500 {
+            physics.step(0.001, &input);
+        }
+        let roll = physics.get_state().angular_velocity.y * RAD_TO_DEG;
+        assert!(
+            (roll - roll_target).abs() < roll_target.abs() * 0.20,
+            "{name}: roll should track ~{roll_target} deg/s, got {roll}"
+        );
+
+        // Yaw tracking at full stick (the weak axis on bigger quads).
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 20.0);
+        let input = input_with(hover_throttle, 1.0, 0.0, 0.0);
+        for _ in 0..800 {
+            physics.step(0.001, &input);
+        }
+        let yaw = physics.get_state().angular_velocity.z * RAD_TO_DEG;
+        assert!(
+            (yaw - yaw_target).abs() < yaw_target.abs() * 0.25,
+            "{name}: yaw should track ~{yaw_target} deg/s, got {yaw}"
+        );
+    }
+
+    #[test]
+    fn test_all_presets_track_commanded_rates() {
+        assert_preset_tracks(crate::presets::micro_whoop::create_micro_whoop_config(), 0.65);
+        assert_preset_tracks(crate::presets::cinelog35::create_cinelog35_config(), 0.72);
+        assert_preset_tracks(
+            crate::presets::mini_freestyle::create_mini_freestyle_config(),
+            0.65,
         );
     }
 

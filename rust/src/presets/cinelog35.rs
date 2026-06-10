@@ -1,6 +1,8 @@
 use glam::DVec3;
 
 use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::pid::{PidConfig, PidProfile};
+use crate::rates::{AxisRates, RateConfig};
 
 pub fn create_cinelog35_config() -> DroneConfig {
     let arm_length = 0.071;
@@ -65,7 +67,22 @@ pub fn create_cinelog35_config() -> DroneConfig {
         total_mass_g: 264.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
-        fc: FcConfig::default(),
+        // Loop gain ~62k deg/s^2 per mix on pitch/roll, ~6k on yaw; cinewhoop
+        // tune: smoother rates, more expo for cinematic control.
+        fc: FcConfig {
+            rates: AxisRates {
+                roll: RateConfig { rc_rate: 0.85, super_rate: 0.55, expo: 0.35 },
+                pitch: RateConfig { rc_rate: 0.85, super_rate: 0.55, expo: 0.35 },
+                yaw: RateConfig { rc_rate: 0.8, super_rate: 0.4, expo: 0.3 },
+            },
+            pid: PidProfile {
+                roll: PidConfig { p: 0.0050, i: 0.075, d: 0.000013, ff: 0.00025 },
+                pitch: PidConfig { p: 0.0050, i: 0.075, d: 0.000013, ff: 0.00025 },
+                yaw: PidConfig { p: 0.0160, i: 0.200, d: 0.0, ff: 0.0003 },
+            },
+            airmode: true,
+            motor_idle: 0.045,
+        },
     }
 }
 
