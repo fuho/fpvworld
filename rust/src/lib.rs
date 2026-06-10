@@ -1,9 +1,11 @@
+pub mod battery;
 pub mod config;
 pub mod controller;
 pub mod drone;
 pub mod filters;
 pub mod imu;
 pub mod mixer;
+pub mod motor;
 pub mod physics;
 pub mod pid;
 pub mod presets;

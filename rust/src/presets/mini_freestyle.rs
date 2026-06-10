@@ -15,6 +15,9 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             direction: 1,
             max_thrust: 3.5,
             weight_g: 55.0,
+            resistance_ohm: 0.10,
+            rotor_inertia_kg_m2: 6e-6,
+            idle_current_a: 0.7,
         },
         MotorConfig {
             kv: 2450.0,
@@ -22,6 +25,9 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             direction: -1,
             max_thrust: 3.5,
             weight_g: 55.0,
+            resistance_ohm: 0.10,
+            rotor_inertia_kg_m2: 6e-6,
+            idle_current_a: 0.7,
         },
         MotorConfig {
             kv: 2450.0,
@@ -29,6 +35,9 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             direction: 1,
             max_thrust: 3.5,
             weight_g: 55.0,
+            resistance_ohm: 0.10,
+            rotor_inertia_kg_m2: 6e-6,
+            idle_current_a: 0.7,
         },
         MotorConfig {
             kv: 2450.0,
@@ -36,6 +45,9 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             direction: -1,
             max_thrust: 3.5,
             weight_g: 55.0,
+            resistance_ohm: 0.10,
+            rotor_inertia_kg_m2: 6e-6,
+            idle_current_a: 0.7,
         },
     ];
 
@@ -67,6 +79,8 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
         total_mass_g: 650.0,
         drag_coefficient: 1.2,
         cross_sectional_area: 0.01,
+        // FC stack + 1 W analog VTX + RX.
+        avionics_power_w: 8.0,
         // Loop gain ~51k deg/s^2 per mix on pitch/roll, ~3k on yaw; freestyle
         // tune: fast rates (~400 deg/s), strong yaw gains.
         fc: FcConfig {

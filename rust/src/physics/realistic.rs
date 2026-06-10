@@ -1,16 +1,20 @@
 use glam::{DQuat, DVec3};
 
 use super::PhysicsEngine;
+use crate::battery::BatteryModel;
 use crate::config;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState, MotorState};
 use crate::imu::Imu;
 use crate::mixer::{apply_airmode, mix_motors};
+use crate::motor::ElectricalMotor;
 use crate::pid::PidController;
 
 /// Realistic engine: a Betaflight-style flight controller in the loop.
 /// Sticks command target body rates (rate curves); a simulated gyro feeds
-/// per-axis rate PIDs; PID outputs drive the mixer with airmode.
+/// per-axis rate PIDs; PID outputs drive the mixer with airmode. Motors are
+/// electrical models (back-EMF, winding resistance, rotor inertia) powered by
+/// a sagging LiPo pack; the flight ends when the pack is empty.
 ///
 /// Body frame: x = right (pitch axis), y = forward (roll axis), z = up (yaw axis).
 #[derive(Debug)]
@@ -21,6 +25,8 @@ pub struct RealisticPhysics {
     pid_pitch: PidController, // body x
     pid_roll: PidController,  // body y
     pid_yaw: PidController,   // body z
+    motors_elec: Vec<ElectricalMotor>,
+    battery: BatteryModel,
 }
 
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
@@ -30,9 +36,11 @@ const AERO_ANGULAR_DAMPING_TAU: f64 = 0.6;
 
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
-        let battery_voltage =
+        let nominal_voltage =
             config.battery.cell_count as f64 * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
+        let battery = BatteryModel::new(&config.battery);
         let battery_capacity = config.battery.capacity_mah;
+        let battery_voltage = battery.open_circuit_voltage(battery_capacity);
 
         let motors = config
             .motors
@@ -43,6 +51,11 @@ impl RealisticPhysics {
                 thrust: 0.0,
                 current_draw_a: 0.0,
             })
+            .collect();
+        let motors_elec = config
+            .motors
+            .iter()
+            .map(|m| ElectricalMotor::new(m, nominal_voltage))
             .collect();
 
         let fc = config.fc;
@@ -55,6 +68,7 @@ impl RealisticPhysics {
                 motors,
                 battery_voltage,
                 battery_remaining_mah: battery_capacity,
+                battery_current_a: 0.0,
                 armed: false,
                 on_ground: true,
             },
@@ -62,6 +76,8 @@ impl RealisticPhysics {
             pid_pitch: PidController::new(fc.pid.pitch),
             pid_roll: PidController::new(fc.pid.roll),
             pid_yaw: PidController::new(fc.pid.yaw),
+            motors_elec,
+            battery,
             config,
         }
     }
@@ -104,26 +120,42 @@ impl RealisticPhysics {
         mix
     }
 
-    fn update_motors(&mut self, mix: &[f64], dt: f64) {
-        let voltage = self.state.battery_voltage;
-        for (i, motor) in self.state.motors.iter_mut().enumerate() {
-            let motor_config = &self.config.motors[i];
-            let esc_config = &self.config.esc;
-            let max_rpm = voltage * motor_config.kv;
+    /// Motors and battery form one electrical circuit: the pack terminal
+    /// voltage is solved against the duty-dependent motor loads (so the sag
+    /// feedback is implicit and stable at the physics tick), then each motor
+    /// integrates its rotor and the drawn charge leaves the pack.
+    fn update_power_train(&mut self, mix: &[f64], dt: f64) {
+        let remaining = self.state.battery_remaining_mah;
+        let ocv = self.battery.open_circuit_voltage(remaining);
+        let avionics_current = self.config.avionics_power_w / ocv.max(1.0);
 
-            motor.target_rpm = mix[i].clamp(0.0, 1.0) * max_rpm;
-
-            let response_factor = 1.0 - (-dt / esc_config.response_time).exp();
-            motor.current_rpm += (motor.target_rpm - motor.current_rpm) * response_factor;
-
-            let rpm_ratio = if max_rpm > f64::EPSILON {
-                motor.current_rpm / max_rpm
-            } else {
-                0.0
-            };
-            motor.thrust = rpm_ratio * rpm_ratio * motor_config.max_thrust;
-            motor.current_draw_a = motor.thrust * 0.01;
+        let mut conductance = 0.0;
+        let mut bemf_feed = 0.0;
+        for (i, motor) in self.motors_elec.iter().enumerate() {
+            let duty = mix[i].clamp(0.0, 1.0);
+            conductance += duty * duty / motor.resistance();
+            bemf_feed += duty * motor.back_emf() / motor.resistance();
         }
+        let voltage =
+            self.battery
+                .terminal_voltage(remaining, conductance, bemf_feed, avionics_current);
+
+        let mut total_current = avionics_current;
+        for (i, motor) in self.state.motors.iter_mut().enumerate() {
+            let duty = mix[i].clamp(0.0, 1.0);
+            let out = self.motors_elec[i].step(duty, voltage, dt);
+            motor.current_rpm = out.rpm;
+            motor.target_rpm = duty * voltage * self.config.motors[i].kv;
+            motor.thrust = out.thrust_n;
+            motor.current_draw_a = out.battery_current_a;
+            total_current += out.battery_current_a;
+        }
+
+        self.state.battery_voltage = voltage;
+        self.state.battery_current_a = total_current;
+        let drained_mah = total_current * dt * (1000.0 / 3600.0);
+        self.state.battery_remaining_mah =
+            (remaining - drained_mah).clamp(0.0, self.battery.capacity_mah());
     }
 
     fn calculate_forces(&self) -> (DVec3, DVec3) {
@@ -162,37 +194,18 @@ impl RealisticPhysics {
         (thrust_force + gravity + drag, torque)
     }
 
-    fn update_battery(&mut self, dt: f64) {
-        let total_current: f64 = self.state.motors.iter().map(|m| m.current_draw_a).sum();
-
-        let internal_resistance =
-            self.config.battery.cell_count as f64 * config::BATTERY_INTERNAL_RESISTANCE_PER_CELL;
-        let voltage_sag = total_current * internal_resistance;
-
-        let nominal_voltage =
-            self.config.battery.cell_count as f64 * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
-        self.state.battery_voltage = (nominal_voltage - voltage_sag).max(0.0);
-
-        let current_mah = total_current * 1000.0 / 3600.0;
-        self.state.battery_remaining_mah =
-            (self.state.battery_remaining_mah - current_mah * dt).max(0.0);
-    }
 }
 
 impl PhysicsEngine for RealisticPhysics {
     fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState {
-        if self.state.armed {
-            let mix = self.run_flight_controller(input, dt);
-            self.update_motors(&mix, dt);
+        let mix = if self.state.armed {
+            self.run_flight_controller(input, dt)
         } else {
-            for motor in &mut self.state.motors {
-                motor.target_rpm = 0.0;
-                motor.current_rpm = 0.0;
-                motor.thrust = 0.0;
-                motor.current_draw_a = 0.0;
-            }
             self.reset_fc();
-        }
+            // Zero duty: motors brake on their own back-EMF and spin down.
+            vec![0.0; self.state.motors.len()]
+        };
+        self.update_power_train(&mix, dt);
 
         let (force, torque) = self.calculate_forces();
         let mass = self.config.total_mass_kg();
@@ -225,12 +238,14 @@ impl PhysicsEngine for RealisticPhysics {
             self.state.on_ground = false;
         }
 
-        self.update_battery(dt);
         &self.state
     }
 
     fn reset(&mut self) {
         let armed = false;
+        for motor in &mut self.motors_elec {
+            motor.stop();
+        }
         self.state = DroneState {
             position: DVec3::ZERO,
             orientation: DQuat::IDENTITY,
@@ -247,9 +262,11 @@ impl PhysicsEngine for RealisticPhysics {
                     current_draw_a: 0.0,
                 })
                 .collect(),
-            battery_voltage: self.config.battery.cell_count as f64
-                * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL,
+            battery_voltage: self
+                .battery
+                .open_circuit_voltage(self.config.battery.capacity_mah),
             battery_remaining_mah: self.config.battery.capacity_mah,
+            battery_current_a: 0.0,
             armed,
             on_ground: true,
         };
@@ -270,6 +287,15 @@ impl PhysicsEngine for RealisticPhysics {
         self.pid_pitch = PidController::new(fc.pid.pitch);
         self.pid_roll = PidController::new(fc.pid.roll);
         self.pid_yaw = PidController::new(fc.pid.yaw);
+        let nominal_voltage =
+            self.config.battery.cell_count as f64 * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
+        self.motors_elec = self
+            .config
+            .motors
+            .iter()
+            .map(|m| ElectricalMotor::new(m, nominal_voltage))
+            .collect();
+        self.battery = BatteryModel::new(&self.config.battery);
         self.reset();
     }
 
@@ -280,6 +306,9 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn set_state(&mut self, state: DroneState) {
         self.state = state;
+        for (motor, ms) in self.motors_elec.iter_mut().zip(&self.state.motors) {
+            motor.set_rpm(ms.current_rpm);
+        }
         self.reset_fc();
     }
 
@@ -289,13 +318,8 @@ impl PhysicsEngine for RealisticPhysics {
     }
 
     fn disarm(&mut self) {
+        // Cut power; the rotors spin down via back-EMF braking in step().
         self.state.armed = false;
-        for motor in &mut self.state.motors {
-            motor.target_rpm = 0.0;
-            motor.current_rpm = 0.0;
-            motor.thrust = 0.0;
-            motor.current_draw_a = 0.0;
-        }
     }
 }
 
@@ -453,6 +477,90 @@ mod tests {
         assert_preset_tracks(
             crate::presets::mini_freestyle::create_mini_freestyle_config(),
             0.65,
+        );
+    }
+
+    #[test]
+    fn test_battery_sags_under_load() {
+        let mut physics = airborne();
+        let initial_v = physics.get_state().battery_voltage;
+        let input = input_with(1.0, 0.0, 0.0, 0.0);
+        for _ in 0..500 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(
+            state.battery_current_a > 1.0,
+            "full throttle should pull amps, got {}",
+            state.battery_current_a
+        );
+        assert!(
+            state.battery_voltage < initial_v - 0.05,
+            "pack should sag under load: {} -> {}",
+            initial_v,
+            state.battery_voltage
+        );
+    }
+
+    #[test]
+    fn test_whoop_hover_current_plausible() {
+        let mut physics = airborne();
+        let input = input_with(0.6, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let current = physics.get_state().battery_current_a;
+        assert!(
+            current > 0.5 && current < 5.0,
+            "whoop near-hover current should be a few amps, got {current} A"
+        );
+    }
+
+    #[test]
+    fn test_flight_ends_when_battery_empty() {
+        let mut config = create_micro_whoop_config();
+        config.battery.capacity_mah = 2.0; // tiny pack: empty within seconds
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 30.0);
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        for _ in 0..20_000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert_eq!(state.battery_remaining_mah, 0.0);
+        assert!(
+            state.battery_voltage < 1.0,
+            "empty pack should collapse, still at {} V",
+            state.battery_voltage
+        );
+        let thrust: f64 = state.motors.iter().map(|m| m.thrust).sum();
+        assert!(thrust < 0.01, "motors must die with the pack, thrust = {thrust} N");
+    }
+
+    #[test]
+    fn test_motors_spin_down_after_disarm() {
+        let mut physics = airborne();
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        for _ in 0..500 {
+            physics.step(0.001, &input);
+        }
+        let spinning = physics.get_state().motors[0].current_rpm;
+        assert!(spinning > 1000.0);
+        physics.disarm();
+        let idle = input_with(0.0, 0.0, 0.0, 0.0);
+        physics.step(0.001, &idle);
+        let after_one_tick = physics.get_state().motors[0].current_rpm;
+        assert!(
+            after_one_tick > spinning * 0.5,
+            "rotors must not stop instantly on disarm"
+        );
+        for _ in 0..1000 {
+            physics.step(0.001, &idle);
+        }
+        assert!(
+            physics.get_state().motors[0].current_rpm < spinning * 0.1,
+            "rotors should spin down within a second of disarming"
         );
     }
 

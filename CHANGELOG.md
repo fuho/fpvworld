@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Motor electrical model: back-EMF, winding resistance, rotor inertia, prop
+  load torque; per-preset `resistance_ohm`, `rotor_inertia_kg_m2`,
+  `idle_current_a`. Rotors spool up/down physically and brake on back-EMF
+  after disarm
+- Battery model: LiPo voltage-vs-charge curve, internal resistance derived
+  from C rating (sag under load), capacity drain including avionics draw;
+  the pack collapses when empty and the flight ends
+- Live scrolling voltage/current/power chart panel (right-stack UI) with
+  remaining-charge bar and low-battery warning
+- `battery_current_a` in drone state telemetry
+
+### Changed
+- ESC first-order RPM filter replaced by the motor's electrical dynamics;
+  pack terminal voltage is solved implicitly against motor loads each tick
+
 ## [0.2.0] - 2026-06-06
 
 ### Added

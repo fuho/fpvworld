@@ -15,6 +15,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             direction: 1,
             max_thrust: 0.15,
             weight_g: 2.5,
+            resistance_ohm: 0.6,
+            rotor_inertia_kg_m2: 1.5e-8,
+            idle_current_a: 0.2,
         },
         MotorConfig {
             kv: 19000.0,
@@ -22,6 +25,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             direction: -1,
             max_thrust: 0.15,
             weight_g: 2.5,
+            resistance_ohm: 0.6,
+            rotor_inertia_kg_m2: 1.5e-8,
+            idle_current_a: 0.2,
         },
         MotorConfig {
             kv: 19000.0,
@@ -29,6 +35,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             direction: 1,
             max_thrust: 0.15,
             weight_g: 2.5,
+            resistance_ohm: 0.6,
+            rotor_inertia_kg_m2: 1.5e-8,
+            idle_current_a: 0.2,
         },
         MotorConfig {
             kv: 19000.0,
@@ -36,6 +45,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             direction: -1,
             max_thrust: 0.15,
             weight_g: 2.5,
+            resistance_ohm: 0.6,
+            rotor_inertia_kg_m2: 1.5e-8,
+            idle_current_a: 0.2,
         },
     ];
 
@@ -68,6 +80,8 @@ pub fn create_micro_whoop_config() -> DroneConfig {
         // Ducted whoop frames are draggy: terminal speed ~15 m/s.
         drag_coefficient: 1.1,
         cross_sectional_area: 0.003,
+        // AIO board with 25 mW VTX.
+        avionics_power_w: 2.0,
         // Loop gain ~165k deg/s^2 per mix unit on pitch/roll, ~36k on yaw.
         fc: FcConfig {
             rates: AxisRates {

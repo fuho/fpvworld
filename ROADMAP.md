@@ -18,10 +18,11 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [ ] Orbitable/zoomable global camera
 
 ## Track 3 — Physics depth
-- [ ] Motor electrical model: back-EMF, winding resistance, rotor inertia
-      (PHYSICS_IMPROVEMENTS.md phase 5) → honest current draw
-- [ ] Battery model (A6): voltage-vs-charge curve, sag under load, flight ends
-      when empty; per-preset C-rating limits
+- [x] Motor electrical model: back-EMF, winding resistance, rotor inertia
+      (PHYSICS_IMPROVEMENTS.md phase 5) → honest current draw (2026-06-11)
+- [x] Battery model (A6): voltage-vs-charge curve, sag under load, flight ends
+      when empty; C-rating sets internal resistance (2026-06-11). Live V/I/P
+      chart panel in the right-stack UI.
 - [ ] Propwash / turbulence on descent into own wake
 - [ ] Damped light, TPA, anti-gravity
 - [ ] Ground effect (re-wire `GROUND_EFFECT_*` constants or delete them, C4)

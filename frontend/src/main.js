@@ -4,6 +4,7 @@ import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
 import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
+import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
@@ -42,6 +43,8 @@ async function main() {
 
   controllerId = sim.add_controller();
   sim.bind_controller(controllerId, 0);
+
+  initTelemetryChart();
 
   document.getElementById('loading').style.display = 'none';
 
@@ -87,6 +90,7 @@ function gameLoop(now) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, 0);
     armed = false;
+    resetTelemetryChart(); // fresh pack, fresh trace
   }
 
   if (mergedActions.switchCamera) {
@@ -121,6 +125,7 @@ function gameLoop(now) {
       // Steer the controller at the newly selected drone.
       sim.bind_controller(controllerId, activeDroneId);
       refreshTuningPanel();
+      resetTelemetryChart();
     }
   }
 
@@ -167,6 +172,7 @@ function gameLoop(now) {
     armed,
     mapping ? mapping.getCameraAngle() : 30,
   );
+  updateTelemetryChart(activeState, activeConfig, now);
 
   renderer.render();
   renderer.renderDebug();

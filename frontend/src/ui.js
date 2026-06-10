@@ -41,7 +41,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
     <div>VEL: ${vel.x.toFixed(2)}, ${vel.y.toFixed(2)}, ${vel.z.toFixed(2)} m/s</div>
     <div>SPD: ${speed.toFixed(2)} m/s</div>
     <div>AVEL: ${angVel.x.toFixed(1)}, ${angVel.y.toFixed(1)}, ${angVel.z.toFixed(1)} rad/s</div>
-    <div>VCC: ${state.battery_voltage.toFixed(1)}V</div>
+    <div>VCC: ${state.battery_voltage.toFixed(1)}V  CUR: ${(state.battery_current_a || 0).toFixed(1)}A  PWR: ${(state.battery_voltage * (state.battery_current_a || 0)).toFixed(0)}W</div>
     <div>BAT: ${state.battery_remaining_mah.toFixed(0)} mAh</div>
     <div>RPM: ${state.motors.map(m => m.current_rpm.toFixed(0)).join(' | ')}</div>
   `;

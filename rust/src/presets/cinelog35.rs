@@ -15,6 +15,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
             direction: 1,
             max_thrust: 1.2,
             weight_g: 28.0,
+            resistance_ohm: 0.35,
+            rotor_inertia_kg_m2: 1.5e-6,
+            idle_current_a: 0.3,
         },
         MotorConfig {
             kv: 2650.0,
@@ -22,6 +25,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
             direction: -1,
             max_thrust: 1.2,
             weight_g: 28.0,
+            resistance_ohm: 0.35,
+            rotor_inertia_kg_m2: 1.5e-6,
+            idle_current_a: 0.3,
         },
         MotorConfig {
             kv: 2650.0,
@@ -29,6 +35,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
             direction: 1,
             max_thrust: 1.2,
             weight_g: 28.0,
+            resistance_ohm: 0.35,
+            rotor_inertia_kg_m2: 1.5e-6,
+            idle_current_a: 0.3,
         },
         MotorConfig {
             kv: 2650.0,
@@ -36,6 +45,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
             direction: -1,
             max_thrust: 1.2,
             weight_g: 28.0,
+            resistance_ohm: 0.35,
+            rotor_inertia_kg_m2: 1.5e-6,
+            idle_current_a: 0.3,
         },
     ];
 
@@ -67,6 +79,8 @@ pub fn create_cinelog35_config() -> DroneConfig {
         total_mass_g: 264.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
+        // FC stack + digital VTX.
+        avionics_power_w: 6.0,
         // Loop gain ~62k deg/s^2 per mix on pitch/roll, ~6k on yaw; cinewhoop
         // tune: smoother rates, more expo for cinematic control.
         fc: FcConfig {

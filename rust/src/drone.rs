@@ -32,6 +32,27 @@ pub struct MotorConfig {
     pub direction: i8,
     pub max_thrust: f64,
     pub weight_g: f64,
+    /// Winding resistance (effective, including ESC/wiring) in ohms.
+    #[serde(default = "default_motor_resistance")]
+    pub resistance_ohm: f64,
+    /// Rotor + prop moment of inertia about the shaft, kg*m^2.
+    #[serde(default = "default_rotor_inertia")]
+    pub rotor_inertia_kg_m2: f64,
+    /// No-load current (bearing/iron losses), amps.
+    #[serde(default = "default_idle_current")]
+    pub idle_current_a: f64,
+}
+
+fn default_motor_resistance() -> f64 {
+    0.3
+}
+
+fn default_rotor_inertia() -> f64 {
+    2e-6
+}
+
+fn default_idle_current() -> f64 {
+    0.3
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,8 +108,15 @@ pub struct DroneConfig {
     pub total_mass_g: f64,
     pub drag_coefficient: f64,
     pub cross_sectional_area: f64,
+    /// Constant draw of FC + RX + VTX in watts.
+    #[serde(default = "default_avionics_power")]
+    pub avionics_power_w: f64,
     #[serde(default)]
     pub fc: FcConfig,
+}
+
+fn default_avionics_power() -> f64 {
+    3.0
 }
 
 impl DroneConfig {
@@ -138,6 +166,9 @@ pub struct DroneState {
     pub motors: Vec<MotorState>,
     pub battery_voltage: f64,
     pub battery_remaining_mah: f64,
+    /// Total pack current (motors + avionics), amps.
+    #[serde(default)]
+    pub battery_current_a: f64,
     pub armed: bool,
     pub on_ground: bool,
 }
@@ -166,6 +197,7 @@ pub struct DroneStateRepr {
     pub motors: Vec<MotorState>,
     pub battery_voltage: f64,
     pub battery_remaining_mah: f64,
+    pub battery_current_a: f64,
     pub armed: bool,
     pub on_ground: bool,
 }
@@ -197,6 +229,7 @@ impl DroneState {
             motors: self.motors.clone(),
             battery_voltage: self.battery_voltage,
             battery_remaining_mah: self.battery_remaining_mah,
+            battery_current_a: self.battery_current_a,
             armed: self.armed,
             on_ground: self.on_ground,
         }
@@ -213,6 +246,7 @@ impl Default for DroneState {
             motors: Vec::new(),
             battery_voltage: 0.0,
             battery_remaining_mah: 0.0,
+            battery_current_a: 0.0,
             armed: false,
             on_ground: true,
         }
