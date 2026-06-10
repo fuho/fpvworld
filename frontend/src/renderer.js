@@ -301,8 +301,10 @@ export class Renderer {
   }
 
   updateDebugView(state, config) {
-    if (!this.debugMotorCylinders.length) {
+    // Rebuild when the active drone changes (different motor layout/prop size).
+    if (!this.debugMotorCylinders.length || this._debugConfigName !== config.name) {
       this._initDebugDrone(config);
+      this._debugConfigName = config.name;
     }
 
     for (let i = 0; i < state.motors.length; i++) {
@@ -442,14 +444,21 @@ export class Renderer {
     body.castShadow = true;
     group.add(body);
 
-    // FPV camera pod on the nose, tilted up like the real camera.
+    // FPV camera on the nose, tilted up like the real camera. The pyramid
+    // depicts the field of view: apex at the lens, base opening outward.
     const camSize = wheelbase * 0.08;
+    const camTilt = THREE.MathUtils.degToRad(30);
+    const viewDir = new THREE.Vector3(0, Math.cos(camTilt), Math.sin(camTilt));
+    const camPos = new THREE.Vector3(0, bodyL / 2, bodyH * 0.4);
     const cameraGeo = new THREE.ConeGeometry(camSize, camSize * 2, 4);
-    const cameraMat = new THREE.MeshLambertMaterial({ color: 0x3399ff });
+    const cameraMat = new THREE.MeshLambertMaterial({
+      color: 0x3399ff,
+      transparent: true,
+      opacity: 0.7,
+    });
     const cameraMesh = new THREE.Mesh(cameraGeo, cameraMat);
-    const camPos = new THREE.Vector3(0, bodyL / 2 + camSize, bodyH * 0.4);
-    cameraMesh.position.copy(camPos);
-    cameraMesh.rotation.x = THREE.MathUtils.degToRad(30); // cone apex +Y -> forward + uptilt
+    cameraMesh.position.copy(camPos).addScaledVector(viewDir, camSize);
+    cameraMesh.rotation.x = Math.PI + camTilt; // cone apex +Y -> backward into the lens
     group.add(cameraMesh);
 
     // Rest the model on its body bottom when the physics CoG sits at z = 0.

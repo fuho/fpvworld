@@ -6,6 +6,14 @@ const telemetryEl = document.getElementById('telemetry');
 const statusEl = document.getElementById('status');
 const cameraModeEl = document.getElementById('camera-mode');
 const debugInfoEl = document.getElementById('debug-info');
+// Motor order in presets: 0 = FR, 1 = FL, 2 = BL, 3 = BR.
+const motorRpmEls = [
+  document.getElementById('rpm-fr'),
+  document.getElementById('rpm-fl'),
+  document.getElementById('rpm-bl'),
+  document.getElementById('rpm-br'),
+];
+const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
 export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
   const sticks = getStickPositions();
@@ -38,6 +46,14 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
     <div>RPM: ${state.motors.map(m => m.current_rpm.toFixed(0)).join(' | ')}</div>
   `;
 
+  for (let i = 0; i < motorRpmEls.length; i++) {
+    const el = motorRpmEls[i];
+    const motor = state.motors[i];
+    if (el && motor) {
+      el.textContent = `${MOTOR_LABELS[i]} ${motor.current_rpm.toFixed(0)}`;
+    }
+  }
+
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
@@ -52,9 +68,10 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
       totalThrust += motor.thrust;
     }
     
+    // Body frame: x = right (pitch axis), y = forward (roll axis), z = up (yaw axis).
     const q = state.orientation;
-    const roll = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)) * 180 / Math.PI;
-    const pitch = Math.asin(2 * (q.w * q.y - q.z * q.x)) * 180 / Math.PI;
+    const pitch = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)) * 180 / Math.PI;
+    const roll = Math.asin(2 * (q.w * q.y - q.z * q.x)) * 180 / Math.PI;
     const yaw = Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 180 / Math.PI;
     
     debugInfoEl.innerHTML = `
@@ -78,8 +95,8 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
       </div>
       <div class="debug-section">
         <div class="debug-title">ORIENTATION (deg)</div>
-        <div class="debug-row"><span class="axis-x">Roll:</span> ${roll.toFixed(1)}°</div>
-        <div class="debug-row"><span class="axis-y">Pitch:</span> ${pitch.toFixed(1)}°</div>
+        <div class="debug-row"><span class="axis-x">Pitch:</span> ${pitch.toFixed(1)}°</div>
+        <div class="debug-row"><span class="axis-y">Roll:</span> ${roll.toFixed(1)}°</div>
         <div class="debug-row"><span class="axis-z">Yaw:</span> ${yaw.toFixed(1)}°</div>
       </div>
       <div class="debug-section">

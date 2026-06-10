@@ -10,6 +10,7 @@ const MAX_FRAME_DT = 0.05;
 let sim = null;
 let renderer = null;
 let activeDroneId = 0;
+let controllerId = 0;
 let armed = false;
 let accumulator = 0;
 let lastTime = 0;
@@ -38,7 +39,8 @@ async function main() {
     sim.set_drone_position(droneId, spawnX(i), 0, 0);
   }
 
-  sim.bind_controller(sim.add_controller(), 0);
+  controllerId = sim.add_controller();
+  sim.bind_controller(controllerId, 0);
 
   document.getElementById('pitch-multiplier').addEventListener('change', (e) => {
     setAxisMultiplier('pitch', parseFloat(e.target.value));
@@ -111,15 +113,18 @@ function gameLoop(now) {
   for (let i = 0; i < 3; i++) {
     const actionKey = `selectDrone${i}`;
     if (mergedActions[actionKey] && i < droneConfigs.length) {
+      sim.disarm_drone(activeDroneId); // leave the previous drone disarmed
       activeDroneId = i;
       armed = false;
       sim.disarm_drone(activeDroneId);
+      // Steer the controller at the newly selected drone.
+      sim.bind_controller(controllerId, activeDroneId);
     }
   }
 
   input.armed = armed;
   sim.set_controller_input(
-    0,
+    controllerId,
     input.throttle,
     input.yaw,
     input.pitch,
