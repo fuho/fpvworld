@@ -46,6 +46,7 @@ async function main() {
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
+  renderer.addGates(sim.get_gates());
 
   const presets = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
   for (let i = 0; i < presets.length; i++) {

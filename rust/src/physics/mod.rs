@@ -9,6 +9,9 @@ pub trait PhysicsEngine {
     fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState;
     fn reset(&mut self);
     fn get_state(&self) -> &DroneState;
+    /// Direct state access for external collision passes (world geometry is
+    /// resolved by the simulation, not the per-drone engine).
+    fn state_mut(&mut self) -> &mut DroneState;
     fn get_config(&self) -> &DroneConfig;
     fn set_config(&mut self, config: DroneConfig);
     fn set_position(&mut self, position: DVec3);
@@ -51,6 +54,10 @@ impl EngineType {
 
     pub fn get_state(&self) -> &DroneState {
         self.inner().get_state()
+    }
+
+    pub fn state_mut(&mut self) -> &mut DroneState {
+        self.inner_mut().state_mut()
     }
 
     pub fn get_config(&self) -> &DroneConfig {

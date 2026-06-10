@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
 use crate::physics::EngineType;
+use crate::world::World;
 
 pub type DroneId = u32;
 pub type ControllerId = u32;
@@ -83,6 +84,7 @@ pub struct Simulation {
     bindings: Vec<ControllerBinding>,
     next_drone_id: DroneId,
     next_controller_id: ControllerId,
+    world: World,
 }
 
 impl Simulation {
@@ -93,7 +95,12 @@ impl Simulation {
             bindings: Vec::new(),
             next_drone_id: 0,
             next_controller_id: 0,
+            world: World::default_track(),
         }
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     pub fn add_drone(&mut self, config: DroneConfig) -> DroneId {
@@ -178,6 +185,12 @@ impl Simulation {
             };
             if let Some(drone) = self.drones.get_mut(&binding.drone_id) {
                 drone.step(dt, &input);
+                // World geometry is shared, so collisions resolve out here
+                // rather than inside the per-drone engine.
+                let radius = drone.config.frame.wheelbase_m * 0.5;
+                if self.world.resolve_collisions(drone.engine.state_mut(), radius) {
+                    drone.disarm();
+                }
             }
         }
     }

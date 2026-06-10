@@ -13,6 +13,11 @@ export class WasmSimulation {
     drone_count(): number;
     get_drone_config(drone_id: number): any;
     get_drone_state(drone_id: number): any;
+    /**
+     * Static world geometry (gates) so the renderer draws exactly what the
+     * physics collides with.
+     */
+    get_gates(): any;
     list_drones(): Uint32Array;
     static list_presets(): any[];
     constructor();
@@ -43,6 +48,7 @@ export interface InitOutput {
     readonly wasmsimulation_drone_count: (a: number) => number;
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
+    readonly wasmsimulation_get_gates: (a: number) => [number, number, number];
     readonly wasmsimulation_list_drones: (a: number) => [number, number];
     readonly wasmsimulation_list_presets: () => [number, number];
     readonly wasmsimulation_new: () => number;

@@ -101,6 +101,18 @@ export class WasmSimulation {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * Static world geometry (gates) so the renderer draws exactly what the
+     * physics collides with.
+     * @returns {any}
+     */
+    get_gates() {
+        const ret = wasm.wasmsimulation_get_gates(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @returns {Uint32Array}
      */
     list_drones() {

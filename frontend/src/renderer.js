@@ -75,7 +75,6 @@ export class Renderer {
     this.scene.add(gridHelper);
 
     this._addWorldAxes();
-    this._addGates();
   }
 
   _addWorldAxes() {
@@ -135,19 +134,17 @@ export class Renderer {
     return sprite;
   }
 
-  _addGates() {
-    const gatePositions = [
-      { x: 10, y: 3, z: 0 },
-      { x: 20, y: 4, z: 10 },
-      { x: 15, y: 2.5, z: -8 },
-    ];
-
-    for (const pos of gatePositions) {
-      const gateGeo = new THREE.TorusGeometry(1.5, 0.08, 8, 32);
+  // Gates come from the physics world (single source of truth), serialized
+  // as { center: [x, y, z], yaw_rad, radius_m, tube_radius_m } in the physics
+  // frame. An unrotated torus already matches yaw_rad = 0 (ring in the
+  // physics x-z plane); physics yaw about z maps to three rotation about y.
+  addGates(gates) {
+    for (const g of gates) {
+      const gateGeo = new THREE.TorusGeometry(g.radius_m, g.tube_radius_m, 8, 32);
       const gateMat = new THREE.MeshLambertMaterial({ color: 0xff4444 });
       const gate = new THREE.Mesh(gateGeo, gateMat);
-      gate.position.set(pos.x, pos.y, pos.z);
-      gate.rotation.y = Math.PI / 2;
+      gate.position.set(g.center[0], g.center[2], -g.center[1]);
+      gate.rotation.y = g.yaw_rad;
       gate.castShadow = true;
       this.scene.add(gate);
     }

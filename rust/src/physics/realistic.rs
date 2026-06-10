@@ -358,6 +358,10 @@ impl PhysicsEngine for RealisticPhysics {
         &self.state
     }
 
+    fn state_mut(&mut self) -> &mut DroneState {
+        &mut self.state
+    }
+
     fn get_config(&self) -> &DroneConfig {
         &self.config
     }

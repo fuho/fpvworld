@@ -12,6 +12,7 @@ export const wasmsimulation_disarm_drone: (a: number, b: number) => [number, num
 export const wasmsimulation_drone_count: (a: number) => number;
 export const wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
+export const wasmsimulation_get_gates: (a: number) => [number, number, number];
 export const wasmsimulation_list_drones: (a: number) => [number, number];
 export const wasmsimulation_list_presets: () => [number, number];
 export const wasmsimulation_new: () => number;

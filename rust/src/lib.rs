@@ -11,6 +11,7 @@ pub mod pid;
 pub mod presets;
 pub mod rates;
 pub mod simulation;
+pub mod world;
 
 use wasm_bindgen::prelude::*;
 
@@ -170,6 +171,13 @@ impl WasmSimulation {
             .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
         drone.disarm();
         Ok(())
+    }
+
+    /// Static world geometry (gates) so the renderer draws exactly what the
+    /// physics collides with.
+    pub fn get_gates(&self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(&self.sim.world().gates)
+            .map_err(|e| JsError::new(&format!("Failed to serialize gates: {}", e)))
     }
 
     pub fn list_presets() -> Vec<JsValue> {
