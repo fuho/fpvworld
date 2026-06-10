@@ -5,7 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
 // Change of basis F maps physics (x, y, z) -> three (x, z, -y): -90deg about X.
 const PHYS_TO_THREE = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-const RENDER_SCALE = 5.0;
+// Drones render at true physical size so visuals match the colliders.
+const RENDER_SCALE = 1.0;
 
 // Drone meshes are authored in the physics body frame, so the world rotation
 // is F * q_physics (body rotation first, then change of frame).
@@ -152,11 +153,13 @@ export class Renderer {
   }
 
   _setupCameras() {
-    this.cameras.fpv = new THREE.PerspectiveCamera(120, window.innerWidth / window.innerHeight, 0.01, 500);
+    // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
+    this.cameras.fpv = new THREE.PerspectiveCamera(120, window.innerWidth / window.innerHeight, 0.003, 500);
     this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
     this.cameras.spv.position.set(-5, 5, -5);
     this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
-    this.cameras.global.position.set(-8, 8, -8);
+    // Start close: true-size drones vanish from the old 14 m vantage point.
+    this.cameras.global.position.set(-2.5, 2, -2.5);
     this.cameras.global.lookAt(0, 0, 0);
     this.activeCamera = this.cameras.fpv;
     this.cameraOrder = ['fpv', 'spv', 'global'];
@@ -514,7 +517,9 @@ export class Renderer {
     }
 
     if (this.cameraMode === 'spv' && config) {
-      const droneSize = config.frame.wheelbase_m * RENDER_SCALE;
+      // True-size drones are small; keep a floor on the chase distance so
+      // the camera doesn't sit inside the grass.
+      const droneSize = Math.max(config.frame.wheelbase_m * RENDER_SCALE * 4, 0.6);
 
       // Yaw-only forward (projected onto the horizontal plane) keeps the chase
       // camera horizon-aligned regardless of drone roll/pitch.
