@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ground contact physics: Coulomb friction (no more endless sliding), a
+  righting spring that settles the craft level — or turtled when it lands
+  inverted — and a small bounce on hard vertical hits; contact strength
+  scales with the weight actually resting on the ground
+- Crash detection: hard touchdowns (fast, steep, or props-first) disarm the
+  flight controller, flag the drone as crashed (red vignette flash +
+  CRASHED status) until re-armed or reset
+- Gate collision: gates are now physics objects (torus colliders) owned by
+  the simulation world; the renderer draws them from `get_gates()`. Contact
+  pushes the drone out, bounces/scrubs velocity, and hard hits crash
+- Global camera is orbitable (drag) and zoomable (wheel), tracking the
+  active drone
 - Motor electrical model: back-EMF, winding resistance, rotor inertia, prop
   load torque; per-preset `resistance_ohm`, `rotor_inertia_kg_m2`,
   `idle_current_a`. Rotors spool up/down physically and brake on back-EMF
