@@ -91,6 +91,28 @@ export class WasmSimulation {
     }
     /**
      * @param {number} drone_id
+     * @returns {string}
+     */
+    get_drone_engine(drone_id) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ret = wasm.wasmsimulation_get_drone_engine(this.__wbg_ptr, drone_id);
+            var ptr1 = ret[0];
+            var len1 = ret[1];
+            if (ret[3]) {
+                ptr1 = 0; len1 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * @param {number} drone_id
      * @returns {any}
      */
     get_drone_state(drone_id) {
@@ -170,6 +192,20 @@ export class WasmSimulation {
         const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.wasmsimulation_set_drone_config(this.__wbg_ptr, drone_id, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Switch the physics engine ("simple" | "realistic") mid-flight; the
+     * drone keeps its position, orientation, and velocities.
+     * @param {number} drone_id
+     * @param {string} engine
+     */
+    set_drone_engine(drone_id, engine) {
+        const ptr0 = passStringToWasm0(engine, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_set_drone_engine(this.__wbg_ptr, drone_id, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }

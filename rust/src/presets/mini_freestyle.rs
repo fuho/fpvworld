@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
 
 pub fn create_mini_freestyle_config() -> DroneConfig {
     let arm_length = 0.110;
@@ -65,6 +65,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
         total_mass_g: 650.0,
         drag_coefficient: 1.2,
         cross_sectional_area: 0.01,
+        fc: FcConfig::default(),
     }
 }
 

@@ -12,6 +12,7 @@ export class WasmSimulation {
     disarm_drone(drone_id: number): void;
     drone_count(): number;
     get_drone_config(drone_id: number): any;
+    get_drone_engine(drone_id: number): string;
     get_drone_state(drone_id: number): any;
     list_drones(): Uint32Array;
     static list_presets(): any[];
@@ -21,6 +22,11 @@ export class WasmSimulation {
     reset_drone(drone_id: number): void;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
+    /**
+     * Switch the physics engine ("simple" | "realistic") mid-flight; the
+     * drone keeps its position, orientation, and velocities.
+     */
+    set_drone_engine(drone_id: number, engine: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
     step(dt: number): void;
     unbind_controller(controller_id: number): void;
@@ -42,6 +48,7 @@ export interface InitOutput {
     readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_drone_count: (a: number) => number;
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
+    readonly wasmsimulation_get_drone_engine: (a: number, b: number) => [number, number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_list_drones: (a: number) => [number, number];
     readonly wasmsimulation_list_presets: () => [number, number];
@@ -51,6 +58,7 @@ export interface InitOutput {
     readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly wasmsimulation_set_drone_engine: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmsimulation_step: (a: number, b: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;

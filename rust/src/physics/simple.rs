@@ -250,6 +250,10 @@ impl PhysicsEngine for SimplePhysics {
         self.state.on_ground = position.z <= 0.0;
     }
 
+    fn set_state(&mut self, state: DroneState) {
+        self.state = state;
+    }
+
     fn arm(&mut self) {
         self.state.armed = true;
     }

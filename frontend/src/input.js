@@ -17,6 +17,7 @@ const KEY_MAP = {
   'Space': 'toggleArm',
   'KeyR': 'reset',
   'KeyV': 'switchCamera',
+  'KeyP': 'toggleEngine',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

@@ -1,5 +1,5 @@
-export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
-export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'toggleEngine', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'toggleEngine', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';
@@ -196,6 +196,7 @@ export class ControllerMapping {
           case 'arm': actions.toggleArm = true; break;
           case 'reset': actions.reset = true; break;
           case 'switchCamera': actions.switchCamera = true; break;
+          case 'toggleEngine': actions.toggleEngine = true; break;
           case 'selectDrone1': actions.selectDrone0 = true; break;
           case 'selectDrone2': actions.selectDrone1 = true; break;
           case 'selectDrone3': actions.selectDrone2 = true; break;
@@ -221,6 +222,7 @@ export class ControllerMapping {
           case 'arm': actions.toggleArm = true; break;
           case 'reset': actions.reset = true; break;
           case 'switchCamera': actions.switchCamera = true; break;
+          case 'toggleEngine': actions.toggleEngine = true; break;
           case 'selectDrone1': actions.selectDrone0 = true; break;
           case 'selectDrone2': actions.selectDrone1 = true; break;
           case 'selectDrone3': actions.selectDrone2 = true; break;

@@ -102,6 +102,11 @@ function gameLoop(now) {
     renderer.switchCamera();
   }
 
+  if (mergedActions.toggleEngine) {
+    const current = sim.get_drone_engine(activeDroneId);
+    sim.set_drone_engine(activeDroneId, current === 'simple' ? 'realistic' : 'simple');
+  }
+
   if (mergedActions.cameraAnglePresetUp && mapping) {
     mapping.cameraAnglePresetUp();
   }
@@ -164,6 +169,7 @@ function gameLoop(now) {
     renderer.getCameraMode(),
     armed,
     mapping ? mapping.getCameraAngle() : 30,
+    sim.get_drone_engine(activeDroneId),
   );
 
   renderer.render();

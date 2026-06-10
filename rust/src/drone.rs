@@ -1,6 +1,30 @@
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
+use crate::pid::PidProfile;
+use crate::rates::AxisRates;
+
+/// Flight-controller configuration used by the realistic physics engine.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct FcConfig {
+    pub rates: AxisRates,
+    pub pid: PidProfile,
+    pub airmode: bool,
+    /// Minimum motor output while armed (dshot idle).
+    pub motor_idle: f64,
+}
+
+impl Default for FcConfig {
+    fn default() -> Self {
+        Self {
+            rates: AxisRates::default(),
+            pid: PidProfile::default(),
+            airmode: true,
+            motor_idle: 0.04,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MotorConfig {
     pub kv: f64,
@@ -63,6 +87,8 @@ pub struct DroneConfig {
     pub total_mass_g: f64,
     pub drag_coefficient: f64,
     pub cross_sectional_area: f64,
+    #[serde(default)]
+    pub fc: FcConfig,
 }
 
 impl DroneConfig {
