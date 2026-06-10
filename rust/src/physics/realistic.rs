@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use glam::{DQuat, DVec3};
 
 use super::PhysicsEngine;
@@ -9,6 +11,7 @@ use crate::imu::Imu;
 use crate::mixer::{apply_airmode, mix_motors};
 use crate::motor::ElectricalMotor;
 use crate::pid::PidController;
+use crate::world::Terrain;
 
 /// Realistic engine: a Betaflight-style flight controller in the loop.
 /// Sticks command target body rates (rate curves); a simulated gyro feeds
@@ -27,6 +30,7 @@ pub struct RealisticPhysics {
     pid_yaw: PidController,   // body z
     motors_elec: Vec<ElectricalMotor>,
     battery: BatteryModel,
+    terrain: Rc<Terrain>,
 }
 
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
@@ -41,8 +45,8 @@ const GROUND_FRICTION_MU: f64 = 0.7;
 const GROUND_RESTITUTION: f64 = 0.25;
 /// Impacts slower than this don't bounce at all.
 const GROUND_BOUNCE_MIN_SPEED: f64 = 1.0;
-/// Vertical speed into the ground that counts as a crash (~0.6 m drop).
-const CRASH_VERTICAL_SPEED: f64 = 3.5;
+/// Speed into the surface that counts as a crash (~0.6 m drop).
+const CRASH_IMPACT_SPEED: f64 = 3.5;
 /// Total speed at ground contact that counts as a crash even when shallow.
 const CRASH_TOTAL_SPEED: f64 = 9.0;
 /// Touching down tilted past ~72 deg means the props hit first.
@@ -94,6 +98,7 @@ impl RealisticPhysics {
             pid_yaw: PidController::new(fc.pid.yaw),
             motors_elec,
             battery,
+            terrain: Rc::new(Terrain::flat()),
             config,
         }
     }
@@ -210,60 +215,69 @@ impl RealisticPhysics {
         (thrust_force + gravity + drag, torque)
     }
 
-    /// Resolve contact with the ground plane (z = 0 at the resting CoG):
-    /// crash on hard touchdown, bounce or dead-stop the vertical motion,
-    /// Coulomb friction on the slide, and a righting spring that settles the
-    /// craft onto its nearest flat pose (upright, or turtled when inverted).
+    /// Resolve contact with the terrain surface (the CoG rests on it):
+    /// crash on hard touchdown, bounce or dead-stop the motion into the
+    /// surface, Coulomb friction on the slide, and a righting spring that
+    /// settles the craft onto the slope (or turtled onto it when inverted).
     /// Contact strength scales with how much weight actually rests on the
     /// ground, so a throttled-up quad lifts off unhindered.
     fn apply_ground_contact(&mut self, dt: f64) {
-        if self.state.position.z > 0.0 {
+        let ground = self
+            .terrain
+            .height_at(self.state.position.x, self.state.position.y);
+        if self.state.position.z > ground {
             self.state.on_ground = false;
             return;
         }
-        self.state.position.z = 0.0;
+        self.state.position.z = ground;
+        let normal = self
+            .terrain
+            .normal_at(self.state.position.x, self.state.position.y);
 
         let touchdown = !self.state.on_ground;
         self.state.on_ground = true;
 
         let vel = self.state.linear_velocity;
         let up = self.state.orientation * DVec3::Z;
+        let impact = -vel.dot(normal); // speed into the surface
 
         if touchdown {
-            let hard_vertical = -vel.z > CRASH_VERTICAL_SPEED;
+            let hard_normal = impact > CRASH_IMPACT_SPEED;
             let hard_total = vel.length() > CRASH_TOTAL_SPEED;
-            let props_first = up.z < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
-            if hard_vertical || hard_total || props_first {
+            let props_first = up.dot(normal) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
+            if hard_normal || hard_total || props_first {
                 self.state.crashed = true;
                 self.state.armed = false;
             }
         }
 
-        if vel.z < 0.0 {
-            self.state.linear_velocity.z = if -vel.z > GROUND_BOUNCE_MIN_SPEED {
-                -vel.z * GROUND_RESTITUTION
+        // Kill the velocity into the surface; hard hits keep a small bounce.
+        if impact > 0.0 {
+            let bounce = if impact > GROUND_BOUNCE_MIN_SPEED {
+                impact * GROUND_RESTITUTION
             } else {
                 0.0
             };
+            self.state.linear_velocity += normal * (impact + bounce);
         }
 
-        // Normal load: thrust along world up carries part of the weight.
+        // Normal load: thrust along the surface normal carries some weight.
         let weight = config::GRAVITY * self.config.total_mass_kg();
         let thrust: f64 = self.state.motors.iter().map(|m| m.thrust).sum();
-        let load = (1.0 - thrust * up.z / weight).clamp(0.0, 1.0);
+        let load = (normal.z - thrust * up.dot(normal) / weight).clamp(0.0, 1.0);
 
-        // Coulomb friction kills the horizontal slide.
-        let h_speed = vel.truncate().length();
-        if h_speed > 1e-9 {
-            let dv = (GROUND_FRICTION_MU * config::GRAVITY * load * dt).min(h_speed);
-            let scale = (h_speed - dv) / h_speed;
-            self.state.linear_velocity.x *= scale;
-            self.state.linear_velocity.y *= scale;
+        // Coulomb friction kills the slide along the surface.
+        let v = self.state.linear_velocity;
+        let v_tangent = v - normal * v.dot(normal);
+        let t_speed = v_tangent.length();
+        if t_speed > 1e-9 {
+            let dv = (GROUND_FRICTION_MU * config::GRAVITY * load * dt).min(t_speed);
+            self.state.linear_velocity -= v_tangent / t_speed * dv;
         }
 
-        // Righting spring toward the nearest flat pose, with near-critical
+        // Righting spring toward resting flat on the slope, with near-critical
         // damping derived from each preset's inertia; friction also damps yaw.
-        let target_up = if up.z >= 0.0 { DVec3::Z } else { -DVec3::Z };
+        let target_up = if up.dot(normal) >= 0.0 { normal } else { -normal };
         let k = weight * self.config.frame.arm_length_m * load;
         let torque_world = k * up.cross(target_up);
         let torque_body = self.state.orientation.inverse() * torque_world;
@@ -386,7 +400,11 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn set_position(&mut self, position: DVec3) {
         self.state.position = position;
-        self.state.on_ground = position.z <= 0.0;
+        self.state.on_ground = position.z <= self.terrain.height_at(position.x, position.y);
+    }
+
+    fn set_terrain(&mut self, terrain: Rc<Terrain>) {
+        self.terrain = terrain;
     }
 
     fn set_state(&mut self, state: DroneState) {
@@ -744,6 +762,48 @@ mod tests {
         physics.arm();
         assert!(!physics.get_state().crashed);
         assert!(physics.get_state().armed);
+    }
+
+    #[test]
+    fn test_settles_onto_slope_and_holds() {
+        // A ramp: h = 0.3 * y (about 17 deg). The quad should land on it,
+        // align its body to the surface, and not slide downhill (mu = 0.7).
+        let mut ramp = Terrain::generate(200.0, 2.0);
+        for iy in 0..ramp.samples {
+            for ix in 0..ramp.samples {
+                let y = iy as f64 * ramp.spacing_m - ramp.size_m / 2.0;
+                ramp.heights[iy * ramp.samples + ix] = (0.3 * y) as f32;
+            }
+        }
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        physics.set_terrain(Rc::new(ramp));
+        let mut state = physics.get_state().clone();
+        state.position = DVec3::new(0.0, 10.0, 3.0 + 0.1); // 10 cm above the ramp
+        physics.set_state(state);
+
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..3000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(state.on_ground);
+        assert!(!state.crashed, "a 10 cm drop onto the ramp is not a crash");
+        let ground = 0.3 * state.position.y;
+        assert!(
+            (state.position.z - ground).abs() < 0.01,
+            "should rest on the ramp surface"
+        );
+        assert!(
+            state.linear_velocity.length() < 0.01,
+            "friction must hold the quad on a 17 deg slope, v = {:?}",
+            state.linear_velocity
+        );
+        let up = state.orientation * DVec3::Z;
+        let normal = DVec3::new(0.0, -0.3, 1.0).normalize();
+        assert!(
+            up.dot(normal) > 0.99,
+            "body should align with the slope, up = {up:?}"
+        );
     }
 
     #[test]

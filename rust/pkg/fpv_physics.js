@@ -113,6 +113,18 @@ export class WasmSimulation {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * Terrain heightfield; the renderer displaces its ground mesh from the
+     * same grid the physics grounds against.
+     * @returns {any}
+     */
+    get_terrain() {
+        const ret = wasm.wasmsimulation_get_terrain(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @returns {Uint32Array}
      */
     list_drones() {
@@ -255,6 +267,11 @@ function __wbg_get_imports() {
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
+            return ret;
+        },
+        __wbindgen_cast_0000000000000003: function(arg0) {
+            // Cast intrinsic for `U64 -> Externref`.
+            const ret = BigInt.asUintN(64, arg0);
             return ret;
         },
         __wbindgen_init_externref_table: function() {

@@ -18,6 +18,11 @@ export class WasmSimulation {
      * physics collides with.
      */
     get_gates(): any;
+    /**
+     * Terrain heightfield; the renderer displaces its ground mesh from the
+     * same grid the physics grounds against.
+     */
+    get_terrain(): any;
     list_drones(): Uint32Array;
     static list_presets(): any[];
     constructor();
@@ -49,6 +54,7 @@ export interface InitOutput {
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_gates: (a: number) => [number, number, number];
+    readonly wasmsimulation_get_terrain: (a: number) => [number, number, number];
     readonly wasmsimulation_list_drones: (a: number) => [number, number];
     readonly wasmsimulation_list_presets: () => [number, number];
     readonly wasmsimulation_new: () => number;

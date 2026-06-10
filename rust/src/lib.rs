@@ -180,6 +180,13 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&format!("Failed to serialize gates: {}", e)))
     }
 
+    /// Terrain heightfield; the renderer displaces its ground mesh from the
+    /// same grid the physics grounds against.
+    pub fn get_terrain(&self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(self.sim.world().terrain.as_ref())
+            .map_err(|e| JsError::new(&format!("Failed to serialize terrain: {}", e)))
+    }
+
     pub fn list_presets() -> Vec<JsValue> {
         presets::list_presets()
             .into_iter()

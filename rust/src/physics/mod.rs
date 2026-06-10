@@ -1,9 +1,12 @@
 pub mod realistic;
 
+use std::rc::Rc;
+
 use glam::DVec3;
 
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
+use crate::world::Terrain;
 
 pub trait PhysicsEngine {
     fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState;
@@ -12,6 +15,9 @@ pub trait PhysicsEngine {
     /// Direct state access for external collision passes (world geometry is
     /// resolved by the simulation, not the per-drone engine).
     fn state_mut(&mut self) -> &mut DroneState;
+    /// Terrain the engine grounds against. Engines start with flat terrain;
+    /// the simulation hands its world's terrain to every drone it adds.
+    fn set_terrain(&mut self, terrain: Rc<Terrain>);
     fn get_config(&self) -> &DroneConfig;
     fn set_config(&mut self, config: DroneConfig);
     fn set_position(&mut self, position: DVec3);
@@ -58,6 +64,10 @@ impl EngineType {
 
     pub fn state_mut(&mut self) -> &mut DroneState {
         self.inner_mut().state_mut()
+    }
+
+    pub fn set_terrain(&mut self, terrain: Rc<Terrain>) {
+        self.inner_mut().set_terrain(terrain)
     }
 
     pub fn get_config(&self) -> &DroneConfig {

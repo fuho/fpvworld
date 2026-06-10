@@ -29,7 +29,7 @@ export class Renderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.Fog(0x87ceeb, 50, 200);
+    this.scene.fog = new THREE.Fog(0x87ceeb, 120, 400);
 
     this.cameras = {};
     this.activeCamera = null;
@@ -52,8 +52,9 @@ export class Renderer {
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
     this.scene.add(ambientLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    dirLight.position.set(20, 40, 20);
+    // Late-afternoon sun: a lower angle sculpts the terrain relief.
+    const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.0);
+    dirLight.position.set(60, 35, 25);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
     dirLight.shadow.mapSize.height = 2048;
@@ -65,18 +66,71 @@ export class Renderer {
     dirLight.shadow.camera.bottom = -30;
     this.scene.add(dirLight);
 
-    const groundGeo = new THREE.PlaneGeometry(200, 200);
-    const groundMat = new THREE.MeshLambertMaterial({ color: 0x3a7d3a });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
+    this._addWorldAxes();
+  }
+
+  // The terrain mesh is displaced from the physics heightfield, serialized
+  // as { size_m, spacing_m, samples, heights } with row-major heights
+  // (index iy * samples + ix, x and y from -size/2 in the physics frame).
+  addTerrain(terrain) {
+    const { samples: n, spacing_m: spacing, size_m: size, heights } = terrain;
+    const half = size / 2;
+
+    let minH = Infinity, maxH = -Infinity;
+    for (const h of heights) {
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+    const baseColor = new THREE.Color(0x3a7d3a); // flat ground: grass green
+    const lowColor = new THREE.Color(0x255c2e);  // valleys: deep green
+    const highColor = new THREE.Color(0x96915a); // hilltops: dry grass
+
+    const positions = new Float32Array(n * n * 3);
+    const colors = new Float32Array(n * n * 3);
+    const color = new THREE.Color();
+    for (let iy = 0; iy < n; iy++) {
+      for (let ix = 0; ix < n; ix++) {
+        const i = iy * n + ix;
+        const x = ix * spacing - half;
+        const y = iy * spacing - half;
+        const h = heights[i];
+        // Physics (x, y, z) -> three (x, z, -y).
+        positions[i * 3] = x;
+        positions[i * 3 + 1] = h;
+        positions[i * 3 + 2] = -y;
+        if (h >= 0) {
+          color.lerpColors(baseColor, highColor, maxH > 0 ? h / maxH : 0);
+        } else {
+          color.lerpColors(baseColor, lowColor, minH < 0 ? h / minH : 0);
+        }
+        colors[i * 3] = color.r;
+        colors[i * 3 + 1] = color.g;
+        colors[i * 3 + 2] = color.b;
+      }
+    }
+
+    const indices = [];
+    for (let iy = 0; iy < n - 1; iy++) {
+      for (let ix = 0; ix < n - 1; ix++) {
+        const a = iy * n + ix;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        // Wound for +three-y (up) normals given z = -y.
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     this.scene.add(ground);
-
-    const gridHelper = new THREE.GridHelper(200, 100, 0x2a5d2a, 0x2a5d2a);
-    gridHelper.position.y = 0.01;
-    this.scene.add(gridHelper);
-
-    this._addWorldAxes();
   }
 
   _addWorldAxes() {

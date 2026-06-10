@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +25,103 @@ pub struct Gate {
     pub tube_radius_m: f64,
 }
 
+/// Rolling-hill components: (amplitude m, wavelength m, direction rad, phase).
+/// Slopes stay mostly under ~30 deg so friction can hold a landed quad.
+const TERRAIN_WAVES: [(f64, f64, f64, f64); 5] = [
+    (3.0, 90.0, 0.7, 1.3),
+    (2.2, 61.0, 2.1, 4.0),
+    (1.6, 41.0, 3.9, 0.5),
+    (1.0, 27.0, 5.2, 2.2),
+    (0.4, 17.0, 0.9, 5.1),
+];
+/// The spawn/track area stays flat at z = 0 out to this radius...
+const TERRAIN_FLAT_RADIUS_M: f64 = 30.0;
+/// ...and blends into full hill height by this radius.
+const TERRAIN_FULL_RADIUS_M: f64 = 70.0;
+
+/// Heightfield terrain: a square grid of heights centered on the origin,
+/// sampled bilinearly. Physics and the renderer read the same grid, so the
+/// surface you see is exactly the surface you collide with.
+#[derive(Debug, Clone, Serialize)]
+pub struct Terrain {
+    /// Edge length of the square terrain, meters.
+    pub size_m: f64,
+    /// Grid spacing, meters.
+    pub spacing_m: f64,
+    /// Samples per side (size / spacing + 1).
+    pub samples: usize,
+    /// Row-major heights: index iy * samples + ix; x and y from -size/2.
+    pub heights: Vec<f32>,
+}
+
+fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Terrain {
+    fn analytic_height(x: f64, y: f64) -> f64 {
+        let mut h = 0.0;
+        for (amp, wavelength, dir, phase) in TERRAIN_WAVES {
+            let u = x * dir.cos() + y * dir.sin();
+            h += amp * (std::f64::consts::TAU / wavelength * u + phase).sin();
+        }
+        h * smoothstep(TERRAIN_FLAT_RADIUS_M, TERRAIN_FULL_RADIUS_M, x.hypot(y))
+    }
+
+    pub fn generate(size_m: f64, spacing_m: f64) -> Self {
+        let samples = (size_m / spacing_m).round() as usize + 1;
+        let half = size_m / 2.0;
+        let mut heights = Vec::with_capacity(samples * samples);
+        for iy in 0..samples {
+            for ix in 0..samples {
+                let x = ix as f64 * spacing_m - half;
+                let y = iy as f64 * spacing_m - half;
+                heights.push(Self::analytic_height(x, y) as f32);
+            }
+        }
+        Self { size_m, spacing_m, samples, heights }
+    }
+
+    /// Flat terrain (z = 0 everywhere): the default for engines used on
+    /// their own, and identical to the pre-terrain ground plane.
+    pub fn flat() -> Self {
+        Self { size_m: 2.0, spacing_m: 1.0, samples: 3, heights: vec![0.0; 9] }
+    }
+
+    /// Bilinear surface height; coordinates clamp to the terrain edge.
+    pub fn height_at(&self, x: f64, y: f64) -> f64 {
+        let half = self.size_m / 2.0;
+        let max_idx = (self.samples - 1) as f64;
+        let gx = ((x + half) / self.spacing_m).clamp(0.0, max_idx);
+        let gy = ((y + half) / self.spacing_m).clamp(0.0, max_idx);
+        let ix = (gx as usize).min(self.samples - 2);
+        let iy = (gy as usize).min(self.samples - 2);
+        let fx = gx - ix as f64;
+        let fy = gy - iy as f64;
+        let h = |jx: usize, jy: usize| self.heights[jy * self.samples + jx] as f64;
+        let h00 = h(ix, iy);
+        let h10 = h(ix + 1, iy);
+        let h01 = h(ix, iy + 1);
+        let h11 = h(ix + 1, iy + 1);
+        h00 * (1.0 - fx) * (1.0 - fy) + h10 * fx * (1.0 - fy)
+            + h01 * (1.0 - fx) * fy + h11 * fx * fy
+    }
+
+    /// Outward surface normal from central height differences.
+    pub fn normal_at(&self, x: f64, y: f64) -> DVec3 {
+        let e = self.spacing_m;
+        let dhdx = (self.height_at(x + e, y) - self.height_at(x - e, y)) / (2.0 * e);
+        let dhdy = (self.height_at(x, y + e) - self.height_at(x, y - e)) / (2.0 * e);
+        DVec3::new(-dhdx, -dhdy, 1.0).normalize()
+    }
+}
+
 /// Static world geometry shared by every drone in the simulation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct World {
     pub gates: Vec<Gate>,
+    pub terrain: Rc<Terrain>,
 }
 
 impl World {
@@ -38,7 +133,9 @@ impl World {
             tube_radius_m: 0.08,
         };
         Self {
+            // The gates sit inside the flat-zone radius, so ground height 0.
             gates: vec![gate(10.0, 0.0, 3.0), gate(20.0, -10.0, 4.0), gate(15.0, 8.0, 2.5)],
+            terrain: Rc::new(Terrain::generate(200.0, 2.0)),
         }
     }
 
@@ -108,6 +205,7 @@ mod tests {
                 radius_m: 1.5,
                 tube_radius_m: 0.08,
             }],
+            terrain: Rc::new(Terrain::flat()),
         }
     }
 
@@ -171,6 +269,55 @@ mod tests {
             "bounce keeps only part of the speed, got {}",
             state.linear_velocity.z
         );
+    }
+
+    #[test]
+    fn test_terrain_flat_at_spawn_and_track() {
+        let t = Terrain::generate(200.0, 2.0);
+        for (x, y) in [(0.0, 0.0), (-1.5, 0.0), (10.0, 0.0), (20.0, -10.0), (15.0, 8.0)] {
+            assert_eq!(t.height_at(x, y), 0.0, "({x},{y}) must stay flat");
+            assert!(t.normal_at(x, y).z > 0.9999);
+        }
+    }
+
+    #[test]
+    fn test_terrain_has_hills_outside_flat_zone() {
+        let t = Terrain::generate(200.0, 2.0);
+        let mut max_abs: f64 = 0.0;
+        for iy in 0..t.samples {
+            for ix in 0..t.samples {
+                max_abs = max_abs.max((t.heights[iy * t.samples + ix] as f64).abs());
+            }
+        }
+        assert!(max_abs > 3.0, "hills should be a few meters tall, got {max_abs}");
+        assert!(max_abs < 10.0, "hills should not be mountains, got {max_abs}");
+    }
+
+    #[test]
+    fn test_terrain_bilinear_matches_grid_and_interpolates() {
+        let t = Terrain::generate(200.0, 2.0);
+        // Exactly on a grid node (90, 80): index lookup must match.
+        let ix = ((90.0 + 100.0) / 2.0) as usize;
+        let iy = ((80.0 + 100.0) / 2.0) as usize;
+        let node = t.heights[iy * t.samples + ix] as f64;
+        assert!((t.height_at(90.0, 80.0) - node).abs() < 1e-12);
+        // Midpoint of a cell edge is the average of its two nodes.
+        let right = t.heights[iy * t.samples + ix + 1] as f64;
+        assert!((t.height_at(91.0, 80.0) - (node + right) / 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_terrain_clamps_outside_bounds() {
+        let t = Terrain::generate(200.0, 2.0);
+        assert_eq!(t.height_at(500.0, 500.0), t.height_at(100.0, 100.0));
+        assert!(t.normal_at(5000.0, 0.0).is_finite());
+    }
+
+    #[test]
+    fn test_flat_terrain_is_zero_everywhere() {
+        let t = Terrain::flat();
+        assert_eq!(t.height_at(123.0, -456.0), 0.0);
+        assert_eq!(t.normal_at(7.0, 7.0), DVec3::Z);
     }
 
     #[test]

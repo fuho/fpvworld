@@ -105,7 +105,9 @@ impl Simulation {
 
     pub fn add_drone(&mut self, config: DroneConfig) -> DroneId {
         let id = self.next_drone_id;
-        self.drones.insert(id, Drone::new(id, config));
+        let mut drone = Drone::new(id, config);
+        drone.engine.set_terrain(self.world.terrain.clone());
+        self.drones.insert(id, drone);
         self.next_drone_id += 1;
         id
     }
