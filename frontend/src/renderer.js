@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -160,6 +161,13 @@ export class Renderer {
     this.activeCamera = this.cameras.fpv;
     this.cameraOrder = ['fpv', 'spv', 'global'];
     this.cameraIndex = 0;
+
+    // Global view: drag to orbit, wheel to zoom; the target tracks the
+    // active drone. Only listens while the global camera is up.
+    this.orbitControls = new OrbitControls(this.cameras.global, this.canvas);
+    this.orbitControls.enableDamping = true;
+    this.orbitControls.maxDistance = 150;
+    this.orbitControls.enabled = false;
   }
 
   _setupDebugView() {
@@ -368,6 +376,7 @@ export class Renderer {
     this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
     this.cameraMode = this.cameraOrder[this.cameraIndex];
     this.activeCamera = this.cameras[this.cameraMode];
+    this.orbitControls.enabled = this.cameraMode === 'global';
     return this.cameraMode;
   }
 
@@ -532,11 +541,12 @@ export class Renderer {
     }
 
     if (this.cameraMode === 'global') {
-      this.cameras.global.lookAt(mesh.position);
+      this.orbitControls.target.lerp(mesh.position, 0.1);
     }
   }
 
   render() {
+    if (this.orbitControls.enabled) this.orbitControls.update();
     this.renderer.render(this.scene, this.activeCamera);
   }
 

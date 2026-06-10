@@ -61,6 +61,9 @@ async function main() {
   controllerId = sim.add_controller();
   sim.bind_controller(controllerId, 0);
 
+  // Console/debug handle (HMR-safe, unlike importing the module twice).
+  window.fpvSim = sim;
+
   initTelemetryChart();
 
   document.getElementById('loading').style.display = 'none';

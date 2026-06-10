@@ -11,11 +11,15 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [x] Stick deadzone in controller mapping (B2)
 - [x] Live tuning panel (T key): edit rates/PID of the active drone mid-flight
 
-## Track 2 — World & crashes
-- [ ] Ground friction + resting pose in physics, not just the renderer (A7)
-- [ ] Crash detection on hard impacts (disarm + visual cue)
-- [ ] Gate collision
-- [ ] Orbitable/zoomable global camera
+## Track 2 — World & crashes (done 2026-06-11)
+- [x] Ground friction + resting pose in physics, not just the renderer (A7):
+      Coulomb friction, righting spring to the nearest flat pose (level or
+      turtled), restitution bounce; contact scales with weight on the ground
+- [x] Crash detection on hard impacts (disarm + crashed flag + red flash cue)
+- [x] Gate collision: gates moved into the physics world (`world.rs`, torus
+      colliders, simulation-level collision pass); renderer draws from the sim
+- [x] Orbitable/zoomable global camera (OrbitControls, target tracks the
+      active drone)
 
 ## Track 3 — Physics depth
 - [x] Motor electrical model: back-EMF, winding resistance, rotor inertia
