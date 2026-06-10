@@ -4,6 +4,7 @@ import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
 import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
+import { toggleConfiguratorPanel, refreshConfiguratorPanel } from './configurator-panel.js';
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 
@@ -26,6 +27,17 @@ function flashCrash() {
   el.classList.add('active');
   // Re-flow with full opacity, then let the CSS transition fade it out.
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('active')));
+}
+
+// Shared apply path for the tuning and configurator panels. Rebuilds the
+// drone mesh: physical edits (wheelbase, props) change the visuals too.
+function applyActiveConfig(cfg) {
+  sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
+  const fresh = sim.get_drone_config(activeDroneId);
+  droneConfigs[activeDroneId] = fresh;
+  droneNames[activeDroneId] = fresh.name;
+  renderer.removeDrone(activeDroneId);
+  renderer.addDrone(activeDroneId, fresh);
 }
 
 // Rolling perf counters, folded into `perf` once per second.
@@ -124,13 +136,11 @@ function gameLoop(now) {
   }
 
   if (mergedActions.toggleTuning) {
-    toggleTuningPanel(
-      () => sim.get_drone_config(activeDroneId),
-      (cfg) => {
-        sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
-        droneConfigs[activeDroneId] = sim.get_drone_config(activeDroneId);
-      },
-    );
+    toggleTuningPanel(() => sim.get_drone_config(activeDroneId), applyActiveConfig);
+  }
+
+  if (mergedActions.toggleConfigurator) {
+    toggleConfiguratorPanel(() => sim.get_drone_config(activeDroneId), applyActiveConfig);
   }
 
   if (mergedActions.cameraAnglePresetUp && mapping) {
@@ -151,6 +161,7 @@ function gameLoop(now) {
       // Steer the controller at the newly selected drone.
       sim.bind_controller(controllerId, activeDroneId);
       refreshTuningPanel();
+      refreshConfiguratorPanel();
       resetTelemetryChart();
     }
   }

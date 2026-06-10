@@ -31,7 +31,17 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [ ] Damped light, TPA, anti-gravity
 - [ ] Ground effect (re-wire `GROUND_EFFECT_*` constants or delete them, C4)
 
+## Track 4 — World detail
+- [x] Terrain: heightfield hills/valleys in the physics world, rendered from
+      the same grid; slope-aware ground contact (2026-06-11)
+- [ ] Scatter Kenney Nature Kit assets (CC0, GLTF) with simple colliders;
+      vendor only the models we use
+
 ## Cross-cutting / soon
+- [x] Drone configurator panel (C key): edit mass/frame/motors/props/battery
+      of the active drone live, tuning-panel style (2026-06-11)
+- [x] Render drones at true physical size; visuals match colliders
+      (2026-06-11)
 - [x] Motor audio synthesized from per-motor RPM + load, adapted from
       `cowork/fpv_aeroacoustics_synth.html` (2026-06-11; M to toggle, auto-on
       at first arm; maxRPM = voltage×kv so sag drops pitch)

@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pushes the drone out, bounces/scrubs velocity, and hard hits crash
 - Global camera is orbitable (drag) and zoomable (wheel), tracking the
   active drone
+- Terrain: rolling hills (+-8 m) outside a flat 30 m spawn/track zone, owned
+  by the physics world and rendered from the same heightfield; ground
+  contact is slope-aware (land on a hillside, settle aligned to it)
+- Drone configurator panel (C key): edit the active drone's mass, frame,
+  motors, props, battery, and avionics live; drone visuals rebuild on apply
+
 - Motor electrical model: back-EMF, winding resistance, rotor inertia, prop
   load torque; per-preset `resistance_ohm`, `rotor_inertia_kg_m2`,
   `idle_current_a`. Rotors spool up/down physically and brake on back-EMF
@@ -37,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Perf readout in the debug bar: render FPS, sim steps/s, physics load %
 
 ### Changed
+- Drones render at true physical size (was 5x), so visuals match colliders;
+  chase/global cameras and fog retuned to suit
+- Controls hint moved below the virtual sticks, single line
 - ESC first-order RPM filter replaced by the motor's electrical dynamics;
   pack terminal voltage is solved implicitly against motor loads each tick
 

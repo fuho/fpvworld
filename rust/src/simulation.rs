@@ -42,7 +42,9 @@ impl Drone {
     /// can be tuned live mid-flight.
     pub fn set_config(&mut self, config: DroneConfig) {
         self.config = config.clone();
-        let state = self.engine.get_state().clone();
+        let mut state = self.engine.get_state().clone();
+        // A smaller pack can't keep the old pack's remaining charge.
+        state.battery_remaining_mah = state.battery_remaining_mah.min(config.battery.capacity_mah);
         self.engine.set_config(config);
         self.engine.set_state(state);
     }
