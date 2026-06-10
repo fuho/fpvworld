@@ -171,6 +171,9 @@ pub struct DroneState {
     pub battery_current_a: f64,
     pub armed: bool,
     pub on_ground: bool,
+    /// Set on a hard impact; the FC disarms and stays down until re-armed.
+    #[serde(default)]
+    pub crashed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +203,7 @@ pub struct DroneStateRepr {
     pub battery_current_a: f64,
     pub armed: bool,
     pub on_ground: bool,
+    pub crashed: bool,
 }
 
 impl DroneState {
@@ -232,6 +236,7 @@ impl DroneState {
             battery_current_a: self.battery_current_a,
             armed: self.armed,
             on_ground: self.on_ground,
+            crashed: self.crashed,
         }
     }
 }
@@ -249,6 +254,7 @@ impl Default for DroneState {
             battery_current_a: 0.0,
             armed: false,
             on_ground: true,
+            crashed: false,
         }
     }
 }

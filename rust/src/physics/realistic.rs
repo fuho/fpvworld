@@ -34,6 +34,21 @@ const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 // stabilizing; this only represents aerodynamic rotation drag.
 const AERO_ANGULAR_DAMPING_TAU: f64 = 0.6;
 
+// Ground contact model. The ground plane is z = 0 at the resting CoG height.
+/// Coulomb friction coefficient against the ground (grass-ish).
+const GROUND_FRICTION_MU: f64 = 0.7;
+/// Fraction of vertical speed kept on a hard bounce.
+const GROUND_RESTITUTION: f64 = 0.25;
+/// Impacts slower than this don't bounce at all.
+const GROUND_BOUNCE_MIN_SPEED: f64 = 1.0;
+/// Vertical speed into the ground that counts as a crash (~0.6 m drop).
+const CRASH_VERTICAL_SPEED: f64 = 3.5;
+/// Total speed at ground contact that counts as a crash even when shallow.
+const CRASH_TOTAL_SPEED: f64 = 9.0;
+/// Touching down tilted past ~72 deg means the props hit first.
+const CRASH_TILT_UP_Z: f64 = 0.3;
+const CRASH_TILT_MIN_SPEED: f64 = 1.0;
+
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
         let nominal_voltage =
@@ -71,6 +86,7 @@ impl RealisticPhysics {
                 battery_current_a: 0.0,
                 armed: false,
                 on_ground: true,
+                crashed: false,
             },
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
@@ -194,6 +210,76 @@ impl RealisticPhysics {
         (thrust_force + gravity + drag, torque)
     }
 
+    /// Resolve contact with the ground plane (z = 0 at the resting CoG):
+    /// crash on hard touchdown, bounce or dead-stop the vertical motion,
+    /// Coulomb friction on the slide, and a righting spring that settles the
+    /// craft onto its nearest flat pose (upright, or turtled when inverted).
+    /// Contact strength scales with how much weight actually rests on the
+    /// ground, so a throttled-up quad lifts off unhindered.
+    fn apply_ground_contact(&mut self, dt: f64) {
+        if self.state.position.z > 0.0 {
+            self.state.on_ground = false;
+            return;
+        }
+        self.state.position.z = 0.0;
+
+        let touchdown = !self.state.on_ground;
+        self.state.on_ground = true;
+
+        let vel = self.state.linear_velocity;
+        let up = self.state.orientation * DVec3::Z;
+
+        if touchdown {
+            let hard_vertical = -vel.z > CRASH_VERTICAL_SPEED;
+            let hard_total = vel.length() > CRASH_TOTAL_SPEED;
+            let props_first = up.z < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
+            if hard_vertical || hard_total || props_first {
+                self.state.crashed = true;
+                self.state.armed = false;
+            }
+        }
+
+        if vel.z < 0.0 {
+            self.state.linear_velocity.z = if -vel.z > GROUND_BOUNCE_MIN_SPEED {
+                -vel.z * GROUND_RESTITUTION
+            } else {
+                0.0
+            };
+        }
+
+        // Normal load: thrust along world up carries part of the weight.
+        let weight = config::GRAVITY * self.config.total_mass_kg();
+        let thrust: f64 = self.state.motors.iter().map(|m| m.thrust).sum();
+        let load = (1.0 - thrust * up.z / weight).clamp(0.0, 1.0);
+
+        // Coulomb friction kills the horizontal slide.
+        let h_speed = vel.truncate().length();
+        if h_speed > 1e-9 {
+            let dv = (GROUND_FRICTION_MU * config::GRAVITY * load * dt).min(h_speed);
+            let scale = (h_speed - dv) / h_speed;
+            self.state.linear_velocity.x *= scale;
+            self.state.linear_velocity.y *= scale;
+        }
+
+        // Righting spring toward the nearest flat pose, with near-critical
+        // damping derived from each preset's inertia; friction also damps yaw.
+        let target_up = if up.z >= 0.0 { DVec3::Z } else { -DVec3::Z };
+        let k = weight * self.config.frame.arm_length_m * load;
+        let torque_world = k * up.cross(target_up);
+        let torque_body = self.state.orientation.inverse() * torque_world;
+        let moi = self.config.moment_of_inertia();
+        let omega = self.state.angular_velocity;
+        let damp = DVec3::new(
+            2.0 * (k * moi.x).sqrt() * omega.x,
+            2.0 * (k * moi.y).sqrt() * omega.y,
+            2.0 * (k * moi.z).sqrt() * omega.z,
+        );
+        self.state.angular_velocity += DVec3::new(
+            (torque_body.x - damp.x) / moi.x,
+            (torque_body.y - damp.y) / moi.y,
+            (torque_body.z - damp.z) / moi.z,
+        ) * dt;
+    }
 }
 
 impl PhysicsEngine for RealisticPhysics {
@@ -230,13 +316,7 @@ impl PhysicsEngine for RealisticPhysics {
             self.state.orientation = (self.state.orientation * delta).normalize();
         }
 
-        if self.state.position.z <= 0.0 {
-            self.state.position.z = 0.0;
-            self.state.linear_velocity.z = self.state.linear_velocity.z.max(0.0);
-            self.state.on_ground = true;
-        } else {
-            self.state.on_ground = false;
-        }
+        self.apply_ground_contact(dt);
 
         &self.state
     }
@@ -269,6 +349,7 @@ impl PhysicsEngine for RealisticPhysics {
             battery_current_a: 0.0,
             armed,
             on_ground: true,
+            crashed: false,
         };
         self.reset_fc();
     }
@@ -314,6 +395,7 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn arm(&mut self) {
         self.state.armed = true;
+        self.state.crashed = false;
         self.reset_fc();
     }
 
@@ -579,10 +661,107 @@ mod tests {
     }
 
     #[test]
+    fn test_ground_friction_stops_slide() {
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        let mut state = physics.get_state().clone();
+        state.linear_velocity = DVec3::new(3.0, 0.0, 0.0);
+        physics.set_state(state);
+        for _ in 0..2000 {
+            physics.step(0.001, &input_with(0.0, 0.0, 0.0, 0.0));
+        }
+        let v = physics.get_state().linear_velocity.length();
+        assert!(v < 0.01, "ground friction should stop the slide, still at {v} m/s");
+        assert!(physics.get_state().position.x < 1.0, "mu=0.7 stops 3 m/s within ~0.7 m");
+    }
+
+    #[test]
+    fn test_rights_itself_when_tilted_on_ground() {
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        let mut state = physics.get_state().clone();
+        state.orientation = DQuat::from_axis_angle(DVec3::Y, 0.5); // ~29 deg tilt
+        physics.set_state(state);
+        for _ in 0..1000 {
+            physics.step(0.001, &input_with(0.0, 0.0, 0.0, 0.0));
+        }
+        let up = physics.get_state().orientation * DVec3::Z;
+        assert!(up.z > 0.99, "should settle level on the ground, up = {up:?}");
+    }
+
+    #[test]
+    fn test_rests_upside_down_when_inverted() {
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        let mut state = physics.get_state().clone();
+        state.orientation = DQuat::from_axis_angle(DVec3::Y, 2.8); // ~160 deg: turtled
+        physics.set_state(state);
+        for _ in 0..1000 {
+            physics.step(0.001, &input_with(0.0, 0.0, 0.0, 0.0));
+        }
+        let up = physics.get_state().orientation * DVec3::Z;
+        assert!(up.z < -0.99, "an inverted quad must stay turtled, up = {up:?}");
+    }
+
+    #[test]
+    fn test_hard_impact_crashes_and_disarms() {
+        let mut physics = airborne(); // 5 m drop -> ~10 m/s impact
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(state.on_ground);
+        assert!(state.crashed, "a 5 m free fall must register as a crash");
+        assert!(!state.armed, "crash must disarm the FC");
+    }
+
+    #[test]
+    fn test_gentle_landing_is_not_a_crash() {
+        let config = create_micro_whoop_config();
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 0.03);
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..1000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(state.on_ground);
+        assert!(!state.crashed, "settling from a few cm is not a crash");
+        assert!(state.armed);
+    }
+
+    #[test]
+    fn test_arming_clears_crash() {
+        let mut physics = airborne();
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        assert!(physics.get_state().crashed);
+        physics.arm();
+        assert!(!physics.get_state().crashed);
+        assert!(physics.get_state().armed);
+    }
+
+    #[test]
+    fn test_can_take_off_from_ground_contact() {
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        physics.arm();
+        let input = input_with(0.9, 0.0, 0.0, 0.0);
+        for _ in 0..1000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(!state.on_ground, "contact forces must not pin the quad down");
+        assert!(state.position.z > 0.5, "should climb, z = {}", state.position.z);
+    }
+
+    #[test]
     fn test_recovers_after_flip_command() {
         // Full roll for half a second (a couple of flips), then center:
-        // rates should die out quickly without I-windup bounce.
+        // rates should die out quickly without I-windup bounce. Start high:
+        // a flip sheds altitude fast and the ground would end the test early.
         let mut physics = airborne();
+        physics.state.position.z = 30.0;
         let flip = input_with(0.65, 0.0, 0.0, 1.0);
         for _ in 0..500 {
             physics.step(0.001, &flip);

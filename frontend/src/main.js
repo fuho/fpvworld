@@ -19,6 +19,14 @@ let accumulator = 0;
 let lastTime = 0;
 let droneConfigs = [];
 let droneNames = [];
+let wasCrashed = false;
+
+function flashCrash() {
+  const el = document.getElementById('crash-flash');
+  el.classList.add('active');
+  // Re-flow with full opacity, then let the CSS transition fade it out.
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('active')));
+}
 
 // Rolling perf counters, folded into `perf` once per second.
 const perf = { renderFps: 0, simStepsPerSec: 0, simLoadPct: 0 };
@@ -191,6 +199,13 @@ function gameLoop(now) {
   const activeConfig = droneConfigs[activeDroneId];
   if (activeState && activeConfig) {
     renderer.updateDebugView(activeState, activeConfig);
+  }
+
+  // The FC disarms itself on a crash; keep the UI flag in sync and flash.
+  if (activeState) {
+    if (armed && !activeState.armed) armed = false;
+    if (activeState.crashed && !wasCrashed) flashCrash();
+    wasCrashed = activeState.crashed;
   }
 
   updateUI(
