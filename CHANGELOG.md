@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live scrolling voltage/current/power chart panel (right-stack UI) with
   remaining-charge bar and low-battery warning
 - `battery_current_a` in drone state telemetry
+- Procedural motor audio for the active drone (M to toggle, starts on first
+  arm): per-motor blade-pass harmonics, AM-chopped turbulence noise and ESC
+  whine driven by requested-vs-actual RPM; pitch ceiling follows pack voltage
+  so battery sag is audible
+- Perf readout in the debug bar: render FPS, sim steps/s, physics load %
 
 ### Changed
 - ESC first-order RPM filter replaced by the motor's electrical dynamics;

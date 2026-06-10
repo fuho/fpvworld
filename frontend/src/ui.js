@@ -15,7 +15,7 @@ const motorRpmEls = [
 ];
 const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
-export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
+export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn) {
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -57,6 +57,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
+    <div style="color: ${audioOn ? '#00ff88' : '#666'}">SOUND ${audioOn ? 'ON' : 'OFF'} (M)</div>
   `;
 
   const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW' };
@@ -103,6 +104,12 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
         <div class="debug-title">FORCES</div>
         <div class="debug-row">Thrust: ${totalThrust.toFixed(2)} N</div>
         <div class="debug-row">On Ground: ${state.on_ground ? 'YES' : 'NO'}</div>
+      </div>
+      <div class="debug-section">
+        <div class="debug-title">PERF</div>
+        <div class="debug-row">Render: ${perf ? perf.renderFps.toFixed(0) : '—'} fps</div>
+        <div class="debug-row">Sim: ${perf ? perf.simStepsPerSec.toFixed(0) : '—'} Hz</div>
+        <div class="debug-row">Sim load: ${perf ? perf.simLoadPct.toFixed(1) : '—'}%</div>
       </div>
     `;
   }

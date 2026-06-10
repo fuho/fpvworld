@@ -5,6 +5,7 @@ import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
 import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
+import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
@@ -18,6 +19,13 @@ let accumulator = 0;
 let lastTime = 0;
 let droneConfigs = [];
 let droneNames = [];
+
+// Rolling perf counters, folded into `perf` once per second.
+const perf = { renderFps: 0, simStepsPerSec: 0, simLoadPct: 0 };
+let perfFrames = 0;
+let perfSimSteps = 0;
+let perfSimTimeMs = 0;
+let perfWindowStart = 0;
 
 // Spread the drones out at spawn so they don't overlap at the origin.
 function spawnX(droneId) {
@@ -81,9 +89,14 @@ function gameLoop(now) {
     armed = !armed;
     if (armed) {
       sim.arm_drone(activeDroneId);
+      enableMotorAudio(); // the arm keypress is the user gesture audio needs
     } else {
       sim.disarm_drone(activeDroneId);
     }
+  }
+
+  if (mergedActions.toggleAudio) {
+    toggleMotorAudio();
   }
 
   if (mergedActions.reset) {
@@ -141,9 +154,24 @@ function gameLoop(now) {
     input.aux2,
   );
 
+  const simStart = performance.now();
   while (accumulator >= PHYSICS_DT) {
     sim.step(PHYSICS_DT);
     accumulator -= PHYSICS_DT;
+    perfSimSteps++;
+  }
+  perfSimTimeMs += performance.now() - simStart;
+
+  perfFrames++;
+  if (now - perfWindowStart >= 1000) {
+    const windowSec = (now - perfWindowStart) / 1000;
+    perf.renderFps = perfFrames / windowSec;
+    perf.simStepsPerSec = perfSimSteps / windowSec;
+    perf.simLoadPct = (perfSimTimeMs / (now - perfWindowStart)) * 100;
+    perfFrames = 0;
+    perfSimSteps = 0;
+    perfSimTimeMs = 0;
+    perfWindowStart = now;
   }
 
   renderer.setActiveDrone(activeDroneId);
@@ -171,8 +199,11 @@ function gameLoop(now) {
     renderer.getCameraMode(),
     armed,
     mapping ? mapping.getCameraAngle() : 30,
+    perf,
+    isMotorAudioEnabled(),
   );
   updateTelemetryChart(activeState, activeConfig, now);
+  updateMotorAudio(activeState, activeConfig);
 
   renderer.render();
   renderer.renderDebug();

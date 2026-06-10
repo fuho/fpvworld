@@ -18,6 +18,7 @@ const KEY_MAP = {
   'KeyR': 'reset',
   'KeyV': 'switchCamera',
   'KeyT': 'toggleTuning',
+  'KeyM': 'toggleAudio',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

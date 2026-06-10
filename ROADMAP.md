@@ -28,8 +28,11 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [ ] Ground effect (re-wire `GROUND_EFFECT_*` constants or delete them, C4)
 
 ## Cross-cutting / soon
-- [ ] Motor audio synthesized from per-motor RPM + load (ties into
-      `experiments/` aeroacoustics work) — wanted soon
+- [x] Motor audio synthesized from per-motor RPM + load, adapted from
+      `cowork/fpv_aeroacoustics_synth.html` (2026-06-11; M to toggle, auto-on
+      at first arm; maxRPM = voltage×kv so sag drops pitch)
+- [x] Perf readout: render FPS, sim steps/s, sim load % in the debug bar
+      (2026-06-11; sim load ~0.1% at 1 kHz — plenty of headroom)
 - [ ] Frontend bugs: camera-angle axis mapping end-to-end (B1), WASM init
       promise cache (B5), gamepad index tracking (B6), geometry disposal
 - [ ] Housekeeping: Cargo.toml version sync (C1), CineLog35 mass/TWR numbers
