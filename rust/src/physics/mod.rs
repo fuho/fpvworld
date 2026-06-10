@@ -1,5 +1,7 @@
 pub mod simple;
 
+use glam::DVec3;
+
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
 
@@ -9,6 +11,7 @@ pub trait PhysicsEngine {
     fn get_state(&self) -> &DroneState;
     fn get_config(&self) -> &DroneConfig;
     fn set_config(&mut self, config: DroneConfig);
+    fn set_position(&mut self, position: DVec3);
     fn arm(&mut self);
     fn disarm(&mut self);
 }
@@ -46,6 +49,12 @@ impl EngineType {
     pub fn set_config(&mut self, config: DroneConfig) {
         match self {
             EngineType::Simple(e) => e.set_config(config),
+        }
+    }
+
+    pub fn set_position(&mut self, position: DVec3) {
+        match self {
+            EngineType::Simple(e) => e.set_position(position),
         }
     }
 

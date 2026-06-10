@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-06-06
+
+### Added
+- Controller mapping system with always-visible configuration panel (bottom-left)
+- Live axis value display with bar indicators and numeric readout
+- Per-axis invert checkboxes and role dropdowns (throttle, yaw, pitch, roll, aux1, aux2, cameraAngle, none)
+- Per-button role dropdowns (arm, reset, switchCamera, selectDrone1-3, cameraAnglePresetUp/Down, none)
+- Edge-triggered button detection (fires on press, not hold)
+- Camera angle system with preset angles (-10° to 50°) and continuous axis control
+- Smooth camera angle interpolation in FPV view
+- Per-controller mapping persistence via localStorage
+- "No controller detected" message when no gamepad is connected
+
+### Changed
+- Removed hardcoded gamepad axis mapping (was wrong for Radiomaster Pocket)
+- Stick display now uses configured axis roles instead of hardcoded indices
+- Keyboard input remains as fallback, unaffected by controller mapping
+
 ## [0.1.1] - 2026-06-06
 
 ### Fixed

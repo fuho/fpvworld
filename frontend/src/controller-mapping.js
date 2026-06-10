@@ -1,0 +1,382 @@
+export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
+const AXIS_BUTTON_THRESHOLD = 0.5;
+const STORAGE_KEY_PREFIX = 'controller_mapping_';
+
+export class ControllerMapping {
+  constructor(controllerId, axisCount, buttonCount) {
+    this.controllerId = controllerId;
+    this.axisCount = axisCount;
+    this.buttonCount = buttonCount;
+    this.axes = Array.from({ length: axisCount }, () => ({ role: 'none', inverted: false }));
+    this.buttons = Array.from({ length: buttonCount }, () => ({ role: 'none' }));
+    this.previousButtons = Array.from({ length: buttonCount }, () => false);
+    this.previousAxisButtons = Array.from({ length: axisCount }, () => false);
+    this.cameraAngle = 30;
+    this.load();
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_PREFIX + this.controllerId);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (data.axes && Array.isArray(data.axes)) {
+        for (let i = 0; i < Math.min(data.axes.length, this.axisCount); i++) {
+          this.axes[i] = {
+            role: AXIS_ROLES.includes(data.axes[i].role) ? data.axes[i].role : 'none',
+            inverted: !!data.axes[i].inverted,
+          };
+        }
+      }
+      if (data.buttons && Array.isArray(data.buttons)) {
+        for (let i = 0; i < Math.min(data.buttons.length, this.buttonCount); i++) {
+          this.buttons[i] = {
+            role: BUTTON_ROLES.includes(data.buttons[i].role) ? data.buttons[i].role : 'none',
+          };
+        }
+      }
+      if (typeof data.cameraAngle === 'number') {
+        this.cameraAngle = data.cameraAngle;
+      }
+    } catch (e) {
+      console.warn('Failed to load controller mapping:', e);
+    }
+  }
+
+  save() {
+    try {
+      const data = {
+        axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted })),
+        buttons: this.buttons.map(b => ({ role: b.role })),
+        cameraAngle: this.cameraAngle,
+      };
+      localStorage.setItem(STORAGE_KEY_PREFIX + this.controllerId, JSON.stringify(data));
+    } catch (e) {
+      console.warn('Failed to save controller mapping:', e);
+    }
+  }
+
+  setAxisRole(idx, role) {
+    if (idx >= 0 && idx < this.axisCount) {
+      this.axes[idx].role = role;
+      this.save();
+    }
+  }
+
+  setAxisInverted(idx, inverted) {
+    if (idx >= 0 && idx < this.axisCount) {
+      this.axes[idx].inverted = inverted;
+      this.save();
+    }
+  }
+
+  setButtonRole(idx, role) {
+    if (idx >= 0 && idx < this.buttonCount) {
+      this.buttons[idx].role = role;
+      this.save();
+    }
+  }
+
+  setCameraAngle(deg) {
+    this.cameraAngle = Math.max(-10, Math.min(50, deg));
+    this.save();
+  }
+
+  getCameraAngle() {
+    return this.cameraAngle;
+  }
+
+  cameraAnglePresetUp() {
+    const idx = CAMERA_ANGLE_PRESETS.indexOf(this.cameraAngle);
+    if (idx < CAMERA_ANGLE_PRESETS.length - 1) {
+      this.setCameraAngle(CAMERA_ANGLE_PRESETS[idx + 1]);
+    } else if (idx === -1) {
+      const next = CAMERA_ANGLE_PRESETS.find(a => a > this.cameraAngle);
+      if (next !== undefined) this.setCameraAngle(next);
+    }
+  }
+
+  cameraAnglePresetDown() {
+    const idx = CAMERA_ANGLE_PRESETS.indexOf(this.cameraAngle);
+    if (idx > 0) {
+      this.setCameraAngle(CAMERA_ANGLE_PRESETS[idx - 1]);
+    } else if (idx === -1) {
+      const prev = [...CAMERA_ANGLE_PRESETS].reverse().find(a => a < this.cameraAngle);
+      if (prev !== undefined) this.setCameraAngle(prev);
+    }
+  }
+
+  getMappedInput(gamepad) {
+    const input = {
+      throttle: 0,
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      aux1: 0,
+      aux2: 0,
+      cameraAngle: this.cameraAngle,
+    };
+
+    if (!gamepad) return input;
+
+    for (let i = 0; i < this.axisCount; i++) {
+      const { role, inverted } = this.axes[i];
+      if (role === 'none') continue;
+      let val = gamepad.axes[i] || 0;
+      if (inverted) val = -val;
+
+      switch (role) {
+        case 'throttle':
+          input.throttle = (val + 1) / 2;
+          break;
+        case 'yaw':
+          input.yaw = val;
+          break;
+        case 'pitch':
+          input.pitch = val;
+          break;
+        case 'roll':
+          input.roll = val;
+          break;
+        case 'aux1':
+          input.aux1 = val;
+          break;
+        case 'aux2':
+          input.aux2 = val;
+          break;
+        case 'cameraAngle':
+          input.cameraAngle = -10 + ((val + 1) / 2) * 60;
+          break;
+      }
+    }
+
+    return input;
+  }
+
+  getStickPositions(gamepad) {
+    if (!gamepad) {
+      return { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
+    }
+
+    let yawVal = 0, throttleVal = 0, rollVal = 0, pitchVal = 0;
+
+    for (let i = 0; i < this.axisCount; i++) {
+      const { role, inverted } = this.axes[i];
+      let val = gamepad.axes[i] || 0;
+      if (inverted) val = -val;
+
+      switch (role) {
+        case 'yaw': yawVal = val; break;
+        case 'throttle': throttleVal = val; break;
+        case 'roll': rollVal = val; break;
+        case 'pitch': pitchVal = val; break;
+      }
+    }
+
+    return {
+      left: { x: yawVal, y: throttleVal },
+      right: { x: rollVal, y: pitchVal },
+    };
+  }
+
+  getButtonActions(gamepad) {
+    const actions = {};
+    if (!gamepad) return actions;
+
+    for (let i = 0; i < this.buttonCount; i++) {
+      const current = gamepad.buttons[i] ? gamepad.buttons[i].pressed : false;
+      const previous = this.previousButtons[i];
+      this.previousButtons[i] = current;
+
+      if (current && !previous) {
+        const role = this.buttons[i].role;
+        switch (role) {
+          case 'arm': actions.toggleArm = true; break;
+          case 'reset': actions.reset = true; break;
+          case 'switchCamera': actions.switchCamera = true; break;
+          case 'selectDrone1': actions.selectDrone0 = true; break;
+          case 'selectDrone2': actions.selectDrone1 = true; break;
+          case 'selectDrone3': actions.selectDrone2 = true; break;
+          case 'cameraAnglePresetUp': actions.cameraAnglePresetUp = true; break;
+          case 'cameraAnglePresetDown': actions.cameraAnglePresetDown = true; break;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.axisCount; i++) {
+      const role = this.axes[i].role;
+      if (!BUTTON_ROLES.includes(role) || role === 'none') continue;
+      
+      let val = gamepad.axes[i] || 0;
+      if (this.axes[i].inverted) val = -val;
+      
+      const current = Math.abs(val) > AXIS_BUTTON_THRESHOLD;
+      const previous = this.previousAxisButtons[i];
+      this.previousAxisButtons[i] = current;
+
+      if (current && !previous) {
+        switch (role) {
+          case 'arm': actions.toggleArm = true; break;
+          case 'reset': actions.reset = true; break;
+          case 'switchCamera': actions.switchCamera = true; break;
+          case 'selectDrone1': actions.selectDrone0 = true; break;
+          case 'selectDrone2': actions.selectDrone1 = true; break;
+          case 'selectDrone3': actions.selectDrone2 = true; break;
+          case 'cameraAnglePresetUp': actions.cameraAnglePresetUp = true; break;
+          case 'cameraAnglePresetDown': actions.cameraAnglePresetDown = true; break;
+        }
+      }
+    }
+
+    return actions;
+  }
+}
+
+let panelEl = null;
+
+export function createControllerPanel(controllerId, axisCount, buttonCount, mapping) {
+  let panel = document.getElementById('controller-panel');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'controller-panel';
+    document.getElementById('ui-overlay').appendChild(panel);
+  }
+  panelEl = panel;
+
+  let html = `<div class="panel-header">Controller: ${escapeHtml(controllerId)}</div>`;
+
+  html += '<div class="panel-section"><div class="panel-section-title">AXES</div>';
+  for (let i = 0; i < axisCount; i++) {
+    const axis = mapping.axes[i];
+    html += `<div class="mapping-row">`;
+    html += `<span class="mapping-label">Axis ${i}</span>`;
+    html += `<div class="value-bar-container"><div class="value-bar" id="axis-bar-${i}"></div></div>`;
+    html += `<span class="value-text" id="axis-val-${i}">0.00</span>`;
+    html += `<label class="invert-label"><input type="checkbox" class="axis-invert" data-axis="${i}" ${axis.inverted ? 'checked' : ''}>Inv</label>`;
+    html += `<select class="mapping-select axis-role" data-axis="${i}">`;
+    for (const role of AXIS_ROLES) {
+      html += `<option value="${role}" ${axis.role === role ? 'selected' : ''}>${role}</option>`;
+    }
+    html += `</select>`;
+    html += `</div>`;
+  }
+  html += '</div>';
+
+  html += '<div class="panel-section"><div class="panel-section-title">BUTTONS</div>';
+  for (let i = 0; i < buttonCount; i++) {
+    const btn = mapping.buttons[i];
+    html += `<div class="mapping-row">`;
+    html += `<span class="mapping-label">Btn ${i}</span>`;
+    html += `<span class="btn-indicator" id="btn-ind-${i}">○</span>`;
+    html += `<select class="mapping-select btn-role" data-button="${i}">`;
+    for (const role of BUTTON_ROLES) {
+      html += `<option value="${role}" ${btn.role === role ? 'selected' : ''}>${role}</option>`;
+    }
+    html += `</select>`;
+    html += `</div>`;
+  }
+  html += '</div>';
+
+  html += '<div class="panel-section">';
+  html += `<label class="camera-angle-label">Camera Angle: <select class="mapping-select" id="camera-angle-select">`;
+  for (const angle of CAMERA_ANGLE_PRESETS) {
+    html += `<option value="${angle}" ${mapping.cameraAngle === angle ? 'selected' : ''}>${angle}°</option>`;
+  }
+  html += `</select></label>`;
+  html += '</div>';
+
+  panel.innerHTML = html;
+
+  panel.querySelectorAll('.axis-role').forEach(sel => {
+    sel.addEventListener('change', (e) => {
+      mapping.setAxisRole(parseInt(e.target.dataset.axis), e.target.value);
+    });
+  });
+
+  panel.querySelectorAll('.axis-invert').forEach(cb => {
+    cb.addEventListener('change', (e) => {
+      mapping.setAxisInverted(parseInt(e.target.dataset.axis), e.target.checked);
+    });
+  });
+
+  panel.querySelectorAll('.btn-role').forEach(sel => {
+    sel.addEventListener('change', (e) => {
+      mapping.setButtonRole(parseInt(e.target.dataset.button), e.target.value);
+    });
+  });
+
+  const cameraSelect = panel.querySelector('#camera-angle-select');
+  if (cameraSelect) {
+    cameraSelect.addEventListener('change', (e) => {
+      mapping.setCameraAngle(parseInt(e.target.value));
+    });
+  }
+
+  return panel;
+}
+
+export function updateControllerPanel(gamepad, mapping) {
+  if (!panelEl || !gamepad) return;
+
+  for (let i = 0; i < mapping.axisCount; i++) {
+    const bar = panelEl.querySelector(`#axis-bar-${i}`);
+    const valEl = panelEl.querySelector(`#axis-val-${i}`);
+    if (!bar || !valEl) continue;
+
+    const raw = gamepad.axes[i] || 0;
+    const pct = ((raw + 1) / 2) * 100;
+    bar.style.width = `${pct}%`;
+    bar.style.background = valueToColor(raw);
+    valEl.textContent = raw >= 0 ? `+${raw.toFixed(2)}` : raw.toFixed(2);
+  }
+
+  for (let i = 0; i < mapping.buttonCount; i++) {
+    const ind = panelEl.querySelector(`#btn-ind-${i}`);
+    if (!ind) continue;
+    const pressed = gamepad.buttons[i] ? gamepad.buttons[i].pressed : false;
+    ind.textContent = pressed ? '●' : '○';
+    ind.style.color = pressed ? '#00ff88' : '#666';
+  }
+}
+
+function valueToColor(val) {
+  const t = (val + 1) / 2;
+  let r, g, b;
+  if (t < 0.5) {
+    const u = t / 0.5;
+    r = 0;
+    g = Math.round(255 * u);
+    b = Math.round(255 * (1 - u));
+  } else {
+    const u = (t - 0.5) / 0.5;
+    r = Math.round(255 * u);
+    g = Math.round(255 * (1 - u));
+    b = 0;
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+export function destroyControllerPanel() {
+  if (panelEl) {
+    panelEl.innerHTML = '';
+  }
+}
+
+export function showNoController() {
+  let panel = document.getElementById('controller-panel');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'controller-panel';
+    document.getElementById('ui-overlay').appendChild(panel);
+  }
+  panel.innerHTML = '<div class="panel-header">No controller detected</div><div class="panel-section">Connect a gamepad and press any button.</div>';
+  panelEl = panel;
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}

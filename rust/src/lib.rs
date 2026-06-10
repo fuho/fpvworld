@@ -123,6 +123,21 @@ impl WasmSimulation {
         Ok(())
     }
 
+    pub fn set_drone_position(
+        &mut self,
+        drone_id: DroneId,
+        x: f64,
+        y: f64,
+        z: f64,
+    ) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.set_position(glam::DVec3::new(x, y, z));
+        Ok(())
+    }
+
     pub fn reset_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
         let drone = self
             .sim

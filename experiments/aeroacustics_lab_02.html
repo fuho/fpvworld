@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ultimate FPV Audio Synth</title>
+  <style>
+    :root {
+      --bg: #0f0f13; --panel: #1a1a24; --accent: #00ffcc;
+      --accent-dim: rgba(0, 255, 204, 0.2); --text: #e0e0e0; --border: #333;
+    }
+    body {
+      font-family: -apple-system, sans-serif; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; align-items: center; padding: 20px; user-select: none;
+    }
+    h1 { color: var(--accent); margin: 0 0 5px 0; text-align: center; }
+    p.subtitle { color: #888; font-size: 14px; margin-bottom: 25px; text-align: center; }
+
+    .btn {
+      background: var(--accent); color: #000; border: none; padding: 12px 40px;
+      font-size: 16px; font-weight: bold; border-radius: 6px; cursor: pointer;
+      transition: 0.2s; box-shadow: 0 0 15px var(--accent-dim); margin-bottom: 30px;
+    }
+    .btn.active { background: #ff4a4a; box-shadow: 0 0 15px rgba(255, 74, 74, 0.3); }
+
+    .layout-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 30px; max-width: 900px; width: 100%;
+    }
+
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+    }
+    .panel h2 { font-size: 14px; text-transform: uppercase; color: #888; margin: 0 0 15px 0; letter-spacing: 1px;}
+
+    /* STICKS */
+    .stick-container { display: flex; gap: 20px; justify-content: center; }
+    .stick-pad {
+      width: 180px; height: 180px; background: #0b0b0d; border: 2px solid var(--border);
+      border-radius: 12px; position: relative; cursor: crosshair; overflow: hidden;
+    }
+    .crosshair-h { position: absolute; width: 100%; height: 1px; background: rgba(255,255,255,0.1); top: 50%; left: 0; }
+    .crosshair-v { position: absolute; width: 1px; height: 100%; background: rgba(255,255,255,0.1); top: 0; left: 50%; }
+    .thumb {
+      width: 16px; height: 16px; background: var(--accent); border-radius: 50%;
+      position: absolute; transform: translate(-50%, -50%); left: 50%; top: 100%;
+      pointer-events: none; box-shadow: 0 0 10px var(--accent);
+    }
+
+    /* WASD */
+    .wasd-grid {
+      display: grid; grid-template-columns: 55px 55px 55px; grid-template-rows: 55px 55px;
+      gap: 8px; justify-content: center; align-content: center; height: 180px;
+    }
+    .key {
+      background: #2a2a30; border-radius: 8px; display: flex; justify-content: center;
+      align-items: center; font-weight: bold; font-size: 18px; color: #555; transition: 0.1s;
+    }
+    .key.active { background: var(--accent); color: #000; transform: scale(0.95); }
+    .key-w { grid-column: 2; grid-row: 1; }
+    .key-a { grid-column: 1; grid-row: 2; }
+    .key-s { grid-column: 2; grid-row: 2; }
+    .key-d { grid-column: 3; grid-row: 2; }
+
+    /* SLIDERS */
+    .slider-group { margin-bottom: 20px; }
+    .slider-group:last-child { margin-bottom: 0; }
+    .slider-label { display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; margin-bottom: 8px;}
+    .slider-label span:last-child { color: var(--accent); font-family: monospace; }
+    .slider-desc { font-size: 12px; color: #777; margin-bottom: 8px; line-height: 1.3;}
+    input[type="range"] {
+      width: 100%; -webkit-appearance: none; background: #0b0b0d; height: 8px;
+      border-radius: 4px; outline: none; border: 1px solid var(--border);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+      background: var(--accent); cursor: pointer; transition: 0.1s;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Ultimate FPV Audio Synth</h1>
+  <p class="subtitle">Quad-X Mixer + 0.0-1.0 Aeroacoustic Modifiers</p>
+</header>
+
+<button id="engineBtn" class="btn">START ENGINE</button>
+
+<div class="layout-grid">
+  <div class="panel">
+    <h2>Flight Controller</h2>
+    <div class="stick-container">
+      <div>
+        <div class="stick-pad" id="leftStick">
+          <div class="crosshair-h"></div><div class="crosshair-v"></div>
+          <div class="thumb" id="leftThumb"></div>
+        </div>
+        <p style="text-align: center; color: #888; font-size: 12px; margin-top: 10px;">Hover: Throttle/Yaw</p>
+      </div>
+      <div>
+        <div class="wasd-grid">
+          <div class="key key-w" id="keyW">W</div>
+          <div class="key key-a" id="keyA">A</div>
+          <div class="key key-s" id="keyS">S</div>
+          <div class="key key-d" id="keyD">D</div>
+        </div>
+        <p style="text-align: center; color: #888; font-size: 12px; margin-top: 10px;">Press: Pitch/Roll</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Acoustic Realism Modifiers</h2>
+
+    <div class="slider-group">
+      <div class="slider-label"><span>Pitch Jitter</span><span id="valJitter">0.00</span></div>
+      <div class="slider-desc">Micro-fluctuations in RPM simulating turbulent air.</div>
+      <input type="range" id="slJitter" min="0" max="1" step="0.01" value="0.50">
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-label"><span>Blade Chop (AM)</span><span id="valChop">0.00</span></div>
+      <div class="slider-desc">Straps broadband air noise to motor rotation (the tearing sound).</div>
+      <input type="range" id="slChop" min="0" max="1" step="0.01" value="0.75">
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-label"><span>Soft Overdrive</span><span id="valDrive">0.00</span></div>
+      <div class="slider-desc">Tamed saturation simulating mic compression at high SPL.</div>
+      <input type="range" id="slDrive" min="0" max="1" step="0.01" value="0.30">
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-label"><span>Comb Filter</span><span id="valComb">0.00</span></div>
+      <div class="slider-desc">Frame reflections (2ms delay mix) creating a hollow sweep.</div>
+      <input type="range" id="slComb" min="0" max="1" step="0.01" value="0.40">
+    </div>
+  </div>
+</div>
+
+<script>
+  // --- GLOBAL CONFIG & STATE ---
+  const config = {
+    maxRPM: 32000, blades: 3, inertia: 0.12,
+    offsets: [1.0, 0.98, 1.01, 0.99] // Desyncs the 4 motors slightly
+  };
+
+  const inputs = { T: 0, Y: 0, P: 0, R: 0 };
+  const motors = [0, 0, 0, 0]; // Current RPM targets
+  const modifiers = { jitter: 0.50, chop: 0.75, drive: 0.30, comb: 0.40 };
+
+  let audioCtx = null;
+  let engineRunning = false;
+  let synthVoices = [];
+  let masterGain, waveShaper, delayNode, delayMixGain, dryGain;
+
+  // --- INPUT: STICKS & WASD ---
+  const leftStick = document.getElementById('leftStick');
+  const leftThumb = document.getElementById('leftThumb');
+
+  leftStick.addEventListener('mousemove', (e) => {
+    const rect = leftStick.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    inputs.Y = (x * 2) - 1;
+    inputs.T = 1 - y;
+    leftThumb.style.left = `${x * 100}%`;
+    leftThumb.style.top = `${y * 100}%`;
+  });
+  leftStick.addEventListener('mouseleave', () => {
+    inputs.Y = 0; leftThumb.style.left = `50%`;
+  });
+
+  const keys = { w: false, a: false, s: false, d: false };
+  const keyUI = {
+    w: document.getElementById('keyW'), a: document.getElementById('keyA'),
+    s: document.getElementById('keyS'), d: document.getElementById('keyD')
+  };
+
+  window.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
+    if (keys.hasOwnProperty(key) && !keys[key]) {
+      keys[key] = true; keyUI[key].classList.add('active'); updateRightStick();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    const key = e.key.toLowerCase();
+    if (keys.hasOwnProperty(key)) {
+      keys[key] = false; keyUI[key].classList.remove('active'); updateRightStick();
+    }
+  });
+
+  function updateRightStick() {
+    inputs.P = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
+    inputs.R = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+  }
+
+  // --- INPUT: SLIDERS ---
+  const sliders = ['Jitter', 'Chop', 'Drive', 'Comb'];
+  sliders.forEach(id => {
+    const el = document.getElementById(`sl${id}`);
+    const valEl = document.getElementById(`val${id}`);
+
+    // Init UI
+    valEl.textContent = parseFloat(el.value).toFixed(2);
+
+    el.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      modifiers[id.toLowerCase()] = val;
+      valEl.textContent = val.toFixed(2);
+
+      // Realtime updates for Global Nodes
+      if (engineRunning && audioCtx) {
+        if (id === 'Drive') {
+          waveShaper.curve = makeDistortionCurve(val);
+        }
+        if (id === 'Comb') {
+          // Crossfade dry and wet so volume doesn't spike
+          dryGain.gain.setTargetAtTime(1.0 - (val * 0.5), audioCtx.currentTime, 0.1);
+          delayMixGain.gain.setTargetAtTime(val * 0.8, audioCtx.currentTime, 0.1);
+        }
+      }
+    });
+  });
+
+  // --- DSP AUDIO ENGINE ---
+
+  // Tamed Distortion Math (Max K is now 15 instead of 80)
+  function makeDistortionCurve(amount) {
+    if (amount === 0) return new Float32Array([0, 0]);
+    const k = amount * 15;
+    const n_samples = 44100;
+    const curve = new Float32Array(n_samples);
+    const deg = Math.PI / 180;
+    for (let i = 0; i < n_samples; ++i) {
+      let x = i * 2 / n_samples - 1;
+      curve[i] = (3 + k) * x * 20 * deg / (Math.PI + k * Math.abs(x));
+    }
+    return curve;
+  }
+
+  function createNoise(ctx) {
+    const size = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, size, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < size; i++) data[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  class MotorVoice {
+    constructor(ctx, offset) {
+      this.ctx = ctx;
+      this.offset = offset;
+
+      this.voiceGain = ctx.createGain();
+      this.voiceGain.gain.value = 0; // Starts silent
+
+      // Tonal Harmonic Bank
+      this.oscillators = [];
+      this.tonalGain = ctx.createGain();
+      this.tonalGain.gain.value = 0.5;
+      for(let i=1; i<=5; i++) {
+        let osc = ctx.createOscillator();
+        let g = ctx.createGain();
+        g.gain.value = 1 / Math.pow(i, 1.8);
+        osc.connect(g).connect(this.tonalGain);
+        this.oscillators.push(osc);
+        osc.start();
+      }
+
+      // Broadband Turbulence
+      this.noiseSrc = ctx.createBufferSource();
+      this.noiseSrc.buffer = createNoise(ctx);
+      this.noiseSrc.loop = true;
+      this.bpFilter = ctx.createBiquadFilter();
+      this.bpFilter.type = 'bandpass';
+
+      // AM Modulator (The Chop)
+      this.amGain = ctx.createGain();       // Final broadband output multiplier
+      this.amBaseLevel = ctx.createGain();  // The "unchop" static floor
+      this.amModDepth = ctx.createGain();   // The depth of the sine wave chop
+      this.amOsc = ctx.createOscillator();  // The rotational frequency
+
+      // Routing Turbulence
+      this.noiseSrc.connect(this.bpFilter);
+      this.bpFilter.connect(this.amGain);
+      this.amGain.connect(this.voiceGain);
+
+      // Routing AM Controllers
+      // 1. Static level
+      this.amBaseLevel.connect(this.amGain.gain);
+      // 2. Modulated level
+      this.amOsc.connect(this.amModDepth).connect(this.amGain.gain);
+
+      this.tonalGain.connect(this.voiceGain);
+
+      this.noiseSrc.start();
+      this.amOsc.start();
+    }
+
+    connect(destination) {
+      this.voiceGain.connect(destination);
+    }
+
+    update(mixerVal) {
+      const now = this.ctx.currentTime;
+
+      if (mixerVal < 0.02) {
+        this.voiceGain.gain.setTargetAtTime(0, now, 0.05);
+        return;
+      }
+      this.voiceGain.gain.setTargetAtTime(0.25, now, 0.05);
+
+      // 1. Jitter (Scales with modifier slider)
+      let chaoticFluctuation = (Math.sin(now * 15 * this.offset) + Math.cos(now * 23)) * 0.015;
+      let effectiveVal = mixerVal + (chaoticFluctuation * modifiers.jitter);
+      effectiveVal = Math.max(0, Math.min(1, effectiveVal));
+
+      // Core Math
+      const rpm = config.maxRPM * effectiveVal * this.offset;
+      const rotHz = rpm / 60;
+      const bpf = rotHz * config.blades;
+
+      // 2. Update Tonal Frequencies
+      this.oscillators.forEach((osc, i) => {
+        let freq = bpf * (i + 1);
+        if (freq < this.ctx.sampleRate / 2 && freq > 0) {
+          osc.frequency.setTargetAtTime(freq, now, 0.015);
+        }
+      });
+
+      // 3. Update Turbulence Filter
+      this.bpFilter.frequency.setTargetAtTime(Math.max(200, bpf * 2.5), now, 0.015);
+      this.bpFilter.Q.setTargetAtTime(0.5 + effectiveVal, now, 0.015);
+
+      // 4. Update AM Chop (Perfect crossfade using slider 0.0 - 1.0)
+      this.amOsc.frequency.setTargetAtTime(rotHz, now, 0.015);
+
+      // If chop is 1.0, base is 0 (all modulation). If chop is 0, base is 1 (steady noise).
+      this.amBaseLevel.gain.setTargetAtTime(1.0 - modifiers.chop, now, 0.05);
+      this.amModDepth.gain.setTargetAtTime(modifiers.chop, now, 0.05);
+    }
+  }
+
+  // --- PHYSICS LOOP ---
+  function processFrame() {
+    // Quad-X Mixer Math
+    let t = inputs.T;
+    let p = inputs.P * 0.3;
+    let r = inputs.R * 0.3;
+    let y = inputs.Y * 0.4;
+
+    let targets = [
+      Math.max(0, Math.min(1, t - p + r - y)), // M1
+      Math.max(0, Math.min(1, t + p + r + y)), // M2
+      Math.max(0, Math.min(1, t - p - r + y)), // M3
+      Math.max(0, Math.min(1, t + p - r - y))  // M4
+    ];
+
+    // Apply Inertia & Update DSP
+    for(let i=0; i<4; i++) {
+      motors[i] += (targets[i] - motors[i]) * config.inertia;
+      if (engineRunning && synthVoices[i]) {
+        synthVoices[i].update(motors[i]);
+      }
+    }
+
+    requestAnimationFrame(processFrame);
+  }
+
+  // --- INIT ---
+  const btn = document.getElementById('engineBtn');
+  btn.addEventListener('click', () => {
+    if (!engineRunning) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // Build Master Chain
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.5; // Master headroom limit
+
+        // Overdrive Node
+        waveShaper = audioCtx.createWaveShaper();
+        waveShaper.curve = makeDistortionCurve(modifiers.drive);
+        waveShaper.oversample = '4x'; // Antialiasing for clean harmonics
+
+        // Comb Filter Nodes
+        dryGain = audioCtx.createGain();
+        dryGain.gain.value = 1.0 - (modifiers.comb * 0.5);
+
+        delayMixGain = audioCtx.createGain();
+        delayMixGain.gain.value = modifiers.comb * 0.8;
+
+        delayNode = audioCtx.createDelay();
+        delayNode.delayTime.value = 0.002; // 2ms frame reflection
+
+        // Graph Routing
+        masterGain.connect(waveShaper);
+        waveShaper.connect(dryGain);
+        waveShaper.connect(delayNode);
+        delayNode.connect(delayMixGain);
+
+        dryGain.connect(audioCtx.destination);
+        delayMixGain.connect(audioCtx.destination);
+
+        // Build 4 Motors
+        config.offsets.forEach((offset) => {
+          let v = new MotorVoice(audioCtx, offset);
+          v.connect(masterGain);
+          synthVoices.push(v);
+        });
+      } else {
+        audioCtx.resume();
+      }
+      engineRunning = true;
+      btn.textContent = "STOP ENGINE";
+      btn.classList.add('active');
+    } else {
+      audioCtx.suspend();
+      engineRunning = false;
+      btn.textContent = "START ENGINE";
+      btn.classList.remove('active');
+      synthVoices.forEach(v => v.voiceGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.01));
+    }
+  });
+
+  processFrame(); // Start loop
+
+</script>
+</body>
+</html>

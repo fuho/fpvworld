@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-use crate::drone::{BatteryConfig, DroneConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FrameConfig, MotorConfig, PropConfig};
 
 pub fn create_micro_whoop_config() -> DroneConfig {
     let arm_length = 0.0325;
@@ -54,6 +54,13 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             cell_count: 1,
             capacity_mah: 200.0,
             c_rating: 30.0,
+        },
+        esc: EscConfig {
+            deadband: 0.02,
+            min_throttle: 0.05,
+            max_throttle: 1.0,
+            throttle_curve: 1.0,
+            response_time: 0.02,
         },
         total_mass_g: 28.0,
         drag_coefficient: 0.8,

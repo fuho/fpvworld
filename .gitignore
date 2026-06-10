@@ -1,5 +1,6 @@
 # Rust
 /target/
+rust/target/
 **/*.rs.bk
 *.pdb
 Cargo.lock
@@ -34,3 +35,6 @@ build/
 # Logs
 logs/
 *.log
+
+# Test artifacts
+.playwright-mcp/

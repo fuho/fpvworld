@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-use crate::drone::{BatteryConfig, DroneConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FrameConfig, MotorConfig, PropConfig};
 
 pub fn create_cinelog35_config() -> DroneConfig {
     let arm_length = 0.071;
@@ -54,6 +54,13 @@ pub fn create_cinelog35_config() -> DroneConfig {
             cell_count: 6,
             capacity_mah: 1100.0,
             c_rating: 120.0,
+        },
+        esc: EscConfig {
+            deadband: 0.01,
+            min_throttle: 0.05,
+            max_throttle: 1.0,
+            throttle_curve: 1.5,
+            response_time: 0.025,
         },
         total_mass_g: 264.0,
         drag_coefficient: 1.0,

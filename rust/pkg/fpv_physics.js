@@ -175,6 +175,18 @@ export class WasmSimulation {
         }
     }
     /**
+     * @param {number} drone_id
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_drone_position(drone_id, x, y, z) {
+        const ret = wasm.wasmsimulation_set_drone_position(this.__wbg_ptr, drone_id, x, y, z);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {

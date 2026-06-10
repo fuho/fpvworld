@@ -25,6 +25,27 @@ pub struct BatteryConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EscConfig {
+    pub deadband: f64,
+    pub min_throttle: f64,
+    pub max_throttle: f64,
+    pub throttle_curve: f64,
+    pub response_time: f64,
+}
+
+impl Default for EscConfig {
+    fn default() -> Self {
+        Self {
+            deadband: 0.02,
+            min_throttle: 0.05,
+            max_throttle: 1.0,
+            throttle_curve: 1.0,
+            response_time: 0.02,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameConfig {
     pub wheelbase_m: f64,
     pub arm_length_m: f64,
@@ -38,6 +59,7 @@ pub struct DroneConfig {
     pub motors: Vec<MotorConfig>,
     pub props: PropConfig,
     pub battery: BatteryConfig,
+    pub esc: EscConfig,
     pub total_mass_g: f64,
     pub drag_coefficient: f64,
     pub cross_sectional_area: f64,
@@ -49,13 +71,27 @@ impl DroneConfig {
     }
 
     pub fn moment_of_inertia(&self) -> DVec3 {
-        let mass = self.total_mass_kg();
-        let arm = self.frame.arm_length_m;
-        DVec3::new(
-            mass * arm * arm / 3.0,
-            mass * arm * arm / 3.0,
-            mass * arm * arm / 6.0,
-        )
+        // Motors as point masses at their arm positions.
+        let mut moi = DVec3::ZERO;
+        let mut motor_mass_kg = 0.0;
+        for motor in &self.motors {
+            let m = motor.weight_g / 1000.0;
+            motor_mass_kg += m;
+            let p = motor.position;
+            moi.x += m * (p.y * p.y + p.z * p.z);
+            moi.y += m * (p.x * p.x + p.z * p.z);
+            moi.z += m * (p.x * p.x + p.y * p.y);
+        }
+
+        // Remaining mass (frame, battery, FC stack) as a flat disc spanning
+        // half the arm length, centered on the body.
+        let central_mass_kg = (self.total_mass_kg() - motor_mass_kg).max(0.0);
+        let r = self.frame.arm_length_m * 0.5;
+        moi.x += central_mass_kg * r * r / 4.0;
+        moi.y += central_mass_kg * r * r / 4.0;
+        moi.z += central_mass_kg * r * r / 2.0;
+
+        moi
     }
 }
 

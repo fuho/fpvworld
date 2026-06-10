@@ -20,6 +20,7 @@ export const wasmsimulation_remove_drone: (a: number, b: number) => number;
 export const wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
 export const wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
+export const wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const wasmsimulation_step: (a: number, b: number) => void;
 export const wasmsimulation_unbind_controller: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;

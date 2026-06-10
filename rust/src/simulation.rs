@@ -46,6 +46,10 @@ impl Drone {
         self.engine.reset();
     }
 
+    pub fn set_position(&mut self, position: glam::DVec3) {
+        self.engine.set_position(position);
+    }
+
     pub fn arm(&mut self) {
         self.engine.arm();
     }

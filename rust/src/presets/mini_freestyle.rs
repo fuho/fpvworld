@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-use crate::drone::{BatteryConfig, DroneConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FrameConfig, MotorConfig, PropConfig};
 
 pub fn create_mini_freestyle_config() -> DroneConfig {
     let arm_length = 0.110;
@@ -54,6 +54,13 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             cell_count: 4,
             capacity_mah: 1300.0,
             c_rating: 100.0,
+        },
+        esc: EscConfig {
+            deadband: 0.03,
+            min_throttle: 0.05,
+            max_throttle: 1.0,
+            throttle_curve: 2.0,
+            response_time: 0.015,
         },
         total_mass_g: 650.0,
         drag_coefficient: 1.2,

@@ -1,5 +1,21 @@
 import * as THREE from 'three';
 
+// Physics frame: x = right/east, y = forward/north, z = up.
+// Three.js frame: x = right/east, y = up, z = toward the default camera (south).
+// Change of basis F maps physics (x, y, z) -> three (x, z, -y): -90deg about X.
+const PHYS_TO_THREE = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+const RENDER_SCALE = 5.0;
+
+// Drone meshes are authored in the physics body frame, so the world rotation
+// is F * q_physics (body rotation first, then change of frame).
+function physicsQuatToThree(q, target) {
+  return target.set(q.x, q.y, q.z, q.w).premultiply(PHYS_TO_THREE);
+}
+
+function physicsVecToThree(v, target) {
+  return target.set(v.x, v.z, -v.y);
+}
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -19,8 +35,13 @@ export class Renderer {
 
     this.droneMeshes = new Map();
 
+    this.activeDroneId = 0;
+    this.targetCameraAngle = 30;
+    this.currentCameraAngle = 30;
+
     this._setupScene();
     this._setupCameras();
+    this._setupDebugView();
 
     window.addEventListener('resize', () => this._onResize());
   }
@@ -53,7 +74,65 @@ export class Renderer {
     gridHelper.position.y = 0.01;
     this.scene.add(gridHelper);
 
+    this._addWorldAxes();
     this._addGates();
+  }
+
+  _addWorldAxes() {
+    const axisLength = 5;
+    const axisWidth = 0.05;
+    
+    const xMat = new THREE.LineBasicMaterial({ color: 0xff0000, linewidth: 3 });
+    const yMat = new THREE.LineBasicMaterial({ color: 0x00ff00, linewidth: 3 });
+    const zMat = new THREE.LineBasicMaterial({ color: 0x0000ff, linewidth: 3 });
+
+    const xGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(axisLength, 0, 0)
+    ]);
+    const yGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, axisLength, 0)
+    ]);
+    const zGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, axisLength)
+    ]);
+
+    this.scene.add(new THREE.Line(xGeo, xMat));
+    this.scene.add(new THREE.Line(yGeo, yMat));
+    this.scene.add(new THREE.Line(zGeo, zMat));
+
+    const labelSize = 0.3;
+    const xLabel = this._createTextSprite('X', 0xff0000, labelSize);
+    xLabel.position.set(axisLength + 0.3, 0, 0);
+    this.scene.add(xLabel);
+
+    const zLabel = this._createTextSprite('Z', 0x00ff00, labelSize);
+    zLabel.position.set(0, axisLength + 0.3, 0);
+    this.scene.add(zLabel);
+
+    const yLabel = this._createTextSprite('Y', 0x0000ff, labelSize);
+    yLabel.position.set(0, 0, axisLength + 0.3);
+    this.scene.add(yLabel);
+  }
+
+  _createTextSprite(text, color, size) {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    canvas.width = 64;
+    canvas.height = 64;
+    context.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
+    context.font = 'Bold 48px Arial';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(text, 32, 32);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    const material = new THREE.SpriteMaterial({ map: texture });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(size, size, 1);
+    return sprite;
   }
 
   _addGates() {
@@ -78,17 +157,218 @@ export class Renderer {
     this.cameras.fpv = new THREE.PerspectiveCamera(120, window.innerWidth / window.innerHeight, 0.01, 500);
     this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
     this.cameras.spv.position.set(-5, 5, -5);
+    this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
+    this.cameras.global.position.set(-8, 8, -8);
+    this.cameras.global.lookAt(0, 0, 0);
     this.activeCamera = this.cameras.fpv;
+    this.cameraOrder = ['fpv', 'spv', 'global'];
+    this.cameraIndex = 0;
+  }
+
+  _setupDebugView() {
+    const debugCanvas = document.getElementById('debug-canvas');
+    this.debugRenderer = new THREE.WebGLRenderer({ canvas: debugCanvas, antialias: true, alpha: true });
+    this.debugRenderer.setPixelRatio(window.devicePixelRatio);
+    this.debugRenderer.setSize(300, 300);
+    this.debugRenderer.setClearColor(0x1a1a2e, 1);
+
+    this.debugScene = new THREE.Scene();
+
+    this.debugCamera = new THREE.OrthographicCamera(-0.3, 0.3, 0.3, -0.3, 0.01, 10);
+    this.debugCamera.position.set(0, 0, 1);
+    this.debugCamera.lookAt(0, 0, 0);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+    this.debugScene.add(ambientLight);
+
+    this.debugDroneGroup = new THREE.Group();
+    this.debugScene.add(this.debugDroneGroup);
+
+    this.debugAxesGroup = new THREE.Group();
+    this.debugScene.add(this.debugAxesGroup);
+    this._createDebugAxes();
+
+    this.debugMotorCylinders = [];
+    this.debugPropDiscs = [];
+    this.debugMotorPositions = [];
+
+    this.debugVelocityArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0.01), 0.1, 0x0088ff, 0.015, 0.008);
+    this.debugVelocityArrow.visible = false;
+    this.debugScene.add(this.debugVelocityArrow);
+
+    this.debugThrustArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0.01), 0.1, 0xff4400, 0.015, 0.008);
+    this.debugThrustArrow.visible = false;
+    this.debugScene.add(this.debugThrustArrow);
+  }
+
+  _createDebugAxes() {
+    const axisLength = 0.25;
+    const xMat = new THREE.LineBasicMaterial({ color: 0xff4444, linewidth: 2 });
+    const yMat = new THREE.LineBasicMaterial({ color: 0x44ff44, linewidth: 2 });
+
+    const xGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0.001),
+      new THREE.Vector3(axisLength, 0, 0.001)
+    ]);
+    const yGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0.001),
+      new THREE.Vector3(0, axisLength, 0.001)
+    ]);
+
+    this.debugAxesGroup.add(new THREE.Line(xGeo, xMat));
+    this.debugAxesGroup.add(new THREE.Line(yGeo, yMat));
+
+    const xLabel = this._createTextSprite('X', 0xff4444, 0.04);
+    xLabel.position.set(axisLength + 0.02, 0, 0.001);
+    this.debugAxesGroup.add(xLabel);
+
+    const yLabel = this._createTextSprite('Y', 0x44ff44, 0.04);
+    yLabel.position.set(0, axisLength + 0.02, 0.001);
+    this.debugAxesGroup.add(yLabel);
+  }
+
+  _initDebugDrone(config) {
+    while (this.debugDroneGroup.children.length > 0) {
+      this.debugDroneGroup.remove(this.debugDroneGroup.children[0]);
+    }
+    this.debugMotorCylinders = [];
+    this.debugPropDiscs = [];
+    this.debugMotorPositions = [];
+
+    const scale = 3.0;
+    const armMat = new THREE.LineBasicMaterial({ color: 0x888888, linewidth: 2 });
+
+    for (let i = 0; i < config.motors.length; i++) {
+      const motor = config.motors[i];
+      const physX = motor.position[0] * scale;
+      const physY = motor.position[1] * scale;
+
+      const armGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0.001),
+        new THREE.Vector3(physX, physY, 0.001)
+      ]);
+      const arm = new THREE.Line(armGeo, armMat);
+      this.debugDroneGroup.add(arm);
+    }
+
+    const propRadius = (config.props.diameter_m / 2) * scale;
+    const propColors = [0xff4444, 0xff4444, 0x44ff44, 0x44ff44];
+
+    for (let i = 0; i < config.motors.length; i++) {
+      const motor = config.motors[i];
+      const physX = motor.position[0] * scale;
+      const physY = motor.position[1] * scale;
+
+      const motorRadius = 0.008 * scale;
+      const motorGeo = new THREE.CircleGeometry(motorRadius, 16);
+      const motorMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+      const motorMesh = new THREE.Mesh(motorGeo, motorMat);
+      motorMesh.position.set(physX, physY, 0.002);
+      this.debugDroneGroup.add(motorMesh);
+      this.debugMotorCylinders.push(motorMesh);
+
+      const propGeo = new THREE.CircleGeometry(propRadius, 24);
+      const propMat = new THREE.MeshBasicMaterial({ 
+        color: propColors[i], 
+        transparent: true, 
+        opacity: 0.6,
+        side: THREE.DoubleSide
+      });
+      const prop = new THREE.Mesh(propGeo, propMat);
+      prop.position.set(physX, physY, 0.003);
+      this.debugDroneGroup.add(prop);
+      this.debugPropDiscs.push(prop);
+
+      this.debugMotorPositions.push(new THREE.Vector3(physX, physY, 0));
+    }
+
+    const centerGeo = new THREE.CircleGeometry(0.006 * scale, 12);
+    const centerMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+    const center = new THREE.Mesh(centerGeo, centerMat);
+    center.position.set(0, 0, 0.004);
+    this.debugDroneGroup.add(center);
+
+    // Nose indicator: forward is +Y in the physics frame.
+    const frontGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0.005),
+      new THREE.Vector3(0, 0.02 * scale, 0.005)
+    ]);
+    const frontMat = new THREE.LineBasicMaterial({ color: 0xffff00, linewidth: 2 });
+    const frontLine = new THREE.Line(frontGeo, frontMat);
+    this.debugDroneGroup.add(frontLine);
+  }
+
+  updateDebugView(state, config) {
+    if (!this.debugMotorCylinders.length) {
+      this._initDebugDrone(config);
+    }
+
+    for (let i = 0; i < state.motors.length; i++) {
+      const motor = state.motors[i];
+      const cylinder = this.debugMotorCylinders[i];
+      const disc = this.debugPropDiscs[i];
+
+      if (cylinder) {
+        const maxRpm = config.battery.cell_count * config.motors[i].kv * 3.7;
+        const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
+        
+        const color = new THREE.Color();
+        if (rpmRatio < 0.5) {
+          color.setRGB(rpmRatio * 2, 1, 0);
+        } else {
+          color.setRGB(1, 2 - rpmRatio * 2, 0);
+        }
+        cylinder.material.color = color;
+
+        const scale = 1 + rpmRatio * 0.5;
+        disc.scale.set(scale, scale, 1);
+        disc.material.opacity = 0.3 + rpmRatio * 0.4;
+      }
+    }
+
+    // The debug scene is drawn directly in physics coordinates (x east, y north,
+    // z toward the top-down camera), so the physics quaternion applies as-is.
+    const q = state.orientation;
+    const physicsQ = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+    this.debugDroneGroup.quaternion.copy(physicsQ);
+
+    const vel = state.linear_velocity;
+    const velLength = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
+    const velHorizontal = Math.sqrt(vel.x * vel.x + vel.y * vel.y);
+    if (velLength > 0.01 && velHorizontal > 1e-6) {
+      this.debugVelocityArrow.setDirection(new THREE.Vector3(vel.x / velHorizontal, vel.y / velHorizontal, 0));
+      this.debugVelocityArrow.setLength(Math.min(velLength * 0.05, 0.15), 0.015, 0.008);
+      this.debugVelocityArrow.visible = true;
+    } else {
+      this.debugVelocityArrow.visible = false;
+    }
+
+    let totalThrust = 0;
+    for (const motor of state.motors) {
+      totalThrust += motor.thrust;
+    }
+    if (totalThrust > 0.01) {
+      const thrustDir = new THREE.Vector3(0, 0, 1).applyQuaternion(physicsQ);
+      this.debugThrustArrow.setDirection(thrustDir);
+      this.debugThrustArrow.setLength(Math.min(totalThrust * 0.02, 0.15), 0.015, 0.008);
+      this.debugThrustArrow.visible = true;
+    } else {
+      this.debugThrustArrow.visible = false;
+    }
+  }
+
+  renderDebug() {
+    if (this.debugRenderer && this.debugScene && this.debugCamera) {
+      this.debugRenderer.render(this.debugScene, this.debugCamera);
+    }
   }
 
   switchCamera() {
-    if (this.cameraMode === 'fpv') {
-      this.cameraMode = 'spv';
-      this.activeCamera = this.cameras.spv;
-    } else {
-      this.cameraMode = 'fpv';
-      this.activeCamera = this.cameras.fpv;
-    }
+    this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
+    this.cameraMode = this.cameraOrder[this.cameraIndex];
+    this.activeCamera = this.cameras[this.cameraMode];
     return this.cameraMode;
   }
 
@@ -96,62 +376,90 @@ export class Renderer {
     return this.cameraMode;
   }
 
+  setCameraAngle(degrees) {
+    this.targetCameraAngle = Math.max(-10, Math.min(50, degrees));
+  }
+
+  setActiveDrone(id) {
+    this.activeDroneId = id;
+  }
+
   addDrone(id, config) {
     const group = new THREE.Group();
 
-    const armLength = config.frame.arm_length_m;
-    const armMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+    // Geometry is authored in the physics body frame: x = right, y = forward, z = up.
+    const s = RENDER_SCALE;
+    const wheelbase = config.frame.wheelbase_m * s;
+    const propRadius = (config.props.diameter_m / 2) * s;
+    const bodyW = wheelbase * 0.3;
+    const bodyL = wheelbase * 0.45;
+    const bodyH = wheelbase * 0.12;
+    const motorRadius = wheelbase * 0.045;
+    const motorHeight = bodyH;
+    const propColors = [0xff3333, 0xff3333, 0x33ff33, 0x33ff33];
 
     for (let i = 0; i < config.motors.length; i++) {
       const motor = config.motors[i];
-      const armGeo = new THREE.CylinderGeometry(0.005, 0.005, armLength, 8);
+      // glam vectors serialize over WASM as [x, y, z] arrays.
+      const physX = motor.position[0] * s;
+      const physY = motor.position[1] * s;
+
+      const armLength = Math.sqrt(physX * physX + physY * physY);
+      const armGeo = new THREE.CylinderGeometry(wheelbase * 0.02, wheelbase * 0.02, armLength, 8);
+      const armMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
       const arm = new THREE.Mesh(armGeo, armMat);
       arm.castShadow = true;
-
-      const midX = motor.position.x / 2;
-      const midY = motor.position.y / 2;
-      arm.position.set(midX, midY, 0);
-
-      const angle = Math.atan2(motor.position.y, motor.position.x);
-      arm.rotation.z = -(Math.PI / 2 - angle);
-
+      arm.position.set(physX / 2, physY / 2, 0);
+      // Cylinder axis is +Y; spin it within the XY plane to point at the motor.
+      arm.rotation.z = Math.atan2(physY, physX) - Math.PI / 2;
       group.add(arm);
-    }
 
-    const centerGeo = new THREE.BoxGeometry(0.06, 0.06, 0.015);
-    const centerMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
-    const center = new THREE.Mesh(centerGeo, centerMat);
-    center.castShadow = true;
-    group.add(center);
+      const motorGeo = new THREE.CylinderGeometry(motorRadius, motorRadius, motorHeight, 12);
+      const motorMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
+      const motorMesh = new THREE.Mesh(motorGeo, motorMat);
+      motorMesh.castShadow = true;
+      motorMesh.position.set(physX, physY, motorHeight / 2);
+      motorMesh.rotation.x = Math.PI / 2; // cylinder axis +Y -> +Z
+      motorMesh.userData.motorIndex = i;
+      group.add(motorMesh);
 
-    const propRadius = config.props.diameter_m / 2;
-    const propColors = [0xff0000, 0xff0000, 0x00ff00, 0x00ff00];
-
-    for (let i = 0; i < config.motors.length; i++) {
-      const motor = config.motors[i];
-      const propGeo = new THREE.RingGeometry(propRadius * 0.3, propRadius, 24);
+      const propGeo = new THREE.CircleGeometry(propRadius, 24);
       const propMat = new THREE.MeshBasicMaterial({
         color: propColors[i],
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.45,
       });
-      const prop = new THREE.Mesh(propGeo, propMat);
-      prop.position.set(motor.position.x, motor.position.y, 0.01);
+      const prop = new THREE.Mesh(propGeo, propMat); // circle already faces +Z
+      prop.position.set(physX, physY, motorHeight + wheelbase * 0.015);
       prop.userData.motorIndex = i;
       group.add(prop);
     }
 
-    const cameraGeo = new THREE.BoxGeometry(0.02, 0.02, 0.02);
-    const cameraMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
+    const bodyGeo = new THREE.BoxGeometry(bodyW, bodyL, bodyH);
+    const bodyMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.castShadow = true;
+    group.add(body);
+
+    // FPV camera pod on the nose, tilted up like the real camera.
+    const camSize = wheelbase * 0.08;
+    const cameraGeo = new THREE.ConeGeometry(camSize, camSize * 2, 4);
+    const cameraMat = new THREE.MeshLambertMaterial({ color: 0x3399ff });
     const cameraMesh = new THREE.Mesh(cameraGeo, cameraMat);
-    cameraMesh.position.set(0.04, 0, 0.01);
+    const camPos = new THREE.Vector3(0, bodyL / 2 + camSize, bodyH * 0.4);
+    cameraMesh.position.copy(camPos);
+    cameraMesh.rotation.x = THREE.MathUtils.degToRad(30); // cone apex +Y -> forward + uptilt
     group.add(cameraMesh);
 
-    group.rotation.x = -Math.PI / 2;
+    // Rest the model on its body bottom when the physics CoG sits at z = 0.
+    group.userData.groundOffset = bodyH / 2 + wheelbase * 0.02;
+    group.userData.cameraLocalPos = camPos.clone();
 
     this.scene.add(group);
     this.droneMeshes.set(id, group);
+    this.droneConfigs = this.droneConfigs || new Map();
+    this.droneConfigs.set(id, config);
   }
 
   removeDrone(id) {
@@ -162,35 +470,63 @@ export class Renderer {
     }
   }
 
-  updateDrone(id, state) {
+  updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);
     if (!mesh) return;
 
-    mesh.position.set(state.position.x, state.position.y, state.position.z);
+    const groundOffset = mesh.userData.groundOffset || 0;
+    mesh.position.set(state.position.x, state.position.z + groundOffset, -state.position.y);
+    physicsQuatToThree(state.orientation, mesh.quaternion);
 
-    const q = state.orientation;
-    const threeQ = new THREE.Quaternion(q.x, q.y, q.z, q.w);
-    const baseRotation = new THREE.Quaternion();
-    baseRotation.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-    threeQ.premultiply(baseRotation);
-    mesh.quaternion.copy(threeQ);
+    mesh.visible = this.cameraMode !== 'fpv' || id !== this.activeDroneId;
 
-    if (this.cameraMode === 'fpv' && this.droneMeshes.size > 0) {
-      const fpvMesh = this.droneMeshes.get(id);
-      if (fpvMesh) {
-        const offset = new THREE.Vector3(0.04, 0, 0.02);
-        offset.applyQuaternion(mesh.quaternion);
-        this.cameras.fpv.position.copy(mesh.position).add(offset);
-        const lookDir = new THREE.Vector3(1, 0, 0);
-        lookDir.applyQuaternion(mesh.quaternion);
-        this.cameras.fpv.lookAt(mesh.position.clone().add(lookDir));
-      }
+    // Cameras track only the drone being flown.
+    if (id !== this.activeDroneId) return;
+
+    if (this.cameraMode === 'fpv') {
+      this.currentCameraAngle += (this.targetCameraAngle - this.currentCameraAngle) * 0.1;
+      const cameraOffset = (mesh.userData.cameraLocalPos || new THREE.Vector3()).clone();
+      cameraOffset.applyQuaternion(mesh.quaternion);
+      this.cameras.fpv.position.copy(mesh.position).add(cameraOffset);
+
+      // Body frame: forward is +Y, tilted up by the camera angle about body X.
+      const rad = THREE.MathUtils.degToRad(this.currentCameraAngle);
+      const lookDir = new THREE.Vector3(0, Math.cos(rad), Math.sin(rad));
+      lookDir.applyQuaternion(mesh.quaternion);
+      // Roll with the drone: camera up is the body's up, not the world's.
+      this.cameras.fpv.up.set(0, 0, 1).applyQuaternion(mesh.quaternion);
+      this.cameras.fpv.lookAt(this.cameras.fpv.position.clone().add(lookDir));
     }
 
-    if (this.cameraMode === 'spv') {
-      const targetPos = mesh.position.clone().add(new THREE.Vector3(-5, 5, -5));
-      this.cameras.spv.position.lerp(targetPos, 0.05);
+    if (this.cameraMode === 'spv' && config) {
+      const droneSize = config.frame.wheelbase_m * RENDER_SCALE;
+
+      // Yaw-only forward (projected onto the horizontal plane) keeps the chase
+      // camera horizon-aligned regardless of drone roll/pitch.
+      const q = state.orientation;
+      const physicsQ = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+      const fwd = new THREE.Vector3(0, 1, 0).applyQuaternion(physicsQ);
+      fwd.z = 0;
+      if (!this._spvForward) this._spvForward = new THREE.Vector3(0, 1, 0);
+      if (fwd.lengthSq() > 1e-4) {
+        this._spvForward.copy(fwd.normalize());
+      }
+      const f = this._spvForward;
+
+      // Two drone-lengths behind, one above (computed in physics coords).
+      const camPhys = new THREE.Vector3(
+        state.position.x - f.x * droneSize * 2,
+        state.position.y - f.y * droneSize * 2,
+        state.position.z + droneSize,
+      );
+      const camThree = physicsVecToThree(camPhys, new THREE.Vector3());
+      this.cameras.spv.position.lerp(camThree, 0.15);
+      this.cameras.spv.up.set(0, 1, 0);
       this.cameras.spv.lookAt(mesh.position);
+    }
+
+    if (this.cameraMode === 'global') {
+      this.cameras.global.lookAt(mesh.position);
     }
   }
 

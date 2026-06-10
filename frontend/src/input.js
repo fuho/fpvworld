@@ -1,3 +1,5 @@
+import { ControllerMapping, createControllerPanel, showNoController } from './controller-mapping.js';
+
 const keyboardState = {};
 const keyJustPressed = {};
 
@@ -20,6 +22,25 @@ const KEY_MAP = {
   'Digit3': 'selectDrone2',
 };
 
+let controllerMapping = null;
+let keyboardThrottle = 0;
+
+const axisMultipliers = {
+  pitch: 1.0,
+  roll: 1.0,
+  yaw: 1.0,
+};
+
+export function getAxisMultipliers() {
+  return axisMultipliers;
+}
+
+export function setAxisMultiplier(axis, value) {
+  if (axis in axisMultipliers) {
+    axisMultipliers[axis] = value;
+  }
+}
+
 export function initInput() {
   window.addEventListener('keydown', (e) => {
     if (!keyboardState[e.code]) {
@@ -34,18 +55,27 @@ export function initInput() {
 
   window.addEventListener('gamepadconnected', (e) => {
     console.log('Gamepad connected:', e.gamepad.id, 'with', e.gamepad.buttons.length, 'buttons and', e.gamepad.axes.length, 'axes');
+    controllerMapping = new ControllerMapping(e.gamepad.id, e.gamepad.axes.length, e.gamepad.buttons.length);
+    createControllerPanel(e.gamepad.id, e.gamepad.axes.length, e.gamepad.buttons.length, controllerMapping);
   });
 
   window.addEventListener('gamepaddisconnected', (e) => {
     console.log('Gamepad disconnected:', e.gamepad.id);
+    controllerMapping = null;
+    showNoController();
   });
 
-  // Check for already connected gamepads
   const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const gp of gamepads) {
     if (gp) {
       console.log('Gamepad already connected:', gp.id, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
+      controllerMapping = new ControllerMapping(gp.id, gp.axes.length, gp.buttons.length);
+      createControllerPanel(gp.id, gp.axes.length, gp.buttons.length, controllerMapping);
     }
+  }
+
+  if (!controllerMapping) {
+    showNoController();
   }
 }
 
@@ -62,28 +92,34 @@ export function readInput() {
 
   const gamepad = navigator.getGamepads ? navigator.getGamepads()[0] : null;
 
-  if (gamepad) {
-    input.throttle = (gamepad.axes[3] + 1) / 2;
-    input.yaw = gamepad.axes[2];
-    input.pitch = -gamepad.axes[1];
-    input.roll = gamepad.axes[0];
-
-    const armButton = gamepad.buttons[0] || gamepad.buttons[1];
-    input.armed = armButton ? armButton.pressed : false;
+  if (gamepad && controllerMapping) {
+    const mapped = controllerMapping.getMappedInput(gamepad);
+    input.throttle = mapped.throttle;
+    input.yaw = mapped.yaw;
+    input.pitch = mapped.pitch;
+    input.roll = mapped.roll;
+    input.aux1 = mapped.aux1;
+    input.aux2 = mapped.aux2;
   }
 
   if (keyboardState['ShiftLeft'] || keyboardState['ShiftRight']) {
-    input.throttle = Math.min(1, input.throttle + 0.02);
+    keyboardThrottle = Math.min(1, keyboardThrottle + 0.02);
   }
   if (keyboardState['ControlLeft'] || keyboardState['ControlRight']) {
-    input.throttle = Math.max(0, input.throttle - 0.02);
+    keyboardThrottle = Math.max(0, keyboardThrottle - 0.02);
   }
+  // Keyboard throttle is a persistent ramp; the gamepad stick wins when present.
+  input.throttle = Math.max(input.throttle, keyboardThrottle);
   if (keyboardState['KeyQ']) input.yaw = -1;
   if (keyboardState['KeyE']) input.yaw = 1;
   if (keyboardState['KeyW']) input.pitch = 1;
   if (keyboardState['KeyS']) input.pitch = -1;
   if (keyboardState['KeyA']) input.roll = -1;
   if (keyboardState['KeyD']) input.roll = 1;
+
+  input.pitch *= axisMultipliers.pitch;
+  input.roll *= axisMultipliers.roll;
+  input.yaw *= axisMultipliers.yaw;
 
   return input;
 }
@@ -104,17 +140,8 @@ export function consumeJustPressed() {
 export function getStickPositions() {
   const gamepad = navigator.getGamepads ? navigator.getGamepads()[0] : null;
 
-  if (gamepad) {
-    return {
-      left: {
-        x: gamepad.axes[2],
-        y: -gamepad.axes[3],
-      },
-      right: {
-        x: gamepad.axes[0],
-        y: -gamepad.axes[1],
-      },
-    };
+  if (gamepad && controllerMapping) {
+    return controllerMapping.getStickPositions(gamepad);
   }
 
   let lx = 0, ly = 0, rx = 0, ry = 0;
@@ -131,4 +158,8 @@ export function getStickPositions() {
     left: { x: lx, y: ly },
     right: { x: rx, y: ry },
   };
+}
+
+export function getControllerMapping() {
+  return controllerMapping;
 }

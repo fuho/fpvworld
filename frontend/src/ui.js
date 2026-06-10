@@ -4,8 +4,10 @@ const stickLeft = document.getElementById('stick-left');
 const stickRight = document.getElementById('stick-right');
 const telemetryEl = document.getElementById('telemetry');
 const statusEl = document.getElementById('status');
+const cameraModeEl = document.getElementById('camera-mode');
+const debugInfoEl = document.getElementById('debug-info');
 
-export function updateUI(state, droneName, cameraMode, armed) {
+export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -23,11 +25,14 @@ export function updateUI(state, droneName, cameraMode, armed) {
 
   const pos = state.position;
   const vel = state.linear_velocity;
+  const angVel = state.angular_velocity;
   const speed = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
 
   telemetryEl.innerHTML = `
     <div>POS: ${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}m</div>
-    <div>VEL: ${speed.toFixed(2)} m/s</div>
+    <div>VEL: ${vel.x.toFixed(2)}, ${vel.y.toFixed(2)}, ${vel.z.toFixed(2)} m/s</div>
+    <div>SPD: ${speed.toFixed(2)} m/s</div>
+    <div>AVEL: ${angVel.x.toFixed(1)}, ${angVel.y.toFixed(1)}, ${angVel.z.toFixed(1)} rad/s</div>
     <div>VCC: ${state.battery_voltage.toFixed(1)}V</div>
     <div>BAT: ${state.battery_remaining_mah.toFixed(0)} mAh</div>
     <div>RPM: ${state.motors.map(m => m.current_rpm.toFixed(0)).join(' | ')}</div>
@@ -35,7 +40,53 @@ export function updateUI(state, droneName, cameraMode, armed) {
 
   statusEl.innerHTML = `
     <div>${droneName}</div>
-    <div>CAM: ${cameraMode.toUpperCase()}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
   `;
+
+  const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW' };
+  cameraModeEl.textContent = `${cameraLabels[cameraMode] || cameraMode.toUpperCase()} ${cameraAngle}°`;
+
+  if (debugInfoEl) {
+    let totalThrust = 0;
+    for (const motor of state.motors) {
+      totalThrust += motor.thrust;
+    }
+    
+    const q = state.orientation;
+    const roll = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)) * 180 / Math.PI;
+    const pitch = Math.asin(2 * (q.w * q.y - q.z * q.x)) * 180 / Math.PI;
+    const yaw = Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 180 / Math.PI;
+    
+    debugInfoEl.innerHTML = `
+      <div class="debug-section">
+        <div class="debug-title">POSITION (m)</div>
+        <div class="debug-row"><span class="axis-x">X:</span> ${pos.x.toFixed(3)}</div>
+        <div class="debug-row"><span class="axis-y">Y:</span> ${pos.y.toFixed(3)}</div>
+        <div class="debug-row"><span class="axis-z">Z:</span> ${pos.z.toFixed(3)}</div>
+      </div>
+      <div class="debug-section">
+        <div class="debug-title">VELOCITY (m/s)</div>
+        <div class="debug-row"><span class="axis-x">X:</span> ${vel.x.toFixed(3)}</div>
+        <div class="debug-row"><span class="axis-y">Y:</span> ${vel.y.toFixed(3)}</div>
+        <div class="debug-row"><span class="axis-z">Z:</span> ${vel.z.toFixed(3)}</div>
+      </div>
+      <div class="debug-section">
+        <div class="debug-title">ANGULAR VEL (rad/s)</div>
+        <div class="debug-row"><span class="axis-x">X:</span> ${angVel.x.toFixed(2)}</div>
+        <div class="debug-row"><span class="axis-y">Y:</span> ${angVel.y.toFixed(2)}</div>
+        <div class="debug-row"><span class="axis-z">Z:</span> ${angVel.z.toFixed(2)}</div>
+      </div>
+      <div class="debug-section">
+        <div class="debug-title">ORIENTATION (deg)</div>
+        <div class="debug-row"><span class="axis-x">Roll:</span> ${roll.toFixed(1)}°</div>
+        <div class="debug-row"><span class="axis-y">Pitch:</span> ${pitch.toFixed(1)}°</div>
+        <div class="debug-row"><span class="axis-z">Yaw:</span> ${yaw.toFixed(1)}°</div>
+      </div>
+      <div class="debug-section">
+        <div class="debug-title">FORCES</div>
+        <div class="debug-row">Thrust: ${totalThrust.toFixed(2)} N</div>
+        <div class="debug-row">On Ground: ${state.on_ground ? 'YES' : 'NO'}</div>
+      </div>
+    `;
+  }
 }
