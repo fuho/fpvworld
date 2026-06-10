@@ -16,9 +16,13 @@ const PID_FIELDS = [
 
 let panelEl = null;
 let visible = false;
+let lastGetConfig = null;
+let lastApplyConfig = null;
 
 export function toggleTuningPanel(getConfig, applyConfig) {
   visible = !visible;
+  lastGetConfig = getConfig;
+  lastApplyConfig = applyConfig;
   if (!visible) {
     if (panelEl) panelEl.style.display = 'none';
     return;
@@ -26,10 +30,17 @@ export function toggleTuningPanel(getConfig, applyConfig) {
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'tuning-panel';
-    document.getElementById('ui-overlay').appendChild(panelEl);
+    document.getElementById('right-stack').appendChild(panelEl);
   }
   render(getConfig, applyConfig);
   panelEl.style.display = 'block';
+}
+
+/// Re-render with current values (e.g. after switching the active drone).
+export function refreshTuningPanel() {
+  if (visible && panelEl && lastGetConfig) {
+    render(lastGetConfig, lastApplyConfig);
+  }
 }
 
 export function isTuningPanelVisible() {

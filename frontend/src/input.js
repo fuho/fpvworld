@@ -17,7 +17,6 @@ const KEY_MAP = {
   'Space': 'toggleArm',
   'KeyR': 'reset',
   'KeyV': 'switchCamera',
-  'KeyP': 'toggleEngine',
   'KeyT': 'toggleTuning',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
@@ -26,22 +25,6 @@ const KEY_MAP = {
 
 let controllerMapping = null;
 let keyboardThrottle = 0;
-
-const axisMultipliers = {
-  pitch: 1.0,
-  roll: 1.0,
-  yaw: 1.0,
-};
-
-export function getAxisMultipliers() {
-  return axisMultipliers;
-}
-
-export function setAxisMultiplier(axis, value) {
-  if (axis in axisMultipliers) {
-    axisMultipliers[axis] = value;
-  }
-}
 
 // Don't fly the drone while the user is typing in a form field.
 function isTyping(e) {
@@ -125,10 +108,6 @@ export function readInput() {
   if (keyboardState['KeyS']) input.pitch = -1;
   if (keyboardState['KeyA']) input.roll = -1;
   if (keyboardState['KeyD']) input.roll = 1;
-
-  input.pitch *= axisMultipliers.pitch;
-  input.roll *= axisMultipliers.roll;
-  input.yaw *= axisMultipliers.yaw;
 
   return input;
 }

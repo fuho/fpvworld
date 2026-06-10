@@ -325,6 +325,61 @@ mod tests {
     }
 
     #[test]
+    fn test_initial_state() {
+        let physics = RealisticPhysics::new(create_micro_whoop_config());
+        let state = physics.get_state();
+        assert_eq!(state.position, DVec3::ZERO);
+        assert_eq!(state.orientation, DQuat::IDENTITY);
+        assert!(!state.armed);
+        assert!(state.on_ground);
+    }
+
+    #[test]
+    fn test_stays_grounded_at_idle() {
+        let config = create_micro_whoop_config();
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..1000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(state.on_ground, "idle thrust must not lift the drone");
+        assert_eq!(state.position.z, 0.0);
+    }
+
+    #[test]
+    fn test_gravity_in_air() {
+        let mut physics = airborne();
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        physics.step(0.001, &input);
+        assert!(physics.get_state().linear_velocity.z < 0.0);
+    }
+
+    #[test]
+    fn test_no_nan_with_dead_battery() {
+        let mut config = create_micro_whoop_config();
+        config.battery.cell_count = 0; // nominal voltage 0 -> max_rpm 0
+
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 5.0);
+
+        let input = input_with(1.0, 0.0, 0.5, 0.0);
+        for _ in 0..200 {
+            physics.step(0.001, &input);
+        }
+
+        let state = physics.get_state();
+        assert!(state.position.is_finite());
+        assert!(state.orientation.is_finite());
+        assert!(state.angular_velocity.is_finite());
+        for motor in &state.motors {
+            assert!(motor.thrust.is_finite() && motor.current_rpm.is_finite());
+        }
+    }
+
+    #[test]
     fn test_holds_attitude_hands_off() {
         // Centered sticks: the rate loop should hold near-zero body rates
         // despite gyro noise; the quad stays essentially level.

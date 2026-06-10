@@ -128,27 +128,6 @@ impl WasmSimulation {
         Ok(())
     }
 
-    /// Switch the physics engine ("simple" | "realistic") mid-flight; the
-    /// drone keeps its position, orientation, and velocities.
-    pub fn set_drone_engine(&mut self, drone_id: DroneId, engine: &str) -> Result<(), JsError> {
-        let kind = physics::EngineKind::from_name(engine)
-            .ok_or_else(|| JsError::new(&format!("Unknown engine: {}", engine)))?;
-        let drone = self
-            .sim
-            .get_drone_mut(drone_id)
-            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
-        drone.set_engine_kind(kind);
-        Ok(())
-    }
-
-    pub fn get_drone_engine(&self, drone_id: DroneId) -> Result<String, JsError> {
-        let drone = self
-            .sim
-            .get_drone(drone_id)
-            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
-        Ok(drone.engine_kind().name().to_string())
-    }
-
     pub fn set_drone_position(
         &mut self,
         drone_id: DroneId,

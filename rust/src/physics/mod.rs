@@ -1,5 +1,4 @@
 pub mod realistic;
-pub mod simple;
 
 use glam::DVec3;
 
@@ -18,62 +17,26 @@ pub trait PhysicsEngine {
     fn disarm(&mut self);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineKind {
-    Simple,
-    Realistic,
-}
-
-impl EngineKind {
-    pub fn name(&self) -> &'static str {
-        match self {
-            EngineKind::Simple => "simple",
-            EngineKind::Realistic => "realistic",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "simple" => Some(EngineKind::Simple),
-            "realistic" => Some(EngineKind::Realistic),
-            _ => None,
-        }
-    }
-}
-
+/// Engine dispatch. Single variant today; future engines (e.g. a blade-element
+/// model) slot in as new variants without touching call sites.
 #[derive(Debug)]
 pub enum EngineType {
-    Simple(simple::SimplePhysics),
     Realistic(realistic::RealisticPhysics),
 }
 
 impl EngineType {
-    pub fn new(kind: EngineKind, config: DroneConfig) -> Self {
-        match kind {
-            EngineKind::Simple => EngineType::Simple(simple::SimplePhysics::new(config)),
-            EngineKind::Realistic => {
-                EngineType::Realistic(realistic::RealisticPhysics::new(config))
-            }
-        }
-    }
-
-    pub fn kind(&self) -> EngineKind {
-        match self {
-            EngineType::Simple(_) => EngineKind::Simple,
-            EngineType::Realistic(_) => EngineKind::Realistic,
-        }
+    pub fn new(config: DroneConfig) -> Self {
+        EngineType::Realistic(realistic::RealisticPhysics::new(config))
     }
 
     fn inner(&self) -> &dyn PhysicsEngine {
         match self {
-            EngineType::Simple(e) => e,
             EngineType::Realistic(e) => e,
         }
     }
 
     fn inner_mut(&mut self) -> &mut dyn PhysicsEngine {
         match self {
-            EngineType::Simple(e) => e,
             EngineType::Realistic(e) => e,
         }
     }

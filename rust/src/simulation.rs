@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
-use crate::physics::{EngineKind, EngineType};
+use crate::physics::EngineType;
 
 pub type DroneId = u32;
 pub type ControllerId = u32;
@@ -21,24 +21,8 @@ pub struct Drone {
 
 impl Drone {
     pub fn new(id: DroneId, config: DroneConfig) -> Self {
-        let engine = EngineType::new(EngineKind::Simple, config.clone());
+        let engine = EngineType::new(config.clone());
         Self { id, config, engine }
-    }
-
-    /// Swap the physics engine, carrying the full drone state across so the
-    /// switch can happen mid-flight.
-    pub fn set_engine_kind(&mut self, kind: EngineKind) {
-        if self.engine.kind() == kind {
-            return;
-        }
-        let state = self.engine.get_state().clone();
-        let mut engine = EngineType::new(kind, self.config.clone());
-        engine.set_state(state);
-        self.engine = engine;
-    }
-
-    pub fn engine_kind(&self) -> EngineKind {
-        self.engine.kind()
     }
 
     pub fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState {
@@ -219,24 +203,21 @@ mod tests {
     use crate::presets::micro_whoop::create_micro_whoop_config;
 
     #[test]
-    fn test_engine_switch_preserves_state() {
+    fn test_set_config_preserves_state() {
         let mut sim = Simulation::new();
         let id = sim.add_drone(create_micro_whoop_config());
         let drone = sim.get_drone_mut(id).unwrap();
-        assert_eq!(drone.engine_kind(), EngineKind::Simple);
 
         drone.engine.set_position(glam::DVec3::new(1.0, 2.0, 3.0));
         drone.arm();
-        drone.set_engine_kind(EngineKind::Realistic);
 
-        assert_eq!(drone.engine_kind(), EngineKind::Realistic);
+        let mut config = create_micro_whoop_config();
+        config.fc.pid.roll.p *= 2.0;
+        drone.set_config(config);
+
         let state = drone.get_state();
         assert_eq!(state.position, glam::DVec3::new(1.0, 2.0, 3.0));
-        assert!(state.armed, "armed flag must survive the engine swap");
-
-        // Switching back also keeps state.
-        drone.set_engine_kind(EngineKind::Simple);
-        assert_eq!(drone.get_state().position, glam::DVec3::new(1.0, 2.0, 3.0));
+        assert!(state.armed, "armed flag must survive a config change");
     }
 
     #[test]

@@ -38,10 +38,23 @@
       line-height: 1.6;
       text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
     }
-    #status {
-      position: absolute;
+    /* All right-edge panels live in one column so they can never overlap. */
+    #right-stack {
+      position: fixed;
       top: 10px;
       right: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      z-index: 25;
+      pointer-events: none;
+      max-height: calc(100vh - 330px); /* keep clear of the debug view */
+    }
+    #right-stack > * {
+      pointer-events: auto;
+    }
+    #status {
       color: #ffaa00;
       font-size: 12px;
       text-align: right;
@@ -109,31 +122,6 @@
       text-align: center;
       line-height: 1.8;
     }
-    .multiplier-control {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
-    .multiplier-control label {
-      color: #00ff88;
-      font-size: 11px;
-      font-weight: bold;
-    }
-    .multiplier-control select {
-      background: rgba(30, 30, 50, 0.9);
-      color: #00ff88;
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 3px;
-      padding: 4px 8px;
-      font-size: 11px;
-      font-family: 'Courier New', monospace;
-      cursor: pointer;
-    }
-    .multiplier-control select:focus {
-      outline: none;
-      border-color: #00ff88;
-    }
     #loading {
       position: fixed;
       top: 0;
@@ -166,11 +154,8 @@
       box-shadow: 0 2px 12px rgba(0,0,0,0.5);
     }
     #tuning-panel {
-      position: fixed;
-      top: 60px;
-      right: 10px;
       width: 340px;
-      max-height: 70vh;
+      max-height: 60vh;
       overflow-y: auto;
       background: rgba(20, 20, 40, 0.95);
       border: 1px solid rgba(255, 204, 0, 0.4);
@@ -354,9 +339,6 @@
       pointer-events: none;
     }
     #camera-mode {
-      position: fixed;
-      top: 10px;
-      right: 10px;
       color: #00ff88;
       font-size: 18px;
       font-weight: bold;
@@ -365,22 +347,6 @@
       padding: 5px 15px;
       border-radius: 4px;
       border: 1px solid rgba(0, 255, 136, 0.3);
-      z-index: 25;
-      pointer-events: auto;
-    }
-    #axis-multipliers {
-      position: fixed;
-      top: 60px;
-      left: 50%;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 20px;
-      background: rgba(0, 0, 0, 0.6);
-      padding: 8px 15px;
-      border-radius: 4px;
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      z-index: 25;
-      pointer-events: auto;
     }
     .debug-section {
       min-width: 120px;
@@ -405,39 +371,9 @@
   <canvas id="canvas"></canvas>
   <div id="ui-overlay">
     <div id="telemetry"></div>
-    <div id="status"></div>
-    <div id="camera-mode"></div>
-    <div id="axis-multipliers">
-      <div class="multiplier-control">
-        <label>Pitch</label>
-        <select id="pitch-multiplier">
-          <option value="0.05">0.05</option>
-          <option value="0.1">0.1</option>
-          <option value="0.2">0.2</option>
-          <option value="0.5">0.5</option>
-          <option value="1.0" selected>1.0</option>
-        </select>
-      </div>
-      <div class="multiplier-control">
-        <label>Roll</label>
-        <select id="roll-multiplier">
-          <option value="0.05">0.05</option>
-          <option value="0.1">0.1</option>
-          <option value="0.2">0.2</option>
-          <option value="0.5">0.5</option>
-          <option value="1.0" selected>1.0</option>
-        </select>
-      </div>
-      <div class="multiplier-control">
-        <label>Yaw</label>
-        <select id="yaw-multiplier">
-          <option value="0.05">0.05</option>
-          <option value="0.1">0.1</option>
-          <option value="0.2">0.2</option>
-          <option value="0.5">0.5</option>
-          <option value="1.0" selected>1.0</option>
-        </select>
-      </div>
+    <div id="right-stack">
+      <div id="camera-mode"></div>
+      <div id="status"></div>
     </div>
     <div id="debug-info"></div>
     <div id="controller-panel"></div>
@@ -450,7 +386,7 @@
       <div class="motor-rpm" id="rpm-br" style="bottom: 8px; right: 10px;">BR —</div>
     </div>
     <div id="controls-help">
-      WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | V: Camera (FPV/SPV/Global) | Space: Arm | R: Reset | 1-3: Drone | P: Physics engine | T: Tuning<br>
+      WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | V: Camera (FPV/SPV/Global) | Space: Arm | R: Reset | 1-3: Drone | T: Tuning<br>
       Use the controller panel (bottom-left) to configure your gamepad axes and buttons.
     </div>
     <div id="sticks">

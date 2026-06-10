@@ -15,7 +15,7 @@ const motorRpmEls = [
 ];
 const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
-export function updateUI(state, droneName, cameraMode, armed, cameraAngle, engineName) {
+export function updateUI(state, droneName, cameraMode, armed, cameraAngle) {
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -57,7 +57,6 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, engin
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
-    <div style="color: ${engineName === 'realistic' ? '#ffcc00' : '#888'}">ENGINE: ${(engineName || 'simple').toUpperCase()}</div>
   `;
 
   const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW' };
