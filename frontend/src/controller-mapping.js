@@ -1,5 +1,18 @@
 export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
 export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+
+// Maps a button/axis role string to the action flag it sets in the actions object.
+export const ROLE_ACTIONS = {
+  arm: 'toggleArm',
+  reset: 'reset',
+  switchCamera: 'switchCamera',
+  pause: 'togglePause',
+  selectDrone1: 'selectDrone0',
+  selectDrone2: 'selectDrone1',
+  selectDrone3: 'selectDrone2',
+  cameraAnglePresetUp: 'cameraAnglePresetUp',
+  cameraAnglePresetDown: 'cameraAnglePresetDown',
+};
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';
@@ -211,17 +224,8 @@ export class ControllerMapping {
 
       if (current && !previous) {
         const role = this.buttons[i].role;
-        switch (role) {
-          case 'arm': actions.toggleArm = true; break;
-          case 'reset': actions.reset = true; break;
-          case 'switchCamera': actions.switchCamera = true; break;
-          case 'pause': actions.togglePause = true; break;
-          case 'selectDrone1': actions.selectDrone0 = true; break;
-          case 'selectDrone2': actions.selectDrone1 = true; break;
-          case 'selectDrone3': actions.selectDrone2 = true; break;
-          case 'cameraAnglePresetUp': actions.cameraAnglePresetUp = true; break;
-          case 'cameraAnglePresetDown': actions.cameraAnglePresetDown = true; break;
-        }
+        const action = ROLE_ACTIONS[role];
+        if (action) actions[action] = true;
       }
     }
 
@@ -243,17 +247,8 @@ export class ControllerMapping {
       // freeze the sim the moment the radio connects). Returning to center
       // (current === 0) is a release, not a press.
       if (current !== 0 && current !== previous && this.axisButtonsPrimed) {
-        switch (role) {
-          case 'arm': actions.toggleArm = true; break;
-          case 'reset': actions.reset = true; break;
-          case 'switchCamera': actions.switchCamera = true; break;
-          case 'pause': actions.togglePause = true; break;
-          case 'selectDrone1': actions.selectDrone0 = true; break;
-          case 'selectDrone2': actions.selectDrone1 = true; break;
-          case 'selectDrone3': actions.selectDrone2 = true; break;
-          case 'cameraAnglePresetUp': actions.cameraAnglePresetUp = true; break;
-          case 'cameraAnglePresetDown': actions.cameraAnglePresetDown = true; break;
-        }
+        const action = ROLE_ACTIONS[role];
+        if (action) actions[action] = true;
       }
     }
     this.axisButtonsPrimed = true;
