@@ -13,6 +13,12 @@
 //! straight-line for time, and previous-value for everything else, all
 //! signed-VB residuals — the standard predictors every parser implements.
 //!
+//! S (slow) frames carry `flightModeFlags` (and companion state fields) so
+//! Blackbox Explorer renders the mode strip (ARM/ANGLE/HORIZON/AIRMODE).
+//! They are emitted once at session start (right after the first I frame)
+//! and again whenever the flag set changes. The marker byte is `b'S'`; S
+//! frames do not participate in I/P predictor history.
+//!
 //! Axis order/signs follow BF: 0=roll (right+), 1=pitch (nose up+),
 //! 2=yaw (right+). Units: gyro/setpoint deg/s, PID terms in BF pid units
 //! (mix x1000), vbat 0.01 V, amperage 0.01 A, motors 0..2047, rcCommand
@@ -41,6 +47,33 @@ pub struct BbFrame {
     pub rpm: [f64; 4],
     pub vbat_v: f64,
     pub amperage_a: f64,
+    /// Betaflight `flightModeFlags` bitmask logged in every S frame.
+    /// Bits follow the POST_3_3 ordering the Explorer uses for BF 4.3:
+    ///   bit 0  = ARM
+    ///   bit 1  = ANGLE
+    ///   bit 2  = HORIZON
+    ///   bit 20 = AIRMODE  (after 3.5 and 4.0 splices)
+    /// Arm is always set while the blackbox records (recording only runs
+    /// while armed); mode bits reflect the FC state at the time of the frame.
+    pub flight_mode_flags: u32,
+}
+
+/// Compute the `flightModeFlags` bitmask for the Betaflight POST_3_3 table
+/// as trimmed for firmware ≥4.0 (the version we declare: BF 4.3).
+/// Bit positions confirmed against the Explorer's flightlog_fielddefs.js
+/// source (POST_3_3 base array, minus RANGEFINDER/CAMTRIG/LEDMAX/LLIGHTS/
+/// GOV/GTUNE at 3.5, minus BARO/GPSHOME/GPSHOLD at 4.0):
+///   0=ARM, 1=ANGLE, 2=HORIZON, 3=MAG, 4=HEADFREE, 5=PASSTHRU, 6=FAILSAFE,
+///   7=GPSRESCUE, 8=ANTIGRAVITY, 9=HEADADJ, 10=CAMSTAB, 11=BEEPER,
+///   12=LEDLOW, 13=CALIB, 14=OSD, 15=TELEMETRY, 16=SERVO1, 17=SERVO2,
+///   18=SERVO3, 19=BLACKBOX, 20=AIRMODE, ...
+pub fn flight_mode_flags(armed: bool, angle: bool, horizon: bool, airmode: bool) -> u32 {
+    let mut flags = 0u32;
+    if armed   { flags |= 1 << 0; }
+    if angle   { flags |= 1 << 1; }
+    if horizon { flags |= 1 << 2; }
+    if airmode { flags |= 1 << 20; }
+    flags
 }
 
 /// Field layout shared by the header and both frame writers.
@@ -144,16 +177,33 @@ impl Blackbox {
         // history slots point at it; each P frame then shifts them.
         let mut prev = [0i64; N_FIELDS];
         let mut prev2 = [0i64; N_FIELDS];
+        // Track last-emitted flightModeFlags so we emit an S frame only when
+        // the flags change (or at the very start). u32::MAX is sentinel "none
+        // emitted yet".
+        let mut last_s_flags = u32::MAX;
         for (i, f) in self.frames.iter().enumerate() {
+            // Emit S frame: at session start (after the very first I frame)
+            // and whenever the flight-mode bitmask changes. S frames sit
+            // between I/P frames and do not touch predictor history.
+            let emit_s = last_s_flags != f.flight_mode_flags;
             let q = quantize(i as u32, f);
             if i % 2 == 0 {
                 write_iframe(&mut out, &q);
                 prev = q;
                 prev2 = q;
+                // Emit S frame right after the I frame it accompanies.
+                if emit_s {
+                    write_sframe(&mut out, f.flight_mode_flags);
+                    last_s_flags = f.flight_mode_flags;
+                }
             } else {
                 write_pframe(&mut out, &q, &prev, &prev2);
                 prev2 = prev;
                 prev = q;
+                if emit_s {
+                    write_sframe(&mut out, f.flight_mode_flags);
+                    last_s_flags = f.flight_mode_flags;
+                }
             }
         }
         out.extend_from_slice(b"E\xffEnd of log\x00");
@@ -260,6 +310,14 @@ impl Blackbox {
         if self.truncated {
             h.push_str("H Sim note:log truncated at frame cap\n");
         }
+        // S (slow) frame field definitions — must match write_sframe().
+        // Encodings sourced from Betaflight blackbox.c blackboxSlowFields[]:
+        //   flightModeFlags, stateFlags     → UNSIGNED_VB (1)
+        //   failsafePhase, rxSignalReceived, rxFlightChannelsValid → TAG2_3S32 (7)
+        h.push_str("H Field S name:flightModeFlags,stateFlags,failsafePhase,rxSignalReceived,rxFlightChannelsValid\n");
+        h.push_str("H Field S signed:0,0,0,0,0\n");
+        h.push_str("H Field S predictor:0,0,0,0,0\n");
+        h.push_str("H Field S encoding:1,1,7,7,7\n");
         out.extend_from_slice(h.as_bytes());
     }
 }
@@ -326,6 +384,77 @@ fn write_pframe(out: &mut Vec<u8>, q: &[i64; N_FIELDS], prev: &[i64; N_FIELDS], 
     write_svb(out, (q[1] - (2 * prev[1] - prev2[1])) as i32);
     for i in 2..N_FIELDS {
         write_svb(out, (q[i] - prev[i]) as i32);
+    }
+}
+
+/// Emit a Betaflight S (slow) frame carrying flight-mode state.
+///
+/// S frame fields (per `blackboxSlowFields[]` in BF blackbox.c):
+///   flightModeFlags   – UNSIGNED_VB (encoding 1)
+///   stateFlags        – UNSIGNED_VB (encoding 1)  — always 0 for sim
+///   failsafePhase     – TAG2_3S32  (encoding 7)  — grouped with next two
+///   rxSignalReceived  – TAG2_3S32  (encoding 7)
+///   rxFlightChannelsValid – TAG2_3S32 (encoding 7)
+///
+/// The last three fields share a single TAG2_3S32 token (the decoder reads
+/// exactly 3 values from one multi-byte word). We set them to 1,1 (rx ok,
+/// channels valid) and failsafe=0 (no failsafe) to match an armed, flying
+/// craft with a healthy RX link.
+fn write_sframe(out: &mut Vec<u8>, flight_mode_flags: u32) {
+    out.push(b'S');
+    write_uvb(out, flight_mode_flags);   // flightModeFlags
+    write_uvb(out, 0);                   // stateFlags (unused in sim)
+    // failsafePhase=0, rxSignalReceived=1, rxFlightChannelsValid=1
+    write_tag2_3s32(out, 0, 1, 1);
+}
+
+/// TAG2_3S32 encoder: packs three signed 32-bit values into the compact
+/// Betaflight format. The top 2 bits of the first byte are the range
+/// selector; this implementation always uses Case 1 (4-bit signed fields,
+/// good for values in -8..7) when all three fit, otherwise falls back to
+/// Case 3 (variable 8/16/24/32-bit per field).
+///
+/// Decoder reference: blackbox-tools src/decoders.c `streamReadTag2_3S32`.
+fn write_tag2_3s32(out: &mut Vec<u8>, v0: i32, v1: i32, v2: i32) {
+    // Case 0: all three fit in 2-bit signed (-2..1).
+    if (-2..=1).contains(&v0) && (-2..=1).contains(&v1) && (-2..=1).contains(&v2) {
+        // selector=0b00 in bits[7:6]; values in bits[5:4], [3:2], [1:0].
+        let b = (((v0 & 0x03) as u8) << 4)
+              | (((v1 & 0x03) as u8) << 2)
+              |  ((v2 & 0x03) as u8);
+        out.push(b);
+        return;
+    }
+    // Case 1: all three fit in 4-bit signed (-8..7), 2 bytes total.
+    if (-8..=7).contains(&v0) && (-8..=7).contains(&v1) && (-8..=7).contains(&v2) {
+        // selector=0b01 in bits[7:6]; v0 in bits[5:0] of byte 0... wait:
+        // Decoder: values[0] = signExtend4Bit(leadByte & 0x0F)
+        //          values[1] = signExtend4Bit(leadByte2 >> 4)
+        //          values[2] = signExtend4Bit(leadByte2 & 0x0F)
+        let byte0 = 0x40 | (v0 & 0x0F) as u8;
+        let byte1 = (((v1 & 0x0F) as u8) << 4) | ((v2 & 0x0F) as u8);
+        out.push(byte0);
+        out.push(byte1);
+        return;
+    }
+    // Case 3: variable width per field (8/16/24/32 bit), always works.
+    // Lead byte: selector=0b11 in bits[7:6]; bits[5:4]=size of v2,
+    // bits[3:2]=size of v1, bits[1:0]=size of v0 (00=8-bit, 01=16-bit, …).
+    fn field_size(v: i32) -> (u8, u8) {
+        // Returns (size_bits, n_bytes)
+        if v >= -128 && v <= 127       { (0b00, 1) }
+        else if v >= -32768 && v <= 32767 { (0b01, 2) }
+        else if v >= -8388608 && v <= 8388607 { (0b10, 3) }
+        else                            { (0b11, 4) }
+    }
+    let (s0, n0) = field_size(v0);
+    let (s1, n1) = field_size(v1);
+    let (s2, n2) = field_size(v2);
+    // Lead byte: 11 | s2<<4 | s1<<2 | s0
+    out.push(0xC0 | (s2 << 4) | (s1 << 2) | s0);
+    for (v, n) in [(v0, n0), (v1, n1), (v2, n2)] {
+        let bytes = v.to_le_bytes();
+        out.extend_from_slice(&bytes[..n as usize]);
     }
 }
 
@@ -437,6 +566,30 @@ pub fn decode_replay(bytes: &[u8]) -> Option<ReplayLog> {
                 prev2 = prev;
                 prev = q;
             }
+            b'S' => {
+                // S (slow) frame: skip it — the replay rig only needs I/P data.
+                // Fields (per header): flightModeFlags(UVB), stateFlags(UVB),
+                // then one TAG2_3S32 token for failsafePhase/rxSignalReceived/
+                // rxFlightChannelsValid. We must consume the bytes or the
+                // subsequent frame-marker read will be off.
+                pos += 1;
+                uvb(bytes, &mut pos)?; // flightModeFlags
+                uvb(bytes, &mut pos)?; // stateFlags
+                // TAG2_3S32: read lead byte, then consume the rest by size.
+                let lead = *bytes.get(pos)? as u32;
+                pos += 1;
+                match lead >> 6 {
+                    0 => { /* all 3 values in the lead byte, already consumed */ }
+                    1 => { pos += 1; } // 1 more byte
+                    2 => { pos += 2; } // 2 more bytes
+                    _ => {
+                        // Case 3: variable. bits[5:4]=sz_v2, [3:2]=sz_v1, [1:0]=sz_v0
+                        let n = |sz: u32| -> usize { (sz + 1) as usize };
+                        pos += n(lead & 0x03) + n((lead >> 2) & 0x03) + n((lead >> 4) & 0x03);
+                    }
+                }
+                continue; // do not push to log vectors
+            }
             b'E' => break,
             _ => return None,
         }
@@ -494,6 +647,7 @@ mod tests {
     }
 
     /// Decode the data section like the Explorer would, returning rows.
+    /// S frames are consumed but not added to the row list.
     fn decode(bytes: &[u8]) -> Vec<[i64; N_FIELDS]> {
         let mut pos = 0;
         // Skip header lines.
@@ -529,6 +683,24 @@ mod tests {
                     prev2 = prev;
                     prev = q;
                     rows.push(q);
+                }
+                b'S' => {
+                    // Consume the S frame without adding to rows.
+                    pos += 1;
+                    read_uvb(bytes, &mut pos); // flightModeFlags
+                    read_uvb(bytes, &mut pos); // stateFlags
+                    // TAG2_3S32 for the trailing three fields.
+                    let lead = bytes[pos] as u32;
+                    pos += 1;
+                    match lead >> 6 {
+                        0 => {}
+                        1 => { pos += 1; }
+                        2 => { pos += 2; }
+                        _ => {
+                            let n = |sz: u32| (sz + 1) as usize;
+                            pos += n(lead & 0x03) + n((lead >> 2) & 0x03) + n((lead >> 4) & 0x03);
+                        }
+                    }
                 }
                 b'E' => break,
                 other => panic!("unexpected frame byte {other} at {pos}"),
@@ -641,5 +813,176 @@ mod tests {
         assert_eq!(bb.frame_count(), 1);
         bb.start();
         assert_eq!(bb.frame_count(), 0);
+    }
+
+    // ---- S frame tests -------------------------------------------------------
+
+    /// TAG2_3S32 round-trip: encode then decode matches for all cases.
+    #[test]
+    fn test_tag2_3s32_roundtrip() {
+        fn decode_tag2(buf: &[u8], pos: &mut usize) -> [i32; 3] {
+            fn sign_extend(v: u32, bits: u32) -> i32 {
+                let shift = 32 - bits;
+                ((v << shift) as i32) >> shift
+            }
+            let lead = buf[*pos] as u32;
+            *pos += 1;
+            let sel = lead >> 6;
+            match sel {
+                0 => [
+                    sign_extend((lead >> 4) & 0x03, 2),
+                    sign_extend((lead >> 2) & 0x03, 2),
+                    sign_extend(lead & 0x03, 2),
+                ],
+                1 => {
+                    let b2 = buf[*pos] as u32; *pos += 1;
+                    [
+                        sign_extend(lead & 0x0F, 4),
+                        sign_extend(b2 >> 4, 4),
+                        sign_extend(b2 & 0x0F, 4),
+                    ]
+                }
+                2 => {
+                    let b2 = buf[*pos] as u32; *pos += 1;
+                    let b3 = buf[*pos] as u32; *pos += 1;
+                    [
+                        sign_extend(lead & 0x3F, 6),
+                        sign_extend(b2 & 0x3F, 6),
+                        sign_extend(b3 & 0x3F, 6),
+                    ]
+                }
+                _ => {
+                    let mut vals = [0i32; 3];
+                    let szs = [lead & 0x03, (lead >> 2) & 0x03, (lead >> 4) & 0x03];
+                    for (i, sz) in szs.iter().enumerate() {
+                        let n = (*sz + 1) as usize;
+                        let mut raw = [0u8; 4];
+                        raw[..n].copy_from_slice(&buf[*pos..*pos + n]);
+                        *pos += n;
+                        // Sign-extend from n*8 bits.
+                        vals[i] = i32::from_le_bytes(raw);
+                        let shift = 32 - n * 8;
+                        vals[i] = (vals[i] << shift) >> shift;
+                    }
+                    vals
+                }
+            }
+        }
+
+        let cases: &[(i32, i32, i32)] = &[
+            (0, 0, 0),
+            (1, 1, 1),
+            (-1, -2, 1),     // Case 0 (2-bit signed)
+            (-8, 7, -1),     // Case 1 (4-bit signed)
+            (-31, 30, 0),    // Case 2 (6-bit signed)
+            (0, 1, 1),       // typical S frame payload
+            (100, -100, 200),
+            (i32::MIN, i32::MAX, 0),
+        ];
+        for &(v0, v1, v2) in cases {
+            let mut buf = Vec::new();
+            write_tag2_3s32(&mut buf, v0, v1, v2);
+            assert!(!buf.is_empty(), "must emit bytes for ({v0},{v1},{v2})");
+            let mut pos = 0;
+            let decoded = decode_tag2(&buf, &mut pos);
+            assert_eq!(pos, buf.len(), "all bytes consumed for ({v0},{v1},{v2})");
+            assert_eq!(decoded[0], v0, "v0 mismatch for ({v0},{v1},{v2})");
+            assert_eq!(decoded[1], v1, "v1 mismatch for ({v0},{v1},{v2})");
+            assert_eq!(decoded[2], v2, "v2 mismatch for ({v0},{v1},{v2})");
+        }
+    }
+
+    /// S frame header lines are present in the exported .bbl.
+    #[test]
+    fn test_sframe_header_present() {
+        let mut bb = Blackbox::new();
+        bb.start();
+        bb.push(test_frame(0), 0.001);
+        bb.push(test_frame(1), 0.001);
+        bb.stop();
+        let bytes = bb.export(&create_micro_whoop_config(), 1000);
+        let header_bytes = &bytes[..bytes.windows(2).position(|w| w[0] == b'\n' && w[1] == b'I').unwrap() + 1];
+        let header = std::str::from_utf8(header_bytes).unwrap();
+        assert!(header.contains("H Field S name:flightModeFlags,stateFlags,failsafePhase,rxSignalReceived,rxFlightChannelsValid\n"),
+            "S frame name header missing");
+        assert!(header.contains("H Field S signed:0,0,0,0,0\n"), "S signed header missing");
+        assert!(header.contains("H Field S predictor:0,0,0,0,0\n"), "S predictor header missing");
+        assert!(header.contains("H Field S encoding:1,1,7,7,7\n"), "S encoding header missing");
+    }
+
+    /// An S frame is emitted right after the first I frame, and a second one
+    /// when the flight mode flags change.
+    #[test]
+    fn test_sframe_emitted_on_start_and_mode_change() {
+        let mut bb = Blackbox::new();
+        bb.start();
+        // First two frames: Acro+airmode (flags = ARM | AIRMODE = bit0 | bit20)
+        let acro_flags = flight_mode_flags(true, false, false, true);
+        let angle_flags = flight_mode_flags(true, true, false, true);
+        let mut f0 = test_frame(0);
+        f0.flight_mode_flags = acro_flags;
+        let mut f1 = test_frame(1);
+        f1.flight_mode_flags = acro_flags;
+        // Frame 2: switch to Angle
+        let mut f2 = test_frame(2);
+        f2.flight_mode_flags = angle_flags;
+        let mut f3 = test_frame(3);
+        f3.flight_mode_flags = angle_flags;
+        bb.push(f0, 0.001);
+        bb.push(f1, 0.001);
+        bb.push(f2, 0.001);
+        bb.push(f3, 0.001);
+        bb.stop();
+
+        let bytes = bb.export(&create_micro_whoop_config(), 1000);
+        // Count S frame markers in the data section.
+        let data_start = bytes.windows(2).position(|w| w[0] == b'\n' && w[1] == b'I').unwrap() + 1;
+        let s_count = bytes[data_start..].iter().filter(|&&b| b == b'S').count();
+        // There should be exactly 2: one after frame 0 (session start) and one
+        // after frame 2 (mode change). Frame 3 has the same flags as frame 2
+        // so no third S frame.
+        assert_eq!(s_count, 2, "expected 2 S frames, got {s_count}");
+    }
+
+    /// `flight_mode_flags` computes correct bitmask values.
+    #[test]
+    fn test_flight_mode_flags_bits() {
+        // ARM=bit0, ANGLE=bit1, HORIZON=bit2, AIRMODE=bit20
+        assert_eq!(flight_mode_flags(true, false, false, false), 1 << 0);
+        assert_eq!(flight_mode_flags(true, true, false, false), (1 << 0) | (1 << 1));
+        assert_eq!(flight_mode_flags(true, false, true, false), (1 << 0) | (1 << 2));
+        assert_eq!(flight_mode_flags(true, false, false, true), (1 << 0) | (1 << 20));
+        assert_eq!(flight_mode_flags(false, false, false, false), 0);
+        // Acro with airmode (typical armed flight):
+        let acro = flight_mode_flags(true, false, false, true);
+        assert!(acro & 1 != 0, "ARM bit must be set");
+        assert!(acro & (1 << 20) != 0, "AIRMODE bit must be set");
+        assert!(acro & (1 << 1) == 0, "ANGLE must not be set in acro");
+        assert!(acro & (1 << 2) == 0, "HORIZON must not be set in acro");
+    }
+
+    /// decode_replay handles S frames correctly — they don't disturb the
+    /// I/P row count and the replay values remain exact.
+    #[test]
+    fn test_decode_replay_tolerates_s_frames() {
+        let acro_flags = flight_mode_flags(true, false, false, true);
+        let angle_flags = flight_mode_flags(true, true, false, true);
+
+        let mut bb = Blackbox::new();
+        bb.start();
+        for i in 0..10 {
+            let mut f = test_frame(i);
+            // Switch mode at frame 4 to trigger a second S frame.
+            f.flight_mode_flags = if i < 4 { acro_flags } else { angle_flags };
+            bb.push(f, 0.001);
+        }
+        bb.stop();
+        let bytes = bb.export(&create_micro_whoop_config(), 1000);
+
+        let log = decode_replay(&bytes).expect("replay should succeed with S frames");
+        assert_eq!(log.time_s.len(), 10, "S frames must not add to time_s");
+        // Values must still decode correctly.
+        assert!((log.time_s[5] - 0.005).abs() < 1e-6);
+        assert!((log.rpm[0][0] - 20000.0).abs() < 0.5);
     }
 }

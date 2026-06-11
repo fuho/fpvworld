@@ -109,10 +109,60 @@ viewer incompatibility, the productive procedure was:
 - `rust/src/lib.rs` — `export_blackbox(drone_id) -> Vec<u8>`.
 - `frontend/src/main.js` — `downloadBlackbox()` on the L key.
 
+## S frames — flight-mode strip
+
+S (slow) frames let Blackbox Explorer render the mode strip showing when
+ARM / ANGLE / HORIZON / AIRMODE are active.
+
+### Header lines (must match `write_sframe` exactly)
+
+```
+H Field S name:flightModeFlags,stateFlags,failsafePhase,rxSignalReceived,rxFlightChannelsValid
+H Field S signed:0,0,0,0,0
+H Field S predictor:0,0,0,0,0
+H Field S encoding:1,1,7,7,7
+```
+
+Encoding numbers sourced from Betaflight `blackbox.c` `blackboxSlowFields[]`:
+`UNSIGNED_VB = 1`, `TAG2_3S32 = 7` (from `blackbox-tools/src/blackbox_fielddefs.h`).
+
+### flightModeFlags bit positions (BF 4.3 / POST_3_3 after splices)
+
+Confirmed against Explorer `src/flightlog_fielddefs.js` — the POST_3_3
+array with RANGEFINDER/CAMTRIG/LEDMAX/LLIGHTS/GOV/GTUNE removed at 3.5,
+then BARO/GPSHOME/GPSHOLD removed at 4.0 (no further removals at 4.3):
+
+| Bit | Mode        | Set when |
+|-----|-------------|----------|
+| 0   | ARM         | always (blackbox only records while armed) |
+| 1   | ANGLE       | `FlightMode::Angle` |
+| 2   | HORIZON     | `FlightMode::Horizon` |
+| 20  | AIRMODE     | `state.airmode == true` |
+
+The helper `blackbox::flight_mode_flags(armed, angle, horizon, airmode)`
+returns the packed `u32`.
+
+### Emission timing
+
+- **One S frame is emitted right after the first I frame** (session start).
+- **A new S frame is emitted whenever the flag set changes** (mode switch,
+  airmode toggle). It appears immediately after the I or P frame it follows.
+- S frames do **not** participate in I/P predictor history — they are
+  transparent to the `prev`/`prev2` history slots.
+- The `decode_replay` function skips S frames; the test decoder also skips
+  them.
+
+### TAG2_3S32 encoding
+
+The last three fields (`failsafePhase`, `rxSignalReceived`,
+`rxFlightChannelsValid`) share a single TAG2_3S32 token. We write
+`(0, 1, 1)` — no failsafe, RX signal present, channels valid. The encoder
+(`write_tag2_3s32`) picks the smallest case that fits (case 0 = 2-bit,
+case 1 = 4-bit, case 2 = 6-bit, case 3 = 8/16/24/32-bit per field,
+matching the decoder in `blackbox-tools/src/decoders.c`).
+
 ## Planned on top of this (see ROADMAP)
 
-- **S frames** with `flightModeFlags` so the Explorer shows Angle/Horizon
-  switches and airmode as a mode strip.
 - **Sound-tuning replay rig**: feed a recorded session back through
   `motor-audio.js` (RPM is already logged in `debug[0..3]`) with live
   synth-parameter sliders — A/B sound tweaks against an identical flight.

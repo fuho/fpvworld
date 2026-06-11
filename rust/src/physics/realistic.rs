@@ -376,6 +376,8 @@ impl RealisticPhysics {
         let roll = self.pid_roll.last_terms();
         let pitch = self.pid_pitch.last_terms();
         let yaw = self.pid_yaw.last_terms();
+        let angle = self.state.flight_mode == crate::drone::FlightMode::Angle;
+        let horizon = self.state.flight_mode == crate::drone::FlightMode::Horizon;
         let mut frame = BbFrame {
             gyro: self.bb_gyro,
             setpoint: self.bb_setpoint,
@@ -387,6 +389,12 @@ impl RealisticPhysics {
             axis_f: [roll.ff, pitch.ff, -yaw.ff],
             vbat_v: self.state.battery_voltage,
             amperage_a: self.state.battery_current_a,
+            flight_mode_flags: crate::blackbox::flight_mode_flags(
+                true, // always armed while recording
+                angle,
+                horizon,
+                self.state.airmode,
+            ),
             ..Default::default()
         };
         for (i, m) in self.state.motors.iter().enumerate().take(4) {
