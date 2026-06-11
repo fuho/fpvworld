@@ -192,6 +192,40 @@ impl RealisticPhysics {
         }
     }
 
+    /// Copy for forward prediction: the full dynamic state (rigid body, FC
+    /// filters/PIDs, motors, battery, RC link) so a predicted flight tracks
+    /// the live one exactly, but a fresh idle blackbox — the recorder's
+    /// frame buffer must not be duplicated per prediction, and the predicted
+    /// steps must not record.
+    pub fn clone_for_prediction(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            state: self.state.clone(),
+            imu: self.imu.clone(),
+            pid_pitch: self.pid_pitch.clone(),
+            pid_roll: self.pid_roll.clone(),
+            pid_yaw: self.pid_yaw.clone(),
+            motors_elec: self.motors_elec.clone(),
+            battery: self.battery.clone(),
+            terrain: self.terrain.clone(),
+            rc_frame: self.rc_frame,
+            rc_acc: self.rc_acc,
+            rc_smooth: self.rc_smooth,
+            blackbox: Blackbox::new(),
+            bb_gyro: self.bb_gyro,
+            bb_setpoint: self.bb_setpoint,
+            bb_rc: self.bb_rc,
+            bb_looptime_us: self.bb_looptime_us,
+            thrust_sign: self.thrust_sign,
+            motor_reaction_nm: self.motor_reaction_nm,
+            propwash_rng: self.propwash_rng.clone(),
+            propwash_torque_lp: self.propwash_torque_lp,
+            propwash_flutter_lp: self.propwash_flutter_lp,
+            propwash_torque: self.propwash_torque,
+            propwash_flutter: self.propwash_flutter,
+        }
+    }
+
     /// Betaflight-style "flip over after crash": stick deflection picks the
     /// motor pair on that side and spins it in reverse, so the downward prop
     /// thrust levers the inverted craft over its arms. Power comes from how

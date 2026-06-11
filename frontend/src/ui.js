@@ -15,7 +15,7 @@ const motorRpmEls = [
 ];
 const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
-export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused) {
+export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused, predictionHorizon) {
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -63,6 +63,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     ${state.turtle_mode ? '<div style="color: #44ddaa; font-weight: bold">🐢 TURTLE (U) — arm + roll/pitch to flip</div>' : ''}
     <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (F/B)</div>
     <div style="color: ${audioOn ? '#00ff88' : '#666'}">SOUND ${audioOn ? 'ON' : 'OFF'} (M)</div>
+    ${predictionHorizon ? `<div style="color: #00e5ff">PREDICT ${predictionHorizon}s (Y)</div>` : ''}
   `;
 
   const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW' };

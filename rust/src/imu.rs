@@ -39,7 +39,7 @@ impl Rng {
 
 /// Simulated gyro: bias + Gaussian noise + low-pass + sample delay.
 /// Input and output are body rates in deg/s.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Imu {
     noise_stddev_deg_s: f64,
     bias_deg_s: DVec3,

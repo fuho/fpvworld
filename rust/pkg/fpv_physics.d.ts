@@ -31,6 +31,14 @@ export class WasmSimulation {
     list_drones(): Uint32Array;
     static list_presets(): any[];
     constructor();
+    /**
+     * Predicted CoG path for the next `horizon_s` seconds assuming the
+     * drone's controller input stays as it is now: a detached copy of the
+     * physics engine is stepped at `dt`, sampling every `stride` steps.
+     * Crashes don't stop it — the path continues through the tumble.
+     * Flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame.
+     */
+    predict_trajectory(drone_id: number, horizon_s: number, dt: number, stride: number): Float64Array;
     remove_controller(id: number): boolean;
     remove_drone(id: number): boolean;
     reset_drone(drone_id: number): void;
@@ -82,6 +90,7 @@ export interface InitOutput {
     readonly wasmsimulation_list_drones: (a: number) => [number, number];
     readonly wasmsimulation_list_presets: () => [number, number];
     readonly wasmsimulation_new: () => number;
+    readonly wasmsimulation_predict_trajectory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wasmsimulation_remove_controller: (a: number, b: number) => number;
     readonly wasmsimulation_remove_drone: (a: number, b: number) => number;
     readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];

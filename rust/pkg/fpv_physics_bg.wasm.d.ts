@@ -19,6 +19,7 @@ export const wasmsimulation_get_terrain: (a: number) => [number, number, number]
 export const wasmsimulation_list_drones: (a: number) => [number, number];
 export const wasmsimulation_list_presets: () => [number, number];
 export const wasmsimulation_new: () => number;
+export const wasmsimulation_predict_trajectory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const wasmsimulation_remove_controller: (a: number, b: number) => number;
 export const wasmsimulation_remove_drone: (a: number, b: number) => number;
 export const wasmsimulation_reset_drone: (a: number, b: number) => [number, number];

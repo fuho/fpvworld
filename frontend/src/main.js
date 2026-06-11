@@ -31,6 +31,11 @@ let lastTime = 0;
 let droneConfigs = new Map();
 let wasCrashed = false;
 let paused = false;
+// Predicted-path horizon in seconds; 0 = off. Y cycles through these.
+const PREDICTION_HORIZONS = [0, 1, 2, 3, 4, 5];
+let predictionHorizon = 0;
+// Sample the predicted CoG every N physics steps: 1 kHz / 20 = 50 points/s.
+const PREDICTION_STRIDE = 20;
 
 function flashCrash() {
   const el = document.getElementById('crash-flash');
@@ -275,6 +280,11 @@ function gameLoop(now) {
     paused = !paused;
   }
 
+  if (mergedActions.cyclePrediction) {
+    const i = PREDICTION_HORIZONS.indexOf(predictionHorizon);
+    predictionHorizon = PREDICTION_HORIZONS[(i + 1) % PREDICTION_HORIZONS.length];
+  }
+
   if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, 0);
@@ -328,6 +338,16 @@ function gameLoop(now) {
       perfSimSteps++;
     }
   }
+  // Predicted CoG path under held sticks, recomputed every frame on a
+  // detached engine clone (works while paused too — handy for inspecting a
+  // frozen moment). Counted into the sim-load perf number on purpose.
+  if (predictionHorizon > 0) {
+    renderer.setTrajectory(
+      sim.predict_trajectory(activeDroneId, predictionHorizon, PHYSICS_DT, PREDICTION_STRIDE),
+    );
+  } else {
+    renderer.setTrajectory(null);
+  }
   perfSimTimeMs += performance.now() - simStart;
 
   perfFrames++;
@@ -379,6 +399,7 @@ function gameLoop(now) {
     perf,
     isMotorAudioEnabled(),
     paused,
+    predictionHorizon,
   );
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);

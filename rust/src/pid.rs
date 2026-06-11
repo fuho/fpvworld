@@ -71,7 +71,7 @@ pub struct PidTerms {
 
 /// Single-axis rate PID with D-on-measurement, I-term relax, anti-windup,
 /// and setpoint feed-forward.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PidController {
     last_terms: PidTerms,
     kp: f64,

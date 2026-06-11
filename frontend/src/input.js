@@ -27,6 +27,7 @@ const KEY_MAP = {
   'KeyL': 'downloadBlackbox',
   'KeyN': 'toggleDroneManager',
   'KeyP': 'togglePause',
+  'KeyY': 'cyclePrediction',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

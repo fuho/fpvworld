@@ -211,6 +211,50 @@ impl Simulation {
         }
     }
 
+    /// Forward-simulate one drone for `horizon_s`, holding its controller
+    /// input exactly as it is now, and sample the CoG every `stride` physics
+    /// steps. The detached engine runs through the same ground contact and
+    /// world-geometry collisions as the live loop, so a predicted crash
+    /// disarms it and the path continues through the tumble and slide.
+    /// Returns a flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame,
+    /// starting at the current position; None for an unknown drone.
+    pub fn predict_trajectory(
+        &self,
+        drone_id: DroneId,
+        horizon_s: f64,
+        dt: f64,
+        stride: usize,
+    ) -> Option<Vec<f64>> {
+        let drone = self.drones.get(&drone_id)?;
+        let input = self
+            .bindings
+            .iter()
+            .find(|b| b.drone_id == drone_id)
+            .and_then(|b| self.controllers.get(&b.controller_id))
+            .map(|c| c.input)
+            .unwrap_or_default();
+
+        let mut engine = drone.engine.clone_for_prediction();
+        let radius = drone.config.frame.wheelbase_m * 0.5;
+        let steps = (horizon_s / dt).round().max(1.0) as usize;
+        let stride = stride.max(1);
+
+        let mut path = Vec::with_capacity((steps / stride + 2) * 3);
+        let p = engine.get_state().position;
+        path.extend_from_slice(&[p.x, p.y, p.z]);
+        for k in 1..=steps {
+            engine.step(dt, &input);
+            if self.world.resolve_collisions(engine.state_mut(), radius) {
+                engine.disarm();
+            }
+            if k % stride == 0 {
+                let p = engine.get_state().position;
+                path.extend_from_slice(&[p.x, p.y, p.z]);
+            }
+        }
+        Some(path)
+    }
+
     pub fn drone_count(&self) -> usize {
         self.drones.len()
     }
@@ -305,6 +349,75 @@ mod tests {
 
         assert_ne!(id1, id2);
         assert_eq!(sim.drone_count(), 2);
+    }
+
+    #[test]
+    fn test_predict_trajectory_matches_live_sim_and_does_not_mutate() {
+        // Same held input: the predicted path must equal what the live sim
+        // then actually flies, and predicting must not touch the live state.
+        let build = || {
+            let mut sim = Simulation::new();
+            let id = sim.add_drone(create_micro_whoop_config());
+            let ctrl = sim.add_controller();
+            sim.bind_controller(ctrl, id);
+            sim.get_drone_mut(id).unwrap().arm();
+            sim.get_drone_mut(id)
+                .unwrap()
+                .set_position(glam::DVec3::new(0.0, 0.0, 10.0));
+            let input = ControllerInput {
+                throttle: 0.8,
+                yaw: 0.0,
+                pitch: 0.3,
+                roll: 0.0,
+                armed: true,
+                aux1: 1.0,
+                aux2: 1.0,
+            };
+            sim.set_controller_input(ctrl, input);
+            (sim, id)
+        };
+
+        let (sim, id) = build();
+        let before = sim.get_drone(id).unwrap().get_state().clone();
+        let path = sim.predict_trajectory(id, 1.0, 0.001, 100).unwrap();
+        assert_eq!(path.len(), 3 * 11, "start point + 10 samples");
+        let after = sim.get_drone(id).unwrap().get_state();
+        assert_eq!(before.position, after.position, "prediction must not move the live drone");
+        assert_eq!(before.linear_velocity, after.linear_velocity);
+
+        // Re-run the same scenario live and compare the 1 s endpoint.
+        let (mut live, live_id) = build();
+        for _ in 0..1000 {
+            live.step(0.001);
+        }
+        let live_pos = live.get_drone(live_id).unwrap().get_state().position;
+        let n = path.len();
+        let predicted = glam::DVec3::new(path[n - 3], path[n - 2], path[n - 1]);
+        assert!(
+            (predicted - live_pos).length() < 1e-9,
+            "predicted endpoint {predicted:?} must match live flight {live_pos:?}"
+        );
+    }
+
+    #[test]
+    fn test_predict_trajectory_continues_past_crash() {
+        // Dropped from high up with no throttle: the predicted flight crashes
+        // into the ground, and the path keeps going (resting on the terrain)
+        // instead of stopping at the impact.
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+        sim.get_drone_mut(id)
+            .unwrap()
+            .set_position(glam::DVec3::new(0.0, 0.0, 8.0));
+
+        let path = sim.predict_trajectory(id, 5.0, 0.001, 50).unwrap();
+        assert_eq!(path.len(), 3 * 101);
+        let ground = sim.world().terrain.height_at(0.0, 0.0);
+        let final_z = path[path.len() - 1];
+        assert!(
+            (final_z - ground).abs() < 0.05,
+            "an 8 m free-fall must end resting on the ground within 5 s, z = {final_z}"
+        );
     }
 
     #[test]

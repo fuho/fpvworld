@@ -55,6 +55,14 @@ impl EngineType {
         }
     }
 
+    /// Detached copy for forward prediction (fresh idle blackbox; everything
+    /// else — rigid body, FC, motors, battery — matches the live engine).
+    pub fn clone_for_prediction(&self) -> Self {
+        match self {
+            EngineType::Realistic(e) => EngineType::Realistic(e.clone_for_prediction()),
+        }
+    }
+
     pub fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState {
         self.inner_mut().step(dt, input)
     }

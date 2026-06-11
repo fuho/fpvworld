@@ -164,6 +164,27 @@ export class WasmSimulation {
         return this;
     }
     /**
+     * Predicted CoG path for the next `horizon_s` seconds assuming the
+     * drone's controller input stays as it is now: a detached copy of the
+     * physics engine is stepped at `dt`, sampling every `stride` steps.
+     * Crashes don't stop it — the path continues through the tumble.
+     * Flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame.
+     * @param {number} drone_id
+     * @param {number} horizon_s
+     * @param {number} dt
+     * @param {number} stride
+     * @returns {Float64Array}
+     */
+    predict_trajectory(drone_id, horizon_s, dt, stride) {
+        const ret = wasm.wasmsimulation_predict_trajectory(this.__wbg_ptr, drone_id, horizon_s, dt, stride);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
      * @param {number} id
      * @returns {boolean}
      */
@@ -350,6 +371,11 @@ const WasmSimulationFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmsimulation_free(ptr, 1));
 
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -377,6 +403,14 @@ function getDataViewMemory0() {
         cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
     }
     return cachedDataViewMemory0;
+}
+
+let cachedFloat64ArrayMemory0 = null;
+function getFloat64ArrayMemory0() {
+    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
+        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
+    }
+    return cachedFloat64ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -484,6 +518,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedFloat64ArrayMemory0 = null;
     cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();

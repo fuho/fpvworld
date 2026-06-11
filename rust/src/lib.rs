@@ -109,6 +109,23 @@ impl WasmSimulation {
         self.sim.step(dt);
     }
 
+    /// Predicted CoG path for the next `horizon_s` seconds assuming the
+    /// drone's controller input stays as it is now: a detached copy of the
+    /// physics engine is stepped at `dt`, sampling every `stride` steps.
+    /// Crashes don't stop it — the path continues through the tumble.
+    /// Flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame.
+    pub fn predict_trajectory(
+        &self,
+        drone_id: DroneId,
+        horizon_s: f64,
+        dt: f64,
+        stride: u32,
+    ) -> Result<Vec<f64>, JsError> {
+        self.sim
+            .predict_trajectory(drone_id, horizon_s, dt, stride as usize)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))
+    }
+
     /// Betaflight .bbl bytes of the drone's last (or in-progress) blackbox
     /// session; empty array when nothing has been recorded.
     pub fn export_blackbox(&self, drone_id: DroneId) -> Result<Vec<u8>, JsError> {

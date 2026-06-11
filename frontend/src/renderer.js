@@ -50,6 +50,7 @@ export class Renderer {
     this._setupScene();
     this._setupCameras();
     this._setupDebugView();
+    this._setupTrajectoryLine();
 
     window.addEventListener('resize', () => this._onResize());
   }
@@ -521,6 +522,48 @@ export class Renderer {
     if (this.debugRenderer && this.debugScene && this.debugCamera) {
       this.debugRenderer.render(this.debugScene, this.debugCamera);
     }
+  }
+
+  // Predicted-trajectory polyline, fed each frame from the physics engine's
+  // forward simulation. The buffer is preallocated for the longest horizon;
+  // setTrajectory just rewrites it and adjusts the draw range.
+  _setupTrajectoryLine() {
+    const MAX_POINTS = 1024;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
+    geo.setDrawRange(0, 0);
+    const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 });
+    this.trajectoryLine = new THREE.Line(geo, mat);
+    this.trajectoryLine.frustumCulled = false; // the buffer's unused tail would skew the bounds
+    this.trajectoryLine.visible = false;
+    this.scene.add(this.trajectoryLine);
+  }
+
+  // points: flat [x, y, z, ...] in the physics frame (or null/empty to hide).
+  // Color runs cyan (now) -> magenta (horizon) so depth along the path reads
+  // even where the line overlaps itself in a tumble.
+  setTrajectory(points) {
+    const line = this.trajectoryLine;
+    if (!points || points.length < 6) {
+      line.visible = false;
+      return;
+    }
+    const geo = line.geometry;
+    const pos = geo.getAttribute('position');
+    const col = geo.getAttribute('color');
+    const count = Math.min(points.length / 3, pos.count);
+    for (let i = 0; i < count; i++) {
+      // Physics (x, y, z) -> three (x, z, -y); a hair of lift keeps a path
+      // sliding along the ground from z-fighting the terrain mesh.
+      pos.setXYZ(i, points[i * 3], points[i * 3 + 2] + 0.01, -points[i * 3 + 1]);
+      const t = i / (count - 1);
+      col.setXYZ(i, t, 1 - t, 1);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    geo.setDrawRange(0, count);
+    line.visible = true;
   }
 
   switchCamera() {
