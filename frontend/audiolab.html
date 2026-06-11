@@ -104,6 +104,9 @@
     #hint { color: var(--dim); line-height: 1.5; }
     #hint b { color: var(--text); font-weight: normal; }
     #midi-monitor { color: var(--dim); font-size: 11px; min-height: 14px; }
+    #profiles-section { display: none; }
+    .profiles-row { display: flex; gap: 6px; align-items: center; }
+    #profile-select { flex: 1; min-width: 0; }
   </style>
 </head>
 <body>
@@ -113,6 +116,7 @@
     <select id="source-select">
       <option value="blackbox">Source: Blackbox</option>
       <option value="demo">Source: Demo hover</option>
+      <option value="profiles">Source: Profiles</option>
     </select>
     <select id="craft-select"></select>
     <button id="btn-file">Load .bbl…</button>
@@ -171,6 +175,17 @@
         </h2>
         <input type="file" id="ref-file-input" accept="audio/*" style="display:none">
         <div id="ref-info">drop a recording (wav/mp3/…) to A/B against the synth — orange spectrum overlay</div>
+      </section>
+      <section id="profiles-section">
+        <h2>Profiles</h2>
+        <div class="profiles-row">
+          <select id="profile-select"></select>
+          <button id="btn-load-profile">Load</button>
+        </div>
+        <div id="profile-hint" style="color:var(--dim);font-size:11px;line-height:1.4">
+          Scripted synthetic telemetry — no flight log needed. Play/pause/restart
+          and joystick speed-bend work exactly as with a .bbl.
+        </div>
       </section>
       <section>
         <h2>Presets</h2>
