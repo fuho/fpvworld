@@ -116,6 +116,13 @@ function render(getConfig, applyConfig) {
   html += '<span id="config-status" class="tuning-status"></span>';
   html += '</div>';
 
+  // Import/export: full DroneConfig JSONs, same schema as frontend/drones/.
+  html += '<div class="panel-section"><div class="panel-section-title">FILE</div>';
+  html += '<button id="config-export" class="tuning-btn">Export JSON</button> ';
+  html += '<button id="config-import" class="tuning-btn">Import JSON</button>';
+  html += '<div id="config-file-status" class="tuning-hint"></div>';
+  html += '</div>';
+
   panelEl.innerHTML = html;
 
   panelEl.querySelector('#config-apply').addEventListener('click', () => {
@@ -168,6 +175,81 @@ function render(getConfig, applyConfig) {
   panelEl.querySelector('#config-revert').addEventListener('click', () => {
     render(getConfig, applyConfig);
   });
+
+  const fileStatus = (msg, ok) => {
+    const el = panelEl.querySelector('#config-file-status');
+    el.textContent = msg;
+    el.style.color = ok ? '#00ff88' : '#ff4444';
+  };
+
+  // Export the active drone's live config (as the sim sees it, not the
+  // possibly-edited input fields) under a filename from the drone name.
+  panelEl.querySelector('#config-export').addEventListener('click', () => {
+    const cfg = getConfig();
+    const name = (cfg.name || 'drone').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }),
+    );
+    a.download = `${name || 'drone'}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    fileStatus(`exported ${a.download}`, true);
+  });
+
+  panelEl.querySelector('#config-import').addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      let cfg;
+      try {
+        cfg = JSON.parse(await file.text());
+      } catch (e) {
+        fileStatus(`${file.name}: not valid JSON (${e.message})`, false);
+        return;
+      }
+      const shapeError = validateDroneConfigShape(cfg);
+      if (shapeError) {
+        fileStatus(`${file.name}: ${shapeError}`, false);
+        return;
+      }
+      try {
+        // applyConfig round-trips through the Rust DroneConfig parser, the
+        // authoritative validation; serde errors surface here.
+        applyConfig(cfg);
+      } catch (e) {
+        fileStatus(`${file.name}: rejected by sim — ${e.message || e}`, false);
+        return;
+      }
+      fileStatus(`imported ${file.name}`, true);
+      render(getConfig, applyConfig); // reflect the new values in the fields
+    });
+    input.click();
+  });
+}
+
+// Cheap structural pre-check so obviously-wrong files get a pointed message
+// before the Rust serde error (which can be terse). Returns null when OK.
+function validateDroneConfigShape(cfg) {
+  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+    return 'expected a DroneConfig object';
+  }
+  for (const key of ['name', 'frame', 'motors', 'props', 'battery', 'esc',
+    'total_mass_g', 'drag_coefficient', 'cross_sectional_area']) {
+    if (!(key in cfg)) return `missing required field "${key}"`;
+  }
+  if (!Array.isArray(cfg.motors) || cfg.motors.length === 0) {
+    return '"motors" must be a non-empty array';
+  }
+  for (const m of cfg.motors) {
+    if (!Array.isArray(m.position) || m.position.length !== 3) {
+      return 'motor "position" must be an [x, y, z] array';
+    }
+  }
+  return null;
 }
 
 function escapeHtml(str) {
