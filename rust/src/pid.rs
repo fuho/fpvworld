@@ -73,12 +73,18 @@ pub struct PidController {
     prev_setpoint: f64,
     dterm_lowpass: Pt1Filter,
     ff_lowpass: Pt1Filter,
-    /// Setpoint speed (deg/s per second) above which I stops accumulating.
-    iterm_relax_threshold: f64,
+    /// BF iterm_relax: 15 Hz lowpass on the setpoint; the high-pass residue
+    /// (how hard the stick is moving) fades I accumulation.
+    relax_lowpass: Pt1Filter,
+    iterm_relax: bool,
     initialized: bool,
 }
 
 const I_TERM_LIMIT: f64 = 0.3;
+/// BF ITERM_RELAX_CUTOFF: setpoint lowpass for the relax high-pass, Hz.
+const ITERM_RELAX_CUTOFF_HZ: f64 = 15.0;
+/// BF ITERM_RELAX_SETPOINT_THRESHOLD: setpoint hpf (deg/s) at which I fully stops.
+const ITERM_RELAX_SETPOINT_THRESHOLD: f64 = 40.0;
 
 impl PidController {
     pub fn new(config: PidConfig) -> Self {
@@ -92,9 +98,16 @@ impl PidController {
             prev_setpoint: 0.0,
             dterm_lowpass: Pt1Filter::new(100.0),
             ff_lowpass: Pt1Filter::new(50.0),
-            iterm_relax_threshold: 2000.0,
+            relax_lowpass: Pt1Filter::new(ITERM_RELAX_CUTOFF_HZ),
+            iterm_relax: true,
             initialized: false,
         }
+    }
+
+    /// BF default is ITERM_RELAX_RP: relax on roll/pitch, off on yaw.
+    pub fn with_iterm_relax(mut self, enabled: bool) -> Self {
+        self.iterm_relax = enabled;
+        self
     }
 
     /// target/measured in deg/s; returns a motor-mix contribution.
@@ -108,18 +121,29 @@ impl PidController {
         let error = target - measured;
         let p = self.kp * error;
 
-        // I-term relax: fade out I accumulation while the setpoint moves fast
-        // (during flips) to avoid windup-driven bounce-back.
-        let setpoint_velocity = (target - self.prev_setpoint) / dt;
-        let relax = self.iterm_relax_threshold
-            / (self.iterm_relax_threshold + setpoint_velocity.abs());
-        self.i_term = (self.i_term + self.ki * error * dt * relax)
-            .clamp(-I_TERM_LIMIT, I_TERM_LIMIT);
+        // I-term relax (BF setpoint mode): fade I accumulation by how far the
+        // setpoint sits above its own 15 Hz lowpass, i.e. during fast stick
+        // moves, to avoid windup-driven bounce-back. Always let I unwind.
+        let mut iterm_error = error;
+        let setpoint_lpf = self.relax_lowpass.apply(target, dt);
+        if self.iterm_relax {
+            let setpoint_hpf = (target - setpoint_lpf).abs();
+            let relax_factor =
+                (1.0 - setpoint_hpf / ITERM_RELAX_SETPOINT_THRESHOLD).max(0.0);
+            let is_decreasing_i =
+                (self.i_term > 0.0 && error < 0.0) || (self.i_term < 0.0 && error > 0.0);
+            if !is_decreasing_i {
+                iterm_error *= relax_factor;
+            }
+        }
+        self.i_term =
+            (self.i_term + self.ki * iterm_error * dt).clamp(-I_TERM_LIMIT, I_TERM_LIMIT);
 
         // D on measurement (not error) so setpoint steps don't spike D.
         let d_raw = -(measured - self.prev_measurement) / dt;
         let d = self.kd * self.dterm_lowpass.apply(d_raw, dt);
 
+        let setpoint_velocity = (target - self.prev_setpoint) / dt;
         let ff = self.kf * self.ff_lowpass.apply(setpoint_velocity, dt);
 
         self.prev_measurement = measured;
@@ -134,6 +158,7 @@ impl PidController {
         self.prev_setpoint = 0.0;
         self.dterm_lowpass.reset();
         self.ff_lowpass.reset();
+        self.relax_lowpass.reset();
         self.initialized = false;
     }
 }
@@ -172,6 +197,46 @@ mod tests {
         simulate_plant(&mut pid, 300.0, 300, 0.001);
         let rate = simulate_plant(&mut pid, 0.0, 500, 0.001);
         assert!(rate.abs() < 5.0, "should settle near zero, got {rate}");
+    }
+
+    #[test]
+    fn test_iterm_relax_gates_i_during_stick_moves() {
+        // Right after a setpoint step the 15 Hz lowpass lags far behind, the
+        // hpf exceeds 40 deg/s, and I must not accumulate. Warm up at center
+        // stick first (the lowpass seeds itself with its first sample).
+        let mut pid = PidController::new(PidConfig::default());
+        for _ in 0..50 {
+            pid.update(0.0, 0.0, 0.001);
+        }
+        for _ in 0..5 {
+            pid.update(300.0, 0.0, 0.001);
+        }
+        let early_i = pid.i_term;
+        // Once the lowpass converges (hpf < 40), I accumulates normally.
+        for _ in 0..500 {
+            pid.update(300.0, 0.0, 0.001);
+        }
+        assert!(
+            early_i.abs() < 1e-4,
+            "I must stay frozen during the step, got {early_i}"
+        );
+        assert!(pid.i_term > early_i + 0.01, "I should grow once the stick settles");
+    }
+
+    #[test]
+    fn test_iterm_relax_still_lets_i_unwind() {
+        // Accumulated +I with a sudden negative error during a fast stick
+        // move: BF always lets I decrease (anti-windup is never relaxed).
+        let mut pid = PidController::new(PidConfig::default());
+        for _ in 0..500 {
+            pid.update(100.0, 0.0, 0.001);
+        }
+        let wound = pid.i_term;
+        assert!(wound > 0.0);
+        // Hard reversal: setpoint slams negative (hpf > threshold) while the
+        // error is negative; I must shrink immediately despite the relax.
+        pid.update(-300.0, 50.0, 0.001);
+        assert!(pid.i_term < wound, "I must unwind during reversal");
     }
 
     #[test]

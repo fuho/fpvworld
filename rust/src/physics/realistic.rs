@@ -95,7 +95,7 @@ impl RealisticPhysics {
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
             pid_roll: PidController::new(fc.pid.roll),
-            pid_yaw: PidController::new(fc.pid.yaw),
+            pid_yaw: PidController::new(fc.pid.yaw).with_iterm_relax(false),
             motors_elec,
             battery,
             terrain: Rc::new(Terrain::flat()),
@@ -385,7 +385,7 @@ impl PhysicsEngine for RealisticPhysics {
         let fc = self.config.fc;
         self.pid_pitch = PidController::new(fc.pid.pitch);
         self.pid_roll = PidController::new(fc.pid.roll);
-        self.pid_yaw = PidController::new(fc.pid.yaw);
+        self.pid_yaw = PidController::new(fc.pid.yaw).with_iterm_relax(false);
         let nominal_voltage =
             self.config.battery.cell_count as f64 * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
         self.motors_elec = self
