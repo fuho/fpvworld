@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FPV Audio Lab</title>
+  <style>
+    :root {
+      --bg: #0d0f12;
+      --panel: #14171c;
+      --panel2: #1a1e25;
+      --border: #2a2f38;
+      --text: #c9d1d9;
+      --dim: #6e7681;
+      --accent: #19f0a5;
+      --accent2: #f0a519;
+      --warn: #f05919;
+      --m0: #4cc9f0; --m1: #f72585; --m2: #ffd166; --m3: #90e039;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: 'SF Mono', 'Menlo', monospace; font-size: 13px;
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      display: flex; align-items: center; gap: 12px;
+      padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 14px; color: var(--accent); letter-spacing: 1px; }
+    header .spacer { flex: 1; }
+    header a { color: var(--dim); text-decoration: none; }
+    header a:hover { color: var(--text); }
+    button, select, input[type="text"] {
+      background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active { background: var(--accent); color: #07140f; border-color: var(--accent); }
+    button.armed { background: var(--warn); color: #140a07; border-color: var(--warn); }
+    #midi-status { color: var(--dim); }
+    #midi-status.connected { color: var(--accent); }
+
+    main { flex: 1; display: grid; grid-template-columns: 1fr 340px; gap: 10px; padding: 10px; min-height: 0; }
+    .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    section {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    }
+    section h2 {
+      font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1.5px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    section h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+
+    #timeline-canvas { width: 100%; height: 150px; background: var(--bg); border-radius: 4px; cursor: crosshair; }
+    #transport { display: flex; align-items: center; gap: 10px; }
+    #time-readout { color: var(--accent); min-width: 130px; }
+    #speed { width: 120px; }
+    #log-info { color: var(--dim); }
+
+    #knob-grid, #pad-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+    .knob-cell {
+      background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 8px 6px; display: flex; flex-direction: column; gap: 5px; position: relative;
+    }
+    .knob-cell.pickup { border-color: var(--accent2); }
+    .knob-cell .k-label { font-size: 10px; color: var(--dim); height: 24px; }
+    .knob-cell .k-value { font-size: 13px; color: var(--text); }
+    .knob-cell .k-bar { height: 5px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+    .knob-cell .k-bar > div { height: 100%; background: var(--accent); width: 0%; }
+    .knob-cell .k-cc { font-size: 9px; color: var(--dim); display: flex; justify-content: space-between; }
+    .knob-cell .k-learn { cursor: pointer; }
+    .knob-cell .k-learn:hover, .knob-cell.learning .k-learn { color: var(--warn); }
+    .pad-cell {
+      background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 6px; text-align: center; font-size: 10px; color: var(--dim);
+      transition: background 0.08s;
+    }
+    .pad-cell.hit { background: var(--accent); color: #07140f; }
+    .pad-cell .p-note { font-size: 9px; margin-top: 4px; }
+    .pad-cell .p-learn { cursor: pointer; }
+    .pad-cell .p-learn:hover, .pad-cell.learning .p-learn { color: var(--warn); }
+
+    #analyzer-canvas { width: 100%; height: 240px; background: var(--bg); border-radius: 4px; }
+    #scope-canvas { width: 100%; height: 70px; background: var(--bg); border-radius: 4px; }
+
+    .preset-row { display: flex; gap: 6px; }
+    #preset-name { flex: 1; min-width: 0; }
+    #preset-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 110px; }
+    .preset-item { display: flex; gap: 6px; align-items: center; }
+    .preset-item .p-name { flex: 1; color: var(--text); cursor: pointer; }
+    .preset-item .p-name:hover { color: var(--accent); }
+    .preset-item .p-del { color: var(--dim); cursor: pointer; }
+    .preset-item .p-del:hover { color: var(--warn); }
+
+    #drop-overlay {
+      position: fixed; inset: 0; background: rgba(13, 15, 18, 0.85);
+      display: none; align-items: center; justify-content: center;
+      font-size: 18px; color: var(--accent); border: 3px dashed var(--accent);
+      pointer-events: none; z-index: 10;
+    }
+    body.dragging #drop-overlay { display: flex; }
+    #hint { color: var(--dim); line-height: 1.5; }
+    #hint b { color: var(--text); font-weight: normal; }
+    #midi-monitor { color: var(--dim); font-size: 11px; min-height: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FPV AUDIO LAB</h1>
+    <button id="btn-audio">Audio: OFF</button>
+    <select id="source-select">
+      <option value="blackbox">Source: Blackbox</option>
+      <option value="demo">Source: Demo hover</option>
+    </select>
+    <select id="craft-select"></select>
+    <button id="btn-file">Load .bbl…</button>
+    <input type="file" id="file-input" accept=".bbl,.bfl,.txt" style="display:none">
+    <span id="log-info">no log loaded — fly in the sim and press L, or use Demo</span>
+    <div class="spacer"></div>
+    <span id="midi-status">MIDI: …</span>
+    <a href="/">&larr; sim</a>
+  </header>
+
+  <main>
+    <div class="col">
+      <section>
+        <h2>Telemetry
+          <span class="right" id="transport">
+            <button id="btn-play">&#9654; Play</button>
+            <button id="btn-loop" class="active">Loop</button>
+            <label>speed <input type="range" id="speed" min="0.25" max="2" step="0.05" value="1"></label>
+            <span id="time-readout">0.000 / 0.000 s</span>
+          </span>
+        </h2>
+        <canvas id="timeline-canvas"></canvas>
+      </section>
+
+      <section>
+        <h2>Knobs — <span id="bank-label">Bank A</span>
+          <span class="right">
+            <button id="btn-bank-a" class="active">A</button>
+            <button id="btn-bank-b">B</button>
+            <button id="btn-reset">Reset all</button>
+          </span>
+        </h2>
+        <div id="knob-grid"></div>
+      </section>
+
+      <section>
+        <h2>Pads</h2>
+        <div id="pad-grid"></div>
+        <div id="midi-monitor">midi: —</div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section>
+        <h2>Spectrum</h2>
+        <canvas id="analyzer-canvas"></canvas>
+        <canvas id="scope-canvas"></canvas>
+      </section>
+      <section>
+        <h2>Presets</h2>
+        <div class="preset-row">
+          <input type="text" id="preset-name" placeholder="preset name">
+          <button id="btn-save-preset">Save</button>
+        </div>
+        <div id="preset-list"></div>
+        <div class="preset-row">
+          <button id="btn-export">Export JSON</button>
+          <button id="btn-copy-code">Copy as code</button>
+        </div>
+      </section>
+      <section>
+        <h2>How to</h2>
+        <div id="hint">
+          <b>Knobs K1–K8</b> tweak the active bank (pads 5/6 switch banks).<br>
+          <b>Pads:</b> 1 play/pause &middot; 2 restart &middot; 3/4 recall A/B &middot;
+          5/6 store A/B &middot; 7 bank &middot; 8 reset.<br>
+          <b>Keys</b> play the drone as an instrument — note pitch = blade-pass
+          frequency, velocity = ESC effort.<br>
+          <b>Learn:</b> click the &#9678; on a knob/pad, then move the hardware control.<br>
+          Drop a <b>.bbl</b> anywhere to load a flight.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="drop-overlay">drop .bbl to load flight</div>
+  <script type="module" src="/src/audiolab/main.js"></script>
+</body>
+</html>
