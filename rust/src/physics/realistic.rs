@@ -7,6 +7,7 @@ use crate::battery::BatteryModel;
 use crate::config;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState, MotorState};
+use crate::filters::Pt3Filter;
 use crate::imu::Imu;
 use crate::mixer::{apply_airmode, mix_motors};
 use crate::motor::ElectricalMotor;
@@ -31,6 +32,18 @@ pub struct RealisticPhysics {
     motors_elec: Vec<ElectricalMotor>,
     battery: BatteryModel,
     terrain: Rc<Terrain>,
+    /// RC link model: the FC only sees a fresh stick frame every
+    /// 1/rc_link_hz of sim time (like ELRS packets), then smooths it.
+    rc_frame: ControllerInput,
+    rc_acc: f64,
+    /// PT3 RC smoothing on throttle/roll/pitch/yaw, BF rc_smoothing-style.
+    rc_smooth: [Pt3Filter; 4],
+}
+
+/// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
+/// in this ballpark for default smoothness).
+fn rc_smoothing_cutoff_hz(link_hz: f64) -> f64 {
+    (link_hz * 0.25).max(10.0)
 }
 
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
@@ -99,6 +112,9 @@ impl RealisticPhysics {
             motors_elec,
             battery,
             terrain: Rc::new(Terrain::flat()),
+            rc_frame: ControllerInput::default(),
+            rc_acc: f64::MAX, // latch a fresh frame on the very first step
+            rc_smooth: [Pt3Filter::new(rc_smoothing_cutoff_hz(config.fc.rc_link_hz)); 4],
             config,
         }
     }
@@ -108,17 +124,38 @@ impl RealisticPhysics {
         self.pid_roll.reset();
         self.pid_yaw.reset();
         self.imu.reset();
+        for f in &mut self.rc_smooth {
+            f.reset();
+        }
     }
 
-    fn run_flight_controller(&mut self, input: &ControllerInput, dt: f64) -> Vec<f64> {
+    /// Latch a fresh RC frame at the link rate; between frames the FC keeps
+    /// flying on the previous one (the smoothing filters bridge the steps).
+    fn update_rc_link(&mut self, input: &ControllerInput, dt: f64) {
+        self.rc_acc = if self.rc_acc > 1e9 { f64::MAX } else { self.rc_acc + dt };
+        let interval = 1.0 / self.config.fc.rc_link_hz.max(1.0);
+        if self.rc_acc >= interval {
+            self.rc_frame = *input;
+            self.rc_acc = 0.0;
+        }
+    }
+
+    fn run_flight_controller(&mut self, dt: f64) -> Vec<f64> {
         let fc = &self.config.fc;
+
+        // RC smoothing at FC loop rate over the latched link frames.
+        let rc = &self.rc_frame;
+        let throttle_st = self.rc_smooth[0].apply((rc.throttle as f64).clamp(0.0, 1.0), dt);
+        let roll_st = self.rc_smooth[1].apply(rc.roll as f64, dt);
+        let pitch_st = self.rc_smooth[2].apply(rc.pitch as f64, dt);
+        let yaw_st = self.rc_smooth[3].apply(rc.yaw as f64, dt);
 
         // Stick -> target body rates (deg/s). Sign map for our body frame:
         // +pitch input = nose down = -x rate; +roll = roll right = +y rate;
         // +yaw = yaw right = -z rate.
-        let target_x = -fc.rates.pitch.target_rate_deg_s(input.pitch as f64);
-        let target_y = fc.rates.roll.target_rate_deg_s(input.roll as f64);
-        let target_z = -fc.rates.yaw.target_rate_deg_s(input.yaw as f64);
+        let target_x = -fc.rates.pitch.target_rate_deg_s(pitch_st);
+        let target_y = fc.rates.roll.target_rate_deg_s(roll_st);
+        let target_z = -fc.rates.yaw.target_rate_deg_s(yaw_st);
 
         let gyro = self
             .imu
@@ -128,7 +165,7 @@ impl RealisticPhysics {
         let out_y = self.pid_roll.update(target_y, gyro.y, dt);
         let out_z = self.pid_yaw.update(target_z, gyro.z, dt);
 
-        let throttle = (input.throttle as f64).clamp(0.0, 1.0);
+        let throttle = throttle_st.clamp(0.0, 1.0);
         let mut mix = mix_motors(throttle, out_x, out_y, out_z, &self.config.motors);
 
         if fc.airmode {
@@ -298,8 +335,9 @@ impl RealisticPhysics {
 
 impl PhysicsEngine for RealisticPhysics {
     fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState {
+        self.update_rc_link(input, dt);
         let mix = if self.state.armed {
-            self.run_flight_controller(input, dt)
+            self.run_flight_controller(dt)
         } else {
             self.reset_fc();
             // Zero duty: motors brake on their own back-EMF and spin down.
@@ -386,6 +424,8 @@ impl PhysicsEngine for RealisticPhysics {
         self.pid_pitch = PidController::new(fc.pid.pitch);
         self.pid_roll = PidController::new(fc.pid.roll);
         self.pid_yaw = PidController::new(fc.pid.yaw).with_iterm_relax(false);
+        self.rc_smooth = [Pt3Filter::new(rc_smoothing_cutoff_hz(fc.rc_link_hz)); 4];
+        self.rc_acc = f64::MAX;
         let nominal_voltage =
             self.config.battery.cell_count as f64 * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
         self.motors_elec = self
@@ -582,6 +622,40 @@ mod tests {
             crate::presets::mini_freestyle::create_mini_freestyle_config(),
             0.65,
         );
+    }
+
+    #[test]
+    fn test_rc_link_latches_at_link_rate() {
+        // 10 Hz link: a stick blip between packets must be invisible to the
+        // FC; the same blip held across a packet boundary must not be.
+        let mut config = create_micro_whoop_config();
+        config.fc.rc_link_hz = 10.0;
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 10.0);
+
+        // First step latches roll=0; blip roll for 50 ms strictly between packets.
+        let neutral = input_with(0.65, 0.0, 0.0, 0.0);
+        let blip = input_with(0.65, 0.0, 0.0, 1.0);
+        physics.step(0.001, &neutral);
+        for _ in 0..50 {
+            physics.step(0.001, &blip);
+        }
+        for _ in 0..40 {
+            physics.step(0.001, &neutral);
+        }
+        let rate = physics.get_state().angular_velocity.y * RAD_TO_DEG;
+        assert!(
+            rate.abs() < 30.0,
+            "a between-packets blip must not reach the FC, got {rate} deg/s"
+        );
+
+        // Hold the stick across the next packet boundary: now it must act.
+        for _ in 0..200 {
+            physics.step(0.001, &blip);
+        }
+        let rate = physics.get_state().angular_velocity.y * RAD_TO_DEG;
+        assert!(rate > 100.0, "a held stick must reach the FC, got {rate} deg/s");
     }
 
     #[test]

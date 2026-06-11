@@ -12,6 +12,14 @@ pub struct FcConfig {
     pub airmode: bool,
     /// Minimum motor output while armed (dshot idle).
     pub motor_idle: f64,
+    /// RC link packet rate (Hz): how often the FC sees a fresh stick frame,
+    /// like an ELRS/CRSF packet rate. Setpoints are smoothed between frames.
+    #[serde(default = "default_rc_link_hz")]
+    pub rc_link_hz: f64,
+}
+
+fn default_rc_link_hz() -> f64 {
+    150.0
 }
 
 impl Default for FcConfig {
@@ -21,6 +29,7 @@ impl Default for FcConfig {
             pid: PidProfile::default(),
             airmode: true,
             motor_idle: 0.04,
+            rc_link_hz: default_rc_link_hz(),
         }
     }
 }

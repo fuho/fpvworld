@@ -28,6 +28,36 @@ const KEY_MAP = {
 let controllerMapping = null;
 let gamepadIndex = -1;
 let keyboardThrottle = 0;
+let lastReadMs = 0;
+// Keyboard throttle ramp in units/sec (was 0.02/frame at 60 fps).
+const KEYBOARD_THROTTLE_RAMP = 1.2;
+
+// Measured device update rate: Gamepad.timestamp only advances when the
+// browser sees fresh HID data, so counting changes while polling fast gives
+// the real controller report rate (while sticks are moving).
+let rcTsLast = -1;
+let rcTsCount = 0;
+let rcHz = 0;
+let rcWindowStartMs = 0;
+
+export function sampleRcTimestamp() {
+  const gp = getActiveGamepad();
+  const now = performance.now();
+  if (rcWindowStartMs === 0) rcWindowStartMs = now;
+  if (gp && gp.timestamp !== rcTsLast) {
+    rcTsLast = gp.timestamp;
+    rcTsCount++;
+  }
+  if (now - rcWindowStartMs >= 1000) {
+    rcHz = (rcTsCount * 1000) / (now - rcWindowStartMs);
+    rcTsCount = 0;
+    rcWindowStartMs = now;
+  }
+}
+
+export function getRcUpdateHz() {
+  return rcHz;
+}
 
 function bindGamepad(gp) {
   console.log('Gamepad bound:', gp.id, 'at index', gp.index, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
@@ -113,11 +143,16 @@ export function readInput() {
     input.aux2 = mapped.aux2;
   }
 
+  // Time-based ramp: readInput is called from a fast poll timer now, so a
+  // per-call increment would scale with the poll rate.
+  const nowMs = performance.now();
+  const rampDt = lastReadMs ? Math.min((nowMs - lastReadMs) / 1000, 0.1) : 0;
+  lastReadMs = nowMs;
   if (keyboardState['ShiftLeft'] || keyboardState['ShiftRight']) {
-    keyboardThrottle = Math.min(1, keyboardThrottle + 0.02);
+    keyboardThrottle = Math.min(1, keyboardThrottle + KEYBOARD_THROTTLE_RAMP * rampDt);
   }
   if (keyboardState['ControlLeft'] || keyboardState['ControlRight']) {
-    keyboardThrottle = Math.max(0, keyboardThrottle - 0.02);
+    keyboardThrottle = Math.max(0, keyboardThrottle - KEYBOARD_THROTTLE_RAMP * rampDt);
   }
   // Keyboard throttle is a persistent ramp; the gamepad stick wins when present.
   input.throttle = Math.max(input.throttle, keyboardThrottle);

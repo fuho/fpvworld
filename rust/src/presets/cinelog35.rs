@@ -95,6 +95,7 @@ pub fn create_cinelog35_config() -> DroneConfig {
                 yaw: PidConfig { p: 500.0, i: 818.0, d: 0.0, ff: 2181.0 },
             },
             airmode: true,
+            rc_link_hz: 150.0,
             motor_idle: 0.045,
         },
     }

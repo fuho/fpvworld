@@ -95,6 +95,7 @@ pub fn create_micro_whoop_config() -> DroneConfig {
                 yaw: PidConfig { p: 125.0, i: 246.0, d: 0.0, ff: 727.0 },
             },
             airmode: true,
+            rc_link_hz: 150.0,
             motor_idle: 0.04,
         },
     }

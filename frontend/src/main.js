@@ -1,5 +1,5 @@
 import { initWasm, getSim } from './wasm-bridge.js';
-import { initInput, readInput, consumeJustPressed, getControllerMapping, getActiveGamepad } from './input.js';
+import { initInput, readInput, consumeJustPressed, getControllerMapping, getActiveGamepad, sampleRcTimestamp, getRcUpdateHz } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
@@ -10,6 +10,7 @@ import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAud
 
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
+const INPUT_POLL_MS = 4;
 
 let sim = null;
 let renderer = null;
@@ -77,6 +78,24 @@ async function main() {
   // Console/debug handle (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
 
+  // Input polling is decoupled from the render loop: ~250 Hz regardless of
+  // monitor refresh. The Rust side latches frames at the configured RC link
+  // rate, so feel no longer depends on rAF cadence.
+  setInterval(() => {
+    sampleRcTimestamp();
+    const input = readInput();
+    sim.set_controller_input(
+      controllerId,
+      input.throttle,
+      input.yaw,
+      input.pitch,
+      input.roll,
+      armed,
+      input.aux1,
+      input.aux2,
+    );
+  }, INPUT_POLL_MS);
+
   initTelemetryChart();
 
   document.getElementById('loading').style.display = 'none';
@@ -100,7 +119,6 @@ function gameLoop(now) {
     updateControllerPanel(gamepad, mapping);
   }
 
-  const input = readInput();
   const actions = consumeJustPressed();
 
   let gamepadActions = {};
@@ -166,18 +184,6 @@ function gameLoop(now) {
     }
   }
 
-  input.armed = armed;
-  sim.set_controller_input(
-    controllerId,
-    input.throttle,
-    input.yaw,
-    input.pitch,
-    input.roll,
-    input.armed,
-    input.aux1,
-    input.aux2,
-  );
-
   const simStart = performance.now();
   while (accumulator >= PHYSICS_DT) {
     sim.step(PHYSICS_DT);
@@ -192,6 +198,7 @@ function gameLoop(now) {
     perf.renderFps = perfFrames / windowSec;
     perf.simStepsPerSec = perfSimSteps / windowSec;
     perf.simLoadPct = (perfSimTimeMs / (now - perfWindowStart)) * 100;
+    perf.rcUpdateHz = getRcUpdateHz();
     perfFrames = 0;
     perfSimSteps = 0;
     perfSimTimeMs = 0;

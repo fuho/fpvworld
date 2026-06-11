@@ -95,6 +95,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
                 yaw: PidConfig { p: 937.0, i: 1432.0, d: 0.0, ff: 3635.0 },
             },
             airmode: true,
+            rc_link_hz: 150.0,
             motor_idle: 0.05,
         },
     }

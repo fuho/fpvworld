@@ -111,6 +111,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
         <div class="debug-row">Render: ${perf ? perf.renderFps.toFixed(0) : '—'} fps</div>
         <div class="debug-row">Sim: ${perf ? perf.simStepsPerSec.toFixed(0) : '—'} Hz</div>
         <div class="debug-row">Sim load: ${perf ? perf.simLoadPct.toFixed(1) : '—'}%</div>
+        <div class="debug-row">RC upd: ${perf && perf.rcUpdateHz ? perf.rcUpdateHz.toFixed(0) + ' Hz' : '—'}</div>
       </div>
     `;
   }
