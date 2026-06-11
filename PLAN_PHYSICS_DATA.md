@@ -9,7 +9,19 @@ changes. Flight-test feedback gates final tuning numbers.
 Status:
 - [x] A1 groundwork: `MotorStepOutput.reaction_torque_nm = kt·(I−I0)`
       exposed in motor.rs (commit 7cd6e22). Not yet consumed.
-- [ ] Everything else below.
+- [x] A1 real yaw torque (281a273). Retune deviation: whoop keeps its old
+      yaw gains — instantaneous authority (kt·V/R per duty) carries its
+      loop, and the planned ×3.7 saturates the mix on gyro noise; cinelog
+      ×0.36, 5" ×0.42 as planned. Yaw tracking within 1% on all presets.
+- [x] A2 prop unloading (700baff), climb-settles test included.
+- [x] A4 orientation drag (02d4b22), edge-on fraction 0.35 pending flight
+      test.
+- [x] A5 ground effect (bd11ec1): GROUND_EFFECT_FACTOR rewired as the cap,
+      GROUND_EFFECT_DISTANCE deleted.
+- [x] A3 propwash (8b254a4): VRS torque burble + thrust flutter,
+      deterministic per-engine rng, 0.3 amplitude pending flight test.
+- [ ] Track B (worktree agent; pending merge).
+- [ ] Flight-test pass over the Verification list.
 
 Context for a fresh session: dossiers + factory thrust tables in
 `DRONES.md`; preset examples in `rust/src/presets/`; engine in

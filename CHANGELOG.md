@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ground effect: thrust rises up to +25% within ~1.5 prop diameters of the
+  surface (classic image-rotor model), so low hovers float and takeoffs pop
+- Propwash: descending into the props' own wake (vortex ring state) buffets
+  roll/pitch with a low-frequency torque burble and per-motor thrust
+  flutter, scaled by disc loading — the gyro/D-term and motor audio feel it
 - God mode (G): the active drone can't crash (impacts still bounce, but the
   crash flag and auto-disarm are suppressed) and its battery charge is frozen
   at the level it had when enabled — voltage sag from instantaneous current
@@ -37,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised to realistic values (whoop 670, cinelog 420, freestyle 800 deg/s)
 
 ### Changed
+- Yaw torque is now the motors' real reaction torque (kt·(I−I0) from the
+  electrical model) instead of thrust×0.01: spin-up transients kick, a
+  throttle chop yaws the other way, and per-class yaw authority is physical
+  (cinelog/5" yaw gains rescaled down to match; whoop unchanged)
+- Thrust unloads with axial airspeed (prop pitch-speed limit): punch-outs
+  taper off and top speed emerges from the prop instead of drag alone;
+  descending rams in up to +15%
+- Drag is orientation-dependent: edge-on (forward flight) area is 0.35× the
+  disc-plane area, so dives and forward flight are cleaner than a flat fall
 - PID gains are now entered/displayed in Betaflight-configurator units and
   converted internally with BF's exact scales; preset tunes converted 1:1
 - I-term relax matches BF's setpoint mode (15 Hz setpoint lowpass, 40 deg/s
