@@ -245,6 +245,7 @@ function gameLoop(now) {
   }
 
   renderer.setActiveDrone(activeDroneId);
+  renderer.setFpvCameraConfig(droneConfigs[activeDroneId]?.camera);
 
   const droneIds = sim.list_drones();
   for (const id of droneIds) {

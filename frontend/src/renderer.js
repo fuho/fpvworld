@@ -35,6 +35,11 @@ export class Renderer {
     this.activeCamera = null;
     this.cameraMode = 'fpv';
 
+    // FPV camera lens/format, per drone config (see setFpvCameraConfig).
+    // 'screen' fills the window; '4:3'/'16:9' letterbox to a fixed aspect.
+    this.fpvFov = 120;
+    this.fpvFormat = 'screen';
+
     this.droneMeshes = new Map();
 
     this.activeDroneId = 0;
@@ -208,7 +213,7 @@ export class Renderer {
 
   _setupCameras() {
     // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
-    this.cameras.fpv = new THREE.PerspectiveCamera(120, window.innerWidth / window.innerHeight, 0.003, 500);
+    this.cameras.fpv = new THREE.PerspectiveCamera(this.fpvFov, window.innerWidth / window.innerHeight, 0.003, 500);
     this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
     this.cameras.spv.position.set(-5, 5, -5);
     this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
@@ -449,6 +454,33 @@ export class Renderer {
     this.activeDroneId = id;
   }
 
+  // Apply a drone config's camera section ({ fov_deg, format }) to the FPV
+  // camera. Tolerates undefined/partial configs (older saves) -> defaults.
+  // Only the FPV camera is affected, never the orbit/global/spv views.
+  setFpvCameraConfig(camera) {
+    const fov = Number.isFinite(camera?.fov_deg) ? camera.fov_deg : 120;
+    const format = camera?.format === '4:3' || camera?.format === '16:9'
+      ? camera.format : 'screen';
+    if (fov === this.fpvFov && format === this.fpvFormat) return;
+    this.fpvFov = fov;
+    this.fpvFormat = format;
+    const cam = this.cameras.fpv;
+    cam.fov = fov;
+    cam.aspect = this._fpvAspect(window.innerWidth, window.innerHeight);
+    cam.updateProjectionMatrix();
+  }
+
+  // Numeric aspect of a fixed FPV format, or null for screen-fill.
+  _fpvFormatAspect() {
+    if (this.fpvFormat === '4:3') return 4 / 3;
+    if (this.fpvFormat === '16:9') return 16 / 9;
+    return null;
+  }
+
+  _fpvAspect(w, h) {
+    return this._fpvFormatAspect() ?? w / h;
+  }
+
   addDrone(id, config) {
     const group = new THREE.Group();
 
@@ -613,6 +645,39 @@ export class Renderer {
 
   render() {
     if (this.orbitControls.enabled) this.orbitControls.update();
+
+    const formatAspect = this._fpvFormatAspect();
+    if (this.cameraMode === 'fpv' && formatAspect !== null) {
+      // Fixed-format FPV feed: largest centered rect of that aspect inside
+      // the canvas, with black letterbox/pillarbox bars around it.
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      let vw = w;
+      let vh = h;
+      if (w / h > formatAspect) {
+        vw = h * formatAspect; // window wider than format: pillarbox
+      } else {
+        vh = w / formatAspect; // window taller than format: letterbox
+      }
+      const x = (w - vw) / 2;
+      const y = (h - vh) / 2;
+
+      const r = this.renderer;
+      r.setScissorTest(false);
+      r.setViewport(0, 0, w, h);
+      r.setClearColor(0x000000, 1);
+      r.clear(); // paint the bars black across the full canvas
+      r.setViewport(x, y, vw, vh);
+      r.setScissor(x, y, vw, vh);
+      r.setScissorTest(true);
+      r.render(this.scene, this.activeCamera);
+      // Restore full-canvas state for other camera modes / overlays.
+      r.setScissorTest(false);
+      r.setViewport(0, 0, w, h);
+      r.setScissor(0, 0, w, h);
+      return;
+    }
+
     this.renderer.render(this.scene, this.activeCamera);
   }
 
@@ -620,8 +685,10 @@ export class Renderer {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
-    for (const cam of Object.values(this.cameras)) {
-      cam.aspect = w / h;
+    for (const [name, cam] of Object.entries(this.cameras)) {
+      // The FPV camera keeps its configured fixed aspect (if any); the
+      // viewport bars in render() absorb the window-shape change instead.
+      cam.aspect = name === 'fpv' ? this._fpvAspect(w, h) : w / h;
       cam.updateProjectionMatrix();
     }
   }

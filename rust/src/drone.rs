@@ -135,6 +135,43 @@ impl Default for EscConfig {
     }
 }
 
+/// FPV camera image format. Fixed formats render letterboxed/pillarboxed
+/// within the canvas; `Screen` fills the window at its native aspect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum CameraFormat {
+    #[default]
+    #[serde(rename = "screen")]
+    Screen,
+    #[serde(rename = "4:3")]
+    FourThree,
+    #[serde(rename = "16:9")]
+    SixteenNine,
+}
+
+/// FPV camera configuration (visual only; no effect on physics).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CameraConfig {
+    /// Field of view in degrees.
+    #[serde(default = "default_camera_fov_deg")]
+    pub fov_deg: f64,
+    /// Image format / aspect ratio.
+    #[serde(default)]
+    pub format: CameraFormat,
+}
+
+fn default_camera_fov_deg() -> f64 {
+    120.0
+}
+
+impl Default for CameraConfig {
+    fn default() -> Self {
+        Self {
+            fov_deg: default_camera_fov_deg(),
+            format: CameraFormat::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameConfig {
     pub wheelbase_m: f64,
@@ -158,6 +195,9 @@ pub struct DroneConfig {
     pub avionics_power_w: f64,
     #[serde(default)]
     pub fc: FcConfig,
+    /// FPV camera lens/format (visual only).
+    #[serde(default)]
+    pub camera: CameraConfig,
 }
 
 fn default_avionics_power() -> f64 {
@@ -317,5 +357,43 @@ impl Default for DroneState {
             flight_mode: FlightMode::default(),
             airmode: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Old JSON configs predate the camera section; they must still parse,
+    /// falling back to the default 120 deg / screen-fill camera.
+    #[test]
+    fn test_config_without_camera_key_uses_defaults() {
+        let config = crate::presets::micro_whoop::create_micro_whoop_config();
+        let mut json = serde_json::to_value(&config).unwrap();
+        assert!(
+            json.as_object_mut().unwrap().remove("camera").is_some(),
+            "serialized config should contain a camera key"
+        );
+        let parsed: DroneConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.camera, CameraConfig::default());
+        assert_eq!(parsed.camera.fov_deg, 120.0);
+        assert_eq!(parsed.camera.format, CameraFormat::Screen);
+    }
+
+    /// The format enum round-trips through its human-readable JSON names.
+    #[test]
+    fn test_camera_format_serde_names() {
+        let json = r#"{ "fov_deg": 95.0, "format": "4:3" }"#;
+        let cam: CameraConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cam.format, CameraFormat::FourThree);
+        assert_eq!(cam.fov_deg, 95.0);
+        assert_eq!(
+            serde_json::to_string(&CameraFormat::SixteenNine).unwrap(),
+            "\"16:9\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CameraFormat::Screen).unwrap(),
+            "\"screen\""
+        );
     }
 }
