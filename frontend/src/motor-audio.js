@@ -10,27 +10,30 @@
 // which is how a tuning made in the lab becomes the sim's sound.
 
 /// Declarative registry of everything tunable. `bank` groups params into
-/// rows of 8 to match the MPK Mini's knobs. Defaults reproduce the original
-/// hardcoded sound exactly.
+/// rows of 8 to match the MPK Mini's knobs. Defaults are the first audiolab
+/// tuning (2026-06-11); the original hardcoded sound was volume 0.4,
+/// jitter 0.5, chop 0.75, whine 0.45, drive 0.3, comb 0.4, tonal 0.5,
+/// noise 0.6, rolloff 1.8, reso 1, whineHz 800, detune 0, combMs 2,
+/// noiseLo 200, bpRatio 2.5, amFloor 0.
 export const AUDIO_PARAMS = [
   // Bank A — the original modifier set.
-  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.4,  bank: 0 },
-  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.5,  bank: 0 },
-  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.75, bank: 0 },
-  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.45, bank: 0 },
-  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.3,  bank: 0 },
-  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.4,  bank: 0 },
-  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.5,  bank: 0 },
-  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 0.6,  bank: 0 },
+  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.7953, bank: 0 },
+  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.6772, bank: 0 },
+  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.8346, bank: 0 },
+  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.6535, bank: 0 },
+  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.5669, bank: 0 },
+  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.2913, bank: 0 },
+  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.748,  bank: 0 },
+  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 0.5669, bank: 0 },
   // Bank B — formerly buried constants.
-  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 1.8,  bank: 1 },
-  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 1.0,  bank: 1 },
-  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 800,  bank: 1 },
-  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0,    bank: 1 },
-  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 2,    bank: 1 },
-  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 200,  bank: 1 },
-  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.5,  bank: 1 },
-  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0,    bank: 1 },
+  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 2.2953,    bank: 1 },
+  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 2.1732,    bank: 1 },
+  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 2683.4646, bank: 1 },
+  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0.0373,    bank: 1 },
+  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 3.7559,    bank: 1 },
+  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 214.5669,  bank: 1 },
+  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.3622,    bank: 1 },
+  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0.6063,    bank: 1 },
 ];
 
 const STORAGE_KEY = 'fpvsim.audioParams';
@@ -58,6 +61,7 @@ let dryGain = null;
 let delayMixGain = null;
 let delayNode = null;
 let limiter = null;
+let monitorGain = null;
 let persistTimer = null;
 
 function clamp(v, lo, hi) {
@@ -209,7 +213,9 @@ function build() {
   delayNode.connect(delayMixGain);
   dryGain.connect(limiter);
   delayMixGain.connect(limiter);
-  limiter.connect(ctx.destination);
+  monitorGain = ctx.createGain();
+  limiter.connect(monitorGain);
+  monitorGain.connect(ctx.destination);
 
   voices = OFFSETS.map((off) => {
     const v = new MotorVoice(ctx, off);
@@ -285,6 +291,14 @@ export function createAnalyser(fftSize = 4096) {
 export function getAudioContext() {
   if (!ctx) build();
   return ctx;
+}
+
+/// Mute/unmute the synth's speaker feed without touching the volume param
+/// (the audiolab's real-vs-synth A/B). The analyser tap sits before this,
+/// so the synth spectrum stays visible while muted.
+export function setSynthMonitorGain(g) {
+  if (!ctx) build();
+  monitorGain.gain.setTargetAtTime(g, ctx.currentTime, 0.015);
 }
 
 /// Start the engine sound (needs a user gesture somewhere in the session).

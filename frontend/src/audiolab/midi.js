@@ -12,6 +12,7 @@ const DEFAULT_MAP = {
   pads: {
     36: 'playpause', 37: 'restart', 38: 'recallA', 39: 'recallB',
     40: 'storeA', 41: 'storeB', 42: 'bank', 43: 'reset',
+    44: 'refToggle', // pad bank B, pad 1
   },
 };
 
@@ -24,6 +25,7 @@ export const PAD_ACTIONS = [
   { id: 'storeB', label: 'Store B' },
   { id: 'bank', label: 'Bank A/B' },
   { id: 'reset', label: 'Reset params' },
+  { id: 'refToggle', label: 'Ref / Synth' },
 ];
 
 export class MidiInput {

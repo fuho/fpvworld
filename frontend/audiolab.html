@@ -116,7 +116,7 @@
     </select>
     <select id="craft-select"></select>
     <button id="btn-file">Load .bbl…</button>
-    <input type="file" id="file-input" accept=".bbl,.bfl,.txt" style="display:none">
+    <input type="file" id="file-input" accept=".bbl,.bfl,.txt,audio/*" style="display:none">
     <span id="log-info">no log loaded — fly in the sim and press L, or use Demo</span>
     <div class="spacer"></div>
     <span id="midi-status">MIDI: …</span>
@@ -142,6 +142,7 @@
           <span class="right">
             <button id="btn-bank-a" class="active">A</button>
             <button id="btn-bank-b">B</button>
+            <button id="btn-takeover" title="When on, a knob must cross the current value before it grabs">Takeover: OFF</button>
             <button id="btn-reset">Reset all</button>
           </span>
         </h2>
@@ -162,6 +163,16 @@
         <canvas id="scope-canvas"></canvas>
       </section>
       <section>
+        <h2>Reference audio
+          <span class="right">
+            <button id="btn-ref-file">Load…</button>
+            <button id="btn-ref-toggle" disabled>Synth</button>
+          </span>
+        </h2>
+        <input type="file" id="ref-file-input" accept="audio/*" style="display:none">
+        <div id="ref-info">drop a recording (wav/mp3/…) to A/B against the synth — orange spectrum overlay</div>
+      </section>
+      <section>
         <h2>Presets</h2>
         <div class="preset-row">
           <input type="text" id="preset-name" placeholder="preset name">
@@ -178,11 +189,11 @@
         <div id="hint">
           <b>Knobs K1–K8</b> tweak the active bank (pads 5/6 switch banks).<br>
           <b>Pads:</b> 1 play/pause &middot; 2 restart &middot; 3/4 recall A/B &middot;
-          5/6 store A/B &middot; 7 bank &middot; 8 reset.<br>
+          5/6 store A/B &middot; 7 bank &middot; 8 reset &middot; pad bank B-1 ref/synth.<br>
           <b>Keys</b> play the drone as an instrument — note pitch = blade-pass
           frequency, velocity = ESC effort.<br>
           <b>Learn:</b> click the &#9678; on a knob/pad, then move the hardware control.<br>
-          Drop a <b>.bbl</b> anywhere to load a flight.
+          Drop a <b>.bbl</b> (flight) or an <b>audio file</b> (reference) anywhere.
         </div>
       </section>
     </div>

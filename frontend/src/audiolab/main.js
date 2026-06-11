@@ -6,7 +6,7 @@
 import {
   AUDIO_PARAMS, setAudioParam, setAudioParams, getAudioParamValues,
   resetAudioParams, enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled,
-  updateMotorAudio, createAnalyser,
+  updateMotorAudio, createAnalyser, getAudioContext, setSynthMonitorGain,
 } from '../motor-audio.js';
 import { initWasm, getSim, listPresets } from '../wasm-bridge.js';
 import { parse_blackbox } from '@wasm/fpv_physics.js';
@@ -28,9 +28,20 @@ let lastState = null;
 let analyser = null;
 let analyserBuf = null;
 let scopeBuf = null;
-// Soft-takeover per knob slot: hardware must reach the param before it grabs.
+// Soft-takeover per knob slot: hardware must reach the param before it
+// grabs. Off by default — first twist wins; toggleable in the knobs header.
+const TAKEOVER_KEY = 'fpvsim.audiolab.takeover';
+let softTakeover = localStorage.getItem(TAKEOVER_KEY) === '1';
 let pickup = [false, false, false, false, false, false, false, false];
 let lastKnob = [null, null, null, null, null, null, null, null];
+
+// Reference recording for real-vs-synth A/B.
+let refBuffer = null;
+let refSource = null;
+let refGain = null;
+let refAnalyser = null;
+let refSpecBuf = null;
+let monitoringRef = false;
 
 const craft = () => crafts[craftName];
 const cells = () => craft().battery.cell_count;
@@ -74,7 +85,7 @@ function refreshKnobValues() {
       p.max >= 100 ? v.toFixed(0) : v.toFixed(p.max - p.min < 0.5 ? 3 : 2);
     cell.querySelector('.k-bar > div').style.width =
       `${((v - p.min) / (p.max - p.min)) * 100}%`;
-    cell.classList.toggle('pickup', !pickup[slot]);
+    cell.classList.toggle('pickup', softTakeover && !pickup[slot]);
   });
 }
 
@@ -91,15 +102,15 @@ function setBank(b) {
 function onKnob(slot, v01) {
   const p = bankParams()[slot];
   if (!p) return;
-  const values = getAudioParamValues();
-  const cur01 = (values[p.id] - p.min) / (p.max - p.min);
-  if (!pickup[slot]) {
+  if (softTakeover && !pickup[slot]) {
+    const values = getAudioParamValues();
+    const cur01 = (values[p.id] - p.min) / (p.max - p.min);
     const last = lastKnob[slot];
     const crossed = last !== null && (last - cur01) * (v01 - cur01) <= 0;
     if (crossed || Math.abs(v01 - cur01) < 0.04) pickup[slot] = true;
   }
   lastKnob[slot] = v01;
-  if (pickup[slot]) setAudioParam(p.id, p.min + v01 * (p.max - p.min));
+  if (!softTakeover || pickup[slot]) setAudioParam(p.id, p.min + v01 * (p.max - p.min));
   refreshKnobValues();
 }
 
@@ -120,7 +131,7 @@ function renderPads() {
     const cell = document.createElement('div');
     cell.className = 'pad-cell';
     cell.id = `pad-${a.id}`;
-    cell.innerHTML = `${i + 1} · ${a.label}
+    cell.innerHTML = `${i < 8 ? i + 1 : `B${i - 7}`} · ${a.label}
       <div class="p-note">${note !== null ? `note ${note}` : 'unbound'}
         <span class="p-learn" title="MIDI learn">&#9678;</span></div>`;
     cell.querySelector('.p-learn').addEventListener('click', () => {
@@ -148,7 +159,11 @@ function onPad(actionId) {
   const snaps = loadSnapshots();
   switch (actionId) {
     case 'playpause': playPause(); break;
-    case 'restart': transport.restart(); break;
+    case 'restart':
+      transport.restart();
+      if (refBuffer) startRef(); // re-align the reference loop with t=0
+      break;
+    case 'refToggle': setMonitor(!monitoringRef); break;
     case 'recallA': if (snaps.A) { setAudioParams(snaps.A); paramsJumped(); } break;
     case 'recallB': if (snaps.B) { setAudioParams(snaps.B); paramsJumped(); } break;
     case 'storeA':
@@ -270,18 +285,27 @@ function drawAnalyzer() {
     }
   }
 
-  g.strokeStyle = '#19f0a5';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  let started = false;
-  for (let i = 1; i < analyserBuf.length; i++) {
-    const f = (i / analyserBuf.length) * nyquist;
-    if (f < fMin || f > fMax) continue;
-    const x = xOf(f);
-    const y = h - ((analyserBuf[i] - dbBot) / (dbTop - dbBot)) * h;
-    if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y);
+  const trace = (buf, binCount, color, width) => {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.beginPath();
+    let started = false;
+    for (let i = 1; i < binCount; i++) {
+      const f = (i / binCount) * nyquist;
+      if (f < fMin || f > fMax) continue;
+      const x = xOf(f);
+      const y = h - ((buf[i] - dbBot) / (dbTop - dbBot)) * h;
+      if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y);
+    }
+    g.stroke();
+  };
+
+  // Reference recording behind (orange), synth in front (green).
+  if (refAnalyser && refSource) {
+    refAnalyser.getFloatFrequencyData(refSpecBuf);
+    trace(refSpecBuf, refAnalyser.frequencyBinCount, 'rgba(240, 165, 25, 0.8)', 1);
   }
-  g.stroke();
+  trace(analyserBuf, analyser.frequencyBinCount, '#19f0a5', 1.5);
 
   // Frequency gridline labels.
   g.fillStyle = '#6e7681';
@@ -341,6 +365,63 @@ function savePreset() {
   localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
   $('preset-name').value = '';
   renderPresets();
+}
+
+// --------------------------------------------------------- reference audio
+
+function startRef() {
+  const ctx = getAudioContext();
+  if (refSource) { try { refSource.stop(); } catch { /* already stopped */ } }
+  if (!refGain) {
+    refGain = ctx.createGain();
+    refGain.gain.value = 0;
+    refAnalyser = ctx.createAnalyser();
+    refAnalyser.fftSize = 4096;
+    refAnalyser.smoothingTimeConstant = 0.7;
+    refSpecBuf = new Float32Array(refAnalyser.frequencyBinCount);
+    refGain.connect(ctx.destination);
+  }
+  refSource = ctx.createBufferSource();
+  refSource.buffer = refBuffer;
+  refSource.loop = true;
+  refSource.connect(refAnalyser);
+  refAnalyser.connect(refGain);
+  refSource.start();
+  refGain.gain.setTargetAtTime(monitoringRef ? 1 : 0, ctx.currentTime, 0.015);
+}
+
+/// Flip the speakers between the synth and the reference recording. Both
+/// keep running (and keep feeding their analysers) — only the monitor
+/// gains swap, so the A/B is instant.
+function setMonitor(ref) {
+  monitoringRef = ref && !!refBuffer;
+  setSynthMonitorGain(monitoringRef ? 0 : 1);
+  if (refGain) {
+    refGain.gain.setTargetAtTime(monitoringRef ? 1 : 0, getAudioContext().currentTime, 0.015);
+  }
+  const btn = $('btn-ref-toggle');
+  btn.textContent = monitoringRef ? 'Ref' : 'Synth';
+  btn.classList.toggle('active', monitoringRef);
+}
+
+async function loadRefFile(file) {
+  try {
+    ensureAudio();
+    refBuffer = await getAudioContext().decodeAudioData(await file.arrayBuffer());
+    $('ref-info').textContent =
+      `${file.name} — ${refBuffer.duration.toFixed(1)} s, ${refBuffer.sampleRate} Hz — looping`;
+    $('btn-ref-toggle').disabled = false;
+    startRef();
+  } catch (err) {
+    $('ref-info').textContent = `decode failed: ${err.message || err}`;
+  }
+}
+
+/// Route a dropped/picked file by type: .bbl-ish goes to telemetry,
+/// audio goes to the reference deck.
+function loadFile(file) {
+  if (/\.(bbl|bfl|txt)$/i.test(file.name)) loadBblFile(file);
+  else loadRefFile(file);
 }
 
 // ------------------------------------------------------------ log loading
@@ -438,7 +519,23 @@ function wireUi() {
   $('speed').addEventListener('input', (e) => { transport.speed = Number(e.target.value); });
   $('btn-bank-a').addEventListener('click', () => setBank(0));
   $('btn-bank-b').addEventListener('click', () => setBank(1));
+  const takeoverLabel = () => {
+    $('btn-takeover').textContent = `Takeover: ${softTakeover ? 'ON' : 'OFF'}`;
+    $('btn-takeover').classList.toggle('active', softTakeover);
+  };
+  takeoverLabel();
+  $('btn-takeover').addEventListener('click', () => {
+    softTakeover = !softTakeover;
+    localStorage.setItem(TAKEOVER_KEY, softTakeover ? '1' : '0');
+    if (softTakeover) paramsJumped(); else refreshKnobValues();
+    takeoverLabel();
+  });
   $('btn-reset').addEventListener('click', () => { resetAudioParams(); paramsJumped(); });
+  $('btn-ref-file').addEventListener('click', () => $('ref-file-input').click());
+  $('ref-file-input').addEventListener('change', (e) => {
+    if (e.target.files[0]) loadRefFile(e.target.files[0]);
+  });
+  $('btn-ref-toggle').addEventListener('click', () => setMonitor(!monitoringRef));
   $('btn-save-preset').addEventListener('click', savePreset);
   $('btn-export').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(getAudioParamValues(), null, 2)], { type: 'application/json' });
@@ -455,7 +552,7 @@ function wireUi() {
   });
   $('btn-file').addEventListener('click', () => $('file-input').click());
   $('file-input').addEventListener('change', (e) => {
-    if (e.target.files[0]) loadBblFile(e.target.files[0]);
+    if (e.target.files[0]) loadFile(e.target.files[0]);
   });
   $('source-select').addEventListener('change', applySource);
   $('craft-select').addEventListener('change', (e) => {
@@ -487,7 +584,7 @@ function wireUi() {
     e.preventDefault();
     dragDepth = 0;
     document.body.classList.remove('dragging');
-    if (e.dataTransfer.files[0]) loadBblFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
   });
 
   window.addEventListener('resize', () => { timelineImage = null; });
@@ -560,6 +657,7 @@ async function boot() {
     noteOn: (n, v) => { ensureAudio(); heldNotes.set(n, v); },
     noteOff: (n) => heldNotes.delete(n),
     state: () => lastState,
+    monitoringRef: () => monitoringRef,
   };
 
   requestAnimationFrame(frame);
