@@ -19,8 +19,10 @@ impl Default for ControllerInput {
             pitch: 0.0,
             roll: 0.0,
             armed: false,
-            aux1: 0.0,
-            aux2: 0.0,
+            // aux1 high = Acro, aux2 high = airmode on: an unmapped
+            // controller flies like before the mode switches existed.
+            aux1: 1.0,
+            aux2: 1.0,
         }
     }
 }

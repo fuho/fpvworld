@@ -1,5 +1,5 @@
 import { initWasm, getSim } from './wasm-bridge.js';
-import { initInput, readInput, consumeJustPressed, getControllerMapping, getActiveGamepad, sampleRcTimestamp, getRcUpdateHz } from './input.js';
+import { initInput, readInput, consumeJustPressed, getControllerMapping, getActiveGamepad, sampleRcTimestamp, getRcUpdateHz, cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
@@ -140,6 +140,14 @@ function gameLoop(now) {
 
   if (mergedActions.toggleAudio) {
     toggleMotorAudio();
+  }
+
+  if (mergedActions.cycleFlightMode) {
+    cycleKeyboardFlightMode();
+  }
+
+  if (mergedActions.toggleAirmode) {
+    toggleKeyboardAirmode();
   }
 
   if (mergedActions.reset) {

@@ -67,6 +67,10 @@ export class ControllerMapping {
     }
   }
 
+  hasAxisRole(role) {
+    return this.axes.some(a => a.role === role);
+  }
+
   setAxisRole(idx, role) {
     if (idx >= 0 && idx < this.axisCount) {
       this.axes[idx].role = role;

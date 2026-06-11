@@ -112,9 +112,24 @@ impl PidController {
 
     /// target/measured in deg/s; returns a motor-mix contribution.
     pub fn update(&mut self, target: f64, measured: f64, dt: f64) -> f64 {
+        self.update_with_ff(target, target, measured, dt)
+    }
+
+    /// Like `update`, but feedforward derives from `ff_setpoint` instead of
+    /// the tracked target. Matches BF, where FF comes from RC stick deltas:
+    /// in Angle/Horizon the level controller's setpoint contains attitude
+    /// feedback, and running FF on it acts like negative rotor inertia and
+    /// destabilizes the rate loop.
+    pub fn update_with_ff(
+        &mut self,
+        target: f64,
+        ff_setpoint: f64,
+        measured: f64,
+        dt: f64,
+    ) -> f64 {
         if !self.initialized {
             self.prev_measurement = measured;
-            self.prev_setpoint = target;
+            self.prev_setpoint = ff_setpoint;
             self.initialized = true;
         }
 
@@ -143,11 +158,11 @@ impl PidController {
         let d_raw = -(measured - self.prev_measurement) / dt;
         let d = self.kd * self.dterm_lowpass.apply(d_raw, dt);
 
-        let setpoint_velocity = (target - self.prev_setpoint) / dt;
+        let setpoint_velocity = (ff_setpoint - self.prev_setpoint) / dt;
         let ff = self.kf * self.ff_lowpass.apply(setpoint_velocity, dt);
 
         self.prev_measurement = measured;
-        self.prev_setpoint = target;
+        self.prev_setpoint = ff_setpoint;
 
         p + self.i_term + d + ff
     }

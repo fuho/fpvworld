@@ -20,6 +20,8 @@ const KEY_MAP = {
   'KeyT': 'toggleTuning',
   'KeyC': 'toggleConfigurator',
   'KeyM': 'toggleAudio',
+  'KeyF': 'cycleFlightMode',
+  'KeyB': 'toggleAirmode',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
@@ -57,6 +59,21 @@ export function sampleRcTimestamp() {
 
 export function getRcUpdateHz() {
   return rcHz;
+}
+
+// Keyboard fallbacks for the aux channels when no gamepad axis is mapped:
+// aux1 picks the flight mode (-1 Angle, 0 Horizon, +1 Acro), aux2 toggles
+// airmode. Defaults fly like before the switches existed.
+let keyboardAux1 = 1; // acro
+let keyboardAirmode = true;
+
+export function cycleKeyboardFlightMode() {
+  // Acro -> Angle -> Horizon -> Acro
+  keyboardAux1 = keyboardAux1 > 0.5 ? -1 : keyboardAux1 < -0.5 ? 0 : 1;
+}
+
+export function toggleKeyboardAirmode() {
+  keyboardAirmode = !keyboardAirmode;
 }
 
 function bindGamepad(gp) {
@@ -142,6 +159,12 @@ export function readInput() {
     input.aux1 = mapped.aux1;
     input.aux2 = mapped.aux2;
   }
+
+  // Unmapped aux channels fall back to the keyboard-controlled values.
+  const hasAux1 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux1');
+  const hasAux2 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux2');
+  if (!hasAux1) input.aux1 = keyboardAux1;
+  if (!hasAux2) input.aux2 = keyboardAirmode ? 1 : -1;
 
   // Time-based ramp: readInput is called from a fast poll timer now, so a
   // per-call increment would scale with the poll rate.

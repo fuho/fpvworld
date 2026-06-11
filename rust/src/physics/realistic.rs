@@ -6,7 +6,7 @@ use super::PhysicsEngine;
 use crate::battery::BatteryModel;
 use crate::config;
 use crate::controller::ControllerInput;
-use crate::drone::{DroneConfig, DroneState, MotorState};
+use crate::drone::{DroneConfig, DroneState, FlightMode, MotorState};
 use crate::filters::Pt3Filter;
 use crate::imu::Imu;
 use crate::mixer::{apply_airmode, mix_motors};
@@ -104,6 +104,8 @@ impl RealisticPhysics {
                 armed: false,
                 on_ground: true,
                 crashed: false,
+                flight_mode: FlightMode::Acro,
+                airmode: true,
             },
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
@@ -140,11 +142,37 @@ impl RealisticPhysics {
         }
     }
 
-    fn run_flight_controller(&mut self, dt: f64) -> Vec<f64> {
+    /// Leveling rate setpoints (target_x, target_y in deg/s) steering the
+    /// craft toward the stick-commanded lean, BF-style: tilt is decomposed
+    /// into per-axis angles from the gravity vector in the body frame, and
+    /// each axis P-controls its own angle error. (A 2-axis cross-product
+    /// controller limit-cycles at large tilt; per-axis decomposition is what
+    /// Betaflight does and it converges.)
+    fn level_rate_targets(&self, roll_st: f64, pitch_st: f64) -> (f64, f64) {
         let fc = &self.config.fc;
+        let limit = fc.angle_limit_deg;
+        let phi_cmd = roll_st * limit; // roll right positive, deg
+        let theta_cmd = pitch_st * limit; // nose down positive, deg
+
+        // World-up in the body frame; per-axis tilt angles from it.
+        let up = self.state.orientation.inverse() * DVec3::Z;
+        let theta_cur = (-up.y).atan2(up.z).to_degrees(); // nose down positive
+        let phi_cur = (-up.x).atan2(up.z).to_degrees(); // roll right positive
+
+        // Angle error -> rate setpoint, with the acro sign map
+        // (+pitch/nose-down = -x rate, +roll/right = +y rate).
+        let target_x = -(theta_cmd - theta_cur) * fc.level_strength;
+        let target_y = (phi_cmd - phi_cur) * fc.level_strength;
+        let max_x = fc.rates.pitch.max_rate_deg_s();
+        let max_y = fc.rates.roll.max_rate_deg_s();
+        (target_x.clamp(-max_x, max_x), target_y.clamp(-max_y, max_y))
+    }
+
+    fn run_flight_controller(&mut self, dt: f64) -> Vec<f64> {
+        let fc = self.config.fc;
 
         // RC smoothing at FC loop rate over the latched link frames.
-        let rc = &self.rc_frame;
+        let rc = self.rc_frame;
         let throttle_st = self.rc_smooth[0].apply((rc.throttle as f64).clamp(0.0, 1.0), dt);
         let roll_st = self.rc_smooth[1].apply(rc.roll as f64, dt);
         let pitch_st = self.rc_smooth[2].apply(rc.pitch as f64, dt);
@@ -153,22 +181,43 @@ impl RealisticPhysics {
         // Stick -> target body rates (deg/s). Sign map for our body frame:
         // +pitch input = nose down = -x rate; +roll = roll right = +y rate;
         // +yaw = yaw right = -z rate.
-        let target_x = -fc.rates.pitch.target_rate_deg_s(pitch_st);
-        let target_y = fc.rates.roll.target_rate_deg_s(roll_st);
+        let stick_x = -fc.rates.pitch.target_rate_deg_s(pitch_st);
+        let stick_y = fc.rates.roll.target_rate_deg_s(roll_st);
         let target_z = -fc.rates.yaw.target_rate_deg_s(yaw_st);
+
+        let (target_x, target_y) = match self.state.flight_mode {
+            FlightMode::Acro => (stick_x, stick_y),
+            FlightMode::Angle => {
+                // Sticks command lean angles; the level loop supplies the
+                // rate setpoints. Yaw stays a rate command.
+                self.level_rate_targets(roll_st, pitch_st)
+            }
+            FlightMode::Horizon => {
+                // Acro rates plus leveling-toward-flat that fades out with
+                // stick deflection, so full stick still flips.
+                let deflection = roll_st.abs().max(pitch_st.abs());
+                let strength =
+                    (1.0 - deflection / fc.horizon_transition.max(0.01)).clamp(0.0, 1.0);
+                let (lx, ly) = self.level_rate_targets(0.0, 0.0);
+                (stick_x + lx * strength, stick_y + ly * strength)
+            }
+        };
 
         let gyro = self
             .imu
             .update(self.state.angular_velocity * RAD_TO_DEG, dt);
 
-        let out_x = self.pid_pitch.update(target_x, gyro.x, dt);
-        let out_y = self.pid_roll.update(target_y, gyro.y, dt);
+        // FF always derives from the stick-commanded rates (BF computes FF
+        // from RC deltas): attitude feedback in the level setpoint must not
+        // reach the FF differentiator.
+        let out_x = self.pid_pitch.update_with_ff(target_x, stick_x, gyro.x, dt);
+        let out_y = self.pid_roll.update_with_ff(target_y, stick_y, gyro.y, dt);
         let out_z = self.pid_yaw.update(target_z, gyro.z, dt);
 
         let throttle = throttle_st.clamp(0.0, 1.0);
         let mut mix = mix_motors(throttle, out_x, out_y, out_z, &self.config.motors);
 
-        if fc.airmode {
+        if self.state.airmode {
             apply_airmode(&mut mix, fc.motor_idle);
         } else {
             for m in mix.iter_mut() {
@@ -336,6 +385,19 @@ impl RealisticPhysics {
 impl PhysicsEngine for RealisticPhysics {
     fn step(&mut self, dt: f64, input: &ControllerInput) -> &DroneState {
         self.update_rc_link(input, dt);
+
+        // Mode switches live on aux channels: aux1 (3-pos) picks the
+        // stabilization mode, aux2 toggles airmode (off only when explicitly
+        // pulled low, so unmapped controllers keep airmode on).
+        self.state.flight_mode = if self.rc_frame.aux1 > 0.5 {
+            FlightMode::Acro
+        } else if self.rc_frame.aux1 < -0.5 {
+            FlightMode::Angle
+        } else {
+            FlightMode::Horizon
+        };
+        self.state.airmode = self.config.fc.airmode && self.rc_frame.aux2 > -0.5;
+
         let mix = if self.state.armed {
             self.run_flight_controller(dt)
         } else {
@@ -402,6 +464,8 @@ impl PhysicsEngine for RealisticPhysics {
             armed,
             on_ground: true,
             crashed: false,
+            flight_mode: FlightMode::Acro,
+            airmode: true,
         };
         self.reset_fc();
     }
@@ -487,8 +551,8 @@ mod tests {
             pitch,
             roll,
             armed: true,
-            aux1: 0.0,
-            aux2: 0.0,
+            aux1: 1.0, // acro
+            aux2: 1.0, // airmode on
         }
     }
 
@@ -753,6 +817,144 @@ mod tests {
         assert!(
             pitch_rate < -100.0,
             "airmode should rotate at zero throttle, got {pitch_rate} deg/s"
+        );
+    }
+
+    fn input_with_aux(
+        throttle: f32,
+        pitch: f32,
+        roll: f32,
+        aux1: f32,
+        aux2: f32,
+    ) -> ControllerInput {
+        ControllerInput {
+            throttle,
+            yaw: 0.0,
+            pitch,
+            roll,
+            armed: true,
+            aux1,
+            aux2,
+        }
+    }
+
+    #[test]
+    fn test_angle_mode_levels_from_tilt() {
+        let mut physics = airborne();
+        physics.state.position.z = 20.0;
+        physics.state.orientation = DQuat::from_axis_angle(DVec3::Y, 0.6); // ~34 deg
+        let input = input_with_aux(0.65, 0.0, 0.0, -1.0, 1.0); // angle mode
+        for _ in 0..1500 {
+            physics.step(0.001, &input);
+        }
+        let up = physics.get_state().orientation * DVec3::Z;
+        assert!(up.z > 0.98, "angle mode must level hands-off, up = {up:?}");
+        assert_eq!(physics.get_state().flight_mode, FlightMode::Angle);
+    }
+
+    #[test]
+    fn test_angle_mode_holds_commanded_lean() {
+        let mut physics = airborne();
+        physics.state.position.z = 50.0;
+        // Full forward pitch in angle mode: settle at the angle limit
+        // (60 deg nose down), not a continuous rotation.
+        let input = input_with_aux(0.8, 1.0, 0.0, -1.0, 1.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        let up = state.orientation * DVec3::Z;
+        let tilt_deg = up.z.clamp(-1.0, 1.0).acos() * RAD_TO_DEG;
+        assert!(
+            (tilt_deg - 60.0).abs() < 8.0,
+            "should hold ~60 deg lean, got {tilt_deg}"
+        );
+        assert!(
+            state.angular_velocity.length() * RAD_TO_DEG < 30.0,
+            "should hold the lean, not rotate"
+        );
+        // Nose-down lean at constant heading: the drone flies forward (+y).
+        assert!(
+            state.linear_velocity.y > 2.0,
+            "nose-down lean must fly forward, vy = {}",
+            state.linear_velocity.y
+        );
+    }
+
+    #[test]
+    fn test_angle_mode_rights_from_inverted() {
+        let mut physics = airborne();
+        physics.state.position.z = 40.0;
+        physics.state.orientation = DQuat::from_axis_angle(DVec3::Y, 3.1); // ~178 deg
+        let input = input_with_aux(0.65, 0.0, 0.0, -1.0, 1.0);
+        for _ in 0..2500 {
+            physics.step(0.001, &input);
+        }
+        let up = physics.get_state().orientation * DVec3::Z;
+        assert!(up.z > 0.9, "angle mode must right an inverted quad, up = {up:?}");
+    }
+
+    #[test]
+    fn test_horizon_levels_centered_but_flips_at_full_stick() {
+        // Centered sticks: leveling like angle mode.
+        let mut physics = airborne();
+        physics.state.position.z = 20.0;
+        physics.state.orientation = DQuat::from_axis_angle(DVec3::Y, 0.6);
+        let neutral = input_with_aux(0.65, 0.0, 0.0, 0.0, 1.0); // horizon
+        for _ in 0..1500 {
+            physics.step(0.001, &neutral);
+        }
+        let up = physics.get_state().orientation * DVec3::Z;
+        assert!(up.z > 0.95, "horizon should level at center stick, up = {up:?}");
+        assert_eq!(physics.get_state().flight_mode, FlightMode::Horizon);
+
+        // Full roll: leveling fades out, rate tracks the acro target.
+        let mut physics = airborne();
+        physics.state.position.z = 40.0;
+        let full_roll = input_with_aux(0.65, 0.0, 1.0, 0.0, 1.0);
+        for _ in 0..400 {
+            physics.step(0.001, &full_roll);
+        }
+        let rate = physics.get_state().angular_velocity.y * RAD_TO_DEG;
+        let target = physics.config.fc.rates.roll.max_rate_deg_s();
+        assert!(
+            (rate - target).abs() < target * 0.2,
+            "horizon at full stick should spin at acro rate ~{target}, got {rate}"
+        );
+    }
+
+    #[test]
+    fn test_airmode_toggle_drops_motor_floor() {
+        // At zero throttle with a pitch demand, airmode lifts the whole
+        // motor set so the unloaded pair keeps spinning; with airmode off
+        // (aux2 low) that pair drops to zero duty and brakes toward zero.
+        let min_rpm_after = |aux2: f32| {
+            let mut physics = airborne();
+            physics.state.position.z = 30.0;
+            let input = input_with_aux(0.0, 1.0, 0.0, 1.0, aux2);
+            for _ in 0..500 {
+                physics.step(0.001, &input);
+            }
+            (
+                physics.get_state().airmode,
+                physics
+                    .get_state()
+                    .motors
+                    .iter()
+                    .map(|m| m.current_rpm)
+                    .fold(f64::INFINITY, f64::min),
+            )
+        };
+        let (airmode_on, floor_on) = min_rpm_after(1.0);
+        let (airmode_off, floor_off) = min_rpm_after(-1.0);
+        assert!(airmode_on && !airmode_off);
+        assert!(
+            floor_on > 500.0,
+            "airmode must keep the unloaded motors spinning, got {floor_on} rpm"
+        );
+        assert!(
+            floor_off < floor_on * 0.2,
+            "without airmode the unloaded pair should wind down: {floor_off} vs {floor_on}"
         );
     }
 

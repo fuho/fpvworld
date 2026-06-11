@@ -4,6 +4,17 @@ use serde::{Deserialize, Serialize};
 use crate::pid::PidProfile;
 use crate::rates::AxisRates;
 
+/// Stick-commanded stabilization mode, switched by aux1 in flight:
+/// aux1 < -0.5 Angle, -0.5..=0.5 Horizon, > 0.5 Acro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FlightMode {
+    #[default]
+    Acro,
+    Angle,
+    Horizon,
+}
+
 /// Flight-controller configuration used by the realistic physics engine.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct FcConfig {
@@ -16,10 +27,32 @@ pub struct FcConfig {
     /// like an ELRS/CRSF packet rate. Setpoints are smoothed between frames.
     #[serde(default = "default_rc_link_hz")]
     pub rc_link_hz: f64,
+    /// Angle mode: max commanded lean, degrees (BF angle_limit).
+    #[serde(default = "default_angle_limit_deg")]
+    pub angle_limit_deg: f64,
+    /// Angle/Horizon leveling strength, (deg/s) of rate setpoint per degree
+    /// of attitude error (BF level P / 10).
+    #[serde(default = "default_level_strength")]
+    pub level_strength: f64,
+    /// Horizon mode: stick deflection at which leveling fades to zero.
+    #[serde(default = "default_horizon_transition")]
+    pub horizon_transition: f64,
 }
 
 fn default_rc_link_hz() -> f64 {
     150.0
+}
+
+fn default_angle_limit_deg() -> f64 {
+    60.0
+}
+
+fn default_level_strength() -> f64 {
+    5.0
+}
+
+fn default_horizon_transition() -> f64 {
+    0.75
 }
 
 impl Default for FcConfig {
@@ -30,6 +63,9 @@ impl Default for FcConfig {
             airmode: true,
             motor_idle: 0.04,
             rc_link_hz: default_rc_link_hz(),
+            angle_limit_deg: default_angle_limit_deg(),
+            level_strength: default_level_strength(),
+            horizon_transition: default_horizon_transition(),
         }
     }
 }
@@ -183,6 +219,16 @@ pub struct DroneState {
     /// Set on a hard impact; the FC disarms and stays down until re-armed.
     #[serde(default)]
     pub crashed: bool,
+    /// Current stabilization mode (from aux1).
+    #[serde(default)]
+    pub flight_mode: FlightMode,
+    /// Whether airmode is currently active (config && aux2).
+    #[serde(default = "default_true")]
+    pub airmode: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,6 +259,8 @@ pub struct DroneStateRepr {
     pub armed: bool,
     pub on_ground: bool,
     pub crashed: bool,
+    pub flight_mode: FlightMode,
+    pub airmode: bool,
 }
 
 impl DroneState {
@@ -246,6 +294,8 @@ impl DroneState {
             armed: self.armed,
             on_ground: self.on_ground,
             crashed: self.crashed,
+            flight_mode: self.flight_mode,
+            airmode: self.airmode,
         }
     }
 }
@@ -264,6 +314,8 @@ impl Default for DroneState {
             armed: false,
             on_ground: true,
             crashed: false,
+            flight_mode: FlightMode::default(),
+            airmode: true,
         }
     }
 }

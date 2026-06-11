@@ -58,6 +58,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
     ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset</div>' : ''}
+    <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (F/B)</div>
     <div style="color: ${audioOn ? '#00ff88' : '#666'}">SOUND ${audioOn ? 'ON' : 'OFF'} (M)</div>
   `;
 

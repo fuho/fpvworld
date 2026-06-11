@@ -97,6 +97,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             airmode: true,
             rc_link_hz: 150.0,
             motor_idle: 0.05,
+            ..FcConfig::default()
         },
     }
 }

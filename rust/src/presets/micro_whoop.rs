@@ -97,6 +97,7 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             airmode: true,
             rc_link_hz: 150.0,
             motor_idle: 0.04,
+            ..FcConfig::default()
         },
     }
 }
