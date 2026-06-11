@@ -87,6 +87,10 @@ const CRASH_TILT_MIN_SPEED: f64 = 1.0;
 /// edge-on (~0.5) — tie to a prop-geometry layer if one appears.
 const EDGE_ON_AREA_FRACTION: f64 = 0.35;
 
+/// Prop discs sit roughly this much below the CoG-resting plane that the
+/// terrain models (i.e. closer to the dirt), across all frame classes.
+const FRAME_HALF_HEIGHT_M: f64 = 0.02;
+
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
         let nominal_voltage =
@@ -351,6 +355,7 @@ impl RealisticPhysics {
             .linear_velocity
             .dot(self.state.orientation * DVec3::Z);
         let pitch_m = self.config.props.pitch * 0.0254;
+        let ground_boost = self.ground_effect_boost();
 
         let mut total_current = avionics_current;
         for (i, motor) in self.state.motors.iter_mut().enumerate() {
@@ -362,7 +367,7 @@ impl RealisticPhysics {
             // Applied before the turtle-mode thrust sign flip; the >= 0
             // clamp keeps the reversed-thrust math sane.
             let inflow_factor = (1.0 - axial_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
-            motor.thrust = out.thrust_n * inflow_factor;
+            motor.thrust = out.thrust_n * inflow_factor * ground_boost;
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -379,6 +384,35 @@ impl RealisticPhysics {
             self.state.battery_remaining_mah =
                 (remaining - drained_mah).clamp(0.0, self.battery.capacity_mah());
         }
+    }
+
+    /// In-ground-effect thrust multiplier, the classic image-rotor form
+    /// 1/(1 - (R/4h)^2) capped at GROUND_EFFECT_FACTOR, faded back to 1.0 by
+    /// 1.5 prop diameters up. One height for all motors — per-motor height
+    /// over slopes is overkill.
+    fn ground_effect_boost(&self) -> f64 {
+        let ground = self
+            .terrain
+            .height_at(self.state.position.x, self.state.position.y);
+        // The terrain surface is the resting CoG plane; the prop discs sit
+        // roughly half a frame height closer to the dirt than the CoG.
+        let h = self.state.position.z - ground - FRAME_HALF_HEIGHT_M;
+        let r = self.config.props.diameter_m * 0.5;
+        let fade_top = 1.5 * self.config.props.diameter_m;
+        if h >= fade_top {
+            return 1.0;
+        }
+        let raw = if h > r * 0.5 {
+            let x = r / (4.0 * h);
+            (1.0 / (1.0 - x * x)).min(config::GROUND_EFFECT_FACTOR)
+        } else {
+            // Below the formula's validity the boost saturates.
+            config::GROUND_EFFECT_FACTOR
+        };
+        // Fade the residual boost out over the last half diameter so there
+        // is no step at the band's upper edge.
+        let fade = ((fade_top - h) / (0.5 * self.config.props.diameter_m)).clamp(0.0, 1.0);
+        1.0 + (raw - 1.0) * fade
     }
 
     fn calculate_forces(&self) -> (DVec3, DVec3) {
@@ -1407,6 +1441,36 @@ mod tests {
         assert!(
             climb < pitch_speed,
             "climb ({climb} m/s) must stay below pitch speed ({pitch_speed} m/s)"
+        );
+    }
+
+    #[test]
+    fn test_ground_effect_boosts_thrust_near_ground() {
+        // Same duty, same pinned state: hovering just above the surface must
+        // produce measurably more thrust than at altitude, bounded by the cap.
+        let thrust_at = |z: f64| {
+            let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+            physics.arm();
+            let pos = DVec3::new(0.0, 0.0, z);
+            let input = input_with(0.6, 0.0, 0.0, 0.0);
+            for _ in 0..500 {
+                physics.step(0.001, &input);
+                // Pin the state so both runs sample identical conditions.
+                physics.state.position = pos;
+                physics.state.linear_velocity = DVec3::ZERO;
+                physics.state.on_ground = false;
+            }
+            physics.get_state().motors.iter().map(|m| m.thrust).sum::<f64>()
+        };
+        let low = thrust_at(0.02); // a whoop skimming the surface
+        let high = thrust_at(5.0);
+        assert!(
+            low > high * 1.1,
+            "ground effect should boost low-hover thrust >10%: low {low}, high {high}"
+        );
+        assert!(
+            low <= high * (config::GROUND_EFFECT_FACTOR + 0.01),
+            "boost must respect the cap: low {low}, high {high}"
         );
     }
 

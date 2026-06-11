@@ -3,7 +3,7 @@ pub const RIGID_BODY_TICK_HZ: f64 = 200.0;
 pub const RENDER_FPS: f64 = 60.0;
 pub const GRAVITY: f64 = 9.81;
 pub const AIR_DENSITY: f64 = 1.225;
-pub const GROUND_EFFECT_DISTANCE: f64 = 0.15;
+/// Maximum thrust multiplier from ground effect (in-ground-effect cap).
 pub const GROUND_EFFECT_FACTOR: f64 = 1.25;
 pub const MOTOR_RESPONSE_TIME: f64 = 0.02;
 /// Exponential decay time constant for angular velocity (rotational aero drag).
