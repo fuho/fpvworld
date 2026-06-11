@@ -180,6 +180,9 @@ impl World {
                     rot * (v_t * GATE_TANGENTIAL_KEEP - normal * v_n * GATE_RESTITUTION);
             }
         }
+        // God mode: the bounce above still resolves, but the hit never
+        // counts as a crash (and so never disarms the caller's FC).
+        let crashed = crashed && !state.god_mode;
         if crashed {
             state.crashed = true;
         }
@@ -267,6 +270,24 @@ mod tests {
         assert!(
             state.linear_velocity.z < 0.0 && state.linear_velocity.z > -8.0,
             "bounce keeps only part of the speed, got {}",
+            state.linear_velocity.z
+        );
+    }
+
+    #[test]
+    fn test_god_mode_fast_hit_bounces_without_crash() {
+        let world = world_with_gate();
+        let mut state = state_at(
+            DVec3::new(10.0, 0.0, 4.40),
+            DVec3::new(0.0, 0.0, 8.0), // same slam as test_fast_hit_crashes
+        );
+        state.god_mode = true;
+        let crashed = world.resolve_collisions(&mut state, 0.05);
+        assert!(!crashed, "god mode must not report a crash to the caller");
+        assert!(!state.crashed, "god mode must not set the crashed flag");
+        assert!(
+            state.linear_velocity.z < 0.0,
+            "the bounce must still resolve physically, got {}",
             state.linear_velocity.z
         );
     }

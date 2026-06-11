@@ -184,6 +184,17 @@ impl WasmSimulation {
         Ok(())
     }
 
+    /// God mode: the drone never crashes or impact-disarms and its battery
+    /// state of charge is frozen (voltage sag from current still applies).
+    pub fn set_god_mode(&mut self, drone_id: DroneId, enabled: bool) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.set_god_mode(enabled);
+        Ok(())
+    }
+
     /// Static world geometry (gates) so the renderer draws exactly what the
     /// physics collides with.
     pub fn get_gates(&self) -> Result<JsValue, JsError> {
