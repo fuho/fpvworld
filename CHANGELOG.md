@@ -7,10 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Blackbox S (slow) frames carrying flight-mode flags (ARM/ANGLE/HORIZON/
+  AIRMODE), emitted at session start and on every mode change — Blackbox
+  Explorer now shows the mode strip; bit positions verified against the
+  viewer's field definitions
+- Tuning panel: FC LINK & LEVEL section with rc_link_hz (20–500 Hz), Angle-
+  mode strength, and angle limit (10–80°) knobs
+- Audio lab: scripted synthetic profiles as a third source (hover, punch-out
+  & chop, flips, propwash flutter, slow sweep) — audition the synth across
+  the full RPM range with battery-sag pitch droop, no flight log needed
+- Frontend test suite (Vitest, `npm test`): 54 tests pinning controller
+  mapping — axis-as-button edge detection, persistence round-trips,
+  deadzone/inversion, camera-angle presets
+- Error surfacing: full-screen overlay when wasm fails to load or the
+  physics engine panics (loop stops once, no 60 Hz spam); banner when the
+  gamepad disconnects mid-flight ("keyboard active") and a one-time toast
+  when controller-mapping saves hit storage failures
+
 ### Changed
+- main.js split into focused modules (drone-state, flight-actions,
+  perf-meter, error-overlay, status-banner): 421 → 255 lines, behavior
+  preserved; sortedDroneIds() now cached instead of re-sorted ~6×/frame
 - CineLog35 preset (C3): corrected mass/TWR to real DRONES.md specs — AUW 490 g
   (Analog 263.8 g dry + 226 g 6S 1300 mAh), 9.081 N/motor (TWR ≈ 7.6 vs old
   toy value ≈ 1.85); PID gains rescaled; hover throttle updated in tests.
+
+### Fixed
+- Camera-angle preset-up from an off-preset angle jumped to the lowest
+  preset (-10°) instead of the next higher one (found by the new test suite)
+
+### Removed
+- Orphaned `simple` physics engine source (575 lines, no longer compiled),
+  pre-audiolab aeroacoustics HTML prototypes, and the completed v0.1.1
+  controller-mapping plan document
 
 ## [0.3.0] - 2026-06-12
 

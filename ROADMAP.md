@@ -58,11 +58,15 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       (L key) verified in Blackbox Explorer
 
 ## Blackbox / tuning — next
-- [ ] Log flight-mode flags as blackbox S frames (mode strip in the viewer)
-- [ ] Blackbox replay rig for sound tuning: feed a recorded session through
-      motor-audio.js with live synth-parameter sliders, no flying needed
+- [x] Log flight-mode flags as blackbox S frames (mode strip in the viewer)
+      (2026-06-12; bits verified against Explorer fielddefs)
+- [x] Blackbox replay rig for sound tuning: the `/audiolab` page feeds .bbl
+      sessions through motor-audio.js with live knobs (2026-06-11), plus
+      scripted synthetic profiles — hover/punch/flips/propwash/sweep — so no
+      log is needed (2026-06-12)
 - [ ] In-sim autotune prototype consuming the recorder's raw buffer
-- [ ] rc_link_hz / level strength / angle limit knobs in the tuning panel
+- [x] rc_link_hz / level strength / angle limit knobs in the tuning panel
+      (2026-06-12)
 
 ## Cross-cutting / soon
 - [x] Drone configurator panel (C key): edit mass/frame/motors/props/battery
