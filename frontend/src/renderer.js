@@ -29,7 +29,8 @@ export class Renderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.Fog(0x87ceeb, 120, 400);
+    // Fog reaches past the 400 m map's far corners (~566 m diagonal).
+    this.scene.fog = new THREE.Fog(0x87ceeb, 200, 800);
 
     this.cameras = {};
     this.activeCamera = null;
@@ -64,16 +65,17 @@ export class Renderer {
 
     // Late-afternoon sun: a lower angle sculpts the terrain relief.
     const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.25);
-    dirLight.position.set(60, 35, 25);
+    dirLight.position.set(240, 140, 100);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.mapSize.width = 4096;
+    dirLight.shadow.mapSize.height = 4096;
+    // Ortho shadow frustum covers the whole 400 m playfield.
     dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 100;
-    dirLight.shadow.camera.left = -30;
-    dirLight.shadow.camera.right = 30;
-    dirLight.shadow.camera.top = 30;
-    dirLight.shadow.camera.bottom = -30;
+    dirLight.shadow.camera.far = 800;
+    dirLight.shadow.camera.left = -300;
+    dirLight.shadow.camera.right = 300;
+    dirLight.shadow.camera.top = 300;
+    dirLight.shadow.camera.bottom = -300;
     this.scene.add(dirLight);
 
     this._addWorldAxes();
@@ -214,8 +216,9 @@ export class Renderer {
     geo.getAttribute('color').needsUpdate = true;
 
     const groundTex = this._createGroundTexture();
-    // ~50 repeats over 200 m => ~4 m tiles with sub-cm grain at the mip top.
-    groundTex.repeat.set(50, 50);
+    // One repeat per ~4 m regardless of map size: sub-cm grain at the mip top.
+    const repeats = Math.max(1, Math.round(size / 4));
+    groundTex.repeat.set(repeats, repeats);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex });
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
@@ -297,10 +300,10 @@ export class Renderer {
 
   _setupCameras() {
     // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
-    this.cameras.fpv = new THREE.PerspectiveCamera(this.fpvFov, window.innerWidth / window.innerHeight, 0.003, 500);
-    this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
+    this.cameras.fpv = new THREE.PerspectiveCamera(this.fpvFov, window.innerWidth / window.innerHeight, 0.003, 1200);
+    this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
     this.cameras.spv.position.set(-5, 5, -5);
-    this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 500);
+    this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
     // Start close: true-size drones vanish from the old 14 m vantage point.
     this.cameras.global.position.set(-2.5, 2, -2.5);
     this.cameras.global.lookAt(0, 0, 0);
@@ -312,7 +315,7 @@ export class Renderer {
     // active drone. Only listens while the global camera is up.
     this.orbitControls = new OrbitControls(this.cameras.global, this.canvas);
     this.orbitControls.enableDamping = true;
-    this.orbitControls.maxDistance = 150;
+    this.orbitControls.maxDistance = 600;
     this.orbitControls.enabled = false;
   }
 

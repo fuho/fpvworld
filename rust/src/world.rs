@@ -126,17 +126,52 @@ pub struct World {
 
 impl World {
     pub fn default_track() -> Self {
-        let gate = |x: f64, y: f64, z: f64| Gate {
-            center: DVec3::new(x, y, z),
-            yaw_rad: std::f64::consts::FRAC_PI_2,
-            radius_m: 1.5,
-            tube_radius_m: 0.08,
-        };
-        Self {
-            // The gates sit inside the flat-zone radius, so ground height 0.
-            gates: vec![gate(10.0, 0.0, 3.0), gate(20.0, -10.0, 4.0), gate(15.0, 8.0, 2.5)],
-            terrain: Rc::new(Terrain::generate(200.0, 2.0)),
-        }
+        let terrain = Rc::new(Terrain::generate(400.0, 2.0));
+
+        /// Gate sizes as (major radius, tube radius), small / medium / large.
+        const GATE_SIZES: [(f64, f64); 3] = [(0.9, 0.06), (1.5, 0.08), (2.5, 0.12)];
+        /// Clearance between the bottom of the tube and the ground below it.
+        const GATE_GROUND_CLEARANCE_M: f64 = 0.8;
+        /// Course waypoints as (x, y, size index into GATE_SIZES): a loop
+        /// that starts at the edge of the flat spawn clearing, rings the
+        /// map counterclockwise over the hills, and closes back on itself.
+        /// Every gate after the first sits outside the spawn clearing.
+        const WAYPOINTS: [(f64, f64, usize); 14] = [
+            (30.0, 0.0, 2), // start gate, at the flat-zone edge
+            (75.0, 25.0, 1),
+            (120.0, 60.0, 2),
+            (150.0, 120.0, 1),
+            (110.0, 160.0, 0),
+            (40.0, 150.0, 1),
+            (-40.0, 160.0, 2),
+            (-120.0, 120.0, 1),
+            (-160.0, 40.0, 0),
+            (-150.0, -60.0, 2),
+            (-90.0, -130.0, 1),
+            (0.0, -160.0, 0),
+            (90.0, -120.0, 1),
+            (60.0, -50.0, 2),
+        ];
+
+        let gates = WAYPOINTS
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y, size))| {
+                let (radius_m, tube_radius_m) = GATE_SIZES[size];
+                // Each opening faces the next gate on the loop. With yaw = 0
+                // the opening normal is +y, so offset the heading by -90 deg.
+                let (nx, ny, _) = WAYPOINTS[(i + 1) % WAYPOINTS.len()];
+                let yaw_rad = (ny - y).atan2(nx - x) - std::f64::consts::FRAC_PI_2;
+                // Sit the gate on the terrain: ring bottom clears the ground.
+                let z = terrain.height_at(x, y)
+                    + radius_m
+                    + tube_radius_m
+                    + GATE_GROUND_CLEARANCE_M;
+                Gate { center: DVec3::new(x, y, z), yaw_rad, radius_m, tube_radius_m }
+            })
+            .collect();
+
+        Self { gates, terrain }
     }
 
     /// Resolve collisions between a drone (a sphere of `drone_radius`) and
@@ -294,7 +329,7 @@ mod tests {
 
     #[test]
     fn test_terrain_flat_at_spawn_and_track() {
-        let t = Terrain::generate(200.0, 2.0);
+        let t = Terrain::generate(400.0, 2.0);
         for (x, y) in [(0.0, 0.0), (-1.5, 0.0), (10.0, 0.0), (20.0, -10.0), (15.0, 8.0)] {
             assert_eq!(t.height_at(x, y), 0.0, "({x},{y}) must stay flat");
             assert!(t.normal_at(x, y).z > 0.9999);
@@ -303,7 +338,7 @@ mod tests {
 
     #[test]
     fn test_terrain_has_hills_outside_flat_zone() {
-        let t = Terrain::generate(200.0, 2.0);
+        let t = Terrain::generate(400.0, 2.0);
         let mut max_abs: f64 = 0.0;
         for iy in 0..t.samples {
             for ix in 0..t.samples {
@@ -316,10 +351,10 @@ mod tests {
 
     #[test]
     fn test_terrain_bilinear_matches_grid_and_interpolates() {
-        let t = Terrain::generate(200.0, 2.0);
+        let t = Terrain::generate(400.0, 2.0);
         // Exactly on a grid node (90, 80): index lookup must match.
-        let ix = ((90.0 + 100.0) / 2.0) as usize;
-        let iy = ((80.0 + 100.0) / 2.0) as usize;
+        let ix = ((90.0 + 200.0) / 2.0) as usize;
+        let iy = ((80.0 + 200.0) / 2.0) as usize;
         let node = t.heights[iy * t.samples + ix] as f64;
         assert!((t.height_at(90.0, 80.0) - node).abs() < 1e-12);
         // Midpoint of a cell edge is the average of its two nodes.
@@ -329,8 +364,8 @@ mod tests {
 
     #[test]
     fn test_terrain_clamps_outside_bounds() {
-        let t = Terrain::generate(200.0, 2.0);
-        assert_eq!(t.height_at(500.0, 500.0), t.height_at(100.0, 100.0));
+        let t = Terrain::generate(400.0, 2.0);
+        assert_eq!(t.height_at(500.0, 500.0), t.height_at(200.0, 200.0));
         assert!(t.normal_at(5000.0, 0.0).is_finite());
     }
 
@@ -339,6 +374,36 @@ mod tests {
         let t = Terrain::flat();
         assert_eq!(t.height_at(123.0, -456.0), 0.0);
         assert_eq!(t.normal_at(7.0, 7.0), DVec3::Z);
+    }
+
+    #[test]
+    fn test_default_track_course_layout() {
+        let world = World::default_track();
+        assert_eq!(world.terrain.size_m, 400.0, "4x play area (400 m side)");
+        assert!(world.gates.len() >= 10, "got {} gates", world.gates.len());
+
+        // At least three distinct gate sizes.
+        let mut radii: Vec<i64> =
+            world.gates.iter().map(|g| (g.radius_m * 1000.0).round() as i64).collect();
+        radii.sort_unstable();
+        radii.dedup();
+        assert!(radii.len() >= 3, "want >= 3 gate sizes, got {radii:?}");
+
+        let half = world.terrain.size_m / 2.0;
+        for (i, g) in world.gates.iter().enumerate() {
+            let r = g.center.x.hypot(g.center.y);
+            if i == 0 {
+                assert!(r >= TERRAIN_FLAT_RADIUS_M - 1e-9, "start gate at the clearing edge");
+            } else {
+                assert!(r > TERRAIN_FLAT_RADIUS_M, "gate {i} inside the spawn clearing");
+            }
+            assert!(g.center.x.abs() < half && g.center.y.abs() < half, "gate {i} off the map");
+            // Gates sit on the terrain: ring bottom above ground, not floating.
+            let ground = world.terrain.height_at(g.center.x, g.center.y);
+            let bottom = g.center.z - g.radius_m - g.tube_radius_m;
+            assert!(bottom > ground, "gate {i} is buried");
+            assert!(bottom - ground < 3.0, "gate {i} floats too high");
+        }
     }
 
     #[test]
