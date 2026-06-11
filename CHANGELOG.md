@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- CineLog35 preset (C3): corrected mass/TWR to real DRONES.md specs — AUW 490 g
+  (Analog 263.8 g dry + 226 g 6S 1300 mAh), 9.081 N/motor (TWR ≈ 7.6 vs old
+  toy value ≈ 1.85); PID gains rescaled; hover throttle updated in tests.
+
 ## [0.3.0] - 2026-06-12
 
 ### Added

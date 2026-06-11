@@ -79,4 +79,5 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       cache (B5) was already correct on inspection
 - [x] Housekeeping: Cargo.toml version sync (C1), CHANGELOG updates
       (2026-06-11)
-- [ ] Housekeeping: CineLog35 mass/TWR numbers (C3)
+- [x] Housekeeping: CineLog35 mass/TWR numbers (C3) — preset updated to real
+      DRONES.md specs: 490 g AUW, 9.081 N/motor (TWR ≈ 7.6), PID rescaled
