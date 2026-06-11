@@ -1,13 +1,22 @@
 import init, { WasmSimulation } from '@wasm/fpv_physics.js';
 import wasmUrl from '@wasm/fpv_physics_bg.wasm?url';
+import { showFatalError } from './error-overlay.js';
 
 let wasmSim = null;
 let initialized = false;
 
 export async function initWasm() {
   if (initialized) return wasmSim;
-  await init({ module_or_path: wasmUrl });
-  wasmSim = new WasmSimulation();
+  try {
+    await init({ module_or_path: wasmUrl });
+    wasmSim = new WasmSimulation();
+  } catch (e) {
+    // A failed wasm fetch/compile/instantiate would otherwise leave a blank
+    // screen behind the loading splash. Surface it, then rethrow so the
+    // caller's boot sequence still aborts.
+    showFatalError('Failed to load the physics engine', e);
+    throw e;
+  }
   initialized = true;
   return wasmSim;
 }
