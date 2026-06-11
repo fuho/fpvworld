@@ -23,6 +23,13 @@ const PID_FIELDS = [
   ['ff', 'FF', 5],
 ];
 
+// FC link / level-mode scalar knobs: [fc key, label, step, unit, min, max, default]
+const FC_LINK_FIELDS = [
+  ['rc_link_hz',     'RC link rate',    5,    'Hz',  20,  500, 150],
+  ['level_strength', 'Angle P (level)', 0.5,  '',     0,   20,   5],
+  ['angle_limit_deg','Angle limit',     1,    '°',   10,   80,  60],
+];
+
 let panelEl = null;
 let visible = false;
 let lastGetConfig = null;
@@ -94,6 +101,20 @@ function render(getConfig, applyConfig) {
     html += '</table></div>';
   }
 
+  // FC LINK / LEVEL-MODE section: scalar knobs on fc.* fields.
+  html += '<div class="panel-section"><div class="panel-section-title">FC LINK &amp; LEVEL</div>';
+  for (const [key, label, step, unit, min, max, dflt] of FC_LINK_FIELDS) {
+    // Read the value defensively: if the loaded wasm config predates the
+    // field, fall back to the spec default so the row still renders.
+    const val = (fc[key] !== undefined && fc[key] !== null) ? fc[key] : dflt;
+    html += `<div class="config-row">`;
+    html += `<span class="config-label">${label}</span>`;
+    html += `<input type="number" class="tuning-input" id="tune-fc-${key}" value="${val}" step="${step}" min="${min}" max="${max}">`;
+    html += `<span class="config-unit">${unit}</span>`;
+    html += `</div>`;
+  }
+  html += '</div>';
+
   html += '<div class="panel-section">';
   html += '<button id="tuning-apply" class="tuning-btn">Apply</button> ';
   html += '<button id="tuning-revert" class="tuning-btn">Reload</button>';
@@ -125,6 +146,15 @@ function render(getConfig, applyConfig) {
           if (Number.isFinite(v)) target[axis][key] = v;
         }
       }
+    }
+    // Collect FC link / level-mode scalar knobs.
+    for (const [key, , , , min, max] of FC_LINK_FIELDS) {
+      const el = panelEl.querySelector(`#tune-fc-${key}`);
+      if (!el) continue;
+      let v = parseFloat(el.value);
+      if (!Number.isFinite(v)) continue;
+      v = Math.max(min, Math.min(max, v));
+      fresh.fc[key] = v;
     }
     const status = panelEl.querySelector('#tuning-status');
     try {

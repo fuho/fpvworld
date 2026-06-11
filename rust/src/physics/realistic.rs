@@ -1240,6 +1240,33 @@ mod tests {
     }
 
     #[test]
+    fn test_angle_limit_config_caps_commanded_tilt() {
+        // With a 30-degree angle limit, full pitch stick should settle near
+        // 30 deg and never exceed the default 60-deg limit, confirming the
+        // config field is wired into level_rate_targets().
+        let mut config = create_micro_whoop_config();
+        config.fc.angle_limit_deg = 30.0;
+        let mut physics = RealisticPhysics::new(config);
+        physics.arm();
+        physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+        let input = input_with_aux(0.8, 1.0, 0.0, -1.0, 1.0); // full pitch in angle mode
+        for _ in 0..3000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        let up = state.orientation * DVec3::Z;
+        let tilt_deg = up.z.clamp(-1.0, 1.0).acos() * RAD_TO_DEG;
+        assert!(
+            (tilt_deg - 30.0).abs() < 8.0,
+            "angle_limit_deg=30 should cap lean at ~30°, got {tilt_deg}°"
+        );
+        assert!(
+            tilt_deg < 45.0,
+            "tilt must stay well below the default 60-deg limit, got {tilt_deg}°"
+        );
+    }
+
+    #[test]
     fn test_angle_mode_rights_from_inverted() {
         let mut physics = airborne();
         physics.state.position.z = 40.0;
