@@ -37,6 +37,31 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [ ] Scatter Kenney Nature Kit assets (CC0, GLTF) with simple colliders;
       vendor only the models we use
 
+## Track 5 — Betaflight alignment (done 2026-06-11)
+- [x] Real BF rate curves: Actual Rates (default, center/max deg/s) + classic
+      super-rate; presets at realistic max rates (whoop 670, cinelog 420,
+      5" 800 deg/s); curve selector in the tuning panel
+- [x] PID gains in BF-configurator units (exact PTERM/ITERM/DTERM/FF scales);
+      honest units expose that toy-scale thrust/inertia needs huge numbers
+- [x] I-term relax: BF setpoint-mode formulation (15 Hz lowpass, 40 deg/s
+      threshold, roll/pitch only, I always allowed to unwind)
+- [x] RC link model: input polling decoupled from monitor refresh (~250 Hz),
+      FC latches frames at `rc_link_hz` (default 150), PT3 rc-smoothing
+      between frames; measured controller update rate in the debug bar
+- [x] Angle/Horizon flight modes on aux1 (3-pos), Air Mode toggle on aux2;
+      keyboard F cycles modes, B toggles airmode; HUD mode indicator;
+      gravity-vector leveling that also rights an inverted quad
+- [x] Blackbox recorder: per-FC-loop recording (PID terms, gyro, setpoint,
+      motors, RPM, battery), arm-to-disarm sessions, Betaflight .bbl export
+      (L key) verified in Blackbox Explorer
+
+## Blackbox / tuning — next
+- [ ] Log flight-mode flags as blackbox S frames (mode strip in the viewer)
+- [ ] Blackbox replay rig for sound tuning: feed a recorded session through
+      motor-audio.js with live synth-parameter sliders, no flying needed
+- [ ] In-sim autotune prototype consuming the recorder's raw buffer
+- [ ] rc_link_hz / level strength / angle limit knobs in the tuning panel
+
 ## Cross-cutting / soon
 - [x] Drone configurator panel (C key): edit mass/frame/motors/props/battery
       of the active drone live, tuning-panel style (2026-06-11)

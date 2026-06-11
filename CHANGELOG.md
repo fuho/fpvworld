@@ -8,6 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Blackbox recorder: every FC loop while armed is recorded (gyro, setpoints,
+  rcCommand, per-axis P/I/D/F terms, motor duties, RPM, pack V/I); sessions
+  run arm-to-disarm and L downloads a Betaflight `.bbl` that loads in
+  Blackbox Explorer (verified), with PIDtoolbox-compatible field names/units
+- Angle and Horizon flight modes on a 3-pos aux1 switch (low Angle, mid
+  Horizon, high Acro) and Air Mode toggle on aux2; keyboard fallback: F
+  cycles modes, B toggles airmode; HUD shows the active mode. Angle mode
+  levels from any attitude (including inverted) via gravity-vector error
+- RC link model: gamepad polling decoupled from monitor refresh (~250 Hz
+  timer), the FC latches stick frames at a configurable `rc_link_hz`
+  (default 150, ELRS-style) and bridges them with PT3 rc-smoothing; the
+  debug bar shows the measured controller update rate
+- Betaflight Actual Rates (default) and classic super-rate curves with the
+  exact BF formulas, selectable per drone in the tuning panel; preset rates
+  raised to realistic values (whoop 670, cinelog 420, freestyle 800 deg/s)
+
+### Changed
+- PID gains are now entered/displayed in Betaflight-configurator units and
+  converted internally with BF's exact scales; preset tunes converted 1:1
+- I-term relax matches BF's setpoint mode (15 Hz setpoint lowpass, 40 deg/s
+  threshold, roll/pitch only); feedforward always derives from stick-
+  commanded rates so Angle-mode attitude feedback can't ring the rate loop
+- Keyboard throttle ramp is time-based (1.2 units/s) instead of per-frame
 - Ground contact physics: Coulomb friction (no more endless sliding), a
   righting spring that settles the craft level — or turtled when it lands
   inverted — and a small bounce on hard vertical hits; contact strength
