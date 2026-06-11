@@ -2,11 +2,19 @@
 // mid-flight. Applies via set_drone_config, which preserves the drone state.
 
 const AXES = ['roll', 'pitch', 'yaw'];
-const RATE_FIELDS = [
-  ['rc_rate', 'RC', 0.05],
-  ['super_rate', 'Super', 0.05],
-  ['expo', 'Expo', 0.05],
-];
+const RATE_CURVES = ['actual', 'betaflight'];
+const RATE_FIELDS_BY_CURVE = {
+  actual: [
+    ['center_sensitivity', 'Center', 5],
+    ['max_rate', 'Max', 10],
+    ['expo', 'Expo', 0.05],
+  ],
+  betaflight: [
+    ['rc_rate', 'RC', 0.05],
+    ['super_rate', 'Super', 0.05],
+    ['expo', 'Expo', 0.05],
+  ],
+};
 const PID_FIELDS = [
   ['p', 'P', 0.0005],
   ['i', 'I', 0.005],
@@ -57,11 +65,20 @@ function render(getConfig, applyConfig) {
 
   let html = `<div class="panel-header">FC Tuning — ${escapeHtml(config.name)} <span class="tuning-hint">(T to close)</span></div>`;
 
+  // BF rates_type applies to all axes; read it off roll.
+  const curve = RATE_CURVES.includes(fc.rates.roll.curve) ? fc.rates.roll.curve : 'actual';
+
   for (const [group, fields, source] of [
-    ['rates', RATE_FIELDS, fc.rates],
+    ['rates', RATE_FIELDS_BY_CURVE[curve], fc.rates],
     ['pid', PID_FIELDS, fc.pid],
   ]) {
-    html += `<div class="panel-section"><div class="panel-section-title">${group.toUpperCase()}</div>`;
+    html += `<div class="panel-section"><div class="panel-section-title">${group.toUpperCase()}`;
+    if (group === 'rates') {
+      const options = RATE_CURVES.map(c =>
+        `<option value="${c}"${c === curve ? ' selected' : ''}>${c === 'actual' ? 'Actual' : 'Betaflight'}</option>`).join('');
+      html += ` <select id="tuning-rate-curve" class="tuning-input">${options}</select>`;
+    }
+    html += '</div>';
     html += '<table class="tuning-table"><tr><th></th>';
     for (const [, label] of fields) html += `<th>${label}</th>`;
     html += '</tr>';
@@ -84,9 +101,21 @@ function render(getConfig, applyConfig) {
 
   panelEl.innerHTML = html;
 
+  // Switching the curve applies immediately so the field set re-renders.
+  panelEl.querySelector('#tuning-rate-curve').addEventListener('change', (e) => {
+    const fresh = getConfig();
+    for (const axis of AXES) fresh.fc.rates[axis].curve = e.target.value;
+    try {
+      applyConfig(fresh);
+    } catch (err) {
+      console.error('Failed to switch rate curve:', err);
+    }
+    render(getConfig, applyConfig);
+  });
+
   panelEl.querySelector('#tuning-apply').addEventListener('click', () => {
     const fresh = getConfig();
-    for (const [group, fields] of [['rates', RATE_FIELDS], ['pid', PID_FIELDS]]) {
+    for (const [group, fields] of [['rates', RATE_FIELDS_BY_CURVE[curve]], ['pid', PID_FIELDS]]) {
       const target = group === 'rates' ? fresh.fc.rates : fresh.fc.pid;
       for (const axis of AXES) {
         for (const [key] of fields) {

@@ -85,9 +85,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
         // tune: smoother rates, more expo for cinematic control.
         fc: FcConfig {
             rates: AxisRates {
-                roll: RateConfig { rc_rate: 0.85, super_rate: 0.55, expo: 0.35 },
-                pitch: RateConfig { rc_rate: 0.85, super_rate: 0.55, expo: 0.35 },
-                yaw: RateConfig { rc_rate: 0.8, super_rate: 0.4, expo: 0.3 },
+                roll: RateConfig { center_sensitivity: 45.0, max_rate: 420.0, expo: 0.45, ..RateConfig::default() },
+                pitch: RateConfig { center_sensitivity: 45.0, max_rate: 420.0, expo: 0.45, ..RateConfig::default() },
+                yaw: RateConfig { center_sensitivity: 40.0, max_rate: 320.0, expo: 0.4, ..RateConfig::default() },
             },
             pid: PidProfile {
                 roll: PidConfig { p: 0.0050, i: 0.075, d: 0.000013, ff: 0.00025 },

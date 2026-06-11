@@ -85,9 +85,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
         // Loop gain ~165k deg/s^2 per mix unit on pitch/roll, ~36k on yaw.
         fc: FcConfig {
             rates: AxisRates {
-                roll: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.3 },
-                pitch: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.3 },
-                yaw: RateConfig { rc_rate: 0.9, super_rate: 0.6, expo: 0.2 },
+                roll: RateConfig { center_sensitivity: 70.0, max_rate: 670.0, expo: 0.3, ..RateConfig::default() },
+                pitch: RateConfig { center_sensitivity: 70.0, max_rate: 670.0, expo: 0.3, ..RateConfig::default() },
+                yaw: RateConfig { center_sensitivity: 65.0, max_rate: 560.0, expo: 0.25, ..RateConfig::default() },
             },
             pid: PidProfile {
                 roll: PidConfig { p: 0.0020, i: 0.030, d: 0.000005, ff: 0.0001 },

@@ -82,12 +82,12 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
         // FC stack + 1 W analog VTX + RX.
         avionics_power_w: 8.0,
         // Loop gain ~51k deg/s^2 per mix on pitch/roll, ~3k on yaw; freestyle
-        // tune: fast rates (~400 deg/s), strong yaw gains.
+        // tune: fast rates (800 deg/s), strong yaw gains.
         fc: FcConfig {
             rates: AxisRates {
-                roll: RateConfig { rc_rate: 1.2, super_rate: 0.78, expo: 0.3 },
-                pitch: RateConfig { rc_rate: 1.2, super_rate: 0.78, expo: 0.3 },
-                yaw: RateConfig { rc_rate: 1.0, super_rate: 0.7, expo: 0.25 },
+                roll: RateConfig { center_sensitivity: 75.0, max_rate: 800.0, expo: 0.3, ..RateConfig::default() },
+                pitch: RateConfig { center_sensitivity: 75.0, max_rate: 800.0, expo: 0.3, ..RateConfig::default() },
+                yaw: RateConfig { center_sensitivity: 65.0, max_rate: 500.0, expo: 0.25, ..RateConfig::default() },
             },
             pid: PidProfile {
                 roll: PidConfig { p: 0.0063, i: 0.095, d: 0.000016, ff: 0.0003 },
