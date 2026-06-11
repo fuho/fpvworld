@@ -336,13 +336,28 @@ impl RealisticPhysics {
             self.battery
                 .terminal_voltage(remaining, conductance, bemf_feed, avionics_current);
 
+        // Prop unloading: thrust scales with how fast the air already moves
+        // through the disc. Axial inflow (m/s, positive = climbing along the
+        // thrust axis) against each prop's pitch speed; at pitch speed the
+        // blades stop biting, descending rams extra air in (capped at +15%).
+        // The matching current-draw reduction is second-order — not modeled.
+        let axial_inflow = self
+            .state
+            .linear_velocity
+            .dot(self.state.orientation * DVec3::Z);
+        let pitch_m = self.config.props.pitch * 0.0254;
+
         let mut total_current = avionics_current;
         for (i, motor) in self.state.motors.iter_mut().enumerate() {
             let duty = mix[i].clamp(0.0, 1.0);
             let out = self.motors_elec[i].step(duty, voltage, dt);
             motor.current_rpm = out.rpm;
             motor.target_rpm = duty * voltage * self.config.motors[i].kv;
-            motor.thrust = out.thrust_n;
+            let pitch_speed = out.rpm / 60.0 * pitch_m;
+            // Applied before the turtle-mode thrust sign flip; the >= 0
+            // clamp keeps the reversed-thrust math sane.
+            let inflow_factor = (1.0 - axial_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
+            motor.thrust = out.thrust_n * inflow_factor;
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -1363,6 +1378,31 @@ mod tests {
         let state = physics.get_state();
         assert!(!state.on_ground, "contact forces must not pin the quad down");
         assert!(state.position.z > 0.5, "should climb, z = {}", state.position.z);
+    }
+
+    #[test]
+    fn test_full_throttle_climb_settles_below_pitch_speed() {
+        // Prop unloading: a hands-off punch-out settles where the unloaded
+        // props, drag, and weight balance — finite, below the prop pitch
+        // speed, and below the whoop's drag-only terminal climb (~12.7 m/s).
+        let mut physics = airborne();
+        physics.state.god_mode = true; // no charge drain over the long climb
+        let input = input_with(1.0, 0.0, 0.0, 0.0);
+        for _ in 0..4000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        let climb = state.linear_velocity.z;
+        let pitch_speed = state.motors[0].current_rpm / 60.0 * 1.2 * 0.0254;
+        assert!(climb > 3.0, "must still climb at full throttle, got {climb} m/s");
+        assert!(
+            climb < 11.0,
+            "unloading must cap the climb below the drag-only terminal, got {climb} m/s"
+        );
+        assert!(
+            climb < pitch_speed,
+            "climb ({climb} m/s) must stay below pitch speed ({pitch_speed} m/s)"
+        );
     }
 
     #[test]
