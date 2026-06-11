@@ -12,6 +12,7 @@ import { initWasm, getSim, listPresets } from '../wasm-bridge.js';
 import { parse_blackbox } from '@wasm/fpv_physics.js';
 import { Transport, blackboxToLog, retargetLog, makeDemoLog, sampleLog } from './player.js';
 import { MidiInput, PAD_ACTIONS } from './midi.js';
+import { PROFILES, makeProfileLog } from './profiles.js';
 
 const $ = (id) => document.getElementById(id);
 const MOTOR_COLORS = ['#4cc9f0', '#f72585', '#ffd166', '#90e039'];
@@ -456,12 +457,24 @@ function applySource() {
   const src = $('source-select').value;
   if (src === 'demo') {
     setLog(makeDemoLog(nominalV() * kv(), cells()));
+  } else if (src === 'profiles') {
+    loadSelectedProfile();
   } else if (bblLog) {
     setLog(bblLog);
   } else {
     transport.setLog(null);
     timelineImage = null;
     $('log-info').textContent = 'no log loaded — fly in the sim and press L, or use Demo';
+  }
+}
+
+function loadSelectedProfile() {
+  const profileId = $('profile-select').value;
+  try {
+    const log = makeProfileLog(profileId, nominalV() * kv(), cells());
+    setLog(log);
+  } catch (err) {
+    $('log-info').textContent = `profile error: ${err.message || err}`;
   }
 }
 
@@ -554,7 +567,19 @@ function wireUi() {
   $('file-input').addEventListener('change', (e) => {
     if (e.target.files[0]) loadFile(e.target.files[0]);
   });
-  $('source-select').addEventListener('change', applySource);
+  $('source-select').addEventListener('change', () => {
+    const src = $('source-select').value;
+    $('profiles-section').style.display = src === 'profiles' ? 'flex' : 'none';
+    applySource();
+  });
+  $('profile-select').addEventListener('change', () => {
+    if ($('source-select').value === 'profiles') loadSelectedProfile();
+  });
+  $('btn-load-profile').addEventListener('click', () => {
+    $('source-select').value = 'profiles';
+    $('profiles-section').style.display = 'flex';
+    loadSelectedProfile();
+  });
   $('craft-select').addEventListener('change', (e) => {
     craftName = e.target.value;
     if (transport.log === bblLog && bblLog) {
@@ -641,6 +666,15 @@ async function boot() {
   craftName = Object.keys(crafts)[0];
   select.value = craftName;
 
+  // Populate the scripted-profile dropdown from the registry.
+  const profileSelect = $('profile-select');
+  for (const p of PROFILES) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.label;
+    profileSelect.appendChild(opt);
+  }
+
   wireUi();
   renderKnobs();
   renderPads();
@@ -652,6 +686,12 @@ async function boot() {
     transport,
     midi,
     loadDemo: () => { $('source-select').value = 'demo'; applySource(); },
+    loadProfile: (id) => {
+      $('profile-select').value = id;
+      $('source-select').value = 'profiles';
+      $('profiles-section').style.display = 'flex';
+      loadSelectedProfile();
+    },
     pad: onPad,
     knob: onKnob,
     noteOn: (n, v) => { ensureAudio(); heldNotes.set(n, v); },
