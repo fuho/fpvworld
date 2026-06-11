@@ -1,3 +1,5 @@
+import { flashBanner } from './status-banner.js';
+
 export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
 export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
@@ -67,6 +69,9 @@ export class ControllerMapping {
       localStorage.setItem(STORAGE_KEY_PREFIX + this.controllerId, JSON.stringify(data));
     } catch (e) {
       console.warn('Failed to save controller mapping:', e);
+      // Otherwise the loss of mappings is silent. Same id => repeated failures
+      // refresh one toast instead of stacking.
+      flashBanner('mapping-save-failed', 'Controller mapping not saved (storage unavailable)');
     }
   }
 
