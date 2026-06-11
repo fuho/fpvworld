@@ -1047,7 +1047,9 @@ mod tests {
     #[test]
     fn test_all_presets_track_commanded_rates() {
         assert_preset_tracks(crate::presets::micro_whoop::create_micro_whoop_config(), 0.65);
-        assert_preset_tracks(crate::presets::cinelog35::create_cinelog35_config(), 0.72);
+        // hover_throttle updated to 0.37 after C3 mass/thrust fix: AUW 490 g,
+        // max 9.081 N/motor → hover ~36 % duty (sqrt(490*9.81/(4*9081)) ≈ 0.364).
+        assert_preset_tracks(crate::presets::cinelog35::create_cinelog35_config(), 0.37);
         assert_preset_tracks(
             crate::presets::mini_freestyle::create_mini_freestyle_config(),
             0.65,

@@ -8,46 +8,55 @@ pub fn create_cinelog35_config() -> DroneConfig {
     let arm_length = 0.071;
     let angle_45 = std::f64::consts::FRAC_PI_4;
 
+    // GEPRC SPEEDX2 2105.5 2650KV: 21 g (official spec sheet via DRONES.md §2).
+    // max_thrust 9.081 N / motor from cinelog35_v2.json fit against the GF D76
+    // @ 24 V bench row (926 g ≈ 9.081 N; DRONES.md §3 — closest published
+    // 6S row for this motor; HQ DT90 stock combo loads slightly more but has no
+    // published table, so D76 is the conservative anchor).
+    // resistance_ohm 0.1567 Ω: effective value fitted by tools/fit_motor_bench.py
+    // from the same bench table; produces ~30 ms rotor time constant and
+    // ~21 A hover-throttle current per motor, consistent with spec-sheet
+    // 65 mΩ internal + lead/contact drop (DRONES.md §2).
     let motors = vec![
         MotorConfig {
             kv: 2650.0,
             position: DVec3::new(angle_45.cos() * arm_length, angle_45.sin() * arm_length, 0.0),
             direction: 1,
-            max_thrust: 1.2,
-            weight_g: 28.0,
-            resistance_ohm: 0.35,
+            max_thrust: 9.081,
+            weight_g: 21.0,
+            resistance_ohm: 0.1567,
             rotor_inertia_kg_m2: 1.5e-6,
-            idle_current_a: 0.3,
+            idle_current_a: 0.0,
         },
         MotorConfig {
             kv: 2650.0,
             position: DVec3::new(-angle_45.cos() * arm_length, angle_45.sin() * arm_length, 0.0),
             direction: -1,
-            max_thrust: 1.2,
-            weight_g: 28.0,
-            resistance_ohm: 0.35,
+            max_thrust: 9.081,
+            weight_g: 21.0,
+            resistance_ohm: 0.1567,
             rotor_inertia_kg_m2: 1.5e-6,
-            idle_current_a: 0.3,
+            idle_current_a: 0.0,
         },
         MotorConfig {
             kv: 2650.0,
             position: DVec3::new(-angle_45.cos() * arm_length, -angle_45.sin() * arm_length, 0.0),
             direction: 1,
-            max_thrust: 1.2,
-            weight_g: 28.0,
-            resistance_ohm: 0.35,
+            max_thrust: 9.081,
+            weight_g: 21.0,
+            resistance_ohm: 0.1567,
             rotor_inertia_kg_m2: 1.5e-6,
-            idle_current_a: 0.3,
+            idle_current_a: 0.0,
         },
         MotorConfig {
             kv: 2650.0,
             position: DVec3::new(angle_45.cos() * arm_length, -angle_45.sin() * arm_length, 0.0),
             direction: -1,
-            max_thrust: 1.2,
-            weight_g: 28.0,
-            resistance_ohm: 0.35,
+            max_thrust: 9.081,
+            weight_g: 21.0,
+            resistance_ohm: 0.1567,
             rotor_inertia_kg_m2: 1.5e-6,
-            idle_current_a: 0.3,
+            idle_current_a: 0.0,
         },
     ];
 
@@ -56,7 +65,8 @@ pub fn create_cinelog35_config() -> DroneConfig {
         frame: FrameConfig {
             wheelbase_m: 0.142,
             arm_length_m: arm_length,
-            weight_g: 80.0,
+            // GEP-CL35 V2 frame kit: 133.7 g (DRONES.md §1).
+            weight_g: 133.7,
         },
         motors,
         props: PropConfig {
@@ -76,13 +86,20 @@ pub fn create_cinelog35_config() -> DroneConfig {
             throttle_curve: 1.5,
             response_time: 0.025,
         },
-        total_mass_g: 264.0,
+        // Analog variant AUW: 263.8 g dry (DRONES.md §1) + 226 g Tattu
+        // R-Line 6S 1300 mAh 95C (DRONES.md §1 battery table) ≈ 490 g.
+        total_mass_g: 490.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
         // FC stack + digital VTX.
         avionics_power_w: 6.0,
-        // Loop gain ~62k deg/s^2 per mix on pitch/roll, ~6k on yaw; cinewhoop
-        // tune: smoother rates, more expo for cinematic control.
+        // With real DRONES.md motor specs (9.081 N/motor, 0.1567 Ω) the
+        // roll/pitch loop gain is ~457k deg/s² per mix unit — ~7.4× higher
+        // than the old toy preset (62k) because thrust scales up 7.57× while
+        // MOI barely changes (0.331 → 0.340 kg·m²).  Gains rescaled so
+        // loopgain·P·P_SCALE ≈ 310 /s (P_SCALE = 3.203e-5): P ≈ 21.
+        // Yaw reaction torque grows only ~2.3× (lower resistance, same kv),
+        // giving new yaw P ≈ 80.  Cinewhoop tune: smooth rates, cinematic expo.
         fc: FcConfig {
             rates: AxisRates {
                 roll: RateConfig { center_sensitivity: 45.0, max_rate: 420.0, expo: 0.45, ..RateConfig::default() },
@@ -90,12 +107,11 @@ pub fn create_cinelog35_config() -> DroneConfig {
                 yaw: RateConfig { center_sensitivity: 40.0, max_rate: 320.0, expo: 0.4, ..RateConfig::default() },
             },
             pid: PidProfile {
-                roll: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
-                pitch: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
-                // Yaw gains scaled ~0.36x when the fake thrust*0.01 yaw
-                // torque was replaced by the real (stronger here) motor
-                // reaction torque.
-                yaw: PidConfig { p: 180.0, i: 295.0, d: 0.0, ff: 785.0 },
+                roll: PidConfig { p: 21.0, i: 42.0, d: 4.0, ff: 247.0 },
+                pitch: PidConfig { p: 21.0, i: 42.0, d: 4.0, ff: 247.0 },
+                // Yaw reaction torque ~2.3× stronger than old preset due to
+                // lower winding resistance; gains rescaled proportionally.
+                yaw: PidConfig { p: 80.0, i: 131.0, d: 0.0, ff: 349.0 },
             },
             airmode: true,
             rc_link_hz: 150.0,
@@ -117,6 +133,7 @@ mod tests {
         assert_eq!(config.frame.wheelbase_m, 0.142);
         assert_eq!(config.motors.len(), 4);
         assert_eq!(config.battery.cell_count, 6);
-        assert_eq!(config.total_mass_g, 264.0);
+        // 490 g AUW: Analog 263.8 g dry + 226 g Tattu 95C 6S 1300 mAh (DRONES.md §1).
+        assert_eq!(config.total_mass_g, 490.0);
     }
 }
