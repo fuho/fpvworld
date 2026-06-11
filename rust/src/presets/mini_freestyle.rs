@@ -92,7 +92,10 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             pid: PidProfile {
                 roll: PidConfig { p: 197.0, i: 389.0, d: 30.0, ff: 2181.0 },
                 pitch: PidConfig { p: 197.0, i: 389.0, d: 30.0, ff: 2181.0 },
-                yaw: PidConfig { p: 937.0, i: 1432.0, d: 0.0, ff: 3635.0 },
+                // Yaw gains scaled ~0.42x when the fake thrust*0.01 yaw
+                // torque was replaced by the real (stronger on a 5") motor
+                // reaction torque.
+                yaw: PidConfig { p: 395.0, i: 600.0, d: 0.0, ff: 1525.0 },
             },
             airmode: true,
             rc_link_hz: 150.0,

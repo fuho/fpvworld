@@ -92,6 +92,10 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             pid: PidProfile {
                 roll: PidConfig { p: 62.0, i: 123.0, d: 9.0, ff: 727.0 },
                 pitch: PidConfig { p: 62.0, i: 123.0, d: 9.0, ff: 727.0 },
+                // Real motor reaction torque (A1) left these unchanged: the
+                // whoop's steady-state yaw torque dropped ~4x, but the
+                // instantaneous authority (kt*V/R per duty) carries the loop;
+                // scaled-up gains saturate the mix on gyro noise.
                 yaw: PidConfig { p: 125.0, i: 246.0, d: 0.0, ff: 727.0 },
             },
             airmode: true,

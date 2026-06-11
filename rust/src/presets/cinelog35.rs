@@ -92,7 +92,10 @@ pub fn create_cinelog35_config() -> DroneConfig {
             pid: PidProfile {
                 roll: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
                 pitch: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
-                yaw: PidConfig { p: 500.0, i: 818.0, d: 0.0, ff: 2181.0 },
+                // Yaw gains scaled ~0.36x when the fake thrust*0.01 yaw
+                // torque was replaced by the real (stronger here) motor
+                // reaction torque.
+                yaw: PidConfig { p: 180.0, i: 295.0, d: 0.0, ff: 785.0 },
             },
             airmode: true,
             rc_link_hz: 150.0,

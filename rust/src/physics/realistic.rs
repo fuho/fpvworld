@@ -49,6 +49,11 @@ pub struct RealisticPhysics {
     /// Per-motor thrust direction: -1.0 while a motor spins reversed in
     /// turtle mode, otherwise 1.0. Applied in calculate_forces.
     thrust_sign: [f64; 4],
+    /// Per-motor reaction torque (N·m) from the electrical model, staged by
+    /// update_power_train for calculate_forces. This is the real source of
+    /// yaw authority: steady state equals the prop drag torque, spin-up
+    /// transients add the rotor-acceleration kick, braking goes negative.
+    motor_reaction_nm: [f64; 4],
 }
 
 /// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
@@ -136,6 +141,7 @@ impl RealisticPhysics {
             bb_rc: [0.0; 4],
             bb_looptime_us: 1000,
             thrust_sign: [1.0; 4],
+            motor_reaction_nm: [0.0; 4],
             config,
         }
     }
@@ -338,6 +344,9 @@ impl RealisticPhysics {
             motor.target_rpm = duty * voltage * self.config.motors[i].kv;
             motor.thrust = out.thrust_n;
             motor.current_draw_a = out.battery_current_a;
+            if let Some(r) = self.motor_reaction_nm.get_mut(i) {
+                *r = out.reaction_torque_nm;
+            }
             total_current += out.battery_current_a;
         }
 
@@ -358,14 +367,20 @@ impl RealisticPhysics {
 
         for (i, motor) in self.state.motors.iter().enumerate() {
             // Reversed in turtle mode: the prop blows the other way.
-            let thrust = motor.thrust * self.thrust_sign.get(i).copied().unwrap_or(1.0);
+            let sign = self.thrust_sign.get(i).copied().unwrap_or(1.0);
+            let thrust = motor.thrust * sign;
             total_thrust += thrust;
 
             let motor_config = &self.config.motors[i];
             let arm_vector = motor_config.position;
             let thrust_vector = DVec3::new(0.0, 0.0, thrust);
             torque += arm_vector.cross(thrust_vector);
-            torque += DVec3::new(0.0, 0.0, thrust * 0.01 * motor_config.direction as f64);
+            // Motor reaction torque about the yaw axis. The mixer's sign
+            // convention (+direction spin-up -> +z torque) absorbs the
+            // physical minus sign; a turtle-reversed motor spins the other
+            // way, so its reaction flips with the thrust sign.
+            let reaction = self.motor_reaction_nm.get(i).copied().unwrap_or(0.0);
+            torque.z += reaction * motor_config.direction as f64 * sign;
         }
 
         let up = self.state.orientation * DVec3::Z;
@@ -549,6 +564,7 @@ impl PhysicsEngine for RealisticPhysics {
         for motor in &mut self.motors_elec {
             motor.stop();
         }
+        self.motor_reaction_nm = [0.0; 4];
         self.state = DroneState {
             position: DVec3::ZERO,
             orientation: DQuat::IDENTITY,
