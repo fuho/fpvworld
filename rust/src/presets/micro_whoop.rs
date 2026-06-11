@@ -1,6 +1,6 @@
 use glam::DVec3;
 
-use crate::drone::{BatteryConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
+use crate::drone::{BatteryConfig, CameraConfig, DroneConfig, EscConfig, FcConfig, FrameConfig, MotorConfig, PropConfig};
 use crate::pid::{PidConfig, PidProfile};
 use crate::rates::{AxisRates, RateConfig};
 
@@ -99,6 +99,7 @@ pub fn create_micro_whoop_config() -> DroneConfig {
             motor_idle: 0.04,
             ..FcConfig::default()
         },
+        camera: CameraConfig::default(),
     }
 }
 

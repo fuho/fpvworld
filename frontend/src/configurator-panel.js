@@ -2,7 +2,9 @@
 // mass, frame, motors, props, battery — the way the tuning panel (T) edits
 // the FC. Applies via set_drone_config, which preserves the drone state.
 
-// [path within config, label, step, unit]. Motor fields apply to all motors.
+// [path within config, label, step, unit, options?]. Motor fields apply to
+// all motors. Rows with an options array render as a <select> (string value)
+// instead of a number input.
 const SECTIONS = [
   ['FRAME', [
     [['total_mass_g'], 'Mass', 1, 'g'],
@@ -28,6 +30,10 @@ const SECTIONS = [
     [['battery', 'cell_count'], 'Cells (S)', 1, ''],
     [['battery', 'capacity_mah'], 'Capacity', 50, 'mAh'],
     [['battery', 'c_rating'], 'C rating', 5, 'C'],
+  ]],
+  ['CAMERA', [
+    [['camera', 'fov_deg'], 'FOV', 1, '°'],
+    [['camera', 'format'], 'Format', 0, '', ['screen', '4:3', '16:9']],
   ]],
   ['SYSTEM', [
     [['avionics_power_w'], 'Avionics', 0.5, 'W'],
@@ -86,11 +92,20 @@ function render(getConfig, applyConfig) {
 
   for (const [title, fields] of SECTIONS) {
     html += `<div class="panel-section"><div class="panel-section-title">${title}</div>`;
-    for (const [path, label, step, unit] of fields) {
+    for (const [path, label, step, unit, options] of fields) {
       const val = getPath(config, path);
-      html += `<div class="config-row"><span class="config-label">${label}</span>`
-        + `<input type="number" class="tuning-input" id="${fieldId(path)}" value="${val}" step="${step}">`
-        + `<span class="config-unit">${unit}</span></div>`;
+      html += `<div class="config-row"><span class="config-label">${label}</span>`;
+      if (options) {
+        html += `<select class="tuning-input" id="${fieldId(path)}">`;
+        for (const opt of options) {
+          const sel = opt === val ? ' selected' : '';
+          html += `<option value="${escapeHtml(opt)}"${sel}>${escapeHtml(opt)}</option>`;
+        }
+        html += '</select>';
+      } else {
+        html += `<input type="number" class="tuning-input" id="${fieldId(path)}" value="${val}" step="${step}">`;
+      }
+      html += `<span class="config-unit">${unit}</span></div>`;
     }
     html += '</div>';
   }
@@ -108,8 +123,13 @@ function render(getConfig, applyConfig) {
     const oldArm = fresh.frame.arm_length_m;
 
     for (const [, fields] of SECTIONS) {
-      for (const [path] of fields) {
+      for (const [path, , , , options] of fields) {
         const el = panelEl.querySelector(`#${CSS.escape(fieldId(path))}`);
+        if (options) {
+          // Select rows carry string values (e.g. camera format) verbatim.
+          setPath(fresh, path, el.value);
+          continue;
+        }
         let v = parseFloat(el.value);
         if (!Number.isFinite(v)) continue;
         const key = path[path.length - 1];
