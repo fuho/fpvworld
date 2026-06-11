@@ -110,6 +110,11 @@ function render(getConfig, applyConfig) {
     html += '</div>';
   }
 
+  // Derived stats, recomputed live from the input fields (not the applied
+  // config) so the impact of an edit shows before hitting Apply.
+  html += '<div class="panel-section"><div class="panel-section-title">DERIVED STATS</div>';
+  html += '<div id="config-stats"></div></div>';
+
   html += '<div class="panel-section">';
   html += '<button id="config-apply" class="tuning-btn">Apply</button> ';
   html += '<button id="config-revert" class="tuning-btn">Reload</button>';
@@ -125,13 +130,13 @@ function render(getConfig, applyConfig) {
 
   panelEl.innerHTML = html;
 
-  panelEl.querySelector('#config-apply').addEventListener('click', () => {
-    const fresh = getConfig();
-    const oldArm = fresh.frame.arm_length_m;
-
+  // Overlay the panel's current field values onto a fresh config copy.
+  // Shared by Apply and the live stats.
+  function collectPanelValues(fresh) {
     for (const [, fields] of SECTIONS) {
       for (const [path, , , , options] of fields) {
         const el = panelEl.querySelector(`#${CSS.escape(fieldId(path))}`);
+        if (!el) continue;
         if (options) {
           // Select rows carry string values (e.g. camera format) verbatim.
           setPath(fresh, path, el.value);
@@ -148,6 +153,22 @@ function render(getConfig, applyConfig) {
         }
       }
     }
+    return fresh;
+  }
+
+  const updateStats = () => {
+    const el = panelEl.querySelector('#config-stats');
+    if (el) el.innerHTML = renderStats(collectPanelValues(getConfig()));
+  };
+  updateStats();
+  for (const input of panelEl.querySelectorAll('.tuning-input')) {
+    input.addEventListener('input', updateStats);
+    input.addEventListener('change', updateStats);
+  }
+
+  panelEl.querySelector('#config-apply').addEventListener('click', () => {
+    const fresh = collectPanelValues(getConfig());
+    const oldArm = getConfig().frame.arm_length_m;
 
     // Motor positions were derived from the arm length; keep them on the
     // same angles when the arm is resized.
@@ -229,6 +250,63 @@ function render(getConfig, applyConfig) {
     });
     input.click();
   });
+}
+
+// Derived performance stats from a config snapshot, mirroring the motor
+// model in rust/src/motor.rs at its calibration point: duty -> omega ->
+// thrust is quadratic, so hover duty = sqrt(1/TWR), and the steady hover
+// current per motor follows omega = 0.85*duty*kv_rad*V, phase I =
+// (duty*V - omega/kv_rad)/R = 0.15*duty*V/R, battery I = duty * phase I.
+const GRAVITY = 9.81;
+const CELL_NOMINAL_V = 3.7; // config::BATTERY_NOMINAL_VOLTAGE_PER_CELL
+
+function computeStats(cfg) {
+  const massKg = cfg.total_mass_g / 1000;
+  const v = cfg.battery.cell_count * CELL_NOMINAL_V;
+  const totalThrust = cfg.motors.reduce((s, m) => s + m.max_thrust, 0);
+  const twr = totalThrust / (GRAVITY * massKg);
+  const hoverDuty = twr > 1 ? Math.sqrt(1 / twr) : NaN;
+
+  let hoverCurrent = NaN;
+  if (Number.isFinite(hoverDuty) && v > 0) {
+    hoverCurrent = cfg.avionics_power_w / v;
+    for (const m of cfg.motors) {
+      const phase = (0.15 * hoverDuty * v) / Math.max(m.resistance_ohm, 1e-6);
+      hoverCurrent += hoverDuty * phase;
+    }
+  }
+  const flightMin = hoverCurrent > 0
+    ? (cfg.battery.capacity_mah / 1000 / hoverCurrent) * 60
+    : NaN;
+  const discArea = cfg.motors.length * Math.PI * (cfg.props.diameter_m / 2) ** 2;
+  const discLoading = discArea > 0 ? massKg / discArea : NaN; // kg/m^2
+  const packMaxA = (cfg.battery.c_rating * cfg.battery.capacity_mah) / 1000;
+  return { twr, hoverDuty, hoverCurrent, flightMin, discLoading, packMaxA };
+}
+
+function renderStats(cfg) {
+  const s = computeStats(cfg);
+  const fmt = (x, digits, suffix) =>
+    Number.isFinite(x) ? `${x.toFixed(digits)}${suffix}` : '—';
+  const rows = [
+    ['TWR', fmt(s.twr, 2, ' : 1'), s.twr < 1.5 ? 'TWR < 1.5 — barely hovers' : null],
+    ['Hover throttle', fmt(s.hoverDuty * 100, 0, ' %'),
+      !Number.isFinite(s.hoverDuty) ? 'cannot hover (TWR ≤ 1)'
+        : s.hoverDuty > 0.6 ? 'hover above 60% throttle' : null],
+    ['Hover current', fmt(s.hoverCurrent, 1, ' A'),
+      s.packMaxA < 3 * s.hoverCurrent ? 'pack C·capacity < 3× hover draw' : null],
+    ['Flight time', fmt(s.flightMin, 1, ' min'),
+      s.flightMin < 2 ? 'under 2 min' : s.flightMin > 30 ? 'over 30 min — check params' : null],
+    ['Disc loading', fmt(s.discLoading, 1, ' kg/m²'), null],
+    ['Pack max draw', fmt(s.packMaxA, 0, ' A'), null],
+  ];
+  let html = '';
+  for (const [label, value, warning] of rows) {
+    const warn = warning ? ' style="color:#ff4444"' : '';
+    html += `<div class="config-row"${warn}><span class="config-label">${label}</span>`
+      + `<span class="config-unit">${value}${warning ? ` ⚠ ${escapeHtml(warning)}` : ''}</span></div>`;
+  }
+  return html;
 }
 
 // Cheap structural pre-check so obviously-wrong files get a pointed message
