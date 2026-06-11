@@ -82,6 +82,11 @@ const CRASH_TOTAL_SPEED: f64 = 9.0;
 const CRASH_TILT_UP_Z: f64 = 0.3;
 const CRASH_TILT_MIN_SPEED: f64 = 1.0;
 
+/// Edge-on (body x/y) drag area as a fraction of the disc-plane area.
+/// A starting guess pending flight tests; ducted whoops are draggier
+/// edge-on (~0.5) — tie to a prop-geometry layer if one appears.
+const EDGE_ON_AREA_FRACTION: f64 = 0.35;
+
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
         let nominal_voltage =
@@ -402,20 +407,20 @@ impl RealisticPhysics {
         let thrust_force = up * total_thrust;
         let gravity = DVec3::new(0.0, 0.0, -config::GRAVITY * self.config.total_mass_kg());
 
-        // Aerodynamic drag from the preset: F = 1/2 * rho * Cd * A * v^2.
-        let velocity = self.state.linear_velocity;
-        let speed = velocity.length();
-        let drag = if speed > 0.001 {
-            let drag_magnitude = 0.5
-                * config::AIR_DENSITY
-                * self.config.drag_coefficient
-                * self.config.cross_sectional_area
-                * speed
-                * speed;
-            -velocity.normalize() * drag_magnitude
-        } else {
-            DVec3::ZERO
-        };
+        // Orientation-dependent aerodynamic drag: per body axis,
+        // F_i = -1/2 * rho * Cd * A_i * |v_i| * v_i. The preset area is the
+        // disc-plane (frontal-when-falling) area; edge-on the quad is much
+        // slimmer, so forward flight is cleaner than a flat fall.
+        let v_body = self.state.orientation.inverse() * self.state.linear_velocity;
+        let area = self.config.cross_sectional_area;
+        let areas = DVec3::new(area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area);
+        let half_rho_cd = 0.5 * config::AIR_DENSITY * self.config.drag_coefficient;
+        let drag_body = DVec3::new(
+            -half_rho_cd * areas.x * v_body.x.abs() * v_body.x,
+            -half_rho_cd * areas.y * v_body.y.abs() * v_body.y,
+            -half_rho_cd * areas.z * v_body.z.abs() * v_body.z,
+        );
+        let drag = self.state.orientation * drag_body;
 
         (thrust_force + gravity + drag, torque)
     }
