@@ -8,6 +8,11 @@ import { toggleConfiguratorPanel, refreshConfiguratorPanel } from './configurato
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 
+// Single source of truth for the FC/physics loop rate (1 kHz, matching a
+// real FC's PID loop). Changing it is a deliberate project, not a tweak:
+// the IMU delay is sample-based, gyro noise power is per-sample, preset
+// tunes are test-pinned at 1 kHz, and the blackbox looptime header derives
+// from the dt passed to step().
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
 const INPUT_POLL_MS = 4;

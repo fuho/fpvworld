@@ -1,36 +1,42 @@
 # FPV Simulator - Physics & Control Improvements
 
-## Current State
+> **Status note (2026-06-11):** this document is the original improvement
+> plan, kept for the design rationale in the phases below. The "Current
+> State" snapshot is updated; for what matches real Betaflight exactly
+> (formulas, scales, conventions) see BETAFLIGHT_ALIGNMENT.md, and for
+> the recorder see BLACKBOX.md.
+
+## Current State (2026-06-11)
 
 ### What's Implemented
-- **Motor mixing**: 4-motor quad mixer (throttle/pitch/roll/yaw distribution)
-- **Basic physics**: Thrust, gravity, drag (linear + quadratic), ground collision
-- **Battery model**: Voltage sag based on current draw, capacity drain
-- **ESC model**: Deadband, throttle curve, response time
-- **Motor model**: KV-based RPM, quadratic thrust curve
-- **Rigid body**: Position/orientation integration, angular velocity damping
+- **Rate curves**: real BF Actual + classic super-rate formulas (`rates.rs`)
+- **Rate PID loop** at 1 kHz: P/I/D-on-measurement/FF, BF-unit gains,
+  BF I-term relax, anti-windup (`pid.rs`)
+- **IMU simulation**: gyro bias + Gaussian noise + 150 Hz PT1 + 2-sample
+  delay (`imu.rs`)
+- **RC link model**: stick frames latched at `rc_link_hz` with PT3
+  rc-smoothing; input polling decoupled from monitor refresh
+- **Flight modes**: Acro / Angle / Horizon on aux1, airmode toggle on aux2
+- **Airmode** offset-shift mixer (toggleable)
+- **Motor electrical model**: back-EMF, winding resistance, rotor inertia,
+  prop drag torque; rotors brake on back-EMF after disarm (`motor.rs`)
+- **Battery model**: OCV curve, C-rating-derived IR, implicit sag solve,
+  capacity drain incl. avionics (`battery.rs`)
+- **Blackbox recorder** with Betaflight .bbl export (`blackbox.rs`)
+- Ground contact (friction/righting/bounce/crash), terrain, gates
 
-### What's Missing
-
-#### Critical (Sim Fundamentally Broken)
-1. **Rate curves** - Sticks directly command motors, no target rate mapping
-2. **PID control** - No feedback loop, no stabilization
-3. **IMU simulation** - No gyro/accelerometer with noise/delay
-4. **Rotor inertia** - Motor RPM but no rotor mass, propwash is faked
-
-#### High Priority (Major Feel Difference)
-5. **Feed-forward** - Eliminates stick-to-response lag
-6. **Airmode** - No motor authority at zero throttle
-7. **Damped light** - Motors freewheel instead of actively braking
-8. **iTerm relax** - I-windup during flips/rolls
-9. **Gyro lowpass** - Noise filtering before PID
-
-#### Medium Priority (Noticeable Improvement)
-10. **TPA** - PID attenuation at high throttle
-11. **Anti-gravity** - I-term boost on rapid throttle changes
-12. **Motor Rm** - Internal resistance for accurate voltage sag
-13. **Prop Ct/Cq curves** - Real thrust/torque vs RPM data
-14. **Wind/turbulence** - Outdoor flight feel
+### Still Missing
+1. **TPA / anti-gravity / D-min** - throttle-dependent PID behavior (Track 3)
+2. **Damped light** - active braking duty model in flight
+3. **Propwash** - turbulence descending into own wake
+4. **Structured gyro noise + BF filter pipeline** - motor harmonics into
+   the IMU, dynamic notch, RPM filter (future track, shared with sound
+   realism; white noise + single PT1 today)
+5. **Real yaw torque** - still `thrust*0.01`, not k_q·ω² (needs yaw retune)
+6. **Prop Ct/Cq curves** - thrust/torque vs RPM from real prop data
+7. **Wind/turbulence** - outdoor feel
+8. **Attitude estimator** - Angle mode levels off true orientation; a
+   complementary filter + simulated accelerometer would add realism
 
 ---
 

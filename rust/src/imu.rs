@@ -43,6 +43,9 @@ pub struct Imu {
 impl Imu {
     pub fn new(seed: u64) -> Self {
         Self {
+            // Note both the delay (samples, not seconds) and the noise
+            // stddev (per sample, so noise power scales with tick rate)
+            // assume the 1 kHz loop; revisit if the sim rate ever changes.
             noise_stddev_deg_s: 0.5,
             bias_deg_s: DVec3::new(0.1, -0.07, 0.05),
             lowpass: [Pt1Filter::new(150.0); 3],
