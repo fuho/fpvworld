@@ -1,0 +1,90 @@
+{
+  "name": "T-Motor FT5 MKII V2 HD",
+  "frame": {
+    "wheelbase_m": 0.232,
+    "arm_length_m": 0.116,
+    "weight_g": 126.6
+  },
+  "motors": [
+    {
+      "kv": 1950.0,
+      "position": [0.082024, 0.082024, 0.0],
+      "direction": 1,
+      "max_thrust": 14.57,
+      "weight_g": 32.0,
+      "resistance_ohm": 0.1119,
+      "rotor_inertia_kg_m2": 5.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1950.0,
+      "position": [-0.082024, 0.082024, 0.0],
+      "direction": -1,
+      "max_thrust": 14.57,
+      "weight_g": 32.0,
+      "resistance_ohm": 0.1119,
+      "rotor_inertia_kg_m2": 5.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1950.0,
+      "position": [-0.082024, -0.082024, 0.0],
+      "direction": 1,
+      "max_thrust": 14.57,
+      "weight_g": 32.0,
+      "resistance_ohm": 0.1119,
+      "rotor_inertia_kg_m2": 5.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1950.0,
+      "position": [0.082024, -0.082024, 0.0],
+      "direction": -1,
+      "max_thrust": 14.57,
+      "weight_g": 32.0,
+      "resistance_ohm": 0.1119,
+      "rotor_inertia_kg_m2": 5.5e-6,
+      "idle_current_a": 0.0
+    }
+  ],
+  "props": {
+    "diameter_m": 0.1245,
+    "pitch": 4.3,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 6,
+    "capacity_mah": 1300.0,
+    "c_rating": 120.0
+  },
+  "esc": {
+    "deadband": 0.03,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 2.0,
+    "response_time": 0.015
+  },
+  "total_mass_g": 720.0,
+  "drag_coefficient": 1.2,
+  "cross_sectional_area": 0.01,
+  "avionics_power_w": 10.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 800.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 800.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 65.0, "max_rate": 500.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 37.0, "i": 73.0, "d": 6.0, "ff": 408.0 },
+      "pitch": { "p": 37.0, "i": 73.0, "d": 6.0, "ff": 408.0 },
+      "yaw": { "p": 186.0, "i": 283.0, "d": 0.0, "ff": 720.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.05,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 150.0,
+    "format": "4:3"
+  }
+}

@@ -110,21 +110,33 @@ function render(getConfig, applyConfig) {
     html += '</div>';
   }
 
+  // Derived stats, recomputed live from the input fields (not the applied
+  // config) so the impact of an edit shows before hitting Apply.
+  html += '<div class="panel-section"><div class="panel-section-title">DERIVED STATS</div>';
+  html += '<div id="config-stats"></div></div>';
+
   html += '<div class="panel-section">';
   html += '<button id="config-apply" class="tuning-btn">Apply</button> ';
   html += '<button id="config-revert" class="tuning-btn">Reload</button>';
   html += '<span id="config-status" class="tuning-status"></span>';
   html += '</div>';
 
+  // Import/export: full DroneConfig JSONs, same schema as frontend/drones/.
+  html += '<div class="panel-section"><div class="panel-section-title">FILE</div>';
+  html += '<button id="config-export" class="tuning-btn">Export JSON</button> ';
+  html += '<button id="config-import" class="tuning-btn">Import JSON</button>';
+  html += '<div id="config-file-status" class="tuning-hint"></div>';
+  html += '</div>';
+
   panelEl.innerHTML = html;
 
-  panelEl.querySelector('#config-apply').addEventListener('click', () => {
-    const fresh = getConfig();
-    const oldArm = fresh.frame.arm_length_m;
-
+  // Overlay the panel's current field values onto a fresh config copy.
+  // Shared by Apply and the live stats.
+  function collectPanelValues(fresh) {
     for (const [, fields] of SECTIONS) {
       for (const [path, , , , options] of fields) {
         const el = panelEl.querySelector(`#${CSS.escape(fieldId(path))}`);
+        if (!el) continue;
         if (options) {
           // Select rows carry string values (e.g. camera format) verbatim.
           setPath(fresh, path, el.value);
@@ -141,6 +153,22 @@ function render(getConfig, applyConfig) {
         }
       }
     }
+    return fresh;
+  }
+
+  const updateStats = () => {
+    const el = panelEl.querySelector('#config-stats');
+    if (el) el.innerHTML = renderStats(collectPanelValues(getConfig()));
+  };
+  updateStats();
+  for (const input of panelEl.querySelectorAll('.tuning-input')) {
+    input.addEventListener('input', updateStats);
+    input.addEventListener('change', updateStats);
+  }
+
+  panelEl.querySelector('#config-apply').addEventListener('click', () => {
+    const fresh = collectPanelValues(getConfig());
+    const oldArm = getConfig().frame.arm_length_m;
 
     // Motor positions were derived from the arm length; keep them on the
     // same angles when the arm is resized.
@@ -168,6 +196,138 @@ function render(getConfig, applyConfig) {
   panelEl.querySelector('#config-revert').addEventListener('click', () => {
     render(getConfig, applyConfig);
   });
+
+  const fileStatus = (msg, ok) => {
+    const el = panelEl.querySelector('#config-file-status');
+    el.textContent = msg;
+    el.style.color = ok ? '#00ff88' : '#ff4444';
+  };
+
+  // Export the active drone's live config (as the sim sees it, not the
+  // possibly-edited input fields) under a filename from the drone name.
+  panelEl.querySelector('#config-export').addEventListener('click', () => {
+    const cfg = getConfig();
+    const name = (cfg.name || 'drone').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }),
+    );
+    a.download = `${name || 'drone'}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    fileStatus(`exported ${a.download}`, true);
+  });
+
+  panelEl.querySelector('#config-import').addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      let cfg;
+      try {
+        cfg = JSON.parse(await file.text());
+      } catch (e) {
+        fileStatus(`${file.name}: not valid JSON (${e.message})`, false);
+        return;
+      }
+      const shapeError = validateDroneConfigShape(cfg);
+      if (shapeError) {
+        fileStatus(`${file.name}: ${shapeError}`, false);
+        return;
+      }
+      try {
+        // applyConfig round-trips through the Rust DroneConfig parser, the
+        // authoritative validation; serde errors surface here.
+        applyConfig(cfg);
+      } catch (e) {
+        fileStatus(`${file.name}: rejected by sim — ${e.message || e}`, false);
+        return;
+      }
+      fileStatus(`imported ${file.name}`, true);
+      render(getConfig, applyConfig); // reflect the new values in the fields
+    });
+    input.click();
+  });
+}
+
+// Derived performance stats from a config snapshot, mirroring the motor
+// model in rust/src/motor.rs at its calibration point: duty -> omega ->
+// thrust is quadratic, so hover duty = sqrt(1/TWR), and the steady hover
+// current per motor follows omega = 0.85*duty*kv_rad*V, phase I =
+// (duty*V - omega/kv_rad)/R = 0.15*duty*V/R, battery I = duty * phase I.
+const GRAVITY = 9.81;
+const CELL_NOMINAL_V = 3.7; // config::BATTERY_NOMINAL_VOLTAGE_PER_CELL
+
+function computeStats(cfg) {
+  const massKg = cfg.total_mass_g / 1000;
+  const v = cfg.battery.cell_count * CELL_NOMINAL_V;
+  const totalThrust = cfg.motors.reduce((s, m) => s + m.max_thrust, 0);
+  const twr = totalThrust / (GRAVITY * massKg);
+  const hoverDuty = twr > 1 ? Math.sqrt(1 / twr) : NaN;
+
+  let hoverCurrent = NaN;
+  if (Number.isFinite(hoverDuty) && v > 0) {
+    hoverCurrent = cfg.avionics_power_w / v;
+    for (const m of cfg.motors) {
+      const phase = (0.15 * hoverDuty * v) / Math.max(m.resistance_ohm, 1e-6);
+      hoverCurrent += hoverDuty * phase;
+    }
+  }
+  const flightMin = hoverCurrent > 0
+    ? (cfg.battery.capacity_mah / 1000 / hoverCurrent) * 60
+    : NaN;
+  const discArea = cfg.motors.length * Math.PI * (cfg.props.diameter_m / 2) ** 2;
+  const discLoading = discArea > 0 ? massKg / discArea : NaN; // kg/m^2
+  const packMaxA = (cfg.battery.c_rating * cfg.battery.capacity_mah) / 1000;
+  return { twr, hoverDuty, hoverCurrent, flightMin, discLoading, packMaxA };
+}
+
+function renderStats(cfg) {
+  const s = computeStats(cfg);
+  const fmt = (x, digits, suffix) =>
+    Number.isFinite(x) ? `${x.toFixed(digits)}${suffix}` : '—';
+  const rows = [
+    ['TWR', fmt(s.twr, 2, ' : 1'), s.twr < 1.5 ? 'TWR < 1.5 — barely hovers' : null],
+    ['Hover throttle', fmt(s.hoverDuty * 100, 0, ' %'),
+      !Number.isFinite(s.hoverDuty) ? 'cannot hover (TWR ≤ 1)'
+        : s.hoverDuty > 0.6 ? 'hover above 60% throttle' : null],
+    ['Hover current', fmt(s.hoverCurrent, 1, ' A'),
+      s.packMaxA < 3 * s.hoverCurrent ? 'pack C·capacity < 3× hover draw' : null],
+    ['Flight time', fmt(s.flightMin, 1, ' min'),
+      s.flightMin < 2 ? 'under 2 min' : s.flightMin > 30 ? 'over 30 min — check params' : null],
+    ['Disc loading', fmt(s.discLoading, 1, ' kg/m²'), null],
+    ['Pack max draw', fmt(s.packMaxA, 0, ' A'), null],
+  ];
+  let html = '';
+  for (const [label, value, warning] of rows) {
+    const warn = warning ? ' style="color:#ff4444"' : '';
+    html += `<div class="config-row"${warn}><span class="config-label">${label}</span>`
+      + `<span class="config-unit">${value}${warning ? ` ⚠ ${escapeHtml(warning)}` : ''}</span></div>`;
+  }
+  return html;
+}
+
+// Cheap structural pre-check so obviously-wrong files get a pointed message
+// before the Rust serde error (which can be terse). Returns null when OK.
+function validateDroneConfigShape(cfg) {
+  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+    return 'expected a DroneConfig object';
+  }
+  for (const key of ['name', 'frame', 'motors', 'props', 'battery', 'esc',
+    'total_mass_g', 'drag_coefficient', 'cross_sectional_area']) {
+    if (!(key in cfg)) return `missing required field "${key}"`;
+  }
+  if (!Array.isArray(cfg.motors) || cfg.motors.length === 0) {
+    return '"motors" must be a non-empty array';
+  }
+  for (const m of cfg.motors) {
+    if (!Array.isArray(m.position) || m.position.length !== 3) {
+      return 'motor "position" must be an [x, y, z] array';
+    }
+  }
+  return null;
 }
 
 function escapeHtml(str) {

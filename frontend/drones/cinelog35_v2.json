@@ -1,0 +1,90 @@
+{
+  "name": "GEPRC CineLog35 V2 HD",
+  "frame": {
+    "wheelbase_m": 0.142,
+    "arm_length_m": 0.071,
+    "weight_g": 133.7
+  },
+  "motors": [
+    {
+      "kv": 2650.0,
+      "position": [0.050205, 0.050205, 0.0],
+      "direction": 1,
+      "max_thrust": 9.081,
+      "weight_g": 21.0,
+      "resistance_ohm": 0.1567,
+      "rotor_inertia_kg_m2": 1.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 2650.0,
+      "position": [-0.050205, 0.050205, 0.0],
+      "direction": -1,
+      "max_thrust": 9.081,
+      "weight_g": 21.0,
+      "resistance_ohm": 0.1567,
+      "rotor_inertia_kg_m2": 1.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 2650.0,
+      "position": [-0.050205, -0.050205, 0.0],
+      "direction": 1,
+      "max_thrust": 9.081,
+      "weight_g": 21.0,
+      "resistance_ohm": 0.1567,
+      "rotor_inertia_kg_m2": 1.5e-6,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 2650.0,
+      "position": [0.050205, -0.050205, 0.0],
+      "direction": -1,
+      "max_thrust": 9.081,
+      "weight_g": 21.0,
+      "resistance_ohm": 0.1567,
+      "rotor_inertia_kg_m2": 1.5e-6,
+      "idle_current_a": 0.0
+    }
+  ],
+  "props": {
+    "diameter_m": 0.09,
+    "pitch": 3.0,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 6,
+    "capacity_mah": 1300.0,
+    "c_rating": 95.0
+  },
+  "esc": {
+    "deadband": 0.01,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 1.5,
+    "response_time": 0.025
+  },
+  "total_mass_g": 512.0,
+  "drag_coefficient": 1.0,
+  "cross_sectional_area": 0.005,
+  "avionics_power_w": 10.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 620.0, "expo": 0.0 },
+      "pitch": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 620.0, "expo": 0.0 },
+      "yaw": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 620.0, "expo": 0.0 }
+    },
+    "pid": {
+      "roll": { "p": 38.0, "i": 102.0, "d": 29.0, "ff": 101.0 },
+      "pitch": { "p": 59.0, "i": 160.0, "d": 46.0, "ff": 159.0 },
+      "yaw": { "p": 82.0, "i": 134.0, "d": 0.0, "ff": 357.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.055,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 155.0,
+    "format": "4:3"
+  }
+}

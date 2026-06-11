@@ -1,0 +1,90 @@
+{
+  "name": "iFlight Chimera7 Pro V2",
+  "frame": {
+    "wheelbase_m": 0.327,
+    "arm_length_m": 0.1635,
+    "weight_g": 175.0
+  },
+  "motors": [
+    {
+      "kv": 1250.0,
+      "position": [0.115612, 0.115612, 0.0],
+      "direction": 1,
+      "max_thrust": 20.516,
+      "weight_g": 60.7,
+      "resistance_ohm": 0.131,
+      "rotor_inertia_kg_m2": 3.04e-5,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1250.0,
+      "position": [-0.115612, 0.115612, 0.0],
+      "direction": -1,
+      "max_thrust": 20.516,
+      "weight_g": 60.7,
+      "resistance_ohm": 0.131,
+      "rotor_inertia_kg_m2": 3.04e-5,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1250.0,
+      "position": [-0.115612, -0.115612, 0.0],
+      "direction": 1,
+      "max_thrust": 20.516,
+      "weight_g": 60.7,
+      "resistance_ohm": 0.131,
+      "rotor_inertia_kg_m2": 3.04e-5,
+      "idle_current_a": 0.0
+    },
+    {
+      "kv": 1250.0,
+      "position": [0.115612, -0.115612, 0.0],
+      "direction": -1,
+      "max_thrust": 20.516,
+      "weight_g": 60.7,
+      "resistance_ohm": 0.131,
+      "rotor_inertia_kg_m2": 3.04e-5,
+      "idle_current_a": 0.0
+    }
+  ],
+  "props": {
+    "diameter_m": 0.1905,
+    "pitch": 3.7,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 6,
+    "capacity_mah": 8000.0,
+    "c_rating": 9.0
+  },
+  "esc": {
+    "deadband": 0.02,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 2.0,
+    "response_time": 0.02
+  },
+  "total_mass_g": 1621.0,
+  "drag_coefficient": 1.2,
+  "cross_sectional_area": 0.015,
+  "avionics_power_w": 10.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 500.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 500.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 45.0, "max_rate": 400.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 111.0, "i": 218.0, "d": 17.0, "ff": 1224.0 },
+      "pitch": { "p": 111.0, "i": 218.0, "d": 17.0, "ff": 1224.0 },
+      "yaw": { "p": 222.0, "i": 337.0, "d": 0.0, "ff": 856.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.04,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 155.0,
+    "format": "4:3"
+  }
+}
