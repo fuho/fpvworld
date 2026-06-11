@@ -21,7 +21,8 @@ export class ControllerMapping {
     this.axes = Array.from({ length: axisCount }, () => ({ role: 'none', inverted: false }));
     this.buttons = Array.from({ length: buttonCount }, () => ({ role: 'none' }));
     this.previousButtons = Array.from({ length: buttonCount }, () => false);
-    this.previousAxisButtons = Array.from({ length: axisCount }, () => false);
+    // Discretized switch positions (-1 / 0 / +1) from the previous poll.
+    this.previousAxisButtons = Array.from({ length: axisCount }, () => 0);
     // First getButtonActions poll only records switch positions (see below).
     this.axisButtonsPrimed = false;
     this.cameraAngle = 30;
@@ -231,14 +232,17 @@ export class ControllerMapping {
       let val = gamepad.axes[i] || 0;
       if (this.axes[i].inverted) val = -val;
 
-      const current = Math.abs(val) > AXIS_BUTTON_THRESHOLD;
+      // Discretize so a 2-position switch flipping -1 <-> +1 still edges:
+      // abs() alone never crosses the threshold on such a switch.
+      const current = val > AXIS_BUTTON_THRESHOLD ? 1 : (val < -AXIS_BUTTON_THRESHOLD ? -1 : 0);
       const previous = this.previousAxisButtons[i];
       this.previousAxisButtons[i] = current;
 
       // A switch resting deflected on the very first poll is its position,
       // not a flip: don't fire (a pause switch left high would otherwise
-      // freeze the sim the moment the radio connects).
-      if (current && !previous && this.axisButtonsPrimed) {
+      // freeze the sim the moment the radio connects). Returning to center
+      // (current === 0) is a release, not a press.
+      if (current !== 0 && current !== previous && this.axisButtonsPrimed) {
         switch (role) {
           case 'arm': actions.toggleArm = true; break;
           case 'reset': actions.reset = true; break;
