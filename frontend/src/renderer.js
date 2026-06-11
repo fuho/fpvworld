@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -525,16 +528,26 @@ export class Renderer {
   }
 
   // Predicted-trajectory polyline, fed each frame from the physics engine's
-  // forward simulation. The buffer is preallocated for the longest horizon;
-  // setTrajectory just rewrites it and adjusts the draw range.
+  // forward simulation. Line2 (instanced segment pairs) because plain
+  // THREE.Line linewidth is ignored by WebGL; the segment buffers are
+  // preallocated for the longest horizon and setTrajectory rewrites them
+  // in place, capping instanceCount instead of reallocating.
   _setupTrajectoryLine() {
     const MAX_POINTS = 1024;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
-    geo.setDrawRange(0, 0);
-    const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 });
-    this.trajectoryLine = new THREE.Line(geo, mat);
+    this._trajMaxSegments = MAX_POINTS - 1;
+    const geo = new LineGeometry();
+    geo.setPositions(new Float32Array(MAX_POINTS * 3));
+    geo.setColors(new Float32Array(MAX_POINTS * 3));
+    geo.attributes.instanceStart.data.usage = THREE.DynamicDrawUsage;
+    geo.attributes.instanceColorStart.data.usage = THREE.DynamicDrawUsage;
+    const mat = new LineMaterial({
+      vertexColors: true,
+      linewidth: 2, // px
+      transparent: true,
+      opacity: 0.9,
+    });
+    mat.resolution.set(window.innerWidth, window.innerHeight);
+    this.trajectoryLine = new Line2(geo, mat);
     this.trajectoryLine.frustumCulled = false; // the buffer's unused tail would skew the bounds
     this.trajectoryLine.visible = false;
     this.scene.add(this.trajectoryLine);
@@ -550,20 +563,55 @@ export class Renderer {
       return;
     }
     const geo = line.geometry;
-    const pos = geo.getAttribute('position');
-    const col = geo.getAttribute('color');
-    const count = Math.min(points.length / 3, pos.count);
-    for (let i = 0; i < count; i++) {
-      // Physics (x, y, z) -> three (x, z, -y); a hair of lift keeps a path
-      // sliding along the ground from z-fighting the terrain mesh.
-      pos.setXYZ(i, points[i * 3], points[i * 3 + 2] + 0.01, -points[i * 3 + 1]);
-      const t = i / (count - 1);
-      col.setXYZ(i, t, 1 - t, 1);
+    const posBuf = geo.attributes.instanceStart.data; // interleaved [start|end] per segment
+    const colBuf = geo.attributes.instanceColorStart.data;
+    const pa = posBuf.array;
+    const ca = colBuf.array;
+    const count = Math.min(points.length / 3, this._trajMaxSegments + 1);
+    const segs = count - 1;
+    // Physics (x, y, z) -> three (x, z, -y); a hair of lift keeps a path
+    // sliding along the ground from z-fighting the terrain mesh.
+    const px = (i) => points[i * 3];
+    const py = (i) => points[i * 3 + 2] + 0.01;
+    const pz = (i) => -points[i * 3 + 1];
+    for (let i = 0; i < segs; i++) {
+      const o = i * 6;
+      pa[o] = px(i); pa[o + 1] = py(i); pa[o + 2] = pz(i);
+      pa[o + 3] = px(i + 1); pa[o + 4] = py(i + 1); pa[o + 5] = pz(i + 1);
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      ca[o] = t0; ca[o + 1] = 1 - t0; ca[o + 2] = 1;
+      ca[o + 3] = t1; ca[o + 4] = 1 - t1; ca[o + 5] = 1;
     }
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-    geo.setDrawRange(0, count);
+    posBuf.needsUpdate = true;
+    colBuf.needsUpdate = true;
+    geo.instanceCount = segs;
     line.visible = true;
+  }
+
+  // In FPV the true path start (the CoG) sits behind/above the lens, so the
+  // line appears out of thin air overhead. Re-root the lead segment at the
+  // bottom-center of the view instead, like a speedometer tail. Runs at
+  // render time, after updateDrone has settled the camera for this frame.
+  // Only segment 0's start vertex is touched; setTrajectory rewrites it from
+  // the true path every frame, so leaving FPV restores itself.
+  _anchorTrajectoryToFpv() {
+    const line = this.trajectoryLine;
+    if (!line.visible || this.cameraMode !== 'fpv') return;
+    const cam = this.cameras.fpv;
+    const ahead = 0.5; // anchor distance past the lens, m
+    const halfV = THREE.MathUtils.degToRad(cam.fov) / 2;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const down = new THREE.Vector3(0, -1, 0).applyQuaternion(cam.quaternion);
+    const a = cam.position
+      .clone()
+      .addScaledVector(fwd, ahead)
+      .addScaledVector(down, Math.tan(halfV) * ahead * 0.95); // 0.95: just inside the view edge
+    const posBuf = line.geometry.attributes.instanceStart.data;
+    posBuf.array[0] = a.x;
+    posBuf.array[1] = a.y;
+    posBuf.array[2] = a.z;
+    posBuf.needsUpdate = true;
   }
 
   switchCamera() {
@@ -788,6 +836,7 @@ export class Renderer {
 
   render() {
     if (this.orbitControls.enabled) this.orbitControls.update();
+    this._anchorTrajectoryToFpv();
 
     const formatAspect = this._fpvFormatAspect();
     if (this.cameraMode === 'fpv' && formatAspect !== null) {
@@ -828,6 +877,7 @@ export class Renderer {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
+    this.trajectoryLine.material.resolution.set(w, h); // px linewidth is resolution-relative
     for (const [name, cam] of Object.entries(this.cameras)) {
       if (name === 'fpv') {
         // Fixed aspect (if any) is kept — the viewport bars in render()
