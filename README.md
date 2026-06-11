@@ -16,10 +16,20 @@ Rust/WASM and Three.js.
   driven by a sagging LiPo pack; flight ends when the pack is empty
 - Procedural motor audio synthesized from per-motor RPM and load
 - Terrain with hills, slope-aware ground contact, crash detection, gates
-- Three presets (65 mm whoop, 3.5" cinewhoop, 5" freestyle), all
-  parameters live-editable (tuning panel + drone configurator)
+- Propwash (descent into own wake), ground effect, prop unloading,
+  orientation-dependent drag
+- Predicted-trajectory ribbon (Y): forward-sims the engine under held
+  sticks — attitude band, chevrons, impact marks
+- Three presets (65 mm whoop, 3.5" cinewhoop, 5" freestyle) plus a JSON
+  library of five real drones fitted from factory thrust tables; all
+  parameters live-editable (tuning panel + drone configurator with
+  import/export)
+- Multiple drones at once (drone manager), turtle mode, god mode, pause
+- Audio lab at `/audiolab`: tune the motor-sound synth against blackbox
+  replays and reference recordings, MIDI controller support
 - Gamepad support with per-axis mapping UI (tested with a Radiomaster
-  Pocket over USB); keyboard fallback
+  Pocket over USB); axes/switches mappable to actions (arm, pause,
+  camera...); keyboard fallback
 
 ## Controls
 
@@ -33,9 +43,14 @@ Rust/WASM and Three.js.
 | Space | Arm / disarm |
 | R | Reset drone |
 | V | Camera (FPV / chase / global orbit) |
-| 1–3 | Select drone |
+| 1–9 | Select drone |
 | F / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
 | T / C | FC tuning panel / drone configurator |
+| N | Drone manager (add / remove / select drones) |
+| P | Pause (also mappable to a TX switch in the controller panel) |
+| Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
+| U | Turtle mode (flip over after crash) |
+| G | God mode (no crashes, battery frozen) |
 | M | Motor sound on/off |
 | L | Download blackbox log (.bbl) |
 
@@ -50,6 +65,10 @@ Rust/WASM and Three.js.
   viewer-compatibility findings
 - [PHYSICS_IMPROVEMENTS.md](PHYSICS_IMPROVEMENTS.md) — FC-loop design
   notes and the original improvement plan
+- [DRONES.md](DRONES.md) — sourced spec dossiers + factory thrust tables
+  behind the real-drone JSON library
+- [AUDIO_REFERENCES.md](AUDIO_REFERENCES.md) — vetted reference
+  recordings/datasets for motor-sound tuning
 - [TESTING.md](TESTING.md) — test loop, Playwright verification recipes
   and gotchas
 
@@ -89,7 +108,10 @@ Run the physics test suite with `cargo test` in `rust/`.
   - `main.js` — game loop (1 kHz accumulator), input push, UI orchestration
   - `input.js`, `controller-mapping.js` — keyboard/gamepad, mapping UI
   - `renderer.js`, `ui.js`, `telemetry-chart.js`, `motor-audio.js`
-  - `tuning-panel.js`, `configurator-panel.js`
+  - `tuning-panel.js`, `configurator-panel.js`, `drone-manager-panel.js`,
+    `drone-library.js`
+  - `drones/*.json` — real-drone configs fitted from factory thrust data
+  - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
 
 ## License
 

@@ -28,15 +28,17 @@
 ### Still Missing
 1. **TPA / anti-gravity / D-min** - throttle-dependent PID behavior (Track 3)
 2. **Damped light** - active braking duty model in flight
-3. **Propwash** - turbulence descending into own wake
-4. **Structured gyro noise + BF filter pipeline** - motor harmonics into
+3. **Structured gyro noise + BF filter pipeline** - motor harmonics into
    the IMU, dynamic notch, RPM filter (future track, shared with sound
    realism; white noise + single PT1 today)
-5. **Real yaw torque** - still `thrust*0.01`, not k_q·ω² (needs yaw retune)
-6. **Prop Ct/Cq curves** - thrust/torque vs RPM from real prop data
-7. **Wind/turbulence** - outdoor feel
-8. **Attitude estimator** - Angle mode levels off true orientation; a
+4. **Prop Ct/Cq curves** - thrust/torque vs RPM from real prop data (prop
+   unloading vs axial airspeed landed 2026-06-11; full J-dependent curves
+   still missing)
+5. **Wind/turbulence** - outdoor feel
+6. **Attitude estimator** - Angle mode levels off true orientation; a
    complementary filter + simulated accelerometer would add realism
+
+(Propwash and real reaction-torque yaw landed 2026-06-11 — see CHANGELOG.)
 
 ---
 

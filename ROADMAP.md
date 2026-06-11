@@ -27,9 +27,11 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [x] Battery model (A6): voltage-vs-charge curve, sag under load, flight ends
       when empty; C-rating sets internal resistance (2026-06-11). Live V/I/P
       chart panel in the right-stack UI.
-- [ ] Propwash / turbulence on descent into own wake
+- [x] Propwash / turbulence on descent into own wake (VRS torque burble +
+      thrust flutter, 2026-06-11)
 - [ ] Damped light, TPA, anti-gravity
-- [ ] Ground effect (re-wire `GROUND_EFFECT_*` constants or delete them, C4)
+- [x] Ground effect (image-rotor model in the engine; old `GROUND_EFFECT_*`
+      constants deleted, 2026-06-11)
 
 ## Track 4 — World detail
 - [x] Terrain: heightfield hills/valleys in the physics world, rendered from

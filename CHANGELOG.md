@@ -5,9 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-06-12
 
 ### Added
+- Predicted-trajectory ribbon (Y): forward-sims the physics engine under
+  held sticks for 1–20 s — a translucent attitude band that twists with
+  predicted roll, chevrons showing yaw/tilt along the path, and red X marks
+  at predicted impacts and gate hits; works while paused; long horizons
+  (>5 s) recompute at ~30 Hz to bound sim load
+- Sim actions (pause, arm, reset, camera, drone select, camera-angle
+  presets) are mappable to TX switches: in the controller panel an axis can
+  take any button role, and 2-/3-position switch flips fire the action; a
+  switch resting deflected when the radio connects does not fire
+- Turtle mode (U): Betaflight-style flip-over-after-crash — while turtled,
+  stick deflection picks a motor pair and drives it with reversed thrust to
+  flip the craft back over
+- Audio lab at `/audiolab` (second Vite entry): tune the motor-sound synth
+  live against blackbox replays (`.bbl` decoded in wasm) and dropped-in
+  reference recordings with a spectral overlay; MPK Mini MIDI map with
+  MIDI-learn, A/B preset recall, instrument mode; tunings persist and carry
+  into the sim automatically
+- Quadrupled map area with a 14-gate course in three gate sizes
 - Five real drones as bundled JSON configs (BetaFPV Air65, GEPRC CineLog35
   V2, TBS FT5 MKII, iFlight Chimera7 Pro, iFlight Nazgul5 V3) with motor
   params fitted from factory thrust-bench tables (tools/fit_motor_bench.py);
@@ -100,6 +118,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Perf readout in the debug bar: render FPS, sim steps/s, physics load %
 
 ### Changed
+- FPV camera FOV is now interpreted as diagonal (real-camera convention)
+  and converted to vertical per active aspect; the default 120° previously
+  rendered ~144° horizontal
+- Terrain appearance: procedural grass texture, slope tint, lighting
+  contrast
 - Drones render at true physical size (was 5x), so visuals match colliders;
   chase/global cameras and fog retuned to suit
 - Controls hint moved below the virtual sticks, single line
@@ -107,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pack terminal voltage is solved implicitly against motor loads each tick
 
 ### Fixed
+- Axis-as-button mapping now fires on -1/+1 toggle switches: press
+  detection discretizes the switch position and fires on state change
+  instead of an abs-threshold edge that a 2-position switch never crosses
 - Camera-angle axis mapping now actually tilts the FPV camera: the mapped
   axis drives the stored angle (renderer + UI read it), instead of being
   computed and discarded
