@@ -1,0 +1,90 @@
+{
+  "name": "BetaFPV Air65 Racing",
+  "frame": {
+    "wheelbase_m": 0.065,
+    "arm_length_m": 0.0325,
+    "weight_g": 2.67
+  },
+  "motors": [
+    {
+      "kv": 27000.0,
+      "position": [0.022981, 0.022981, 0.0],
+      "direction": 1,
+      "max_thrust": 0.347,
+      "weight_g": 1.47,
+      "resistance_ohm": 0.1219,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 1.244
+    },
+    {
+      "kv": 27000.0,
+      "position": [-0.022981, 0.022981, 0.0],
+      "direction": -1,
+      "max_thrust": 0.347,
+      "weight_g": 1.47,
+      "resistance_ohm": 0.1219,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 1.244
+    },
+    {
+      "kv": 27000.0,
+      "position": [-0.022981, -0.022981, 0.0],
+      "direction": 1,
+      "max_thrust": 0.347,
+      "weight_g": 1.47,
+      "resistance_ohm": 0.1219,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 1.244
+    },
+    {
+      "kv": 27000.0,
+      "position": [0.022981, -0.022981, 0.0],
+      "direction": -1,
+      "max_thrust": 0.347,
+      "weight_g": 1.47,
+      "resistance_ohm": 0.1219,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 1.244
+    }
+  ],
+  "props": {
+    "diameter_m": 0.031,
+    "pitch": 1.9,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 1,
+    "capacity_mah": 300.0,
+    "c_rating": 75.0
+  },
+  "esc": {
+    "deadband": 0.02,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 1.0,
+    "response_time": 0.02
+  },
+  "total_mass_g": 25.6,
+  "drag_coefficient": 1.1,
+  "cross_sectional_area": 0.0025,
+  "avionics_power_w": 2.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 70.0, "max_rate": 670.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 70.0, "max_rate": 670.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 65.0, "max_rate": 560.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 18.0, "i": 36.0, "d": 3.0, "ff": 214.0 },
+      "pitch": { "p": 18.0, "i": 36.0, "d": 3.0, "ff": 214.0 },
+      "yaw": { "p": 27.0, "i": 52.0, "d": 0.0, "ff": 154.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.055,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 160.0,
+    "format": "4:3"
+  }
+}
