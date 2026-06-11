@@ -225,6 +225,11 @@ pub struct DroneState {
     /// Whether airmode is currently active (config && aux2).
     #[serde(default = "default_true")]
     pub airmode: bool,
+    /// God mode: impacts never crash/disarm and the pack's state of charge
+    /// is frozen (sag from instantaneous current still applies). User
+    /// intent, not flight state: survives reset() and arm().
+    #[serde(default)]
+    pub god_mode: bool,
 }
 
 fn default_true() -> bool {
@@ -261,6 +266,7 @@ pub struct DroneStateRepr {
     pub crashed: bool,
     pub flight_mode: FlightMode,
     pub airmode: bool,
+    pub god_mode: bool,
 }
 
 impl DroneState {
@@ -296,6 +302,7 @@ impl DroneState {
             crashed: self.crashed,
             flight_mode: self.flight_mode,
             airmode: self.airmode,
+            god_mode: self.god_mode,
         }
     }
 }
@@ -316,6 +323,7 @@ impl Default for DroneState {
             crashed: false,
             flight_mode: FlightMode::default(),
             airmode: true,
+            god_mode: false,
         }
     }
 }

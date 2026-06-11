@@ -114,6 +114,7 @@ impl RealisticPhysics {
                 crashed: false,
                 flight_mode: FlightMode::Acro,
                 airmode: true,
+                god_mode: false,
             },
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
@@ -307,9 +308,13 @@ impl RealisticPhysics {
 
         self.state.battery_voltage = voltage;
         self.state.battery_current_a = total_current;
-        let drained_mah = total_current * dt * (1000.0 / 3600.0);
-        self.state.battery_remaining_mah =
-            (remaining - drained_mah).clamp(0.0, self.battery.capacity_mah());
+        // God mode freezes the state of charge; sag from the per-step
+        // current still applies through terminal_voltage above.
+        if !self.state.god_mode {
+            let drained_mah = total_current * dt * (1000.0 / 3600.0);
+            self.state.battery_remaining_mah =
+                (remaining - drained_mah).clamp(0.0, self.battery.capacity_mah());
+        }
     }
 
     fn calculate_forces(&self) -> (DVec3, DVec3) {
@@ -374,7 +379,7 @@ impl RealisticPhysics {
         let up = self.state.orientation * DVec3::Z;
         let impact = -vel.dot(normal); // speed into the surface
 
-        if touchdown {
+        if touchdown && !self.state.god_mode {
             let hard_normal = impact > CRASH_IMPACT_SPEED;
             let hard_total = vel.length() > CRASH_TOTAL_SPEED;
             let props_first = up.dot(normal) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
@@ -520,6 +525,8 @@ impl PhysicsEngine for RealisticPhysics {
             crashed: false,
             flight_mode: FlightMode::Acro,
             airmode: true,
+            // User intent, not flight state: survives a reset.
+            god_mode: self.state.god_mode,
         };
         self.reset_fc();
     }
@@ -1104,6 +1111,74 @@ mod tests {
         assert!(state.on_ground);
         assert!(state.crashed, "a 5 m free fall must register as a crash");
         assert!(!state.armed, "crash must disarm the FC");
+    }
+
+    #[test]
+    fn test_god_mode_hard_impact_no_crash_stays_armed() {
+        let mut physics = airborne(); // 5 m drop -> ~10 m/s impact
+        physics.state.god_mode = true;
+        let input = input_with(0.0, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert!(state.on_ground, "the impact must still resolve physically");
+        assert!(!state.crashed, "god mode must never set the crashed flag");
+        assert!(state.armed, "god mode must never impact-disarm the FC");
+    }
+
+    #[test]
+    fn test_god_mode_freezes_charge_but_keeps_sag() {
+        let mut physics = airborne();
+        physics.state.god_mode = true;
+        let initial_mah = physics.get_state().battery_remaining_mah;
+        let input = input_with(1.0, 0.0, 0.0, 0.0);
+        for _ in 0..1000 {
+            physics.step(0.001, &input);
+        }
+        let state = physics.get_state();
+        assert_eq!(
+            state.battery_remaining_mah, initial_mah,
+            "god mode must freeze the state of charge"
+        );
+        assert!(
+            state.battery_current_a > 1.0,
+            "full throttle should still pull amps, got {}",
+            state.battery_current_a
+        );
+        let ocv = physics.battery.open_circuit_voltage(state.battery_remaining_mah);
+        assert!(
+            state.battery_voltage < ocv - 0.05,
+            "voltage sag must still apply under load: {} vs OCV {}",
+            state.battery_voltage,
+            ocv
+        );
+    }
+
+    #[test]
+    fn test_god_mode_survives_reset_and_arm() {
+        let mut physics = airborne();
+        physics.state.god_mode = true;
+        physics.reset();
+        assert!(physics.get_state().god_mode, "god mode must survive reset()");
+        physics.arm();
+        assert!(physics.get_state().god_mode, "god mode must survive arm()");
+    }
+
+    #[test]
+    fn test_god_mode_toggled_off_resumes_drain() {
+        let mut physics = airborne();
+        physics.state.god_mode = true;
+        physics.state.god_mode = false;
+        let before_mah = physics.get_state().battery_remaining_mah;
+        let input = input_with(1.0, 0.0, 0.0, 0.0);
+        for _ in 0..1000 {
+            physics.step(0.001, &input);
+        }
+        assert!(
+            physics.get_state().battery_remaining_mah < before_mah,
+            "drain must resume once god mode is off"
+        );
     }
 
     #[test]

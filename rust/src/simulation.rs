@@ -64,6 +64,12 @@ impl Drone {
     pub fn disarm(&mut self) {
         self.engine.disarm();
     }
+
+    /// God mode: impacts never crash/disarm and the pack's state of charge
+    /// is frozen (voltage sag from current draw still applies).
+    pub fn set_god_mode(&mut self, enabled: bool) {
+        self.engine.state_mut().god_mode = enabled;
+    }
 }
 
 pub struct Controller {

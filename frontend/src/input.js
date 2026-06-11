@@ -22,6 +22,7 @@ const KEY_MAP = {
   'KeyM': 'toggleAudio',
   'KeyF': 'cycleFlightMode',
   'KeyB': 'toggleAirmode',
+  'KeyG': 'toggleGodMode',
   'KeyL': 'downloadBlackbox',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',

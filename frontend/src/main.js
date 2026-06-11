@@ -177,6 +177,11 @@ function gameLoop(now) {
     toggleKeyboardAirmode();
   }
 
+  if (mergedActions.toggleGodMode) {
+    const godState = sim.get_drone_state(activeDroneId);
+    sim.set_god_mode(activeDroneId, !godState.god_mode);
+  }
+
   if (mergedActions.downloadBlackbox) {
     downloadBlackbox();
   }
