@@ -15,7 +15,7 @@ const motorRpmEls = [
 ];
 const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
-export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn) {
+export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused) {
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -57,6 +57,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
+    ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED (P)</div>' : ''}
     ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset</div>' : ''}
     ${state.god_mode ? '<div style="color: #ffd700; font-weight: bold">GOD (G)</div>' : ''}
     <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (F/B)</div>

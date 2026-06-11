@@ -226,6 +226,18 @@ export class WasmSimulation {
         }
     }
     /**
+     * God mode: the drone never crashes or impact-disarms and its battery
+     * state of charge is frozen (voltage sag from current still applies).
+     * @param {number} drone_id
+     * @param {boolean} enabled
+     */
+    set_god_mode(drone_id, enabled) {
+        const ret = wasm.wasmsimulation_set_god_mode(this.__wbg_ptr, drone_id, enabled);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {

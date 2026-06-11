@@ -25,6 +25,7 @@ const KEY_MAP = {
   'KeyG': 'toggleGodMode',
   'KeyL': 'downloadBlackbox',
   'KeyN': 'toggleDroneManager',
+  'KeyP': 'togglePause',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

@@ -38,3 +38,4 @@ logs/
 
 # Test artifacts
 .playwright-mcp/
+.claude/worktrees/

@@ -29,6 +29,7 @@ let lastTime = 0;
 // by droneId (names live on the configs).
 let droneConfigs = new Map();
 let wasCrashed = false;
+let paused = false;
 
 function flashCrash() {
   const el = document.getElementById('crash-flash');
@@ -61,6 +62,12 @@ function spawnX(droneId) {
   return (droneId - 1) * 1.5;
 }
 
+// Slot order for the number row and the manager list. list_drones() is
+// HashMap-ordered and reshuffles after add/remove; ascending ids are stable.
+function sortedDroneIds() {
+  return Array.from(sim.list_drones()).sort((a, b) => a - b);
+}
+
 // Shared selection routine for the number-row keys and the manager panel.
 function selectDrone(droneId) {
   sim.disarm_drone(activeDroneId); // leave the previous drone disarmed
@@ -90,7 +97,7 @@ function addDroneFromPreset(preset) {
 }
 
 function removeDroneById(droneId) {
-  const ids = sim.list_drones();
+  const ids = sortedDroneIds();
   if (ids.length <= 1) return false; // never remove the last drone
   if (droneId === activeDroneId) {
     sim.disarm_drone(droneId);
@@ -107,7 +114,7 @@ function removeDroneById(droneId) {
 // Callbacks handed to the drone manager panel (lazy: sim/renderer exist by
 // the time the panel can be opened).
 const droneManagerCtx = {
-  listDroneIds: () => sim.list_drones(),
+  listDroneIds: () => sortedDroneIds(),
   getActiveDroneId: () => activeDroneId,
   getDroneName: (id) => droneConfigs.get(id)?.name || `Drone ${id}`,
   selectDrone,
@@ -238,6 +245,10 @@ function gameLoop(now) {
     downloadBlackbox();
   }
 
+  if (mergedActions.togglePause) {
+    paused = !paused;
+  }
+
   if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, 0);
@@ -269,20 +280,27 @@ function gameLoop(now) {
     mapping.cameraAnglePresetDown();
   }
 
-  // Number key i selects the i-th drone in list_drones() order (ids are
-  // sparse after removals, so the slot index is not the drone id).
+  // Number key i selects the i-th drone in ascending-id order (ids are
+  // sparse after removals, so the slot index is not the drone id; sorting
+  // keeps slots stable — list_drones() is HashMap-ordered and reshuffles).
   for (let i = 0; i < MAX_DRONES; i++) {
     if (mergedActions[`selectDrone${i}`]) {
-      const droneIds = sim.list_drones();
+      const droneIds = sortedDroneIds();
       if (i < droneIds.length) selectDrone(droneIds[i]);
     }
   }
 
   const simStart = performance.now();
-  while (accumulator >= PHYSICS_DT) {
-    sim.step(PHYSICS_DT);
-    accumulator -= PHYSICS_DT;
-    perfSimSteps++;
+  if (paused) {
+    // Freeze the sim without banking time: otherwise unpausing would fast-
+    // forward through the entire pause in one frame.
+    accumulator = 0;
+  } else {
+    while (accumulator >= PHYSICS_DT) {
+      sim.step(PHYSICS_DT);
+      accumulator -= PHYSICS_DT;
+      perfSimSteps++;
+    }
   }
   perfSimTimeMs += performance.now() - simStart;
 
@@ -300,7 +318,7 @@ function gameLoop(now) {
   }
 
   renderer.setActiveDrone(activeDroneId);
-  renderer.setFpvCameraConfig(droneConfigs[activeDroneId]?.camera);
+  renderer.setFpvCameraConfig(droneConfigs.get(activeDroneId)?.camera);
 
   const droneIds = sim.list_drones();
   for (const id of droneIds) {
@@ -334,6 +352,7 @@ function gameLoop(now) {
     mapping ? mapping.getCameraAngle() : 30,
     perf,
     isMotorAudioEnabled(),
+    paused,
   );
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);

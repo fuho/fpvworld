@@ -37,6 +37,11 @@ export class WasmSimulation {
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
+    /**
+     * God mode: the drone never crashes or impact-disarms and its battery
+     * state of charge is frozen (voltage sag from current still applies).
+     */
+    set_god_mode(drone_id: number, enabled: boolean): void;
     step(dt: number): void;
     unbind_controller(controller_id: number): void;
 }
@@ -70,6 +75,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_step: (a: number, b: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
