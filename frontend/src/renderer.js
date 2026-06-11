@@ -54,11 +54,16 @@ export class Renderer {
   }
 
   _setupScene() {
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    // Keep ambient low so the directional light sculpts the terrain;
+    // a hemisphere light adds sky/ground bounce without flattening relief.
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
     this.scene.add(ambientLight);
 
+    const hemiLight = new THREE.HemisphereLight(0xbfd8ff, 0x5d6b45, 0.45);
+    this.scene.add(hemiLight);
+
     // Late-afternoon sun: a lower angle sculpts the terrain relief.
-    const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.0);
+    const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.25);
     dirLight.position.set(60, 35, 25);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
@@ -74,6 +79,61 @@ export class Renderer {
     this._addWorldAxes();
   }
 
+  // Near-white grass-noise tile with mowing-stripe and speckle variation.
+  // It multiplies the height/slope vertex colors, so it only needs luminance
+  // detail: high-frequency texture is the main speed cue when flying low.
+  _createGroundTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    // Per-pixel value noise: fine grain plus a smoother low-frequency layer.
+    const coarse = 8; // low-freq lattice cells per tile edge
+    const lattice = [];
+    for (let i = 0; i < (coarse + 1) * (coarse + 1); i++) lattice.push(Math.random());
+    const img = ctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // Bilinear sample of the coarse lattice (patchy turf tones).
+        const fx = (x / size) * coarse, fy = (y / size) * coarse;
+        const x0 = Math.floor(fx), y0 = Math.floor(fy);
+        const tx = fx - x0, ty = fy - y0;
+        const l = (ix, iy) => lattice[iy * (coarse + 1) + ix];
+        const low = l(x0, y0) * (1 - tx) * (1 - ty) + l(x0 + 1, y0) * tx * (1 - ty)
+                  + l(x0, y0 + 1) * (1 - tx) * ty + l(x0 + 1, y0 + 1) * tx * ty;
+        const grain = Math.random();
+        let v = 205 + low * 28 + grain * 24; // ~0.8..1.0 luminance
+        // Subtle 2x2 checker per tile (~2 m squares in-world): field stripes.
+        const checker = ((x >> 7) + (y >> 7)) & 1;
+        if (checker) v -= 10;
+        v = Math.max(0, Math.min(255, v));
+        const i = (y * size + x) * 4;
+        // Slight green bias so the multiply keeps grass saturated.
+        img.data[i] = v * 0.94;
+        img.data[i + 1] = v;
+        img.data[i + 2] = v * 0.88;
+        img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Sparse darker speckles (clumps, dirt) for extra parallax detail.
+    for (let i = 0; i < 220; i++) {
+      const r = 1 + Math.random() * 3;
+      ctx.fillStyle = `rgba(30, 45, 20, ${0.05 + Math.random() * 0.1})`;
+      ctx.beginPath();
+      ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+
   // The terrain mesh is displaced from the physics heightfield, serialized
   // as { size_m, spacing_m, samples, heights } with row-major heights
   // (index iy * samples + ix, x and y from -size/2 in the physics frame).
@@ -86,12 +146,15 @@ export class Renderer {
       if (h < minH) minH = h;
       if (h > maxH) maxH = h;
     }
-    const baseColor = new THREE.Color(0x3a7d3a); // flat ground: grass green
+    const baseColor = new THREE.Color(0x4d9445); // flat ground: grass green
     const lowColor = new THREE.Color(0x255c2e);  // valleys: deep green
     const highColor = new THREE.Color(0x96915a); // hilltops: dry grass
 
+    const slopeColor = new THREE.Color(0x8a7351); // steep faces: dirt/rock
+
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
+    const uvs = new Float32Array(n * n * 2);
     const color = new THREE.Color();
     for (let iy = 0; iy < n; iy++) {
       for (let ix = 0; ix < n; ix++) {
@@ -103,6 +166,8 @@ export class Renderer {
         positions[i * 3] = x;
         positions[i * 3 + 1] = h;
         positions[i * 3 + 2] = -y;
+        uvs[i * 2] = ix / (n - 1);
+        uvs[i * 2 + 1] = iy / (n - 1);
         if (h >= 0) {
           color.lerpColors(baseColor, highColor, maxH > 0 ? h / maxH : 0);
         } else {
@@ -129,10 +194,29 @@ export class Renderer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
-    geo.computeVertexNormals();
+    geo.computeVertexNormals(); // after displacement, so shading follows the hills
 
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    // Slope-based tint: steeper faces shift toward dirt/rock so the hills
+    // read as 3D forms instead of a uniform green mass.
+    const normals = geo.getAttribute('normal');
+    for (let i = 0; i < n * n; i++) {
+      const steep = Math.min(1, Math.max(0, (1 - normals.getY(i)) * 7));
+      if (steep > 0) {
+        color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
+        color.lerp(slopeColor, steep * 0.7);
+        colors[i * 3] = color.r;
+        colors[i * 3 + 1] = color.g;
+        colors[i * 3 + 2] = color.b;
+      }
+    }
+    geo.getAttribute('color').needsUpdate = true;
+
+    const groundTex = this._createGroundTexture();
+    // ~50 repeats over 200 m => ~4 m tiles with sub-cm grain at the mip top.
+    groundTex.repeat.set(50, 50);
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex });
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     this.scene.add(ground);
