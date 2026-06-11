@@ -120,7 +120,15 @@
       color: rgba(255, 255, 255, 0.5);
       font-size: 11px;
       text-align: center;
-      white-space: nowrap;
+      /* Wrap inside the strip between the bottom-left controller panel
+         (320px) and the bottom-right debug view (300px); the pill keeps it
+         readable if a narrow window still forces an overlap. */
+      white-space: normal;
+      max-width: max(280px, calc(100vw - 680px));
+      background: rgba(20, 20, 40, 0.85);
+      border-radius: 6px;
+      padding: 3px 10px;
+      z-index: 30;
     }
     #loading {
       position: fixed;
