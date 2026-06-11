@@ -44,6 +44,12 @@ pub struct MotorStepOutput {
     pub battery_current_a: f64,
     pub thrust_n: f64,
     pub rpm: f64,
+    /// Reaction torque on the airframe about the motor axis, N·m, positive
+    /// with the EM drive torque (kt·(I − I0)): steady state equals the prop
+    /// drag torque k_q·ω², spin-up transients add the rotor-acceleration
+    /// kick, braking goes negative. This is the real source of yaw
+    /// authority.
+    pub reaction_torque_nm: f64,
 }
 
 impl ElectricalMotor {
@@ -118,6 +124,7 @@ impl ElectricalMotor {
             battery_current_a: duty * phase_current,
             thrust_n: self.k_thrust * self.omega * self.omega,
             rpm: self.rpm(),
+            reaction_torque_nm: drive_torque - friction_torque,
         }
     }
 }
