@@ -26,7 +26,20 @@ const KEY_MAP = {
 };
 
 let controllerMapping = null;
+let gamepadIndex = -1;
 let keyboardThrottle = 0;
+
+function bindGamepad(gp) {
+  console.log('Gamepad bound:', gp.id, 'at index', gp.index, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
+  gamepadIndex = gp.index;
+  controllerMapping = new ControllerMapping(gp.id, gp.axes.length, gp.buttons.length);
+  createControllerPanel(gp.id, gp.axes.length, gp.buttons.length, controllerMapping);
+}
+
+export function getActiveGamepad() {
+  if (gamepadIndex < 0 || !navigator.getGamepads) return null;
+  return navigator.getGamepads()[gamepadIndex] || null;
+}
 
 // Don't fly the drone while the user is typing in a form field.
 function isTyping(e) {
@@ -48,23 +61,27 @@ export function initInput() {
   });
 
   window.addEventListener('gamepadconnected', (e) => {
-    console.log('Gamepad connected:', e.gamepad.id, 'with', e.gamepad.buttons.length, 'buttons and', e.gamepad.axes.length, 'axes');
-    controllerMapping = new ControllerMapping(e.gamepad.id, e.gamepad.axes.length, e.gamepad.buttons.length);
-    createControllerPanel(e.gamepad.id, e.gamepad.axes.length, e.gamepad.buttons.length, controllerMapping);
+    bindGamepad(e.gamepad);
   });
 
   window.addEventListener('gamepaddisconnected', (e) => {
+    if (e.gamepad.index !== gamepadIndex) return;
     console.log('Gamepad disconnected:', e.gamepad.id);
     controllerMapping = null;
-    showNoController();
+    gamepadIndex = -1;
+    const remaining = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find(g => g);
+    if (remaining) {
+      bindGamepad(remaining);
+    } else {
+      showNoController();
+    }
   });
 
   const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const gp of gamepads) {
     if (gp) {
-      console.log('Gamepad already connected:', gp.id, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
-      controllerMapping = new ControllerMapping(gp.id, gp.axes.length, gp.buttons.length);
-      createControllerPanel(gp.id, gp.axes.length, gp.buttons.length, controllerMapping);
+      bindGamepad(gp);
+      break;
     }
   }
 
@@ -84,7 +101,7 @@ export function readInput() {
     aux2: 0,
   };
 
-  const gamepad = navigator.getGamepads ? navigator.getGamepads()[0] : null;
+  const gamepad = getActiveGamepad();
 
   if (gamepad && controllerMapping) {
     const mapped = controllerMapping.getMappedInput(gamepad);
@@ -128,7 +145,7 @@ export function consumeJustPressed() {
 }
 
 export function getStickPositions() {
-  const gamepad = navigator.getGamepads ? navigator.getGamepads()[0] : null;
+  const gamepad = getActiveGamepad();
 
   if (gamepad && controllerMapping) {
     return controllerMapping.getStickPositions(gamepad);

@@ -1,5 +1,5 @@
 import { initWasm, getSim } from './wasm-bridge.js';
-import { initInput, readInput, consumeJustPressed, getControllerMapping } from './input.js';
+import { initInput, readInput, consumeJustPressed, getControllerMapping, getActiveGamepad } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
@@ -93,7 +93,7 @@ function gameLoop(now) {
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
 
-  const gamepad = navigator.getGamepads ? navigator.getGamepads()[0] : null;
+  const gamepad = getActiveGamepad();
   const mapping = getControllerMapping();
 
   if (mapping) {
