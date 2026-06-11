@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ESC first-order RPM filter replaced by the motor's electrical dynamics;
   pack terminal voltage is solved implicitly against motor loads each tick
 
+### Fixed
+- Camera-angle axis mapping now actually tilts the FPV camera: the mapped
+  axis drives the stored angle (renderer + UI read it), instead of being
+  computed and discarded
+- Gamepad input follows the connected pad's index instead of always polling
+  slot 0; on disconnect, input falls back to another connected pad
+- Drone mesh rebuilds (configurator/tuning apply) dispose old geometries and
+  materials instead of leaking GPU memory
+- Rust crate version synced with the frontend (0.2.0)
+
 ## [0.2.0] - 2026-06-06
 
 ### Added

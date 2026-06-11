@@ -47,7 +47,9 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       at first arm; maxRPM = voltage×kv so sag drops pitch)
 - [x] Perf readout: render FPS, sim steps/s, sim load % in the debug bar
       (2026-06-11; sim load ~0.1% at 1 kHz — plenty of headroom)
-- [ ] Frontend bugs: camera-angle axis mapping end-to-end (B1), WASM init
-      promise cache (B5), gamepad index tracking (B6), geometry disposal
-- [ ] Housekeeping: Cargo.toml version sync (C1), CineLog35 mass/TWR numbers
-      (C3), CHANGELOG updates
+- [x] Frontend bugs: camera-angle axis mapping end-to-end (B1), gamepad
+      index tracking (B6), geometry disposal (2026-06-11); WASM init promise
+      cache (B5) was already correct on inspection
+- [x] Housekeeping: Cargo.toml version sync (C1), CHANGELOG updates
+      (2026-06-11)
+- [ ] Housekeeping: CineLog35 mass/TWR numbers (C3)
