@@ -8,8 +8,8 @@ use crate::blackbox::{BbFrame, Blackbox};
 use crate::config;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState, FlightMode, MotorState};
-use crate::filters::Pt3Filter;
-use crate::imu::Imu;
+use crate::filters::{Pt1Filter, Pt3Filter};
+use crate::imu::{Imu, Rng};
 use crate::mixer::{apply_airmode, mix_motors};
 use crate::motor::ElectricalMotor;
 use crate::pid::PidController;
@@ -54,6 +54,17 @@ pub struct RealisticPhysics {
     /// yaw authority: steady state equals the prop drag torque, spin-up
     /// transients add the rotor-acceleration kick, braking goes negative.
     motor_reaction_nm: [f64; 4],
+    /// Propwash noise source. Deliberately not the Imu's rng: gyro noise
+    /// must stay reproducible regardless of flight path.
+    propwash_rng: Rng,
+    /// PT1 shaping for the roll/pitch (body x/y) torque noise.
+    propwash_torque_lp: [Pt1Filter; 2],
+    /// PT1 shaping for the per-motor thrust flutter.
+    propwash_flutter_lp: [Pt1Filter; 4],
+    /// Staged body-frame disturbance torque (z unused).
+    propwash_torque: DVec3,
+    /// Staged per-motor thrust multipliers (~1.0 +/- flutter).
+    propwash_flutter: [f64; 4],
 }
 
 /// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
@@ -90,6 +101,27 @@ const EDGE_ON_AREA_FRACTION: f64 = 0.35;
 /// Prop discs sit roughly this much below the CoG-resting plane that the
 /// terrain models (i.e. closer to the dirt), across all frame classes.
 const FRAME_HALF_HEIGHT_M: f64 = 0.02;
+
+// Propwash / vortex-ring-state: descending into the props' own wake makes
+// the disc inflow turbulent, felt as roll/pitch torque noise and thrust
+// flutter. Intensity ramps in over the onset..full descent-speed band when
+// the horizontal speed is too low to fly out of the wake.
+/// Descent speed (m/s along the thrust axis) where propwash starts.
+const PROPWASH_ONSET_M_S: f64 = 2.0;
+/// Descent speed where propwash reaches full intensity.
+const PROPWASH_FULL_M_S: f64 = 6.0;
+/// Roll/pitch torque noise amplitude: intensity * weight * arm * this.
+/// Flight-test this number.
+const PROPWASH_TORQUE_SCALE: f64 = 0.3;
+/// Peak per-motor thrust flutter fraction at full intensity.
+const PROPWASH_FLUTTER: f64 = 0.10;
+/// PT1 cutoff shaping the noise into a low-frequency burble.
+const PROPWASH_CUTOFF_HZ: f64 = 15.0;
+/// 5-inch freestyle reference disc loading, N/m^2 (650 g AUW on 4 5" discs):
+/// higher-loaded discs sit deeper in their own wake.
+const PROPWASH_REF_DISC_LOADING: f64 = 126.0;
+/// Per-engine noise seed; tests stay reproducible.
+const PROPWASH_SEED: u64 = 0x50524F50_57415348; // "PROPWASH"
 
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
@@ -151,6 +183,11 @@ impl RealisticPhysics {
             bb_looptime_us: 1000,
             thrust_sign: [1.0; 4],
             motor_reaction_nm: [0.0; 4],
+            propwash_rng: Rng::new(PROPWASH_SEED),
+            propwash_torque_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 2],
+            propwash_flutter_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 4],
+            propwash_torque: DVec3::ZERO,
+            propwash_flutter: [1.0; 4],
             config,
         }
     }
@@ -356,6 +393,7 @@ impl RealisticPhysics {
             .dot(self.state.orientation * DVec3::Z);
         let pitch_m = self.config.props.pitch * 0.0254;
         let ground_boost = self.ground_effect_boost();
+        self.update_propwash(dt);
 
         let mut total_current = avionics_current;
         for (i, motor) in self.state.motors.iter_mut().enumerate() {
@@ -367,7 +405,8 @@ impl RealisticPhysics {
             // Applied before the turtle-mode thrust sign flip; the >= 0
             // clamp keeps the reversed-thrust math sane.
             let inflow_factor = (1.0 - axial_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
-            motor.thrust = out.thrust_n * inflow_factor * ground_boost;
+            let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
+            motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -383,6 +422,53 @@ impl RealisticPhysics {
             let drained_mah = total_current * dt * (1000.0 / 3600.0);
             self.state.battery_remaining_mah =
                 (remaining - drained_mah).clamp(0.0, self.battery.capacity_mah());
+        }
+    }
+
+    /// Vortex-ring-state-ish propwash: descending into the props' own wake
+    /// (fast enough down, too slow sideways to fly out of it) stages a
+    /// PT1-shaped zero-mean torque burble on roll/pitch and per-motor thrust
+    /// flutter. The gyro feels the torque through the normal IMU path (D-term
+    /// activity); the FC fighting it modulates motor duty, which is what
+    /// makes it audible as RPM flutter.
+    fn update_propwash(&mut self, dt: f64) {
+        let up = self.state.orientation * DVec3::Z;
+        let v = self.state.linear_velocity;
+        let axial = v.dot(up); // negative = descending through the disc
+        let horizontal = (v.x * v.x + v.y * v.y).sqrt();
+
+        let mut intensity = 0.0;
+        if axial < -PROPWASH_ONSET_M_S && horizontal < 1.5 * axial.abs() {
+            intensity = ((-axial - PROPWASH_ONSET_M_S)
+                / (PROPWASH_FULL_M_S - PROPWASH_ONSET_M_S))
+                .clamp(0.0, 1.0);
+            // Higher disc loading sits deeper in its own wake.
+            let weight = config::GRAVITY * self.config.total_mass_kg();
+            let r = self.config.props.diameter_m * 0.5;
+            let disc_area = self.config.motors.len() as f64 * std::f64::consts::PI * r * r;
+            if disc_area > 1e-9 {
+                intensity *= (weight / disc_area / PROPWASH_REF_DISC_LOADING).min(2.0);
+            }
+        }
+
+        // Filters keep running on the raw noise so the burble fades in with
+        // its shape already developed; intensity scales it outside.
+        let amp = intensity
+            * config::GRAVITY
+            * self.config.total_mass_kg()
+            * self.config.frame.arm_length_m
+            * PROPWASH_TORQUE_SCALE;
+        let nx = self.propwash_rng.next_symmetric();
+        let ny = self.propwash_rng.next_symmetric();
+        self.propwash_torque = DVec3::new(
+            amp * self.propwash_torque_lp[0].apply(nx, dt),
+            amp * self.propwash_torque_lp[1].apply(ny, dt),
+            0.0,
+        );
+        for i in 0..4 {
+            let n = self.propwash_rng.next_symmetric();
+            self.propwash_flutter[i] =
+                1.0 + PROPWASH_FLUTTER * intensity * self.propwash_flutter_lp[i].apply(n, dt);
         }
     }
 
@@ -436,6 +522,10 @@ impl RealisticPhysics {
             let reaction = self.motor_reaction_nm.get(i).copied().unwrap_or(0.0);
             torque.z += reaction * motor_config.direction as f64 * sign;
         }
+
+        // Propwash burble on roll/pitch (body frame, like the motor torques).
+        torque.x += self.propwash_torque.x;
+        torque.y += self.propwash_torque.y;
 
         let up = self.state.orientation * DVec3::Z;
         let thrust_force = up * total_thrust;
@@ -619,6 +709,16 @@ impl PhysicsEngine for RealisticPhysics {
             motor.stop();
         }
         self.motor_reaction_nm = [0.0; 4];
+        // Re-seed so a reset flight replays the same propwash.
+        self.propwash_rng = Rng::new(PROPWASH_SEED);
+        for f in &mut self.propwash_torque_lp {
+            f.reset();
+        }
+        for f in &mut self.propwash_flutter_lp {
+            f.reset();
+        }
+        self.propwash_torque = DVec3::ZERO;
+        self.propwash_flutter = [1.0; 4];
         self.state = DroneState {
             position: DVec3::ZERO,
             orientation: DQuat::IDENTITY,
@@ -1471,6 +1571,39 @@ mod tests {
         assert!(
             low <= high * (config::GROUND_EFFECT_FACTOR + 0.01),
             "boost must respect the cap: low {low}, high {high}"
+        );
+    }
+
+    #[test]
+    fn test_propwash_shakes_fast_descent() {
+        // Pin the craft mid-air at a fixed velocity and integrate the
+        // roll/pitch rate activity: a -4 m/s vertical descent (inside the
+        // VRS band) must shake measurably harder than a static hover, and
+        // fast forward flight at the same sink rate must stay clean.
+        let activity_at = |velocity: DVec3| {
+            let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+            physics.arm();
+            let input = input_with(0.6, 0.0, 0.0, 0.0);
+            let mut activity = 0.0;
+            for _ in 0..1000 {
+                physics.state.position = DVec3::new(0.0, 0.0, 20.0);
+                physics.state.linear_velocity = velocity;
+                physics.step(0.001, &input);
+                activity += physics.state.angular_velocity.x.abs()
+                    + physics.state.angular_velocity.y.abs();
+            }
+            activity
+        };
+        let hover = activity_at(DVec3::ZERO);
+        let descent = activity_at(DVec3::new(0.0, 0.0, -4.0));
+        let forward_descent = activity_at(DVec3::new(8.0, 0.0, -4.0));
+        assert!(
+            descent > hover * 3.0,
+            "VRS descent must shake the craft: descent {descent}, hover {hover}"
+        );
+        assert!(
+            forward_descent < descent * 0.5,
+            "flying out of the wake must stay clean: forward {forward_descent}, descent {descent}"
         );
     }
 

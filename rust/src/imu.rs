@@ -6,10 +6,14 @@ use crate::filters::Pt1Filter;
 
 /// Deterministic xorshift64* PRNG: no external dependency, works in WASM.
 #[derive(Debug, Clone)]
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn next_f64(&mut self) -> f64 {
+    pub(crate) fn new(seed: u64) -> Self {
+        Rng(seed | 1)
+    }
+
+    pub(crate) fn next_f64(&mut self) -> f64 {
         // xorshift64*
         let mut x = self.0;
         x ^= x >> 12;
@@ -18,6 +22,11 @@ impl Rng {
         self.0 = x;
         let bits = x.wrapping_mul(0x2545F4914F6CDD1D);
         (bits >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Uniform sample in [-1, 1).
+    pub(crate) fn next_symmetric(&mut self) -> f64 {
+        2.0 * self.next_f64() - 1.0
     }
 
     /// Standard normal sample via Box-Muller.
