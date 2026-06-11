@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- God mode (G): the active drone can't crash (impacts still bounce, but the
+  crash flag and auto-disarm are suppressed) and its battery charge is frozen
+  at the level it had when enabled — voltage sag from instantaneous current
+  draw still applies; gold GOD badge in the status panel
+- FPV camera is configurable per drone in the configurator (C): field of
+  view in degrees and format (fill screen, 4:3, or 16:9 — fixed formats
+  render letterboxed/pillarboxed)
+- Drone manager (N): add drones from any preset and remove them at runtime
+  (up to 9); the number row 1–9 selects drones in stable ascending-id order,
+  and the panel lists slots with click-to-select and per-drone Remove
+- Pause (P): freezes the physics while the UI and cameras stay live, with a
+  PAUSED badge; unpausing does not fast-forward the missed time
 - Blackbox recorder: every FC loop while armed is recorded (gyro, setpoints,
   rcCommand, per-axis P/I/D/F terms, motor duties, RPM, pack V/I); sessions
   run arm-to-disarm and L downloads a Betaflight `.bbl` that loads in
