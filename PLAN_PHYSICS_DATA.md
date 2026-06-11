@@ -20,7 +20,14 @@ Status:
       GROUND_EFFECT_DISTANCE deleted.
 - [x] A3 propwash (8b254a4): VRS torque burble + thrust flutter,
       deterministic per-engine rng, 0.3 amplitude pending flight test.
-- [ ] Track B (worktree agent; pending merge).
+- [x] Track B merged (f96f116): fitter (b3b99e6), five drone JSONs +
+      schema-guard test (e928a18), drone-manager loading (0220ce6),
+      import/export (9d97315), derived stats (b468984). Deviations: fitter
+      uses the torque-balance current form I = 0.15·V·d²/R + I0·d(1−d²)
+      (idle drops out of the prescribed chain); big motors' idle clamps to
+      0 and the Air65 absorbs 1.24 A idle (its motor_idle raised to 0.055);
+      chimera7 battery C taken as 9 (listed 17.5C implausible); FT5 bench
+      table is for the T5143S prop while the JSON keeps stock props.
 - [ ] Flight-test pass over the Verification list.
 
 Context for a fresh session: dossiers + factory thrust tables in

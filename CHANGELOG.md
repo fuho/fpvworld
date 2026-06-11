@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Five real drones as bundled JSON configs (BetaFPV Air65, GEPRC CineLog35
+  V2, TBS FT5 MKII, iFlight Chimera7 Pro, iFlight Nazgul5 V3) with motor
+  params fitted from factory thrust-bench tables (tools/fit_motor_bench.py);
+  they appear in the drone manager (N) alongside the wasm presets
+- Configurator: export the active drone's config as JSON and import one from
+  file (with validation errors surfaced), plus a live derived-stats panel
+  (TWR, hover throttle, est. hover current, flight time, disc loading) with
+  red sanity warnings
 - Ground effect: thrust rises up to +25% within ~1.5 prop diameters of the
   surface (classic image-rotor model), so low hovers float and takeoffs pop
 - Propwash: descending into the props' own wake (vortex ring state) buffets
