@@ -19,6 +19,15 @@ use wasm_bindgen::prelude::*;
 use controller::ControllerInput;
 use simulation::{DroneId, Simulation};
 
+/// Decode a .bbl exported by this sim into per-frame replay arrays
+/// (time, per-motor RPM/duty, throttle, vbat) for the /audiolab page.
+#[wasm_bindgen]
+pub fn parse_blackbox(bytes: &[u8]) -> Result<JsValue, JsError> {
+    let log = blackbox::decode_replay(bytes)
+        .ok_or_else(|| JsError::new("Not a valid FPV-sim .bbl file"))?;
+    serde_wasm_bindgen::to_value(&log).map_err(|e| JsError::new(&e.to_string()))
+}
+
 #[wasm_bindgen]
 pub struct WasmSimulation {
     sim: Simulation,

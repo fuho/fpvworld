@@ -4,18 +4,68 @@
 // at the same rate, and an electrical whine at eRPM whose level swells with
 // ESC effort (requested vs actual RPM). Rust only feeds telemetry; the max
 // RPM reference is pack voltage * kv, so battery sag audibly drops the pitch.
+//
+// Every tunable lives in AUDIO_PARAMS so the /audiolab page (and MIDI knobs)
+// can drive the same engine the sim uses. Values persist to localStorage,
+// which is how a tuning made in the lab becomes the sim's sound.
 
-const MODIFIERS = { jitter: 0.5, chop: 0.75, whine: 0.45, drive: 0.3, comb: 0.4 };
+/// Declarative registry of everything tunable. `bank` groups params into
+/// rows of 8 to match the MPK Mini's knobs. Defaults reproduce the original
+/// hardcoded sound exactly.
+export const AUDIO_PARAMS = [
+  // Bank A — the original modifier set.
+  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.4,  bank: 0 },
+  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.5,  bank: 0 },
+  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.75, bank: 0 },
+  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.45, bank: 0 },
+  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.3,  bank: 0 },
+  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.4,  bank: 0 },
+  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.5,  bank: 0 },
+  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 0.6,  bank: 0 },
+  // Bank B — formerly buried constants.
+  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 1.8,  bank: 1 },
+  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 1.0,  bank: 1 },
+  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 800,  bank: 1 },
+  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0,    bank: 1 },
+  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 2,    bank: 1 },
+  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 200,  bank: 1 },
+  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.5,  bank: 1 },
+  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0,    bank: 1 },
+];
+
+const STORAGE_KEY = 'fpvsim.audioParams';
+
+// Live values, defaults overlaid with whatever the lab last saved.
+const P = {};
+for (const p of AUDIO_PARAMS) P[p.id] = p.def;
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  for (const p of AUDIO_PARAMS) {
+    if (typeof saved[p.id] === 'number') P[p.id] = clamp(saved[p.id], p.min, p.max);
+  }
+} catch { /* corrupt storage — keep defaults */ }
+
 // Slight per-motor desync so the four voices beat against each other.
 const OFFSETS = [1.0, 0.985, 1.012, 0.997];
-const MASTER_VOLUME = 0.4;
 
 let ctx = null;
 let voices = [];
 let enabled = false;
+// Graph nodes poked by setAudioParam (built lazily in build()).
+let masterGain = null;
+let waveShaper = null;
+let dryGain = null;
+let delayMixGain = null;
+let delayNode = null;
+let limiter = null;
+let persistTimer = null;
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
 
 function makeDistortionCurve(amount) {
-  if (amount <= 0) return new Float32Array([0, 0]);
+  if (amount <= 0) return null; // passthrough, NOT a [0,0] mute curve
   const k = amount * 15, n = 2048, curve = new Float32Array(n), deg = Math.PI / 180;
   for (let i = 0; i < n; i++) {
     const x = i * 2 / n - 1;
@@ -41,14 +91,16 @@ class MotorVoice {
 
     // 1) Tonal harmonic stack at the blade-passing frequency.
     this.osc = [];
+    this.oscGain = [];
     this.tonalGain = audioCtx.createGain();
-    this.tonalGain.gain.value = 0.5;
+    this.tonalGain.gain.value = P.tonal;
     for (let i = 1; i <= 5; i++) {
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
-      g.gain.value = 1 / Math.pow(i, 1.8);
+      g.gain.value = 1 / Math.pow(i, P.rolloff);
       o.connect(g).connect(this.tonalGain);
       this.osc.push(o);
+      this.oscGain.push(g);
       o.start();
     }
     this.tonalGain.connect(this.voiceGain);
@@ -64,7 +116,7 @@ class MotorVoice {
     this.amDepth = audioCtx.createGain();  // modulation depth
     this.amOsc = audioCtx.createOscillator();
     this.noiseLevel = audioCtx.createGain();
-    this.noiseLevel.gain.value = 0.6;
+    this.noiseLevel.gain.value = P.noise;
     this.noise.connect(this.bp).connect(this.amGain).connect(this.noiseLevel).connect(this.voiceGain);
     this.amBase.connect(this.amGain.gain);
     this.amOsc.connect(this.amDepth).connect(this.amGain.gain);
@@ -78,7 +130,7 @@ class MotorVoice {
     this.whineOsc.type = 'sawtooth';
     this.whineHP = audioCtx.createBiquadFilter();
     this.whineHP.type = 'highpass';
-    this.whineHP.frequency.value = 800;
+    this.whineHP.frequency.value = P.whineHz;
     this.whineOsc.connect(this.whineHP).connect(this.whineGain).connect(this.voiceGain);
     this.whineOsc.start();
   }
@@ -96,47 +148,55 @@ class MotorVoice {
     }
     this.voiceGain.gain.setTargetAtTime(0.25, now, 0.05);
 
-    const jit = (Math.sin(now * 15 * this.offset) + Math.cos(now * 23.3)) * 0.015 * MODIFIERS.jitter;
-    const effRpm = Math.max(0, rpm * (1 + jit));
+    const jit = (Math.sin(now * 15 * this.offset) + Math.cos(now * 23.3)) * 0.015 * P.jitter;
+    // Static per-motor detune (beating) on top of the shared jitter.
+    const det = (this.offset - 1) * (P.detune / 0.015);
+    const effRpm = Math.max(0, rpm * (1 + jit + det));
     const rotHz = effRpm / 60;
     const bpf = rotHz * blades;
 
     this.osc.forEach((o, i) => {
       const f = bpf * (i + 1);
       if (f > 0 && f < this.ctx.sampleRate / 2) o.frequency.setTargetAtTime(f, now, 0.015);
+      this.oscGain[i].gain.setTargetAtTime(1 / Math.pow(i + 1, P.rolloff), now, 0.05);
     });
+    this.tonalGain.gain.setTargetAtTime(P.tonal, now, 0.05);
 
-    this.bp.frequency.setTargetAtTime(Math.max(200, Math.min(bpf * 2.5, this.ctx.sampleRate / 2 - 100)), now, 0.015);
-    this.bp.Q.setTargetAtTime(0.5 + norm, now, 0.015);
+    this.bp.frequency.setTargetAtTime(
+      Math.max(P.noiseLo, Math.min(bpf * P.bpRatio, this.ctx.sampleRate / 2 - 100)), now, 0.015);
+    this.bp.Q.setTargetAtTime((0.5 + norm) * P.reso, now, 0.015);
+    this.noiseLevel.gain.setTargetAtTime(P.noise, now, 0.05);
 
     this.amOsc.frequency.setTargetAtTime(Math.max(1, Math.min(bpf, this.ctx.sampleRate / 2 - 100)), now, 0.015);
-    this.amBase.gain.setTargetAtTime(1 - MODIFIERS.chop, now, 0.05);
-    this.amDepth.gain.setTargetAtTime(MODIFIERS.chop, now, 0.05);
+    const chopFloor = Math.max(1 - P.chop, P.amFloor);
+    this.amBase.gain.setTargetAtTime(chopFloor, now, 0.05);
+    this.amDepth.gain.setTargetAtTime(P.chop, now, 0.05);
 
     const eHz = rotHz * polePairs;
     this.whineOsc.frequency.setTargetAtTime(Math.min(eHz, this.ctx.sampleRate / 2 - 100), now, 0.02);
+    this.whineHP.frequency.setTargetAtTime(P.whineHz, now, 0.05);
     // Effort: how hard the ESC pushes beyond the current RPM (12.5% of max
     // RPM = full effort, same proportion as the original synth).
     const effort = Math.max(0, Math.min(1, (reqRpm - rpm) / (0.125 * Math.max(maxRpm, 1))));
-    const whineLevel = MODIFIERS.whine * (0.05 + 0.12 * norm + 0.18 * effort);
+    const whineLevel = P.whine * (0.05 + 0.12 * norm + 0.18 * effort);
     this.whineGain.gain.setTargetAtTime(whineLevel, now, 0.04);
   }
 }
 
 function build() {
   ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const masterGain = ctx.createGain();
-  masterGain.gain.value = MASTER_VOLUME;
-  const waveShaper = ctx.createWaveShaper();
-  waveShaper.curve = makeDistortionCurve(MODIFIERS.drive);
+  masterGain = ctx.createGain();
+  masterGain.gain.value = P.volume;
+  waveShaper = ctx.createWaveShaper();
+  waveShaper.curve = makeDistortionCurve(P.drive);
   waveShaper.oversample = '4x';
-  const dryGain = ctx.createGain();
-  dryGain.gain.value = 1 - MODIFIERS.comb * 0.5;
-  const delayMixGain = ctx.createGain();
-  delayMixGain.gain.value = MODIFIERS.comb * 0.8;
-  const delayNode = ctx.createDelay();
-  delayNode.delayTime.value = 0.002; // frame/ground reflections
-  const limiter = ctx.createDynamicsCompressor();
+  dryGain = ctx.createGain();
+  dryGain.gain.value = 1 - P.comb * 0.5;
+  delayMixGain = ctx.createGain();
+  delayMixGain.gain.value = P.comb * 0.8;
+  delayNode = ctx.createDelay();
+  delayNode.delayTime.value = P.combMs / 1000; // frame/ground reflections
+  limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -3;
   limiter.knee.value = 6;
   limiter.ratio.value = 12;
@@ -163,6 +223,68 @@ function build() {
     if (document.hidden) ctx.suspend();
     else if (enabled) ctx.resume();
   });
+}
+
+/// Poke graph-level nodes when a param changes. Per-frame params (jitter,
+/// chop, whine, rolloff, ...) are read from P inside update() instead.
+function applyGraphParam(id) {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  switch (id) {
+    case 'volume': masterGain.gain.setTargetAtTime(P.volume, now, 0.03); break;
+    case 'drive':  waveShaper.curve = makeDistortionCurve(P.drive); break;
+    case 'comb':
+      dryGain.gain.setTargetAtTime(1 - P.comb * 0.5, now, 0.03);
+      delayMixGain.gain.setTargetAtTime(P.comb * 0.8, now, 0.03);
+      break;
+    case 'combMs': delayNode.delayTime.setTargetAtTime(P.combMs / 1000, now, 0.03); break;
+  }
+}
+
+function schedulePersist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(P)); } catch { /* quota */ }
+  }, 300);
+}
+
+/// Set one parameter (real units, clamped to its registry range).
+export function setAudioParam(id, value) {
+  const meta = AUDIO_PARAMS.find((p) => p.id === id);
+  if (!meta || typeof value !== 'number' || Number.isNaN(value)) return;
+  P[id] = clamp(value, meta.min, meta.max);
+  applyGraphParam(id);
+  schedulePersist();
+}
+
+/// Bulk set (snapshot recall). Missing keys keep their current value.
+export function setAudioParams(values) {
+  for (const [id, v] of Object.entries(values || {})) setAudioParam(id, v);
+}
+
+/// Snapshot of current values keyed by param id.
+export function getAudioParamValues() {
+  return { ...P };
+}
+
+export function resetAudioParams() {
+  for (const p of AUDIO_PARAMS) setAudioParam(p.id, p.def);
+}
+
+/// Analyser tapped after the limiter (what the speakers get). Builds the
+/// engine if needed so the lab can show a spectrum before playback starts.
+export function createAnalyser(fftSize = 4096) {
+  if (!ctx) build();
+  const an = ctx.createAnalyser();
+  an.fftSize = fftSize;
+  an.smoothingTimeConstant = 0.7;
+  limiter.connect(an);
+  return an;
+}
+
+export function getAudioContext() {
+  if (!ctx) build();
+  return ctx;
 }
 
 /// Start the engine sound (needs a user gesture somewhere in the session).
@@ -192,12 +314,19 @@ export function getMotorAudioState() {
   return {
     enabled,
     contextState: ctx ? ctx.state : 'none',
+    params: { ...P },
     voiceHz: voices.map((v) => v.osc[0].frequency.value),
     voiceGain: voices.map((v) => v.voiceGain.gain.value),
   };
 }
 
-window.fpvMotorAudio = { getState: getMotorAudioState, toggle: toggleMotorAudio };
+window.fpvMotorAudio = {
+  getState: getMotorAudioState,
+  toggle: toggleMotorAudio,
+  setParam: setAudioParam,
+  getParams: getAudioParamValues,
+  reset: resetAudioParams,
+};
 
 export function updateMotorAudio(state, config) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;

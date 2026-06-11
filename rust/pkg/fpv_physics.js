@@ -255,6 +255,22 @@ if (Symbol.dispose) WasmSimulation.prototype[Symbol.dispose] = WasmSimulation.pr
 export function init() {
     wasm.init();
 }
+
+/**
+ * Decode a .bbl exported by this sim into per-frame replay arrays
+ * (time, per-motor RPM/duty, throttle, vbat) for the /audiolab page.
+ * @param {Uint8Array} bytes
+ * @returns {any}
+ */
+export function parse_blackbox(bytes) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.parse_blackbox(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -368,6 +384,13 @@ function getUint8ArrayMemory0() {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
+}
+
+function passArray8ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 1, 1) >>> 0;
+    getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

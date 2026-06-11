@@ -48,12 +48,19 @@ export class WasmSimulation {
 
 export function init(): void;
 
+/**
+ * Decode a .bbl exported by this sim into per-frame replay arrays
+ * (time, per-motor RPM/duty, throttle, vbat) for the /audiolab page.
+ */
+export function parse_blackbox(bytes: Uint8Array): any;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_wasmsimulation_free: (a: number, b: number) => void;
     readonly init: () => void;
+    readonly parse_blackbox: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_add_controller: (a: number) => number;
     readonly wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];

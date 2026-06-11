@@ -348,6 +348,112 @@ fn write_svb(out: &mut Vec<u8>, v: i32) {
     write_uvb(out, ((v << 1) ^ (v >> 31)) as u32);
 }
 
+/// Per-frame replay data in physical units, decoded from a .bbl produced by
+/// `export`. Only the fields the /audiolab sound-replay rig needs.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ReplayLog {
+    pub craft_name: String,
+    pub looptime_us: u32,
+    pub time_s: Vec<f64>,
+    /// Per-motor RPM (logged in debug[0..3]).
+    pub rpm: [Vec<f64>; 4],
+    /// Per-motor duty 0..1 (motor[0..3] / 2047).
+    pub duty: [Vec<f64>; 4],
+    /// Mixer throttle 0..1 (setpoint[3] / 1000).
+    pub throttle: Vec<f64>,
+    pub vbat_v: Vec<f64>,
+}
+
+/// Decode a .bbl produced by `export` for audio replay. Mirrors the
+/// Explorer's parser; returns None on malformed input instead of panicking
+/// (this feeds user uploads in the lab). The unit tests keep their own
+/// independent decoder so export verification stays separate from this code.
+pub fn decode_replay(bytes: &[u8]) -> Option<ReplayLog> {
+    fn uvb(buf: &[u8], pos: &mut usize) -> Option<u32> {
+        let mut v: u32 = 0;
+        let mut shift = 0u32;
+        loop {
+            let b = *buf.get(*pos)?;
+            *pos += 1;
+            v |= ((b & 0x7f) as u32).checked_shl(shift)?;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+            shift += 7;
+            if shift > 28 {
+                return None;
+            }
+        }
+    }
+    fn svb(buf: &[u8], pos: &mut usize) -> Option<i32> {
+        let u = uvb(buf, pos)?;
+        Some(((u >> 1) as i32) ^ -((u & 1) as i32))
+    }
+    let idx = |name: &str| FIELDS.iter().position(|(n, _)| *n == name).unwrap();
+    let (i_time, i_thr, i_vbat, i_motor, i_rpm) = (
+        idx("time"),
+        idx("setpoint[3]"),
+        idx("vbatLatest"),
+        idx("motor[0]"),
+        idx("debug[0]"),
+    );
+
+    let mut log = ReplayLog::default();
+    let mut pos = 0;
+    while bytes.get(pos) == Some(&b'H') {
+        let end = bytes[pos..].iter().position(|&b| b == b'\n')? + pos;
+        let line = std::str::from_utf8(&bytes[pos..end]).ok()?;
+        if let Some(v) = line.strip_prefix("H Craft name:") {
+            log.craft_name = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("H looptime:") {
+            log.looptime_us = v.trim().parse().unwrap_or(0);
+        }
+        pos = end + 1;
+    }
+
+    let (mut prev, mut prev2) = ([0i64; N_FIELDS], [0i64; N_FIELDS]);
+    loop {
+        let mut q = [0i64; N_FIELDS];
+        match *bytes.get(pos)? {
+            b'I' => {
+                pos += 1;
+                for (i, (_, unsigned)) in FIELDS.iter().enumerate() {
+                    q[i] = if *unsigned {
+                        uvb(bytes, &mut pos)? as i64
+                    } else {
+                        svb(bytes, &mut pos)? as i64
+                    };
+                }
+                prev = q;
+                prev2 = q;
+            }
+            b'P' => {
+                pos += 1;
+                q[0] = prev[0] + 1;
+                q[1] = svb(bytes, &mut pos)? as i64 + 2 * prev[1] - prev2[1];
+                for i in 2..N_FIELDS {
+                    q[i] = svb(bytes, &mut pos)? as i64 + prev[i];
+                }
+                prev2 = prev;
+                prev = q;
+            }
+            b'E' => break,
+            _ => return None,
+        }
+        log.time_s.push(q[i_time] as f64 / 1e6);
+        log.throttle.push(q[i_thr] as f64 / 1000.0);
+        log.vbat_v.push(q[i_vbat] as f64 / 100.0);
+        for m in 0..4 {
+            log.duty[m].push(q[i_motor + m] as f64 / 2047.0);
+            log.rpm[m].push(q[i_rpm + m] as f64);
+        }
+    }
+    if log.time_s.is_empty() {
+        return None;
+    }
+    Some(log)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,6 +602,31 @@ mod tests {
         assert_eq!(rows[0][1], 0);
         assert_eq!(rows[5][1], 5000);
         assert!(bytes.ends_with(b"E\xffEnd of log\x00"));
+    }
+
+    #[test]
+    fn test_decode_replay_roundtrip() {
+        let mut bb = Blackbox::new();
+        bb.start();
+        for i in 0..50 {
+            bb.push(test_frame(i), 0.001);
+        }
+        bb.stop();
+        let bytes = bb.export(&create_micro_whoop_config(), 1000);
+
+        let log = decode_replay(&bytes).expect("replay decode");
+        assert_eq!(log.time_s.len(), 50);
+        assert_eq!(log.looptime_us, 1000);
+        assert!(!log.craft_name.is_empty());
+        assert!((log.time_s[10] - 0.010).abs() < 1e-6);
+        assert!((log.rpm[0][10] - 20100.0).abs() < 0.5);
+        assert!((log.duty[0][0] - 0.5).abs() < 0.001);
+        assert!((log.throttle[0] - 0.65).abs() < 0.001);
+        assert!((log.vbat_v[0] - 4.05).abs() < 0.011);
+
+        assert!(decode_replay(b"garbage").is_none());
+        // Truncated input must not panic (Option path) — exercising it:
+        let _ = decode_replay(&bytes[..bytes.len() - 20]);
     }
 
     #[test]
