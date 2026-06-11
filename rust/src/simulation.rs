@@ -70,6 +70,12 @@ impl Drone {
     pub fn set_god_mode(&mut self, enabled: bool) {
         self.engine.state_mut().god_mode = enabled;
     }
+
+    /// Turtle (flip-over-after-crash) mode: while armed, the sticks spin a
+    /// motor pair in reverse to lever an upside-down craft back over.
+    pub fn set_turtle_mode(&mut self, enabled: bool) {
+        self.engine.state_mut().turtle_mode = enabled;
+    }
 }
 
 pub struct Controller {

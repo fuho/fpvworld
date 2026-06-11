@@ -23,6 +23,7 @@ const KEY_MAP = {
   'KeyF': 'cycleFlightMode',
   'KeyB': 'toggleAirmode',
   'KeyG': 'toggleGodMode',
+  'KeyU': 'toggleTurtleMode',
   'KeyL': 'downloadBlackbox',
   'KeyN': 'toggleDroneManager',
   'KeyP': 'togglePause',

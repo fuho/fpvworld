@@ -238,6 +238,19 @@ export class WasmSimulation {
         }
     }
     /**
+     * Turtle (flip-over-after-crash) mode: while armed, stick deflection
+     * spins the motor pair on that side in reverse to flip the craft back
+     * upright. Toggle off and re-arm to fly away.
+     * @param {number} drone_id
+     * @param {boolean} enabled
+     */
+    set_turtle_mode(drone_id, enabled) {
+        const ret = wasm.wasmsimulation_set_turtle_mode(this.__wbg_ptr, drone_id, enabled);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {

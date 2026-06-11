@@ -204,6 +204,18 @@ impl WasmSimulation {
         Ok(())
     }
 
+    /// Turtle (flip-over-after-crash) mode: while armed, stick deflection
+    /// spins the motor pair on that side in reverse to flip the craft back
+    /// upright. Toggle off and re-arm to fly away.
+    pub fn set_turtle_mode(&mut self, drone_id: DroneId, enabled: bool) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.set_turtle_mode(enabled);
+        Ok(())
+    }
+
     /// Static world geometry (gates) so the renderer draws exactly what the
     /// physics collides with.
     pub fn get_gates(&self) -> Result<JsValue, JsError> {

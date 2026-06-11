@@ -58,8 +58,9 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
     ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED (P)</div>' : ''}
-    ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset</div>' : ''}
+    ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset or U for turtle</div>' : ''}
     ${state.god_mode ? '<div style="color: #ffd700; font-weight: bold">GOD (G)</div>' : ''}
+    ${state.turtle_mode ? '<div style="color: #44ddaa; font-weight: bold">🐢 TURTLE (U) — arm + roll/pitch to flip</div>' : ''}
     <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (F/B)</div>
     <div style="color: ${audioOn ? '#00ff88' : '#666'}">SOUND ${audioOn ? 'ON' : 'OFF'} (M)</div>
   `;

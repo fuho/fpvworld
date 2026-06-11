@@ -301,6 +301,8 @@ export class Renderer {
   _setupCameras() {
     // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
     this.cameras.fpv = new THREE.PerspectiveCamera(this.fpvFov, window.innerWidth / window.innerHeight, 0.003, 1200);
+    // fpvFov is a diagonal spec; derive the actual vertical FOV from it.
+    this._applyFpvProjection(window.innerWidth, window.innerHeight);
     this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
     this.cameras.spv.position.set(-5, 5, -5);
     this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
@@ -551,9 +553,20 @@ export class Renderer {
     if (fov === this.fpvFov && format === this.fpvFormat) return;
     this.fpvFov = fov;
     this.fpvFormat = format;
+    this._applyFpvProjection(window.innerWidth, window.innerHeight);
+  }
+
+  // config fov_deg is the DIAGONAL field of view, the way real FPV cameras
+  // are specced (DJI O3 155°, analog nano cams ~160°). three.js wants the
+  // vertical FOV, so convert for the current aspect:
+  // tan(d/2)² = tan(h/2)² + tan(v/2)² with tan(h/2) = aspect·tan(v/2).
+  _applyFpvProjection(w, h) {
     const cam = this.cameras.fpv;
-    cam.fov = fov;
-    cam.aspect = this._fpvAspect(window.innerWidth, window.innerHeight);
+    const aspect = this._fpvAspect(w, h);
+    const d = THREE.MathUtils.degToRad(Math.min(this.fpvFov, 178));
+    const v = 2 * Math.atan(Math.tan(d / 2) / Math.sqrt(1 + aspect * aspect));
+    cam.aspect = aspect;
+    cam.fov = THREE.MathUtils.radToDeg(v);
     cam.updateProjectionMatrix();
   }
 
@@ -773,9 +786,14 @@ export class Renderer {
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
     for (const [name, cam] of Object.entries(this.cameras)) {
-      // The FPV camera keeps its configured fixed aspect (if any); the
-      // viewport bars in render() absorb the window-shape change instead.
-      cam.aspect = name === 'fpv' ? this._fpvAspect(w, h) : w / h;
+      if (name === 'fpv') {
+        // Fixed aspect (if any) is kept — the viewport bars in render()
+        // absorb the window-shape change. Vertical FOV re-derives from the
+        // diagonal spec because it depends on the aspect.
+        this._applyFpvProjection(w, h);
+        continue;
+      }
+      cam.aspect = w / h;
       cam.updateProjectionMatrix();
     }
   }

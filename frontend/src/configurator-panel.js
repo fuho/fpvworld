@@ -32,7 +32,7 @@ const SECTIONS = [
     [['battery', 'c_rating'], 'C rating', 5, 'C'],
   ]],
   ['CAMERA', [
-    [['camera', 'fov_deg'], 'FOV', 1, '°'],
+    [['camera', 'fov_deg'], 'FOV (diagonal)', 1, '°'],
     [['camera', 'format'], 'Format', 0, '', ['screen', '4:3', '16:9']],
   ]],
   ['SYSTEM', [

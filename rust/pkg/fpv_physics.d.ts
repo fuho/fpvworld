@@ -42,6 +42,12 @@ export class WasmSimulation {
      * state of charge is frozen (voltage sag from current still applies).
      */
     set_god_mode(drone_id: number, enabled: boolean): void;
+    /**
+     * Turtle (flip-over-after-crash) mode: while armed, stick deflection
+     * spins the motor pair on that side in reverse to flip the craft back
+     * upright. Toggle off and re-arm to fly away.
+     */
+    set_turtle_mode(drone_id: number, enabled: boolean): void;
     step(dt: number): void;
     unbind_controller(controller_id: number): void;
 }
@@ -83,6 +89,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
+    readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_step: (a: number, b: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

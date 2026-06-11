@@ -270,6 +270,11 @@ pub struct DroneState {
     /// intent, not flight state: survives reset() and arm().
     #[serde(default)]
     pub god_mode: bool,
+    /// Turtle (flip-over-after-crash) mode: while armed, sticks spin one
+    /// motor pair in reverse to flip an upside-down craft. Transient (off
+    /// after reset()).
+    #[serde(default)]
+    pub turtle_mode: bool,
 }
 
 fn default_true() -> bool {
@@ -307,6 +312,7 @@ pub struct DroneStateRepr {
     pub flight_mode: FlightMode,
     pub airmode: bool,
     pub god_mode: bool,
+    pub turtle_mode: bool,
 }
 
 impl DroneState {
@@ -343,6 +349,7 @@ impl DroneState {
             flight_mode: self.flight_mode,
             airmode: self.airmode,
             god_mode: self.god_mode,
+            turtle_mode: self.turtle_mode,
         }
     }
 }
@@ -364,6 +371,7 @@ impl Default for DroneState {
             flight_mode: FlightMode::default(),
             airmode: true,
             god_mode: false,
+            turtle_mode: false,
         }
     }
 }

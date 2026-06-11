@@ -46,6 +46,9 @@ pub struct RealisticPhysics {
     bb_setpoint: [f64; 3],
     bb_rc: [f64; 4],
     bb_looptime_us: u32,
+    /// Per-motor thrust direction: -1.0 while a motor spins reversed in
+    /// turtle mode, otherwise 1.0. Applied in calculate_forces.
+    thrust_sign: [f64; 4],
 }
 
 /// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
@@ -115,6 +118,7 @@ impl RealisticPhysics {
                 flight_mode: FlightMode::Acro,
                 airmode: true,
                 god_mode: false,
+                turtle_mode: false,
             },
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
@@ -131,8 +135,39 @@ impl RealisticPhysics {
             bb_setpoint: [0.0; 3],
             bb_rc: [0.0; 4],
             bb_looptime_us: 1000,
+            thrust_sign: [1.0; 4],
             config,
         }
+    }
+
+    /// Betaflight-style "flip over after crash": stick deflection picks the
+    /// motor pair on that side and spins it in reverse, so the downward prop
+    /// thrust levers the inverted craft over its arms. Power comes from how
+    /// far the stick is deflected; throttle is ignored (as in BF). Exact
+    /// stick direction vs. flip direction is hard to predict upside-down in
+    /// reality too — pilots nudge and watch.
+    fn turtle_mix(&mut self) -> Vec<f64> {
+        self.thrust_sign = [1.0; 4];
+        let mut mix = vec![0.0; self.state.motors.len()];
+        let roll = self.rc_frame.roll as f64;
+        let pitch = self.rc_frame.pitch as f64;
+        let (use_roll, deflect) = if roll.abs() >= pitch.abs() {
+            (true, roll)
+        } else {
+            (false, pitch)
+        };
+        if deflect.abs() < 0.3 {
+            return mix;
+        }
+        let duty = deflect.abs().min(1.0) * 0.85;
+        for (i, m) in self.config.motors.iter().enumerate().take(4) {
+            let side = if use_roll { m.position.x } else { m.position.y };
+            if side * deflect > 0.0 {
+                mix[i] = duty;
+                self.thrust_sign[i] = -1.0;
+            }
+        }
+        mix
     }
 
     fn reset_fc(&mut self) {
@@ -322,13 +357,15 @@ impl RealisticPhysics {
         let mut torque = DVec3::ZERO;
 
         for (i, motor) in self.state.motors.iter().enumerate() {
-            total_thrust += motor.thrust;
+            // Reversed in turtle mode: the prop blows the other way.
+            let thrust = motor.thrust * self.thrust_sign.get(i).copied().unwrap_or(1.0);
+            total_thrust += thrust;
 
             let motor_config = &self.config.motors[i];
             let arm_vector = motor_config.position;
-            let thrust_vector = DVec3::new(0.0, 0.0, motor.thrust);
+            let thrust_vector = DVec3::new(0.0, 0.0, thrust);
             torque += arm_vector.cross(thrust_vector);
-            torque += DVec3::new(0.0, 0.0, motor.thrust * 0.01 * motor_config.direction as f64);
+            torque += DVec3::new(0.0, 0.0, thrust * 0.01 * motor_config.direction as f64);
         }
 
         let up = self.state.orientation * DVec3::Z;
@@ -379,7 +416,9 @@ impl RealisticPhysics {
         let up = self.state.orientation * DVec3::Z;
         let impact = -vel.dot(normal); // speed into the surface
 
-        if touchdown && !self.state.god_mode {
+        // A turtle flip tumbles the craft on purpose — don't re-crash it.
+        let turtling = self.state.turtle_mode && self.state.armed;
+        if touchdown && !self.state.god_mode && !turtling {
             let hard_normal = impact > CRASH_IMPACT_SPEED;
             let hard_total = vel.length() > CRASH_TOTAL_SPEED;
             let props_first = up.dot(normal) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
@@ -416,7 +455,11 @@ impl RealisticPhysics {
         // Righting spring toward resting flat on the slope, with near-critical
         // damping derived from each preset's inertia; friction also damps yaw.
         let target_up = if up.dot(normal) >= 0.0 { normal } else { -normal };
-        let k = weight * self.config.frame.arm_length_m * load;
+        // The settle-flat spring is an abstraction of the hull resting on
+        // its arms; while the pilot is deliberately levering the craft over
+        // in turtle mode it mostly gets out of the way.
+        let spring_scale = if turtling { 0.15 } else { 1.0 };
+        let k = weight * self.config.frame.arm_length_m * load * spring_scale;
         let torque_world = k * up.cross(target_up);
         let torque_body = self.state.orientation.inverse() * torque_world;
         let moi = self.config.moment_of_inertia();
@@ -450,9 +493,16 @@ impl PhysicsEngine for RealisticPhysics {
         };
         self.state.airmode = self.config.fc.airmode && self.rc_frame.aux2 > -0.5;
 
-        let mix = if self.state.armed {
+        let mix = if self.state.armed && self.state.turtle_mode {
+            // Turtle replaces the whole FC: no stabilization, just the
+            // reversed crash-flip pair driven by stick deflection.
+            self.reset_fc();
+            self.turtle_mix()
+        } else if self.state.armed {
+            self.thrust_sign = [1.0; 4];
             self.run_flight_controller(dt)
         } else {
+            self.thrust_sign = [1.0; 4];
             self.reset_fc();
             // Zero duty: motors brake on their own back-EMF and spin down.
             vec![0.0; self.state.motors.len()]
@@ -527,6 +577,8 @@ impl PhysicsEngine for RealisticPhysics {
             airmode: true,
             // User intent, not flight state: survives a reset.
             god_mode: self.state.god_mode,
+            // Turtle is situational; a reset puts the craft upright anyway.
+            turtle_mode: false,
         };
         self.reset_fc();
     }
@@ -648,6 +700,38 @@ mod tests {
         let state = physics.get_state();
         assert!(state.on_ground, "idle thrust must not lift the drone");
         assert_eq!(state.position.z, 0.0);
+    }
+
+    #[test]
+    fn test_turtle_mode_flips_inverted_craft() {
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        // Crashed upside-down on flat ground.
+        physics.state.orientation = DQuat::from_axis_angle(DVec3::Y, std::f64::consts::PI);
+        physics.state.turtle_mode = true;
+        physics.arm();
+
+        let input = input_with(0.0, 0.0, 0.0, 1.0); // full roll deflection
+        let mut flipped = false;
+        for _ in 0..3000 {
+            physics.step(0.001, &input);
+            if (physics.state.orientation * DVec3::Z).z > 0.5 {
+                flipped = true;
+                break;
+            }
+        }
+        assert!(
+            flipped,
+            "turtle should flip within 3 s; up.z = {}",
+            (physics.state.orientation * DVec3::Z).z
+        );
+        assert!(!physics.state.crashed, "the deliberate tumble must not crash");
+
+        // Sticks centered -> turtle pair idle, no surprise torque.
+        let mut quiet = RealisticPhysics::new(create_micro_whoop_config());
+        quiet.state.turtle_mode = true;
+        quiet.arm();
+        quiet.step(0.001, &input_with(1.0, 0.0, 0.0, 0.0)); // throttle only
+        assert!(quiet.state.motors.iter().all(|m| m.target_rpm == 0.0));
     }
 
     #[test]

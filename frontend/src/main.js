@@ -241,6 +241,11 @@ function gameLoop(now) {
     sim.set_god_mode(activeDroneId, !godState.god_mode);
   }
 
+  if (mergedActions.toggleTurtleMode) {
+    const tState = sim.get_drone_state(activeDroneId);
+    sim.set_turtle_mode(activeDroneId, !tState.turtle_mode);
+  }
+
   if (mergedActions.downloadBlackbox) {
     downloadBlackbox();
   }
