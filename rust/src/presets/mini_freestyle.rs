@@ -90,9 +90,9 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
                 yaw: RateConfig { center_sensitivity: 65.0, max_rate: 500.0, expo: 0.25, ..RateConfig::default() },
             },
             pid: PidProfile {
-                roll: PidConfig { p: 0.0063, i: 0.095, d: 0.000016, ff: 0.0003 },
-                pitch: PidConfig { p: 0.0063, i: 0.095, d: 0.000016, ff: 0.0003 },
-                yaw: PidConfig { p: 0.0300, i: 0.350, d: 0.0, ff: 0.0005 },
+                roll: PidConfig { p: 197.0, i: 389.0, d: 30.0, ff: 2181.0 },
+                pitch: PidConfig { p: 197.0, i: 389.0, d: 30.0, ff: 2181.0 },
+                yaw: PidConfig { p: 937.0, i: 1432.0, d: 0.0, ff: 3635.0 },
             },
             airmode: true,
             motor_idle: 0.05,

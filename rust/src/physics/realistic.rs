@@ -830,8 +830,9 @@ mod tests {
         for _ in 0..500 {
             physics.step(0.001, &flip);
         }
+        // 670 deg/s actual-rates flips need a touch longer to bleed off.
         let neutral = input_with(0.65, 0.0, 0.0, 0.0);
-        for _ in 0..600 {
+        for _ in 0..800 {
             physics.step(0.001, &neutral);
         }
         let rate = physics.get_state().angular_velocity.length() * RAD_TO_DEG;

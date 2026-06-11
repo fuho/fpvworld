@@ -15,11 +15,12 @@ const RATE_FIELDS_BY_CURVE = {
     ['expo', 'Expo', 0.05],
   ],
 };
+// Betaflight-configurator units (P=45-style numbers).
 const PID_FIELDS = [
-  ['p', 'P', 0.0005],
-  ['i', 'I', 0.005],
-  ['d', 'D', 0.000002],
-  ['ff', 'FF', 0.00005],
+  ['p', 'P', 1],
+  ['i', 'I', 1],
+  ['d', 'D', 1],
+  ['ff', 'FF', 5],
 ];
 
 let panelEl = null;

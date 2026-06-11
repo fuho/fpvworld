@@ -2,8 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::filters::Pt1Filter;
 
-/// PID gains for one axis. Units: rates in deg/s, output in motor-mix units
-/// (the same [-1, 1] scale the mixer adds to throttle).
+/// PID gains for one axis, in Betaflight-configurator units (P~45, I~80,
+/// D~40, F~120 on a real quad). Converted to motor-mix units internally with
+/// Betaflight's exact scales, so values compare 1:1 with real tunes and
+/// blackbox logs. Note the sim presets run much higher numbers than a real
+/// quad: preset thrust/inertia are toy-scale (TWR ~2), so the plant has less
+/// authority and honest BF units come out large.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PidConfig {
     pub p: f64,
@@ -15,13 +19,21 @@ pub struct PidConfig {
 impl Default for PidConfig {
     fn default() -> Self {
         Self {
-            p: 0.0020,
-            i: 0.0300,
-            d: 0.000005,
-            ff: 0.0001,
+            p: 62.0,
+            i: 123.0,
+            d: 9.0,
+            ff: 727.0,
         }
     }
 }
+
+// Betaflight gain scales (flight/pid.h), with PID_MIXER_SCALING (1000)
+// folded in: our PID output is already in motor-mix units.
+const P_SCALE: f64 = 0.032029 / 1000.0;
+const I_SCALE: f64 = 0.244381 / 1000.0;
+const D_SCALE: f64 = 0.000529 / 1000.0;
+// BF: Kf = FEEDFORWARD_SCALE * (F * 0.01), applied to setpoint deg/s per s.
+const FF_SCALE: f64 = 0.013754 * 0.01 / 1000.0;
 
 /// Gains for all three axes.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -35,10 +47,10 @@ impl Default for PidProfile {
     fn default() -> Self {
         // Yaw needs no D (no propwash kickback on yaw) and a bit more I.
         let yaw = PidConfig {
-            p: 0.0030,
-            i: 0.0500,
+            p: 94.0,
+            i: 205.0,
             d: 0.0,
-            ff: 0.0001,
+            ff: 727.0,
         };
         Self {
             roll: PidConfig::default(),
@@ -52,7 +64,10 @@ impl Default for PidProfile {
 /// and setpoint feed-forward.
 #[derive(Debug)]
 pub struct PidController {
-    config: PidConfig,
+    kp: f64,
+    ki: f64,
+    kd: f64,
+    kf: f64,
     i_term: f64,
     prev_measurement: f64,
     prev_setpoint: f64,
@@ -68,7 +83,10 @@ const I_TERM_LIMIT: f64 = 0.3;
 impl PidController {
     pub fn new(config: PidConfig) -> Self {
         Self {
-            config,
+            kp: config.p * P_SCALE,
+            ki: config.i * I_SCALE,
+            kd: config.d * D_SCALE,
+            kf: config.ff * FF_SCALE,
             i_term: 0.0,
             prev_measurement: 0.0,
             prev_setpoint: 0.0,
@@ -88,21 +106,21 @@ impl PidController {
         }
 
         let error = target - measured;
-        let p = self.config.p * error;
+        let p = self.kp * error;
 
         // I-term relax: fade out I accumulation while the setpoint moves fast
         // (during flips) to avoid windup-driven bounce-back.
         let setpoint_velocity = (target - self.prev_setpoint) / dt;
         let relax = self.iterm_relax_threshold
             / (self.iterm_relax_threshold + setpoint_velocity.abs());
-        self.i_term = (self.i_term + self.config.i * error * dt * relax)
+        self.i_term = (self.i_term + self.ki * error * dt * relax)
             .clamp(-I_TERM_LIMIT, I_TERM_LIMIT);
 
         // D on measurement (not error) so setpoint steps don't spike D.
         let d_raw = -(measured - self.prev_measurement) / dt;
-        let d = self.config.d * self.dterm_lowpass.apply(d_raw, dt);
+        let d = self.kd * self.dterm_lowpass.apply(d_raw, dt);
 
-        let ff = self.config.ff * self.ff_lowpass.apply(setpoint_velocity, dt);
+        let ff = self.kf * self.ff_lowpass.apply(setpoint_velocity, dt);
 
         self.prev_measurement = measured;
         self.prev_setpoint = target;

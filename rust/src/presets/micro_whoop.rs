@@ -90,9 +90,9 @@ pub fn create_micro_whoop_config() -> DroneConfig {
                 yaw: RateConfig { center_sensitivity: 65.0, max_rate: 560.0, expo: 0.25, ..RateConfig::default() },
             },
             pid: PidProfile {
-                roll: PidConfig { p: 0.0020, i: 0.030, d: 0.000005, ff: 0.0001 },
-                pitch: PidConfig { p: 0.0020, i: 0.030, d: 0.000005, ff: 0.0001 },
-                yaw: PidConfig { p: 0.0040, i: 0.060, d: 0.0, ff: 0.0001 },
+                roll: PidConfig { p: 62.0, i: 123.0, d: 9.0, ff: 727.0 },
+                pitch: PidConfig { p: 62.0, i: 123.0, d: 9.0, ff: 727.0 },
+                yaw: PidConfig { p: 125.0, i: 246.0, d: 0.0, ff: 727.0 },
             },
             airmode: true,
             motor_idle: 0.04,

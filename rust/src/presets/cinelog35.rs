@@ -90,9 +90,9 @@ pub fn create_cinelog35_config() -> DroneConfig {
                 yaw: RateConfig { center_sensitivity: 40.0, max_rate: 320.0, expo: 0.4, ..RateConfig::default() },
             },
             pid: PidProfile {
-                roll: PidConfig { p: 0.0050, i: 0.075, d: 0.000013, ff: 0.00025 },
-                pitch: PidConfig { p: 0.0050, i: 0.075, d: 0.000013, ff: 0.00025 },
-                yaw: PidConfig { p: 0.0160, i: 0.200, d: 0.0, ff: 0.0003 },
+                roll: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
+                pitch: PidConfig { p: 156.0, i: 307.0, d: 25.0, ff: 1818.0 },
+                yaw: PidConfig { p: 500.0, i: 818.0, d: 0.0, ff: 2181.0 },
             },
             airmode: true,
             motor_idle: 0.045,
