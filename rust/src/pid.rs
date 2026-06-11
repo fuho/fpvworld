@@ -60,10 +60,20 @@ impl Default for PidProfile {
     }
 }
 
+/// Last computed PID terms, in motor-mix units (for blackbox/telemetry).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PidTerms {
+    pub p: f64,
+    pub i: f64,
+    pub d: f64,
+    pub ff: f64,
+}
+
 /// Single-axis rate PID with D-on-measurement, I-term relax, anti-windup,
 /// and setpoint feed-forward.
 #[derive(Debug)]
 pub struct PidController {
+    last_terms: PidTerms,
     kp: f64,
     ki: f64,
     kd: f64,
@@ -89,6 +99,7 @@ const ITERM_RELAX_SETPOINT_THRESHOLD: f64 = 40.0;
 impl PidController {
     pub fn new(config: PidConfig) -> Self {
         Self {
+            last_terms: PidTerms::default(),
             kp: config.p * P_SCALE,
             ki: config.i * I_SCALE,
             kd: config.d * D_SCALE,
@@ -164,10 +175,21 @@ impl PidController {
         self.prev_measurement = measured;
         self.prev_setpoint = ff_setpoint;
 
+        self.last_terms = PidTerms {
+            p,
+            i: self.i_term,
+            d,
+            ff,
+        };
         p + self.i_term + d + ff
     }
 
+    pub fn last_terms(&self) -> PidTerms {
+        self.last_terms
+    }
+
     pub fn reset(&mut self) {
+        self.last_terms = PidTerms::default();
         self.i_term = 0.0;
         self.prev_measurement = 0.0;
         self.prev_setpoint = 0.0;

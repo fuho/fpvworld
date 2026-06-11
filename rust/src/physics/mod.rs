@@ -24,6 +24,11 @@ pub trait PhysicsEngine {
     fn set_state(&mut self, state: DroneState);
     fn arm(&mut self);
     fn disarm(&mut self);
+    /// Betaflight .bbl bytes of the last (or in-progress) blackbox session,
+    /// None for engines without a recorder or when nothing was recorded.
+    fn export_blackbox(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Engine dispatch. Single variant today; future engines (e.g. a blade-element
@@ -92,5 +97,9 @@ impl EngineType {
 
     pub fn disarm(&mut self) {
         self.inner_mut().disarm()
+    }
+
+    pub fn export_blackbox(&self) -> Option<Vec<u8>> {
+        self.inner().export_blackbox()
     }
 }

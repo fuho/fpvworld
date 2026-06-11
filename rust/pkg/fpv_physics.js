@@ -79,6 +79,21 @@ export class WasmSimulation {
         return ret >>> 0;
     }
     /**
+     * Betaflight .bbl bytes of the drone's last (or in-progress) blackbox
+     * session; empty array when nothing has been recorded.
+     * @param {number} drone_id
+     * @returns {Uint8Array}
+     */
+    export_blackbox(drone_id) {
+        const ret = wasm.wasmsimulation_export_blackbox(this.__wbg_ptr, drone_id);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * @param {number} drone_id
      * @returns {any}
      */
@@ -308,6 +323,11 @@ function getArrayJsValueFromWasm0(ptr, len) {
 function getArrayU32FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
+function getArrayU8FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
 }
 
 let cachedDataViewMemory0 = null;

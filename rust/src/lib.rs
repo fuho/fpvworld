@@ -1,4 +1,5 @@
 pub mod battery;
+pub mod blackbox;
 pub mod config;
 pub mod controller;
 pub mod drone;
@@ -97,6 +98,16 @@ impl WasmSimulation {
 
     pub fn step(&mut self, dt: f64) {
         self.sim.step(dt);
+    }
+
+    /// Betaflight .bbl bytes of the drone's last (or in-progress) blackbox
+    /// session; empty array when nothing has been recorded.
+    pub fn export_blackbox(&self, drone_id: DroneId) -> Result<Vec<u8>, JsError> {
+        let drone = self
+            .sim
+            .get_drone(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        Ok(drone.engine.export_blackbox().unwrap_or_default())
     }
 
     pub fn get_drone_state(&self, drone_id: DroneId) -> Result<JsValue, JsError> {

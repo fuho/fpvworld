@@ -11,6 +11,11 @@ export class WasmSimulation {
     bind_controller(controller_id: number, drone_id: number): boolean;
     disarm_drone(drone_id: number): void;
     drone_count(): number;
+    /**
+     * Betaflight .bbl bytes of the drone's last (or in-progress) blackbox
+     * session; empty array when nothing has been recorded.
+     */
+    export_blackbox(drone_id: number): Uint8Array;
     get_drone_config(drone_id: number): any;
     get_drone_state(drone_id: number): any;
     /**
@@ -51,6 +56,7 @@ export interface InitOutput {
     readonly wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_drone_count: (a: number) => number;
+    readonly wasmsimulation_export_blackbox: (a: number, b: number) => [number, number, number, number];
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_gates: (a: number) => [number, number, number];

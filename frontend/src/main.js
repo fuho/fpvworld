@@ -53,6 +53,28 @@ function spawnX(droneId) {
   return (droneId - 1) * 1.5;
 }
 
+// Download the active drone's blackbox session (L key). Sessions run
+// arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
+function downloadBlackbox() {
+  let bytes;
+  try {
+    bytes = sim.export_blackbox(activeDroneId);
+  } catch (e) {
+    console.error('Blackbox export failed:', e);
+    return;
+  }
+  if (!bytes || bytes.length === 0) {
+    console.log('Blackbox: nothing recorded yet (arm and fly first)');
+    return;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+  a.download = `fpvsim_${droneNames[activeDroneId]?.replace(/\s+/g, '_') || 'drone'}_${stamp}.bbl`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 async function main() {
   sim = await initWasm();
   initInput();
@@ -148,6 +170,10 @@ function gameLoop(now) {
 
   if (mergedActions.toggleAirmode) {
     toggleKeyboardAirmode();
+  }
+
+  if (mergedActions.downloadBlackbox) {
+    downloadBlackbox();
   }
 
   if (mergedActions.reset) {

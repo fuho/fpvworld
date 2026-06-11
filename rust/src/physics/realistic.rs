@@ -4,6 +4,7 @@ use glam::{DQuat, DVec3};
 
 use super::PhysicsEngine;
 use crate::battery::BatteryModel;
+use crate::blackbox::{BbFrame, Blackbox};
 use crate::config;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState, FlightMode, MotorState};
@@ -38,6 +39,13 @@ pub struct RealisticPhysics {
     rc_acc: f64,
     /// PT3 RC smoothing on throttle/roll/pitch/yaw, BF rc_smoothing-style.
     rc_smooth: [Pt3Filter; 4],
+    /// Per-arm-session blackbox; gyro/setpoint/rc staged here by the FC in
+    /// Betaflight axis order (roll, pitch, yaw / nose-up & yaw-right +).
+    blackbox: Blackbox,
+    bb_gyro: [f64; 3],
+    bb_setpoint: [f64; 3],
+    bb_rc: [f64; 4],
+    bb_looptime_us: u32,
 }
 
 /// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
@@ -117,6 +125,11 @@ impl RealisticPhysics {
             rc_frame: ControllerInput::default(),
             rc_acc: f64::MAX, // latch a fresh frame on the very first step
             rc_smooth: [Pt3Filter::new(rc_smoothing_cutoff_hz(config.fc.rc_link_hz)); 4],
+            blackbox: Blackbox::new(),
+            bb_gyro: [0.0; 3],
+            bb_setpoint: [0.0; 3],
+            bb_rc: [0.0; 4],
+            bb_looptime_us: 1000,
             config,
         }
     }
@@ -214,6 +227,12 @@ impl RealisticPhysics {
         let out_y = self.pid_roll.update_with_ff(target_y, stick_y, gyro.y, dt);
         let out_z = self.pid_yaw.update(target_z, gyro.z, dt);
 
+        // Stage blackbox data in BF axis order (roll, pitch, yaw); our +x is
+        // BF pitch-positive (nose up), yaw flips (BF yaw-right positive).
+        self.bb_gyro = [gyro.y, gyro.x, -gyro.z];
+        self.bb_setpoint = [target_y, target_x, -target_z];
+        self.bb_rc = [roll_st, -pitch_st, yaw_st, throttle_st];
+
         let throttle = throttle_st.clamp(0.0, 1.0);
         let mut mix = mix_motors(throttle, out_x, out_y, out_z, &self.config.motors);
 
@@ -225,6 +244,34 @@ impl RealisticPhysics {
             }
         }
         mix
+    }
+
+    fn record_blackbox_frame(&mut self, mix: &[f64], dt: f64) {
+        if !self.blackbox.is_recording() {
+            return;
+        }
+        self.bb_looptime_us = (dt * 1e6).round().max(1.0) as u32;
+        let roll = self.pid_roll.last_terms();
+        let pitch = self.pid_pitch.last_terms();
+        let yaw = self.pid_yaw.last_terms();
+        let mut frame = BbFrame {
+            gyro: self.bb_gyro,
+            setpoint: self.bb_setpoint,
+            rc: self.bb_rc,
+            throttle: self.bb_rc[3],
+            axis_p: [roll.p, pitch.p, -yaw.p],
+            axis_i: [roll.i, pitch.i, -yaw.i],
+            axis_d: [roll.d, pitch.d, -yaw.d],
+            axis_f: [roll.ff, pitch.ff, -yaw.ff],
+            vbat_v: self.state.battery_voltage,
+            amperage_a: self.state.battery_current_a,
+            ..Default::default()
+        };
+        for (i, m) in self.state.motors.iter().enumerate().take(4) {
+            frame.motor[i] = mix.get(i).copied().unwrap_or(0.0);
+            frame.rpm[i] = m.current_rpm;
+        }
+        self.blackbox.push(frame, dt);
     }
 
     /// Motors and battery form one electrical circuit: the pack terminal
@@ -407,6 +454,13 @@ impl PhysicsEngine for RealisticPhysics {
         };
         self.update_power_train(&mix, dt);
 
+        if self.state.armed {
+            self.record_blackbox_frame(&mix, dt);
+        } else if self.blackbox.is_recording() {
+            // Covers crash/battery-death disarms that bypass disarm().
+            self.blackbox.stop();
+        }
+
         let (force, torque) = self.calculate_forces();
         let mass = self.config.total_mass_kg();
         let moi = self.config.moment_of_inertia();
@@ -523,11 +577,20 @@ impl PhysicsEngine for RealisticPhysics {
         self.state.armed = true;
         self.state.crashed = false;
         self.reset_fc();
+        self.blackbox.start();
     }
 
     fn disarm(&mut self) {
         // Cut power; the rotors spin down via back-EMF braking in step().
         self.state.armed = false;
+        self.blackbox.stop();
+    }
+
+    fn export_blackbox(&self) -> Option<Vec<u8>> {
+        if self.blackbox.frame_count() == 0 {
+            return None;
+        }
+        Some(self.blackbox.export(&self.config, self.bb_looptime_us))
     }
 }
 
@@ -956,6 +1019,38 @@ mod tests {
             floor_off < floor_on * 0.2,
             "without airmode the unloaded pair should wind down: {floor_off} vs {floor_on}"
         );
+    }
+
+    #[test]
+    fn test_blackbox_records_armed_flight() {
+        let mut physics = airborne();
+        assert!(physics.export_blackbox().is_none(), "nothing recorded yet");
+        // arm() in airborne() started a session.
+        let input = input_with(0.65, 0.0, 0.0, 0.5);
+        for _ in 0..200 {
+            physics.step(0.001, &input);
+        }
+        physics.disarm();
+        // Disarmed steps must not extend the log.
+        for _ in 0..100 {
+            physics.step(0.001, &input);
+        }
+        let bytes = physics.export_blackbox().expect("session should export");
+        let head = String::from_utf8_lossy(&bytes[..300]).to_string();
+        assert!(head.contains("H Product:Blackbox flight data recorder"));
+        assert!(head.contains("H Data version:2"));
+        // 200 armed steps -> 200 frames; ~10+ bytes each after the header.
+        assert!(
+            bytes.len() > 2000 + 200 * 10,
+            "200 frames should produce a few KB, got {}",
+            bytes.len()
+        );
+
+        // Re-arming starts a fresh session.
+        physics.arm();
+        physics.step(0.001, &input);
+        let fresh = physics.export_blackbox().expect("fresh session");
+        assert!(fresh.len() < bytes.len() / 4, "new session must start empty");
     }
 
     #[test]
