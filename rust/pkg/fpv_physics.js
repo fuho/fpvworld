@@ -164,11 +164,12 @@ export class WasmSimulation {
         return this;
     }
     /**
-     * Predicted CoG path for the next `horizon_s` seconds assuming the
+     * Predicted flight for the next `horizon_s` seconds assuming the
      * drone's controller input stays as it is now: a detached copy of the
      * physics engine is stepped at `dt`, sampling every `stride` steps.
      * Crashes don't stop it — the path continues through the tumble.
-     * Flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame.
+     * Flat samples of 8 in the physics frame: [x, y, z, qx, qy, qz, qw,
+     * event] with event = 1.0 when that window hit terrain/geometry.
      * @param {number} drone_id
      * @param {number} horizon_s
      * @param {number} dt

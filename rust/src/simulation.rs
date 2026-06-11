@@ -212,12 +212,15 @@ impl Simulation {
     }
 
     /// Forward-simulate one drone for `horizon_s`, holding its controller
-    /// input exactly as it is now, and sample the CoG every `stride` physics
-    /// steps. The detached engine runs through the same ground contact and
-    /// world-geometry collisions as the live loop, so a predicted crash
-    /// disarms it and the path continues through the tumble and slide.
-    /// Returns a flat [x0, y0, z0, x1, y1, z1, ...] in the physics frame,
-    /// starting at the current position; None for an unknown drone.
+    /// input exactly as it is now, and sample the state every `stride`
+    /// physics steps. The detached engine runs through the same ground
+    /// contact and world-geometry collisions as the live loop, so a
+    /// predicted crash disarms it and the path continues through the tumble
+    /// and slide. Each sample is 8 numbers in the physics frame:
+    /// [x, y, z, qx, qy, qz, qw, event] where event is 1.0 when the drone
+    /// hit something during that sample's window (terrain touchdown or world
+    /// geometry), else 0.0. Starts at the current state; None for an
+    /// unknown drone.
     pub fn predict_trajectory(
         &self,
         drone_id: DroneId,
@@ -239,17 +242,39 @@ impl Simulation {
         let steps = (horizon_s / dt).round().max(1.0) as usize;
         let stride = stride.max(1);
 
-        let mut path = Vec::with_capacity((steps / stride + 2) * 3);
-        let p = engine.get_state().position;
-        path.extend_from_slice(&[p.x, p.y, p.z]);
+        let mut path = Vec::with_capacity((steps / stride + 2) * 8);
+        let push_sample = |path: &mut Vec<f64>, s: &DroneState, event: bool| {
+            let p = s.position;
+            let q = s.orientation;
+            path.extend_from_slice(&[
+                p.x,
+                p.y,
+                p.z,
+                q.x,
+                q.y,
+                q.z,
+                q.w,
+                if event { 1.0 } else { 0.0 },
+            ]);
+        };
+        push_sample(&mut path, engine.get_state(), false);
+
+        let mut was_on_ground = engine.get_state().on_ground;
+        let mut window_hit = false;
         for k in 1..=steps {
             engine.step(dt, &input);
-            if self.world.resolve_collisions(engine.state_mut(), radius) {
+            let collided = self.world.resolve_collisions(engine.state_mut(), radius);
+            if collided {
                 engine.disarm();
             }
+            // Mark touchdown edges, not continuous ground contact: a slide
+            // is one path segment on the terrain, not a wall of markers.
+            let on_ground = engine.get_state().on_ground;
+            window_hit |= collided || (on_ground && !was_on_ground);
+            was_on_ground = on_ground;
             if k % stride == 0 {
-                let p = engine.get_state().position;
-                path.extend_from_slice(&[p.x, p.y, p.z]);
+                push_sample(&mut path, engine.get_state(), window_hit);
+                window_hit = false;
             }
         }
         Some(path)
@@ -380,7 +405,7 @@ mod tests {
         let (sim, id) = build();
         let before = sim.get_drone(id).unwrap().get_state().clone();
         let path = sim.predict_trajectory(id, 1.0, 0.001, 100).unwrap();
-        assert_eq!(path.len(), 3 * 11, "start point + 10 samples");
+        assert_eq!(path.len(), 8 * 11, "start point + 10 samples, 8 numbers each");
         let after = sim.get_drone(id).unwrap().get_state();
         assert_eq!(before.position, after.position, "prediction must not move the live drone");
         assert_eq!(before.linear_velocity, after.linear_velocity);
@@ -392,7 +417,7 @@ mod tests {
         }
         let live_pos = live.get_drone(live_id).unwrap().get_state().position;
         let n = path.len();
-        let predicted = glam::DVec3::new(path[n - 3], path[n - 2], path[n - 1]);
+        let predicted = glam::DVec3::new(path[n - 8], path[n - 7], path[n - 6]);
         assert!(
             (predicted - live_pos).length() < 1e-9,
             "predicted endpoint {predicted:?} must match live flight {live_pos:?}"
@@ -411,13 +436,24 @@ mod tests {
             .set_position(glam::DVec3::new(0.0, 0.0, 8.0));
 
         let path = sim.predict_trajectory(id, 5.0, 0.001, 50).unwrap();
-        assert_eq!(path.len(), 3 * 101);
+        assert_eq!(path.len(), 8 * 101);
         let ground = sim.world().terrain.height_at(0.0, 0.0);
-        let final_z = path[path.len() - 1];
+        let final_z = path[path.len() - 6];
         assert!(
             (final_z - ground).abs() < 0.05,
             "an 8 m free-fall must end resting on the ground within 5 s, z = {final_z}"
         );
+        // The impact must be flagged on exactly the touchdown samples: at
+        // least one event, and none before the fall reaches the ground.
+        let events: Vec<usize> = (0..path.len() / 8).filter(|i| path[i * 8 + 7] > 0.5).collect();
+        assert!(!events.is_empty(), "a hard touchdown must flag an event");
+        let first = events[0];
+        assert!(
+            path[first * 8 + 2] - ground < 0.5,
+            "first event must be near the ground, z = {}",
+            path[first * 8 + 2]
+        );
+        assert!(first > 10, "free-fall from 8 m takes >0.5 s, event at sample {first}");
     }
 
     #[test]

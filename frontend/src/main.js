@@ -32,7 +32,8 @@ let droneConfigs = new Map();
 let wasCrashed = false;
 let paused = false;
 // Predicted-path horizon in seconds; 0 = off. Y cycles through these.
-const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10];
+const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
+let lastPredictionMs = 0;
 let predictionHorizon = 0;
 // Sample the predicted CoG every N physics steps: 1 kHz / 20 = 50 points/s.
 const PREDICTION_STRIDE = 20;
@@ -187,8 +188,9 @@ async function main() {
   controllerId = sim.add_controller();
   sim.bind_controller(controllerId, 0);
 
-  // Console/debug handle (HMR-safe, unlike importing the module twice).
+  // Console/debug handles (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
+  window.fpvRenderer = renderer;
 
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
@@ -338,13 +340,19 @@ function gameLoop(now) {
       perfSimSteps++;
     }
   }
-  // Predicted CoG path under held sticks, recomputed every frame on a
-  // detached engine clone (works while paused too — handy for inspecting a
-  // frozen moment). Counted into the sim-load perf number on purpose.
+  // Predicted flight under held sticks, recomputed on a detached engine
+  // clone (works while paused too — handy for inspecting a frozen moment).
+  // Counted into the sim-load perf number on purpose. Long horizons cost
+  // real CPU (20 s = 20k physics steps), so past 5 s recompute at ~30 Hz;
+  // the FPV ribbon anchor still follows the camera every rendered frame.
   if (predictionHorizon > 0) {
-    renderer.setTrajectory(
-      sim.predict_trajectory(activeDroneId, predictionHorizon, PHYSICS_DT, PREDICTION_STRIDE),
-    );
+    const interval = predictionHorizon > 5 ? 33 : 0;
+    if (now - lastPredictionMs >= interval) {
+      lastPredictionMs = now;
+      renderer.setTrajectory(
+        sim.predict_trajectory(activeDroneId, predictionHorizon, PHYSICS_DT, PREDICTION_STRIDE),
+      );
+    }
   } else {
     renderer.setTrajectory(null);
   }

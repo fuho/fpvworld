@@ -1,5 +1,5 @@
-export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
-export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
+export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';
@@ -22,6 +22,8 @@ export class ControllerMapping {
     this.buttons = Array.from({ length: buttonCount }, () => ({ role: 'none' }));
     this.previousButtons = Array.from({ length: buttonCount }, () => false);
     this.previousAxisButtons = Array.from({ length: axisCount }, () => false);
+    // First getButtonActions poll only records switch positions (see below).
+    this.axisButtonsPrimed = false;
     this.cameraAngle = 30;
     this.load();
   }
@@ -212,6 +214,7 @@ export class ControllerMapping {
           case 'arm': actions.toggleArm = true; break;
           case 'reset': actions.reset = true; break;
           case 'switchCamera': actions.switchCamera = true; break;
+          case 'pause': actions.togglePause = true; break;
           case 'selectDrone1': actions.selectDrone0 = true; break;
           case 'selectDrone2': actions.selectDrone1 = true; break;
           case 'selectDrone3': actions.selectDrone2 = true; break;
@@ -224,19 +227,23 @@ export class ControllerMapping {
     for (let i = 0; i < this.axisCount; i++) {
       const role = this.axes[i].role;
       if (!BUTTON_ROLES.includes(role) || role === 'none') continue;
-      
+
       let val = gamepad.axes[i] || 0;
       if (this.axes[i].inverted) val = -val;
-      
+
       const current = Math.abs(val) > AXIS_BUTTON_THRESHOLD;
       const previous = this.previousAxisButtons[i];
       this.previousAxisButtons[i] = current;
 
-      if (current && !previous) {
+      // A switch resting deflected on the very first poll is its position,
+      // not a flip: don't fire (a pause switch left high would otherwise
+      // freeze the sim the moment the radio connects).
+      if (current && !previous && this.axisButtonsPrimed) {
         switch (role) {
           case 'arm': actions.toggleArm = true; break;
           case 'reset': actions.reset = true; break;
           case 'switchCamera': actions.switchCamera = true; break;
+          case 'pause': actions.togglePause = true; break;
           case 'selectDrone1': actions.selectDrone0 = true; break;
           case 'selectDrone2': actions.selectDrone1 = true; break;
           case 'selectDrone3': actions.selectDrone2 = true; break;
@@ -245,6 +252,7 @@ export class ControllerMapping {
         }
       }
     }
+    this.axisButtonsPrimed = true;
 
     return actions;
   }
