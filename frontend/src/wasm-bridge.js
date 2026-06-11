@@ -19,3 +19,8 @@ export function getSim() {
 export function isInitialized() {
   return initialized;
 }
+
+// Preset names baked into the WASM module (static, no sim instance needed).
+export function listPresets() {
+  return WasmSimulation.list_presets();
+}

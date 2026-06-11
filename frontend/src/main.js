@@ -5,6 +5,7 @@ import { Renderer } from './renderer.js';
 import { updateUI } from './ui.js';
 import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
 import { toggleConfiguratorPanel, refreshConfiguratorPanel } from './configurator-panel.js';
+import { toggleDroneManagerPanel, refreshDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 
@@ -24,8 +25,9 @@ let controllerId = 0;
 let armed = false;
 let accumulator = 0;
 let lastTime = 0;
-let droneConfigs = [];
-let droneNames = [];
+// Drone ids are sparse once drones can be removed, so bookkeeping is keyed
+// by droneId (names live on the configs).
+let droneConfigs = new Map();
 let wasCrashed = false;
 
 function flashCrash() {
@@ -40,10 +42,10 @@ function flashCrash() {
 function applyActiveConfig(cfg) {
   sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
   const fresh = sim.get_drone_config(activeDroneId);
-  droneConfigs[activeDroneId] = fresh;
-  droneNames[activeDroneId] = fresh.name;
+  droneConfigs.set(activeDroneId, fresh);
   renderer.removeDrone(activeDroneId);
   renderer.addDrone(activeDroneId, fresh);
+  refreshDroneManagerPanel(); // the name shown in the list may have changed
 }
 
 // Rolling perf counters, folded into `perf` once per second.
@@ -53,10 +55,65 @@ let perfSimSteps = 0;
 let perfSimTimeMs = 0;
 let perfWindowStart = 0;
 
-// Spread the drones out at spawn so they don't overlap at the origin.
+// Spread the drones out at spawn so they don't overlap at the origin. Keyed
+// on the droneId, which stays distinct even after removals leave ids sparse.
 function spawnX(droneId) {
   return (droneId - 1) * 1.5;
 }
+
+// Shared selection routine for the number-row keys and the manager panel.
+function selectDrone(droneId) {
+  sim.disarm_drone(activeDroneId); // leave the previous drone disarmed
+  activeDroneId = droneId;
+  armed = false;
+  sim.disarm_drone(activeDroneId);
+  // Steer the controller at the newly selected drone.
+  sim.bind_controller(controllerId, activeDroneId);
+  refreshTuningPanel();
+  refreshConfiguratorPanel();
+  refreshDroneManagerPanel();
+  resetTelemetryChart();
+  wasCrashed = false; // re-arm the crash flash for the new drone
+}
+
+// Add a drone (disarmed) from a preset. Returns its id, or null when the
+// number row is already full.
+function addDroneFromPreset(preset) {
+  if (sim.drone_count() >= MAX_DRONES) return null;
+  const droneId = sim.add_drone(preset);
+  const config = sim.get_drone_config(droneId);
+  droneConfigs.set(droneId, config);
+  renderer.addDrone(droneId, config);
+  sim.set_drone_position(droneId, spawnX(droneId), 0, 0);
+  refreshDroneManagerPanel();
+  return droneId;
+}
+
+function removeDroneById(droneId) {
+  const ids = sim.list_drones();
+  if (ids.length <= 1) return false; // never remove the last drone
+  if (droneId === activeDroneId) {
+    sim.disarm_drone(droneId);
+    armed = false;
+    selectDrone(ids.find((id) => id !== droneId)); // first remaining drone
+  }
+  sim.remove_drone(droneId);
+  renderer.removeDrone(droneId);
+  droneConfigs.delete(droneId);
+  refreshDroneManagerPanel();
+  return true;
+}
+
+// Callbacks handed to the drone manager panel (lazy: sim/renderer exist by
+// the time the panel can be opened).
+const droneManagerCtx = {
+  listDroneIds: () => sim.list_drones(),
+  getActiveDroneId: () => activeDroneId,
+  getDroneName: (id) => droneConfigs.get(id)?.name || `Drone ${id}`,
+  selectDrone,
+  addDrone: addDroneFromPreset,
+  removeDrone: removeDroneById,
+};
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -75,7 +132,7 @@ function downloadBlackbox() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-  a.download = `fpvsim_${droneNames[activeDroneId]?.replace(/\s+/g, '_') || 'drone'}_${stamp}.bbl`;
+  a.download = `fpvsim_${droneConfigs.get(activeDroneId)?.name?.replace(/\s+/g, '_') || 'drone'}_${stamp}.bbl`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -90,13 +147,8 @@ async function main() {
   renderer.addGates(sim.get_gates());
 
   const presets = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
-  for (let i = 0; i < presets.length; i++) {
-    const droneId = sim.add_drone(presets[i]);
-    const config = sim.get_drone_config(droneId);
-    droneConfigs.push(config);
-    droneNames.push(config.name);
-    renderer.addDrone(droneId, config);
-    sim.set_drone_position(droneId, spawnX(i), 0, 0);
+  for (const preset of presets) {
+    addDroneFromPreset(preset);
   }
 
   controllerId = sim.add_controller();
@@ -200,6 +252,10 @@ function gameLoop(now) {
     toggleConfiguratorPanel(() => sim.get_drone_config(activeDroneId), applyActiveConfig);
   }
 
+  if (mergedActions.toggleDroneManager) {
+    toggleDroneManagerPanel(droneManagerCtx);
+  }
+
   if (mergedActions.cameraAnglePresetUp && mapping) {
     mapping.cameraAnglePresetUp();
   }
@@ -208,18 +264,12 @@ function gameLoop(now) {
     mapping.cameraAnglePresetDown();
   }
 
-  for (let i = 0; i < 3; i++) {
-    const actionKey = `selectDrone${i}`;
-    if (mergedActions[actionKey] && i < droneConfigs.length) {
-      sim.disarm_drone(activeDroneId); // leave the previous drone disarmed
-      activeDroneId = i;
-      armed = false;
-      sim.disarm_drone(activeDroneId);
-      // Steer the controller at the newly selected drone.
-      sim.bind_controller(controllerId, activeDroneId);
-      refreshTuningPanel();
-      refreshConfiguratorPanel();
-      resetTelemetryChart();
+  // Number key i selects the i-th drone in list_drones() order (ids are
+  // sparse after removals, so the slot index is not the drone id).
+  for (let i = 0; i < MAX_DRONES; i++) {
+    if (mergedActions[`selectDrone${i}`]) {
+      const droneIds = sim.list_drones();
+      if (i < droneIds.length) selectDrone(droneIds[i]);
     }
   }
 
@@ -249,7 +299,7 @@ function gameLoop(now) {
   const droneIds = sim.list_drones();
   for (const id of droneIds) {
     const state = sim.get_drone_state(id);
-    const config = droneConfigs[id];
+    const config = droneConfigs.get(id);
     renderer.updateDrone(id, state, config);
   }
 
@@ -258,7 +308,7 @@ function gameLoop(now) {
   }
 
   const activeState = sim.get_drone_state(activeDroneId);
-  const activeConfig = droneConfigs[activeDroneId];
+  const activeConfig = droneConfigs.get(activeDroneId);
   if (activeState && activeConfig) {
     renderer.updateDebugView(activeState, activeConfig);
   }
@@ -272,7 +322,7 @@ function gameLoop(now) {
 
   updateUI(
     activeState,
-    droneNames[activeDroneId] || 'Unknown',
+    activeConfig?.name || 'Unknown',
     renderer.getCameraMode(),
     armed,
     mapping ? mapping.getCameraAngle() : 30,

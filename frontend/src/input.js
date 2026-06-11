@@ -23,9 +23,16 @@ const KEY_MAP = {
   'KeyF': 'cycleFlightMode',
   'KeyB': 'toggleAirmode',
   'KeyL': 'downloadBlackbox',
+  'KeyN': 'toggleDroneManager',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
+  'Digit4': 'selectDrone3',
+  'Digit5': 'selectDrone4',
+  'Digit6': 'selectDrone5',
+  'Digit7': 'selectDrone6',
+  'Digit8': 'selectDrone7',
+  'Digit9': 'selectDrone8',
 };
 
 let controllerMapping = null;
