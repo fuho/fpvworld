@@ -8,6 +8,7 @@ import { toggleConfiguratorPanel, refreshConfiguratorPanel } from './configurato
 import { toggleDroneManagerPanel, refreshDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
+import { getJsonDrone } from './drone-library.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -83,17 +84,36 @@ function selectDrone(droneId) {
   wasCrashed = false; // re-arm the crash flash for the new drone
 }
 
-// Add a drone (disarmed) from a preset. Returns its id, or null when the
-// number row is already full.
-function addDroneFromPreset(preset) {
-  if (sim.drone_count() >= MAX_DRONES) return null;
-  const droneId = sim.add_drone(preset);
+// Shared bookkeeping once the sim has accepted a new drone: cache its
+// canonical config, build the mesh, and park it on its spawn slot.
+function registerNewDrone(droneId) {
   const config = sim.get_drone_config(droneId);
   droneConfigs.set(droneId, config);
   renderer.addDrone(droneId, config);
   sim.set_drone_position(droneId, spawnX(droneId), 0, 0);
   refreshDroneManagerPanel();
   return droneId;
+}
+
+// Add a drone (disarmed) from a preset. Returns its id, or null when the
+// number row is already full.
+function addDroneFromPreset(preset) {
+  if (sim.drone_count() >= MAX_DRONES) return null;
+  return registerNewDrone(sim.add_drone(preset));
+}
+
+// Add a drone from a bundled frontend/drones/*.json config (drone-library).
+// Same bookkeeping as presets; spawns via add_drone_from_json.
+function addDroneFromLibrary(key) {
+  if (sim.drone_count() >= MAX_DRONES) return null;
+  const config = getJsonDrone(key);
+  if (!config) return null;
+  try {
+    return registerNewDrone(sim.add_drone_from_json(JSON.stringify(config)));
+  } catch (e) {
+    console.error(`Failed to add drone from ${key}.json:`, e);
+    return null;
+  }
 }
 
 function removeDroneById(droneId) {
@@ -119,6 +139,7 @@ const droneManagerCtx = {
   getDroneName: (id) => droneConfigs.get(id)?.name || `Drone ${id}`,
   selectDrone,
   addDrone: addDroneFromPreset,
+  addDroneFromLibrary,
   removeDrone: removeDroneById,
 };
 
