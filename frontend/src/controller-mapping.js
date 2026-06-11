@@ -119,11 +119,11 @@ export class ControllerMapping {
 
   cameraAnglePresetUp() {
     const idx = CAMERA_ANGLE_PRESETS.indexOf(this.cameraAngle);
-    if (idx < CAMERA_ANGLE_PRESETS.length - 1) {
-      this.setCameraAngle(CAMERA_ANGLE_PRESETS[idx + 1]);
-    } else if (idx === -1) {
+    if (idx === -1) {
       const next = CAMERA_ANGLE_PRESETS.find(a => a > this.cameraAngle);
       if (next !== undefined) this.setCameraAngle(next);
+    } else if (idx < CAMERA_ANGLE_PRESETS.length - 1) {
+      this.setCameraAngle(CAMERA_ANGLE_PRESETS[idx + 1]);
     }
   }
 

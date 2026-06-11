@@ -281,16 +281,11 @@ describe('cameraAnglePreset', () => {
     expect(m.getCameraAngle()).toBe(0);
   });
 
-  it('presetUp from off-preset value: current code takes idx=-1 into the first branch, wrapping to CAMERA_ANGLE_PRESETS[0]=-10', () => {
-    // NOTE: cameraAnglePresetUp has a latent bug — when idx is -1,
-    // the condition (idx < length-1) is true (-1 < 6) so it uses
-    // CAMERA_ANGLE_PRESETS[idx+1] = CAMERA_ANGLE_PRESETS[0] = -10
-    // rather than finding the next higher preset. This test documents
-    // the CURRENT behavior so a future fix is visible.
+  it('presetUp from off-preset value moves to next higher preset', () => {
     const m = freshMapping();
     m.setCameraAngle(15);
     m.cameraAnglePresetUp();
-    expect(m.getCameraAngle()).toBe(-10);
+    expect(m.getCameraAngle()).toBe(20);
   });
 
   it('presetDown from off-preset value moves to next lower preset', () => {
