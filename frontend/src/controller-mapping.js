@@ -156,7 +156,10 @@ export class ControllerMapping {
           input.aux2 = val;
           break;
         case 'cameraAngle':
-          input.cameraAngle = -10 + ((val + 1) / 2) * 60;
+          // Drive the stored angle so getCameraAngle() (renderer + UI) follows
+          // the pot. Not persisted per frame; presets/select still save.
+          this.cameraAngle = Math.round(-10 + ((val + 1) / 2) * 60);
+          input.cameraAngle = this.cameraAngle;
           break;
       }
     }
