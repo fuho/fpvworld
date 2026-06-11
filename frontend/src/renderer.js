@@ -538,6 +538,13 @@ export class Renderer {
     const mesh = this.droneMeshes.get(id);
     if (mesh) {
       this.scene.remove(mesh);
+      mesh.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) m.dispose();
+        }
+      });
       this.droneMeshes.delete(id);
     }
   }
