@@ -168,12 +168,17 @@ export class Renderer {
     // a whisper of blue "moonlight" keeps night flyable.
     const sunColor = new THREE.Color(0xfff4e0).lerp(new THREE.Color(0xff9a40), warmth);
     const moonColor = new THREE.Color(0x8aa4d0);
-    this.sunLight.color.copy(dayness > 0.02 ? sunColor : moonColor);
-    this.sunLight.intensity = 0.08 + 1.3 * dayness;
-    // Wide cascade mirrors the sun color but stays at 0 intensity —
-    // it casts shadows only and adds no extra diffuse illumination.
-    this.wideSunLight.color.copy(this.sunLight.color);
-    this.wideSunLight.intensity = 0;
+    // Poor-man's CSM: split the total sun intensity 50/50 between the near
+    // and wide cascades so both cast real shadows.  Within 70 m both shadow
+    // maps apply → full-depth shadows; beyond 70 m only the wide map applies
+    // → half-depth shadows (fine at distance).  Total diffuse contribution
+    // equals the original single-light value (0.08 + 1.3 * dayness).
+    const totalSunIntensity = 0.08 + 1.3 * dayness;
+    const cascadeColor = dayness > 0.02 ? sunColor : moonColor;
+    this.sunLight.color.copy(cascadeColor);
+    this.sunLight.intensity = totalSunIntensity * 0.5;
+    this.wideSunLight.color.copy(cascadeColor);
+    this.wideSunLight.intensity = totalSunIntensity * 0.5;
 
     this.hemiLight.intensity = 0.1 + 0.4 * dayness;
     this.ambientLight.intensity = 0.08 + 0.18 * dayness;
