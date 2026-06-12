@@ -97,6 +97,12 @@ export function handleActions(mergedActions, ctx) {
     loopState.paused = !loopState.paused;
   }
 
+  // Clean feed: hide everything except the camera view and the hint line
+  // (index.html scopes the CSS to #ui-overlay children).
+  if (mergedActions.toggleHud) {
+    document.body.classList.toggle('hud-hidden');
+  }
+
   if (mergedActions.cyclePrediction) {
     const i = PREDICTION_HORIZONS.indexOf(loopState.predictionHorizon);
     loopState.predictionHorizon = PREDICTION_HORIZONS[(i + 1) % PREDICTION_HORIZONS.length];

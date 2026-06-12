@@ -1,20 +1,43 @@
 import { flashBanner } from './status-banner.js';
 
-export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
-export const BUTTON_ROLES = ['none', 'arm', 'reset', 'switchCamera', 'pause', 'selectDrone1', 'selectDrone2', 'selectDrone3', 'cameraAnglePresetUp', 'cameraAnglePresetDown'];
-
-// Maps a button/axis role string to the action flag it sets in the actions object.
+// Maps a button/axis role string to the action flag it sets in the actions
+// object. Every discrete action the keyboard can fire (input.js KEY_MAP) is
+// listed here, so any control can live on the radio instead.
 export const ROLE_ACTIONS = {
   arm: 'toggleArm',
   reset: 'reset',
+  turtleMode: 'toggleTurtleMode',
   switchCamera: 'switchCamera',
   pause: 'togglePause',
+  flightMode: 'cycleFlightMode',
+  airmode: 'toggleAirmode',
+  godMode: 'toggleGodMode',
+  audio: 'toggleAudio',
+  blackbox: 'downloadBlackbox',
+  prediction: 'cyclePrediction',
+  hud: 'toggleHud',
+  fpvFilter: 'cycleFpvFilter',
+  tuningPanel: 'toggleTuning',
+  configurator: 'toggleConfigurator',
+  droneManager: 'toggleDroneManager',
+  sunPanel: 'toggleSunPanel',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',
+  selectDrone4: 'selectDrone3',
+  selectDrone5: 'selectDrone4',
+  selectDrone6: 'selectDrone5',
+  selectDrone7: 'selectDrone6',
+  selectDrone8: 'selectDrone7',
+  selectDrone9: 'selectDrone8',
   cameraAnglePresetUp: 'cameraAnglePresetUp',
   cameraAnglePresetDown: 'cameraAnglePresetDown',
 };
+
+// Axes additionally carry the analog flight/aux channels; every action role
+// also works on an axis (2/3-position switches discretize to edges below).
+export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', 'aux2', 'cameraAngle', ...Object.keys(ROLE_ACTIONS)];
+export const BUTTON_ROLES = ['none', ...Object.keys(ROLE_ACTIONS)];
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';

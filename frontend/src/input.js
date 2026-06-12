@@ -29,6 +29,7 @@ const KEY_MAP = {
   'KeyK': 'toggleSunPanel',
   'KeyP': 'togglePause',
   'KeyY': 'cyclePrediction',
+  'KeyH': 'toggleHud',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

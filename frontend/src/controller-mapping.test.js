@@ -45,6 +45,12 @@ describe('ROLE_ACTIONS lookup table', () => {
     expect(ROLE_ACTIONS.switchCamera).toBe('switchCamera');
   });
 
+  it('maps turtleMode → toggleTurtleMode, assignable to buttons and axis switches', () => {
+    expect(ROLE_ACTIONS.turtleMode).toBe('toggleTurtleMode');
+    expect(BUTTON_ROLES).toContain('turtleMode');
+    expect(AXIS_ROLES).toContain('turtleMode');
+  });
+
   it('maps pause → togglePause', () => {
     expect(ROLE_ACTIONS.pause).toBe('togglePause');
   });
