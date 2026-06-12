@@ -7,6 +7,7 @@ pub mod filters;
 pub mod imu;
 pub mod mixer;
 pub mod motor;
+pub mod noise;
 pub mod physics;
 pub mod pid;
 pub mod presets;
@@ -246,6 +247,13 @@ impl WasmSimulation {
     pub fn get_terrain(&self) -> Result<JsValue, JsError> {
         serde_wasm_bindgen::to_value(self.sim.world().terrain.as_ref())
             .map_err(|e| JsError::new(&format!("Failed to serialize terrain: {}", e)))
+    }
+
+    /// Launch pad dimensions (origin-centered) so the renderer can draw the
+    /// concrete slab whose plateau is baked into the terrain heightfield.
+    pub fn get_launch_pad(&self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(&self.sim.world().pad)
+            .map_err(|e| JsError::new(&format!("Failed to serialize launch pad: {}", e)))
     }
 
     pub fn list_presets() -> Vec<JsValue> {

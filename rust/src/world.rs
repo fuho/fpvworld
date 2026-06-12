@@ -4,6 +4,7 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::drone::DroneState;
+use crate::noise::{fbm2, TERRAIN_SEED};
 
 /// Fraction of an impact's normal speed kept after bouncing off a gate.
 const GATE_RESTITUTION: f64 = 0.35;
@@ -25,19 +26,67 @@ pub struct Gate {
     pub tube_radius_m: f64,
 }
 
-/// Rolling-hill components: (amplitude m, wavelength m, direction rad, phase).
-/// Slopes stay mostly under ~30 deg so friction can hold a landed quad.
-const TERRAIN_WAVES: [(f64, f64, f64, f64); 5] = [
-    (3.0, 90.0, 0.7, 1.3),
-    (2.2, 61.0, 2.1, 4.0),
-    (1.6, 41.0, 3.9, 0.5),
-    (1.0, 27.0, 5.2, 2.2),
-    (0.4, 17.0, 0.9, 5.1),
-];
-/// The spawn/track area stays flat at z = 0 out to this radius...
-const TERRAIN_FLAT_RADIUS_M: f64 = 30.0;
-/// ...and blends into full hill height by this radius.
-const TERRAIN_FULL_RADIUS_M: f64 = 70.0;
+// The world is an island: a gentle spawn meadow, rolling fBm hills lifted a
+// few meters above sea level (deep valleys flood into lakes), a warped ring
+// of rim mountains, and beyond the ridge everything drops under the sea.
+// The heightfield edge is open water floor, so the bilinear clamp outside
+// the grid continues seafloor forever: there is no invisible wall anywhere —
+// you either climb a visible mountain or splash into visible water.
+
+/// Sea surface height; the renderer draws the water plane here and the
+/// physics counts any touchdown below it as a splash (crash).
+pub const WATER_LEVEL_M: f64 = -1.0;
+/// Open-sea terrain floor beyond the island shore.
+const SEA_FLOOR_M: f64 = -4.0;
+/// Rolling-hill noise amplitude; slopes stay mostly under ~30 deg so
+/// friction can hold a landed quad.
+const HILL_AMP_M: f64 = 16.0;
+/// Base wavelength of the largest hill octave, meters. Short enough that
+/// several swells fit inside the rim ring.
+const HILL_WAVELENGTH_M: f64 = 120.0;
+/// Constant offset into the noise field: picks a patch with character
+/// around the spawn instead of whatever happens to sit at the origin.
+const HILL_OFFSET_M: (f64, f64) = (700.0, 1300.0);
+/// The island interior sits this far above the sea on average, so only the
+/// deepest valleys flood into lakes.
+const HILL_LIFT_M: f64 = 2.0;
+/// Domain-warp strength/scale: bends the noise lattice so hills and the rim
+/// ring don't read as a geometric figure.
+const WARP_AMP_M: f64 = 40.0;
+const WARP_WAVELENGTH_M: f64 = 400.0;
+/// Hills fade to a few percent near the spawn pad and reach full height by
+/// this radius.
+const CENTER_GENTLE_RADIUS_M: f64 = 12.0;
+const CENTER_FULL_RADIUS_M: f64 = 70.0;
+/// Rim mountains: foothills start at the foot radius (warped), the ridge
+/// crests near the crest radius, height RIM_BASE_M +- RIM_VAR_M.
+const RIM_FOOT_M: f64 = 170.0;
+const RIM_CREST_M: f64 = 230.0;
+const RIM_BASE_M: f64 = 30.0;
+const RIM_VAR_M: f64 = 14.0;
+const RIM_WAVELENGTH_M: f64 = 110.0;
+/// Past the ridge the island falls into the sea (unwarped radius, so the
+/// grid edge is guaranteed to be open water).
+const SHORE_START_M: f64 = 235.0;
+const SHORE_END_M: f64 = 290.0;
+
+/// Concrete launch slab at the origin: its top is the spawn surface, baked
+/// into the heightfield as an exact plateau (it aligns with the 2 m grid).
+#[derive(Debug, Clone, Serialize)]
+pub struct LaunchPad {
+    /// Half edge length of the square slab, meters.
+    pub half_extent_m: f64,
+    /// Height of the slab surface above z = 0.
+    pub top_m: f64,
+    /// Visual thickness; the box sinks below grade to hide the terrain seam.
+    pub thickness_m: f64,
+}
+
+impl LaunchPad {
+    pub fn standard() -> Self {
+        Self { half_extent_m: 4.0, top_m: 0.35, thickness_m: 0.5 }
+    }
+}
 
 /// Heightfield terrain: a square grid of heights centered on the origin,
 /// sampled bilinearly. Physics and the renderer read the same grid, so the
@@ -52,6 +101,9 @@ pub struct Terrain {
     pub samples: usize,
     /// Row-major heights: index iy * samples + ix; x and y from -size/2.
     pub heights: Vec<f32>,
+    /// Sea surface height: the renderer draws the water plane here and a
+    /// touchdown on terrain below it counts as a splash.
+    pub water_level_m: f64,
 }
 
 fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
@@ -61,12 +113,47 @@ fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
 
 impl Terrain {
     fn analytic_height(x: f64, y: f64) -> f64 {
-        let mut h = 0.0;
-        for (amp, wavelength, dir, phase) in TERRAIN_WAVES {
-            let u = x * dir.cos() + y * dir.sin();
-            h += amp * (std::f64::consts::TAU / wavelength * u + phase).sin();
+        // The slab plateau wins outright; the grid samples it exactly, and
+        // bilinear interpolation bevels only the one-cell skirt around it.
+        let pad = LaunchPad::standard();
+        if x.abs() <= pad.half_extent_m && y.abs() <= pad.half_extent_m {
+            return pad.top_m;
         }
-        h * smoothstep(TERRAIN_FLAT_RADIUS_M, TERRAIN_FULL_RADIUS_M, x.hypot(y))
+
+        // Domain-warped coordinates: hills and the rim ring follow these so
+        // nothing reads as a lattice or a circle.
+        let wx = x + WARP_AMP_M * fbm2(x / WARP_WAVELENGTH_M, y / WARP_WAVELENGTH_M, 2, TERRAIN_SEED ^ 0x0001_0000);
+        let wy = y + WARP_AMP_M * fbm2(x / WARP_WAVELENGTH_M, y / WARP_WAVELENGTH_M, 2, TERRAIN_SEED ^ 0x0002_0000);
+        let r = x.hypot(y);
+        let rw = wx.hypot(wy);
+
+        // Rolling hills on an island base lifted above the sea; deep valleys
+        // dip below WATER_LEVEL_M and flood into lakes. The spawn
+        // surroundings stay gentle (but never dead flat).
+        let hills = HILL_LIFT_M
+            + HILL_AMP_M
+                * fbm2(
+                    (wx + HILL_OFFSET_M.0) / HILL_WAVELENGTH_M,
+                    (wy + HILL_OFFSET_M.1) / HILL_WAVELENGTH_M,
+                    5,
+                    TERRAIN_SEED,
+                );
+        let hills =
+            hills * (0.06 + 0.94 * smoothstep(CENTER_GENTLE_RADIUS_M, CENTER_FULL_RADIUS_M, r));
+
+        // Rim mountain ring on the warped radius; t^2 keeps the foothills
+        // gentle where the outer gates sit.
+        let t = smoothstep(RIM_FOOT_M, RIM_CREST_M, rw);
+        let rim = t
+            * t
+            * (RIM_BASE_M
+                + RIM_VAR_M * fbm2(x / RIM_WAVELENGTH_M, y / RIM_WAVELENGTH_M, 3, TERRAIN_SEED ^ 0x0003_0000));
+
+        // Past the ridge the island drops into the open sea. The shore band
+        // uses the unwarped radius so the grid edge (and the clamp beyond
+        // it) is guaranteed underwater seafloor.
+        let shore = smoothstep(SHORE_START_M, SHORE_END_M, r);
+        (hills + rim) * (1.0 - shore) + SEA_FLOOR_M * shore
     }
 
     pub fn generate(size_m: f64, spacing_m: f64) -> Self {
@@ -80,13 +167,14 @@ impl Terrain {
                 heights.push(Self::analytic_height(x, y) as f32);
             }
         }
-        Self { size_m, spacing_m, samples, heights }
+        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M }
     }
 
     /// Flat terrain (z = 0 everywhere): the default for engines used on
-    /// their own, and identical to the pre-terrain ground plane.
+    /// their own, and identical to the pre-terrain ground plane. The water
+    /// table sits far below so nothing ever splashes.
     pub fn flat() -> Self {
-        Self { size_m: 2.0, spacing_m: 1.0, samples: 3, heights: vec![0.0; 9] }
+        Self { size_m: 2.0, spacing_m: 1.0, samples: 3, heights: vec![0.0; 9], water_level_m: -100.0 }
     }
 
     /// Bilinear surface height; coordinates clamp to the terrain edge.
@@ -122,22 +210,23 @@ impl Terrain {
 pub struct World {
     pub gates: Vec<Gate>,
     pub terrain: Rc<Terrain>,
+    pub pad: LaunchPad,
 }
 
 impl World {
     pub fn default_track() -> Self {
-        let terrain = Rc::new(Terrain::generate(400.0, 2.0));
+        let terrain = Rc::new(Terrain::generate(600.0, 2.0));
 
         /// Gate sizes as (major radius, tube radius), small / medium / large.
         const GATE_SIZES: [(f64, f64); 3] = [(0.9, 0.06), (1.5, 0.08), (2.5, 0.12)];
         /// Clearance between the bottom of the tube and the ground below it.
         const GATE_GROUND_CLEARANCE_M: f64 = 0.8;
         /// Course waypoints as (x, y, size index into GATE_SIZES): a loop
-        /// that starts at the edge of the flat spawn clearing, rings the
-        /// map counterclockwise over the hills, and closes back on itself.
-        /// Every gate after the first sits outside the spawn clearing.
+        /// that starts near the spawn pad, rings the map counterclockwise
+        /// over the hills, and closes back on itself. Every gate after the
+        /// first sits well outside the gentle spawn area.
         const WAYPOINTS: [(f64, f64, usize); 14] = [
-            (30.0, 0.0, 2), // start gate, at the flat-zone edge
+            (30.0, 0.0, 2), // start gate, at the edge of the gentle zone
             (75.0, 25.0, 1),
             (120.0, 60.0, 2),
             (150.0, 120.0, 1),
@@ -162,8 +251,9 @@ impl World {
                 // the opening normal is +y, so offset the heading by -90 deg.
                 let (nx, ny, _) = WAYPOINTS[(i + 1) % WAYPOINTS.len()];
                 let yaw_rad = (ny - y).atan2(nx - x) - std::f64::consts::FRAC_PI_2;
-                // Sit the gate on the terrain: ring bottom clears the ground.
-                let z = terrain.height_at(x, y)
+                // Sit the gate on the terrain (or the water surface when the
+                // ground below is flooded): ring bottom clears the surface.
+                let z = terrain.height_at(x, y).max(terrain.water_level_m)
                     + radius_m
                     + tube_radius_m
                     + GATE_GROUND_CLEARANCE_M;
@@ -171,7 +261,7 @@ impl World {
             })
             .collect();
 
-        Self { gates, terrain }
+        Self { gates, terrain, pad: LaunchPad::standard() }
     }
 
     /// Resolve collisions between a drone (a sphere of `drone_radius`) and
@@ -244,6 +334,7 @@ mod tests {
                 tube_radius_m: 0.08,
             }],
             terrain: Rc::new(Terrain::flat()),
+            pad: LaunchPad::standard(),
         }
     }
 
@@ -328,25 +419,74 @@ mod tests {
     }
 
     #[test]
-    fn test_terrain_flat_at_spawn_and_track() {
+    fn test_terrain_pad_plateau_at_spawn() {
         let t = Terrain::generate(400.0, 2.0);
-        for (x, y) in [(0.0, 0.0), (-1.5, 0.0), (10.0, 0.0), (20.0, -10.0), (15.0, 8.0)] {
-            assert_eq!(t.height_at(x, y), 0.0, "({x},{y}) must stay flat");
-            assert!(t.normal_at(x, y).z > 0.9999);
+        let pad = LaunchPad::standard();
+        // The slab top is an exact plateau (grid-aligned), level everywhere.
+        for (x, y) in [(0.0, 0.0), (-1.5, 0.0), (3.9, 3.9), (-3.9, 3.9), (2.0, -3.0)] {
+            // Heights are stored as f32, so compare within f32 precision.
+            assert!(
+                (t.height_at(x, y) - pad.top_m).abs() < 1e-6,
+                "({x},{y}) must be on the slab top"
+            );
+        }
+        // Normals sample +-1 grid cell, so check them one cell in from the
+        // edge, where the skirt bevel can't bleed into the differences.
+        for (x, y) in [(0.0, 0.0), (-1.5, 0.0), (2.0, 1.0), (-2.0, -2.0)] {
+            assert!(t.normal_at(x, y).z > 0.999, "slab must be level at ({x},{y})");
+        }
+        // Just off the slab the terrain stays gentle: no cliff to fall off.
+        for (x, y) in [(10.0, 0.0), (0.0, -12.0), (8.0, 8.0), (-11.0, 5.0)] {
+            assert!(t.height_at(x, y).abs() < 1.5, "({x},{y}) near spawn too rough");
         }
     }
 
     #[test]
-    fn test_terrain_has_hills_outside_flat_zone() {
-        let t = Terrain::generate(400.0, 2.0);
-        let mut max_abs: f64 = 0.0;
-        for iy in 0..t.samples {
-            for ix in 0..t.samples {
-                max_abs = max_abs.max((t.heights[iy * t.samples + ix] as f64).abs());
-            }
+    fn test_terrain_island_profile() {
+        let t = Terrain::generate(600.0, 2.0);
+        // Mid-island ring (clear of both the gentle center and the rim
+        // foot): proper rolling hills, never mountains.
+        let mut max_h: f64 = f64::MIN;
+        let mut min_h: f64 = f64::MAX;
+        for i in 0..256 {
+            let a = i as f64 / 256.0 * std::f64::consts::TAU;
+            let r = 80.0 + 50.0 * (i % 2) as f64;
+            let h = t.height_at(r * a.cos(), r * a.sin());
+            max_h = max_h.max(h);
+            min_h = min_h.min(h);
         }
-        assert!(max_abs > 3.0, "hills should be a few meters tall, got {max_abs}");
-        assert!(max_abs < 10.0, "hills should not be mountains, got {max_abs}");
+        assert!(max_h > 6.0, "hills should rise well above the base, got {max_h}");
+        assert!(max_h < 22.0, "mid-island hills should not be mountains, got {max_h}");
+        assert!(min_h < 1.5, "valleys should cut below the base, got {min_h}");
+        assert!(min_h > -8.0, "valleys should not be chasms, got {min_h}");
+
+        // The rim ridge rings the island: the highest point along every
+        // bearing through the rim band is a real mountain.
+        for i in 0..32 {
+            let a = i as f64 / 32.0 * std::f64::consts::TAU;
+            let mut crest: f64 = f64::MIN;
+            let mut r = 170.0;
+            while r <= 270.0 {
+                crest = crest.max(t.height_at(r * a.cos(), r * a.sin()));
+                r += 2.0;
+            }
+            assert!(crest > 8.0, "rim too low along bearing {i}: {crest}");
+            assert!(crest < 55.0, "rim absurdly tall along bearing {i}: {crest}");
+        }
+
+        // Beyond the shore it is open sea in every direction, and the grid
+        // edge clamp continues seafloor (no invisible walls, ever).
+        for (x, y) in [(0.0, 298.0), (298.0, 0.0), (-298.0, 0.0), (298.0, 298.0), (1000.0, -50.0)] {
+            let h = t.height_at(x, y);
+            assert!(h < t.water_level_m, "({x},{y}) should be under water, got {h}");
+        }
+    }
+
+    #[test]
+    fn test_terrain_is_deterministic() {
+        let a = Terrain::generate(600.0, 2.0);
+        let b = Terrain::generate(600.0, 2.0);
+        assert_eq!(a.heights, b.heights, "same seed must yield identical terrain");
     }
 
     #[test]
@@ -364,8 +504,8 @@ mod tests {
 
     #[test]
     fn test_terrain_clamps_outside_bounds() {
-        let t = Terrain::generate(400.0, 2.0);
-        assert_eq!(t.height_at(500.0, 500.0), t.height_at(200.0, 200.0));
+        let t = Terrain::generate(600.0, 2.0);
+        assert_eq!(t.height_at(700.0, 700.0), t.height_at(300.0, 300.0));
         assert!(t.normal_at(5000.0, 0.0).is_finite());
     }
 
@@ -379,7 +519,7 @@ mod tests {
     #[test]
     fn test_default_track_course_layout() {
         let world = World::default_track();
-        assert_eq!(world.terrain.size_m, 400.0, "4x play area (400 m side)");
+        assert_eq!(world.terrain.size_m, 600.0, "island map (600 m side)");
         assert!(world.gates.len() >= 10, "got {} gates", world.gates.len());
 
         // At least three distinct gate sizes.
@@ -393,13 +533,17 @@ mod tests {
         for (i, g) in world.gates.iter().enumerate() {
             let r = g.center.x.hypot(g.center.y);
             if i == 0 {
-                assert!(r >= TERRAIN_FLAT_RADIUS_M - 1e-9, "start gate at the clearing edge");
+                assert!(r >= 30.0 - 1e-9, "start gate at the clearing edge");
             } else {
-                assert!(r > TERRAIN_FLAT_RADIUS_M, "gate {i} inside the spawn clearing");
+                assert!(r > 30.0, "gate {i} too close to the spawn pad");
             }
             assert!(g.center.x.abs() < half && g.center.y.abs() < half, "gate {i} off the map");
-            // Gates sit on the terrain: ring bottom above ground, not floating.
-            let ground = world.terrain.height_at(g.center.x, g.center.y);
+            // Gates sit on the terrain (or the water over a flooded valley):
+            // ring bottom above the surface, not floating.
+            let ground = world
+                .terrain
+                .height_at(g.center.x, g.center.y)
+                .max(world.terrain.water_level_m);
             let bottom = g.center.z - g.radius_m - g.tube_radius_m;
             assert!(bottom > ground, "gate {i} is buried");
             assert!(bottom - ground < 3.0, "gate {i} floats too high");
