@@ -1,0 +1,92 @@
+{
+  "name": "Micro Whoop 65mm",
+  "frame": {
+    "wheelbase_m": 0.065,
+    "arm_length_m": 0.0325,
+    "weight_g": 5.0
+  },
+  "motors": [
+    {
+      "kv": 19000.0,
+      "position": [0.022981, 0.022981, 0.0],
+      "direction": 1,
+      "max_thrust": 0.15,
+      "weight_g": 2.5,
+      "resistance_ohm": 0.6,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 0.2
+    },
+    {
+      "kv": 19000.0,
+      "position": [-0.022981, 0.022981, 0.0],
+      "direction": -1,
+      "max_thrust": 0.15,
+      "weight_g": 2.5,
+      "resistance_ohm": 0.6,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 0.2
+    },
+    {
+      "kv": 19000.0,
+      "position": [-0.022981, -0.022981, 0.0],
+      "direction": 1,
+      "max_thrust": 0.15,
+      "weight_g": 2.5,
+      "resistance_ohm": 0.6,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 0.2
+    },
+    {
+      "kv": 19000.0,
+      "position": [0.022981, -0.022981, 0.0],
+      "direction": -1,
+      "max_thrust": 0.15,
+      "weight_g": 2.5,
+      "resistance_ohm": 0.6,
+      "rotor_inertia_kg_m2": 1.5e-8,
+      "idle_current_a": 0.2
+    }
+  ],
+  "props": {
+    "diameter_m": 0.031,
+    "pitch": 1.2,
+    "blade_count": 4
+  },
+  "battery": {
+    "cell_count": 1,
+    "capacity_mah": 200.0,
+    "c_rating": 30.0
+  },
+  "esc": {
+    "deadband": 0.02,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 1.0,
+    "response_time": 0.02
+  },
+  "total_mass_g": 28.0,
+  "drag_coefficient": 1.1,
+  "cross_sectional_area": 0.003,
+  "drag_areas_m2": [0.0018, 0.0018, 0.003],
+  "avionics_power_w": 2.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 70.0, "max_rate": 670.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 70.0, "max_rate": 670.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 65.0, "max_rate": 560.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 62.0, "i": 123.0, "d": 9.0, "ff": 727.0 },
+      "pitch": { "p": 62.0, "i": 123.0, "d": 9.0, "ff": 727.0 },
+      "yaw": { "p": 125.0, "i": 246.0, "d": 0.0, "ff": 727.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.04,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 120.0,
+    "format": "screen",
+    "angle_deg": 30.0
+  }
+}

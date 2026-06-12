@@ -65,11 +65,12 @@ export function sortedDroneIds() {
   return sortedIdsCache;
 }
 
-// Spread drones out at spawn so they don't overlap at the origin, clamped so
-// every slot stays on the launch slab. Keyed on droneId, which stays distinct
-// even after removals leave ids sparse.
+// Spread drones out at spawn so they don't overlap at the origin: one row
+// across the 8 m launch slab fits all 9 number-row slots. Keyed on droneId,
+// which stays distinct even after removals leave ids sparse (later ids reuse
+// slab positions via the modulo).
 export function spawnX(droneId) {
-  return Math.min((droneId - 1) * 1.5, 3.5);
+  return -3.5 + (droneId % 9) * 0.875;
 }
 
 // Drones spawn resting on the concrete launch slab, not at z = 0 (which is
@@ -119,15 +120,9 @@ function registerNewDrone(droneId) {
   return droneId;
 }
 
-// Add a drone (disarmed) from a preset. Returns its id, or null when the
-// number row is already full.
-export function addDroneFromPreset(preset) {
-  if (sim.drone_count() >= MAX_DRONES) return null;
-  return registerNewDrone(sim.add_drone(preset));
-}
-
-// Add a drone from a bundled frontend/drones/*.json config (drone-library).
-// Same bookkeeping as presets; spawns via add_drone_from_json.
+// Add a drone (disarmed) from a bundled frontend/drones/*.json config
+// (drone-library); returns its id, or null when the number row is full.
+// Every drone — including the former wasm presets — spawns this way now.
 export function addDroneFromLibrary(key) {
   if (sim.drone_count() >= MAX_DRONES) return null;
   const config = getJsonDrone(key);
@@ -165,7 +160,6 @@ export const droneManagerCtx = {
   getActiveDroneId: () => activeDroneId,
   getDroneName: (id) => droneConfigs.get(id)?.name || `Drone ${id}`,
   selectDrone,
-  addDrone: addDroneFromPreset,
   addDroneFromLibrary,
   removeDrone: removeDroneById,
 };

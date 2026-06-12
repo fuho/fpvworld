@@ -1,0 +1,92 @@
+{
+  "name": "Mini Freestyle 5 inch",
+  "frame": {
+    "wheelbase_m": 0.22,
+    "arm_length_m": 0.11,
+    "weight_g": 150.0
+  },
+  "motors": [
+    {
+      "kv": 2450.0,
+      "position": [0.077782, 0.077782, 0.0],
+      "direction": 1,
+      "max_thrust": 3.5,
+      "weight_g": 55.0,
+      "resistance_ohm": 0.1,
+      "rotor_inertia_kg_m2": 6e-6,
+      "idle_current_a": 0.7
+    },
+    {
+      "kv": 2450.0,
+      "position": [-0.077782, 0.077782, 0.0],
+      "direction": -1,
+      "max_thrust": 3.5,
+      "weight_g": 55.0,
+      "resistance_ohm": 0.1,
+      "rotor_inertia_kg_m2": 6e-6,
+      "idle_current_a": 0.7
+    },
+    {
+      "kv": 2450.0,
+      "position": [-0.077782, -0.077782, 0.0],
+      "direction": 1,
+      "max_thrust": 3.5,
+      "weight_g": 55.0,
+      "resistance_ohm": 0.1,
+      "rotor_inertia_kg_m2": 6e-6,
+      "idle_current_a": 0.7
+    },
+    {
+      "kv": 2450.0,
+      "position": [0.077782, -0.077782, 0.0],
+      "direction": -1,
+      "max_thrust": 3.5,
+      "weight_g": 55.0,
+      "resistance_ohm": 0.1,
+      "rotor_inertia_kg_m2": 6e-6,
+      "idle_current_a": 0.7
+    }
+  ],
+  "props": {
+    "diameter_m": 0.127,
+    "pitch": 4.5,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 4,
+    "capacity_mah": 1300.0,
+    "c_rating": 100.0
+  },
+  "esc": {
+    "deadband": 0.03,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 2.0,
+    "response_time": 0.015
+  },
+  "total_mass_g": 650.0,
+  "drag_coefficient": 1.2,
+  "cross_sectional_area": 0.01,
+  "drag_areas_m2": [0.0045, 0.0045, 0.01],
+  "avionics_power_w": 8.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 800.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 800.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 65.0, "max_rate": 500.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 197.0, "i": 389.0, "d": 30.0, "ff": 2181.0 },
+      "pitch": { "p": 197.0, "i": 389.0, "d": 30.0, "ff": 2181.0 },
+      "yaw": { "p": 395.0, "i": 600.0, "d": 0.0, "ff": 1525.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.05,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 120.0,
+    "format": "screen",
+    "angle_deg": 30.0
+  }
+}

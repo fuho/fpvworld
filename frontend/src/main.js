@@ -11,8 +11,9 @@ import { isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
-  addDroneFromPreset,
+  addDroneFromLibrary,
 } from './drone-state.js';
+import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
 import { showFatalError, isFatalErrorShown } from './error-overlay.js';
 import { buildWorldLayout } from './world-layout.js';
@@ -97,9 +98,16 @@ async function main() {
 
   initDroneState(sim, renderer);
 
-  const presets = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
-  for (const preset of presets) {
-    addDroneFromPreset(preset);
+  // Every drone is a frontend/drones/*.json config; the whole library spawns
+  // at startup, filling the number-row slots in order. The classic trio keeps
+  // slots 1-3 (muscle memory), the rest follow alphabetically.
+  const classics = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
+  const spawnOrder = [
+    ...classics.filter((k) => listJsonDrones().includes(k)),
+    ...listJsonDrones().filter((k) => !classics.includes(k)),
+  ];
+  for (const key of spawnOrder) {
+    addDroneFromLibrary(key);
   }
 
   setControllerId(sim.add_controller());

@@ -4,7 +4,6 @@
 // through callbacks supplied by main.js so selection and add/remove share
 // one code path with the number-row keys.
 
-import { listPresets } from './wasm-bridge.js';
 import { listJsonDrones, getJsonDroneName } from './drone-library.js';
 
 // One drone per number-row key; main.js enforces the same cap on add.
@@ -56,12 +55,8 @@ function render(ctx) {
   html += '</div>';
 
   html += '<div class="panel-section"><div class="panel-section-title">ADD DRONE</div>';
-  for (const preset of listPresets()) {
-    html += `<button class="tuning-btn drone-add" data-preset="${escapeHtml(preset)}"${full ? ' disabled' : ''}>+ ${escapeHtml(preset)}</button> `;
-  }
-  html += '<div class="panel-section-title">ADD REAL DRONE (JSON)</div>';
   for (const key of listJsonDrones()) {
-    html += `<button class="tuning-btn drone-add-json" data-key="${escapeHtml(key)}"${full ? ' disabled' : ''} title="${escapeHtml(key)}.json">+ ${escapeHtml(getJsonDroneName(key))}</button> `;
+    html += `<button class="tuning-btn drone-add" data-key="${escapeHtml(key)}"${full ? ' disabled' : ''} title="${escapeHtml(key)}.json">+ ${escapeHtml(getJsonDroneName(key))}</button> `;
   }
   if (full) html += `<div class="tuning-hint">max ${MAX_DRONES} drones (number row)</div>`;
   html += '</div>';
@@ -80,11 +75,6 @@ function render(ctx) {
     });
   }
   for (const btn of panelEl.querySelectorAll('.drone-add')) {
-    btn.addEventListener('click', () => {
-      ctx.addDrone(btn.dataset.preset);
-    });
-  }
-  for (const btn of panelEl.querySelectorAll('.drone-add-json')) {
     btn.addEventListener('click', () => {
       ctx.addDroneFromLibrary(btn.dataset.key);
     });
