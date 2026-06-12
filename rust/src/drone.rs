@@ -37,6 +37,44 @@ pub struct FcConfig {
     /// Horizon mode: stick deflection at which leveling fades to zero.
     #[serde(default = "default_horizon_transition")]
     pub horizon_transition: f64,
+
+    // ── TPA (throttle PID attenuation) ─────────────────────────────────────
+    /// TPA rate: fraction of D attenuation at full throttle (0 = disabled).
+    /// BF default: 0.65. At throttle > tpa_breakpoint, D is multiplied by
+    /// `1 - tpa_rate * (throttle - breakpoint) / (1 - breakpoint)`.
+    #[serde(default = "default_tpa_rate")]
+    pub tpa_rate: f64,
+    /// Throttle (0-1 normalized) above which TPA starts attenuating D.
+    /// BF default: 1250 µs on a 1000-2000 scale → 0.25 normalized.
+    #[serde(default = "default_tpa_breakpoint")]
+    pub tpa_breakpoint: f64,
+
+    // ── Anti-gravity ────────────────────────────────────────────────────────
+    /// Anti-gravity gain (BF units, same scale as PID I gain numbers).
+    /// During fast throttle changes the I-term is boosted by this factor
+    /// applied to the smoothed throttle-derivative. 0 = disabled.
+    /// BF default: 80.
+    #[serde(default = "default_anti_gravity_gain")]
+    pub anti_gravity_gain: f64,
+
+    // ── D-min ("damped light") ──────────────────────────────────────────────
+    /// D-min for roll as a fraction of the configured D gain (0 = disabled,
+    /// i.e. full D always). When active D interpolates from d_min_roll*D
+    /// toward D based on gyro/setpoint activity. BF default: ~35 when D=40.
+    /// Expressed as a fraction here so the relationship scales with D tuning.
+    #[serde(default = "default_d_min_ratio")]
+    pub d_min_roll: f64,
+    /// D-min for pitch (same semantics as d_min_roll).
+    #[serde(default = "default_d_min_ratio")]
+    pub d_min_pitch: f64,
+    /// D-min gyro gain: how strongly gyro activity boosts D toward full.
+    /// BF dMinGyroGain default ≈ 37. Lowering = D stays near d_min more.
+    #[serde(default = "default_d_min_gyro_gain")]
+    pub d_min_gyro_gain: f64,
+    /// D-min advance: how strongly setpoint velocity boosts D (anticipates
+    /// stick inputs). BF dMinSetpointGain default ≈ 20.
+    #[serde(default = "default_d_min_advance")]
+    pub d_min_advance: f64,
 }
 
 fn default_rc_link_hz() -> f64 {
@@ -55,6 +93,30 @@ fn default_horizon_transition() -> f64 {
     0.75
 }
 
+fn default_tpa_rate() -> f64 {
+    0.0 // disabled by default so existing tunes are untouched
+}
+
+fn default_tpa_breakpoint() -> f64 {
+    0.25 // 1250 µs on BF 1000-2000 µs scale
+}
+
+fn default_anti_gravity_gain() -> f64 {
+    0.0 // disabled by default
+}
+
+fn default_d_min_ratio() -> f64 {
+    0.0 // 0 = feature disabled (D always at full configured value)
+}
+
+fn default_d_min_gyro_gain() -> f64 {
+    37.0
+}
+
+fn default_d_min_advance() -> f64 {
+    20.0
+}
+
 impl Default for FcConfig {
     fn default() -> Self {
         Self {
@@ -66,6 +128,13 @@ impl Default for FcConfig {
             angle_limit_deg: default_angle_limit_deg(),
             level_strength: default_level_strength(),
             horizon_transition: default_horizon_transition(),
+            tpa_rate: default_tpa_rate(),
+            tpa_breakpoint: default_tpa_breakpoint(),
+            anti_gravity_gain: default_anti_gravity_gain(),
+            d_min_roll: default_d_min_ratio(),
+            d_min_pitch: default_d_min_ratio(),
+            d_min_gyro_gain: default_d_min_gyro_gain(),
+            d_min_advance: default_d_min_advance(),
         }
     }
 }
