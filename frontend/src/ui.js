@@ -127,6 +127,17 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
         <div class="debug-row">Sim load: ${perf ? perf.simLoadPct.toFixed(1) : '—'}%</div>
         <div class="debug-row">RC upd: ${perf && perf.rcUpdateHz ? perf.rcUpdateHz.toFixed(0) + ' Hz' : '—'}</div>
       </div>
+      ${(state.prop_damage && state.prop_damage.some(d => d > 0)) ? `
+      <div class="debug-section">
+        <div class="debug-title" style="color:#ff6622">PROP DMG</div>
+        ${['FR','FL','BL','BR'].map((label, i) => {
+          const d = (state.prop_damage[i] || 0);
+          if (d <= 0) return '';
+          const pct = Math.round(d * 100);
+          const col = d < 0.4 ? '#ffcc00' : d < 0.75 ? '#ff8800' : '#ff2222';
+          return `<div class="debug-row" style="color:${col}">${label}: ${pct}%</div>`;
+        }).join('')}
+      </div>` : ''}
     `;
   }
 }

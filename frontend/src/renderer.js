@@ -1071,6 +1071,8 @@ export class Renderer {
         direction: Math.sign(motor.direction) || 1,
         maxRpm: config.battery.cell_count * motor.kv * 3.7,
         spinAngle: 0,
+        baseColor: propColors[i], // pristine colour for damage lerp
+        propScale: config.props.diameter_m * RENDER_SCALE, // full blade scale
       });
     }
 
@@ -1203,6 +1205,7 @@ export class Renderer {
 
     // Prop spin + blade/blur crossfade, for every drone in view.
     const ud = mesh.userData;
+    const propDamage = state.prop_damage || [0, 0, 0, 0];
     for (let i = 0; i < ud.motorVisuals.length && i < state.motors.length; i++) {
       const v = ud.motorVisuals[i];
       const rpm = state.motors[i].current_rpm;
@@ -1218,6 +1221,48 @@ export class Renderer {
       if (v.bladeMesh) {
         v.bladeMesh.rotation.z = v.spinAngle;
         v.bladeMesh.material.opacity = 1 - 0.85 * blur;
+      }
+
+      // --- Prop damage visuals ---
+      // damage 0 → pristine colour; damage 1 → charred dark brown.
+      // Heavy damage (>0.7) also shortens the blade to a broken stub.
+      const dmg = propDamage[i] || 0;
+      if (dmg > 0) {
+        // Colour: lerp base → charcoal-orange (0x3a1a05) as damage climbs.
+        const base = v.baseColor;
+        const br = (base >> 16) & 0xff;
+        const bg = (base >> 8) & 0xff;
+        const bb = base & 0xff;
+        const dr = 0x3a, dg = 0x1a, db = 0x05; // damaged charcoal-orange
+        const t = Math.min(dmg, 1);
+        const nr = Math.round(br + (dr - br) * t);
+        const ng = Math.round(bg + (dg - bg) * t);
+        const nb = Math.round(bb + (db - bb) * t);
+        const tintedColor = (nr << 16) | (ng << 8) | nb;
+        v.disc.material.color.setHex(tintedColor);
+        if (v.bladeMesh) v.bladeMesh.material.color.setHex(tintedColor);
+
+        // Scale: blade shrinks to a stub above 0.7 damage (chipped/broken).
+        // Below 0.7 full scale; above 0.7 linearly shortens to 30% of full.
+        const stubFraction = dmg > 0.7
+          ? 1.0 - 0.7 * THREE.MathUtils.smoothstep(dmg, 0.7, 1.0)
+          : 1.0;
+        if (v.bladeMesh) {
+          const d = v.propScale * stubFraction;
+          v.bladeMesh.scale.set(v.direction < 0 ? -d : d, d, d);
+        }
+        // Blur disc radius mirrors the blade so the motion-blur disc doesn't
+        // extend beyond the actual (shorter) broken blades.
+        v.disc.scale.set(stubFraction, stubFraction, 1);
+      } else {
+        // Restore pristine appearance (handles reset after crash).
+        v.disc.material.color.setHex(v.baseColor);
+        v.disc.scale.set(1, 1, 1);
+        if (v.bladeMesh) {
+          v.bladeMesh.material.color.setHex(v.baseColor);
+          const d = v.propScale;
+          v.bladeMesh.scale.set(v.direction < 0 ? -d : d, d, d);
+        }
       }
     }
 
