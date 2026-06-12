@@ -25,8 +25,10 @@ function physicsVecToThree(v, target) {
 }
 
 export class Renderer {
-  // Half-extent of the drone-following ortho shadow frustum.
+  // Half-extent of the drone-following ortho shadow frustum (near / crisp).
   static SUN_SHADOW_RANGE_M = 70;
+  // Half-extent of the wide cascade frustum (distant scenery).
+  static SUN_SHADOW_WIDE_RANGE_M = 600;
   static _ZERO3 = new THREE.Vector3();
   static _XAXIS = new THREE.Vector3(1, 0, 0);
   static _YAXIS = new THREE.Vector3(0, 1, 0);
@@ -67,6 +69,7 @@ export class Renderer {
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
     this._tmpC = new THREE.Vector3();
+    this._tmpD = new THREE.Vector3();
 
     // Video-link look (digital/analog/none) for the FPV view; X key cycles.
     this.fpvFilter = new FpvFilter();
@@ -115,6 +118,26 @@ export class Renderer {
     // setSunDate, consumed by the per-frame shadow-frustum placement.
     this._sunDirThree = new THREE.Vector3(240, 140, 100).normalize();
 
+    // Second cascade: wide frustum for distant terrain shadows.
+    // Intensity is 0 so it contributes no extra diffuse — shadow map only.
+    // 2048 px over 1200 m = ~0.59 m/texel; coarse but spans the whole island.
+    const wideLight = new THREE.DirectionalLight(0xfff4e0, 0);
+    wideLight.castShadow = true;
+    wideLight.shadow.mapSize.width = 2048;
+    wideLight.shadow.mapSize.height = 2048;
+    const wideRange = Renderer.SUN_SHADOW_WIDE_RANGE_M;
+    wideLight.shadow.camera.near = 1;
+    wideLight.shadow.camera.far = 1400;
+    wideLight.shadow.camera.left = -wideRange;
+    wideLight.shadow.camera.right = wideRange;
+    wideLight.shadow.camera.top = wideRange;
+    wideLight.shadow.camera.bottom = -wideRange;
+    // Coarser texels need higher normalBias to suppress shadow acne.
+    wideLight.shadow.normalBias = 0.8;
+    this.wideSunLight = wideLight;
+    this.scene.add(wideLight);
+    this.scene.add(wideLight.target);
+
     this._addWorldAxes();
   }
 
@@ -147,6 +170,10 @@ export class Renderer {
     const moonColor = new THREE.Color(0x8aa4d0);
     this.sunLight.color.copy(dayness > 0.02 ? sunColor : moonColor);
     this.sunLight.intensity = 0.08 + 1.3 * dayness;
+    // Wide cascade mirrors the sun color but stays at 0 intensity —
+    // it casts shadows only and adds no extra diffuse illumination.
+    this.wideSunLight.color.copy(this.sunLight.color);
+    this.wideSunLight.intensity = 0;
 
     this.hemiLight.intensity = 0.1 + 0.4 * dayness;
     this.ambientLight.intensity = 0.08 + 0.18 * dayness;
@@ -192,6 +219,17 @@ export class Renderer {
 
     this.sunLight.target.position.copy(snapped);
     this.sunLight.position.copy(snapped).addScaledVector(dir, 320);
+
+    // Wide cascade: coarser texel snapping, follows the drone so distant
+    // terrain within the 600 m frustum is always covered.
+    const wideTexel = (2 * Renderer.SUN_SHADOW_WIDE_RANGE_M) / this.wideSunLight.shadow.mapSize.width;
+    const wpx = Math.round(focus.dot(right) / wideTexel) * wideTexel - focus.dot(right);
+    const wpy = Math.round(focus.dot(lightUp) / wideTexel) * wideTexel - focus.dot(lightUp);
+    const wideSnapped = this._tmpD.copy(focus)
+      .addScaledVector(right, wpx)
+      .addScaledVector(lightUp, wpy);
+    this.wideSunLight.target.position.copy(wideSnapped);
+    this.wideSunLight.position.copy(wideSnapped).addScaledVector(dir, 700);
   }
 
   // Near-white grass-noise tile with mowing-stripe and speckle variation.
