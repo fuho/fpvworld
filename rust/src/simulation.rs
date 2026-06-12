@@ -541,4 +541,189 @@ mod tests {
         sim.bind_controller(controller, drone2);
         assert_eq!(sim.get_binding(controller), Some(drone2));
     }
+
+    // -----------------------------------------------------------------------
+    // Multi-drone lifecycle
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_drone_ids_stable_and_unique_after_removal() {
+        let mut sim = Simulation::new();
+        let id0 = sim.add_drone(create_micro_whoop_config());
+        let id1 = sim.add_drone(create_micro_whoop_config());
+        let id2 = sim.add_drone(create_micro_whoop_config());
+        assert_ne!(id0, id1);
+        assert_ne!(id1, id2);
+        assert_ne!(id0, id2);
+
+        // Remove the middle one; ids 0 and 2 must still be reachable.
+        sim.remove_drone(id1);
+        assert!(sim.get_drone(id0).is_some(), "id0 must survive removal of id1");
+        assert!(sim.get_drone(id1).is_none(), "id1 must be gone");
+        assert!(sim.get_drone(id2).is_some(), "id2 must survive removal of id1");
+
+        // A new add gets a fresh id (not id1).
+        let id3 = sim.add_drone(create_micro_whoop_config());
+        assert_ne!(id3, id0);
+        assert_ne!(id3, id1);
+        assert_ne!(id3, id2);
+        assert_eq!(sim.drone_count(), 3);
+    }
+
+    #[test]
+    fn test_removing_one_drone_leaves_others_state_untouched() {
+        let mut sim = Simulation::new();
+        let id_a = sim.add_drone(create_micro_whoop_config());
+        let id_b = sim.add_drone(create_micro_whoop_config());
+
+        // Give drone A a distinctive position.
+        let sentinel = glam::DVec3::new(7.0, 8.0, 9.0);
+        sim.get_drone_mut(id_a).unwrap().engine.set_position(sentinel);
+
+        sim.remove_drone(id_b);
+
+        assert_eq!(
+            sim.get_drone(id_a).unwrap().get_state().position,
+            sentinel,
+            "drone A's state must be untouched after drone B removal"
+        );
+    }
+
+    #[test]
+    fn test_step_with_zero_drones_is_safe() {
+        let mut sim = Simulation::new();
+        // Must not panic.
+        for _ in 0..10 {
+            sim.step(0.01);
+        }
+        assert_eq!(sim.drone_count(), 0);
+    }
+
+    #[test]
+    fn test_re_add_after_remove_gives_clean_state() {
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+
+        // Mutate the drone's state.
+        {
+            let d = sim.get_drone_mut(id).unwrap();
+            d.engine.set_position(glam::DVec3::new(100.0, 200.0, 300.0));
+            d.arm();
+        }
+
+        sim.remove_drone(id);
+
+        // Re-add a fresh drone.
+        let id2 = sim.add_drone(create_micro_whoop_config());
+        let state = sim.get_drone(id2).unwrap().get_state();
+        assert!(!state.armed, "freshly added drone must not be armed");
+        let origin = glam::DVec3::ZERO;
+        // The default reset position is at the origin (z = pad top or 0).
+        // We just need to confirm it is NOT the sentinel we left above.
+        assert_ne!(
+            state.position,
+            glam::DVec3::new(100.0, 200.0, 300.0),
+            "re-added drone must start with a clean state"
+        );
+        let _ = origin; // suppress unused-variable lint
+    }
+
+    #[test]
+    fn test_removing_nonexistent_drone_is_safe() {
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+        // Removing a drone that was never added must not panic or corrupt state.
+        let result = sim.remove_drone(999_999);
+        assert!(result.is_none(), "removing nonexistent id returns None");
+        assert_eq!(sim.drone_count(), 1, "existing drone count unchanged");
+        assert!(sim.get_drone(id).is_some());
+    }
+
+    #[test]
+    fn test_controller_bindings_cleaned_up_on_drone_removal() {
+        let mut sim = Simulation::new();
+        let drone_id = sim.add_drone(create_micro_whoop_config());
+        let ctrl_id = sim.add_controller();
+        sim.bind_controller(ctrl_id, drone_id);
+        assert_eq!(sim.get_binding(ctrl_id), Some(drone_id));
+
+        // Remove the drone: the binding to it must disappear.
+        sim.remove_drone(drone_id);
+        assert_eq!(
+            sim.get_binding(ctrl_id),
+            None,
+            "binding to removed drone must be cleaned up"
+        );
+        // The controller itself must still exist.
+        assert!(sim.get_controller(ctrl_id).is_some());
+    }
+
+    #[test]
+    fn test_controller_bindings_cleaned_up_on_controller_removal() {
+        let mut sim = Simulation::new();
+        let drone_id = sim.add_drone(create_micro_whoop_config());
+        let ctrl_id = sim.add_controller();
+        sim.bind_controller(ctrl_id, drone_id);
+
+        sim.remove_controller(ctrl_id);
+        // After controller removal the binding must be gone.
+        assert_eq!(sim.get_binding(ctrl_id), None);
+        // Drone must be unaffected.
+        assert!(sim.get_drone(drone_id).is_some());
+    }
+
+    #[test]
+    fn test_set_world_colliders_with_empty_list() {
+        // set_world_colliders([]) must not panic and leaves drones in a valid state.
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+        sim.set_world_colliders(vec![]);
+        sim.get_drone_mut(id).unwrap().set_position(glam::DVec3::new(0.0, 0.0, 1.0));
+        for _ in 0..20 {
+            sim.step(0.01);
+        }
+        // Drone falls; no panic, no NaN in position.
+        let pos = sim.get_drone(id).unwrap().get_state().position;
+        assert!(pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite());
+    }
+
+    #[test]
+    fn test_multiple_drones_step_independently() {
+        // Two drones bound to separate controllers: the unbound one must not
+        // move while the bound one is driven.
+        let mut sim = Simulation::new();
+        let id_driven = sim.add_drone(create_micro_whoop_config());
+        let id_idle = sim.add_drone(create_micro_whoop_config());
+
+        let ctrl = sim.add_controller();
+        sim.bind_controller(ctrl, id_driven);
+
+        // Arm and position both drones at the same spot.
+        for id in [id_driven, id_idle] {
+            let d = sim.get_drone_mut(id).unwrap();
+            d.engine.set_position(glam::DVec3::new(0.0, 0.0, 5.0));
+            d.arm();
+        }
+
+        let input = crate::controller::ControllerInput {
+            throttle: 0.9,
+            armed: true,
+            ..Default::default()
+        };
+        sim.set_controller_input(ctrl, input);
+
+        // Only driven drone has a controller sending commands.
+        for _ in 0..100 {
+            sim.step(0.001);
+        }
+
+        let driven_pos = sim.get_drone(id_driven).unwrap().get_state().position;
+        let idle_pos = sim.get_drone(id_idle).unwrap().get_state().position;
+        // Idle drone receives no input so it simply falls; driven drone gets
+        // thrust and will have a different trajectory.
+        assert_ne!(
+            driven_pos.z, idle_pos.z,
+            "driven and idle drones must have different z after 0.1 s"
+        );
+    }
 }
