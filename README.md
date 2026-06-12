@@ -15,21 +15,32 @@ Rust/WASM and Three.js.
 - Motor electrical model (back-EMF, winding resistance, rotor inertia)
   driven by a sagging LiPo pack; flight ends when the pack is empty
 - Procedural motor audio synthesized from per-motor RPM and load
-- Terrain with hills, slope-aware ground contact, crash detection, gates
+- Procedural island world: fBm terrain with rim mountains and sea, a
+  settlement with roads, river, bridges and power lines — and its ~3300
+  collision shapes live in the physics, hit by a real contact hull
+  (body box + prop rims, with prop damage)
+- Sun driven by real solar geometry over São Miguel, Azores: pick date
+  and time (K), scrub ±12 h, fly at night; shadows follow the drone
 - Propwash (descent into own wake), ground effect, prop unloading,
   orientation-dependent drag
 - Predicted-trajectory ribbon (Y): forward-sims the engine under held
   sticks — attitude band, chevrons, impact marks
-- Three presets (65 mm whoop, 3.5" cinewhoop, 5" freestyle) plus a JSON
-  library of five real drones fitted from factory thrust tables; all
-  parameters live-editable (tuning panel + drone configurator with
-  import/export)
+- Eight drones as JSON configs (`frontend/drones/*.json`) — whoops to a
+  7.5" long-range — fitted from factory thrust tables where published;
+  all spawn at startup on slots 1–8, and every parameter is
+  live-editable (tuning panel + configurator with auto-apply, per-field
+  reset to spawn config, JSON import/export)
+- FPV video-link filters (X): digital (720p, sharpening halos, banding,
+  macroblock bursts) and analog (480-line CVBS — chroma bleed, snow,
+  scanlines, tear bands); rendered at the link's native resolution
+- Clean-feed mode (H): hide all HUD/UI except the camera view
 - Multiple drones at once (drone manager), turtle mode, god mode, pause
 - Audio lab at `/audiolab`: tune the motor-sound synth against blackbox
   replays and reference recordings, MIDI controller support
 - Gamepad support with per-axis mapping UI (tested with a Radiomaster
-  Pocket over USB); axes/switches mappable to actions (arm, pause,
-  camera...); keyboard fallback
+  Pocket over USB); every discrete action is mappable to axes/switches
+  or buttons (arm, pause, camera, HUD, filters, panels, drone select...);
+  keyboard fallback
 
 ## Controls
 
@@ -51,6 +62,9 @@ Rust/WASM and Three.js.
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
 | U | Turtle mode (flip over after crash) |
 | G | God mode (no crashes, battery frozen) |
+| K | Sun panel (date/time, quick times, ±12 h shift) |
+| H | Hide HUD (clean feed — camera view + hint line only) |
+| X | FPV video-link filter (none / digital / analog) |
 | M | Motor sound on/off |
 | L | Download blackbox log (.bbl) |
 
@@ -102,15 +116,20 @@ Run the physics test suite with `cargo test` in `rust/`.
   - `pid.rs`, `rates.rs`, `mixer.rs`, `imu.rs`, `filters.rs` — FC pieces
   - `motor.rs`, `battery.rs` — power train
   - `blackbox.rs` — recorder + .bbl encoder
-  - `world.rs` — terrain, gates
-  - `presets/` — the three drones
+  - `world.rs` — island terrain, launch pad, gates, world colliders
+  - `presets/` — test-fixture drone configs (the flyable library is
+    `frontend/drones/*.json`; the audio lab also spawns these)
 - `frontend/` — JS + Three.js
   - `main.js` — game loop (1 kHz accumulator), input push, UI orchestration
   - `input.js`, `controller-mapping.js` — keyboard/gamepad, mapping UI
-  - `renderer.js`, `ui.js`, `telemetry-chart.js`, `motor-audio.js`
+  - `renderer.js`, `fpv-filter.js`, `ui.js`, `telemetry-chart.js`,
+    `motor-audio.js`
+  - `world-layout.js`, `world-assets.js` — procedural settlement + colliders
+  - `sun-position.js`, `sun-panel.js` — solar geometry, K panel
   - `tuning-panel.js`, `configurator-panel.js`, `drone-manager-panel.js`,
     `drone-library.js`
-  - `drones/*.json` — real-drone configs fitted from factory thrust data
+  - `drones/*.json` — the drone library (all drones, incl. the former
+    wasm presets), fitted from factory thrust data where published
   - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
 
 ## License

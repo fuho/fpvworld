@@ -36,8 +36,8 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 ## Track 4 — World detail
 - [x] Terrain: heightfield hills/valleys in the physics world, rendered from
       the same grid; slope-aware ground contact (2026-06-11)
-- [ ] Scatter Kenney Nature Kit assets (CC0, GLTF) with simple colliders;
-      vendor only the models we use
+- [x] ~~Scatter Kenney Nature Kit assets~~ superseded by the procedural
+      asset library (world-assets.js, 15 generators) — see Track 6
 
 ## Track 5 — Betaflight alignment (done 2026-06-11)
 - [x] Real BF rate curves: Actual Rates (default, center/max deg/s) + classic
@@ -85,3 +85,33 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       (2026-06-11)
 - [x] Housekeeping: CineLog35 mass/TWR numbers (C3) — preset updated to real
       DRONES.md specs: 490 g AUW, 9.081 N/motor (TWR ≈ 7.6), PID rescaled
+
+## Track 6 — Island world (done 2026-06-12)
+- [x] Island map: fBm terrain, rim mountains, sea with visible water past the
+      heightfield, concrete launch pad flush with the physics plateau
+- [x] Procedural asset library (15 generators) + terrain-aware layout v2:
+      footprint placement with plinths, valley-traced river with auto
+      bridges, lane hamlets, connected roads/wires/fences/trees
+- [x] World colliders live in the physics: the layout's ~3300 shapes cross
+      into the Rust sim (`set_world_colliders`), so scenery actually collides
+- [x] Real contact hull: body box (from drag areas) + four prop rims,
+      impulse contacts, per-prop damage state
+- [x] Sun by real solar geometry at São Miguel, Azores: K panel with
+      date/time, quick times, ±12 h shift slider; day/night lighting and a
+      drone-following shadow frustum (~3.5 cm/texel)
+- [x] Static scenery batched into ~25 draw calls (was ~5000 meshes ≈ 22 ms
+      of draw-call overhead per frame)
+- Remaining niceties (user punch list): deeper village layout, container
+  depot polish, road texture/visibility, shadow coverage beyond 70 m of the
+  drone, prop-damage visuals/audio
+
+## Track 7 — Cockpit UX (done 2026-06-13)
+- [x] All drones are JSON configs (`frontend/drones/*.json`, former wasm
+      presets translated); the whole library spawns at startup on slots 1–8
+- [x] Configurator auto-applies on field commit; per-row R + Reset All
+      restore the drone's spawn-time config
+- [x] Clean-feed mode (H): hide all HUD/UI except camera view + hint line
+- [x] Every discrete action mappable to TX buttons/switches (roles derived
+      from ROLE_ACTIONS — one map to extend)
+- [x] FPV video-link filters (X, mappable): digital 720p and analog
+      480-line CVBS looks, rendered at link-native resolution

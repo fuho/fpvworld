@@ -5,9 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-06-13
 
 ### Added
+- Procedural island world: fBm terrain with rim mountains, sea that extends
+  past the heightfield (the world ends in water, not an invisible wall),
+  concrete launch pad whose visual top sits exactly on the physics plateau
+- Settlement layout v2 from a 15-generator procedural asset library:
+  footprint-aware placement with plinths, a valley-traced river with
+  automatic bridges, lane hamlets, connected roads, power lines (catenary
+  wires), fences and trees
+- World colliders: the layout's ~3300 collision shapes cross into the Rust
+  physics (`set_world_colliders`), so houses, poles, trees and containers
+  actually collide
+- Real drone contact hull: body box derived from the drag areas plus four
+  prop rims, impulse-based contacts, per-prop damage state
+- Sun by real solar geometry over São Miguel, Azores: K panel picks date and
+  time (defaults to real time), quick times of day, a ±12 h shift slider;
+  day/night lighting, sunset sky/fog, faint moonlight keeps night flyable;
+  shadow frustum follows the active drone (~3.5 cm/texel — a whoop casts a
+  readable shadow)
+- FPV video-link filters (X key, mappable, persisted): digital — 720p feed
+  with sharpening halos, compression banding and macroblock breakup in
+  bursts; analog — 480-line CVBS with chroma bleed, luma smear, scanlines,
+  per-line sync jitter, rolling tear bands, RF snow and vignette. The scene
+  renders at the link's native line count, so the softness is genuine
+  undersampling; filters apply only to the FPV view
+- Clean-feed mode (H, mappable): hides all HUD/UI except the camera view
+  and the bottom hint line (status toasts stay)
+- Every discrete action is mappable to TX buttons or axis switches: flight
+  mode, airmode, god/turtle, audio, blackbox, prediction, HUD, FPV filter,
+  all panels, drone slots 1–9 (roles derive from one ROLE_ACTIONS map)
+- Configurator: edits auto-apply on field commit (Apply/Reload buttons
+  removed); per-row R buttons and a Reset All restore the drone's
+  spawn-time config
+- Per-drone FPV cameras with a configurable mount tilt (`camera.angle_deg`)
+  that the radio can still adjust live; glb prop blades with true spin and
+  a motion-blur crossfade
+- Per-motor prop inflow (aerodynamic pitch/roll damping), directional drag
+  areas (`drag_areas_m2`), splashdown crashes, crash-slide dig-in
 - Blackbox S (slow) frames carrying flight-mode flags (ARM/ANGLE/HORIZON/
   AIRMODE), emitted at session start and on every mode change — Blackbox
   Explorer now shows the mode strip; bit positions verified against the
@@ -17,21 +53,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Audio lab: scripted synthetic profiles as a third source (hover, punch-out
   & chop, flips, propwash flutter, slow sweep) — audition the synth across
   the full RPM range with battery-sag pitch droop, no flight log needed
-- Frontend test suite (Vitest, `npm test`): 54 tests pinning controller
+- Frontend test suite (Vitest, `npm test`): 55 tests pinning controller
   mapping — axis-as-button edge detection, persistence round-trips,
   deadzone/inversion, camera-angle presets
 - Error surfacing: full-screen overlay when wasm fails to load or the
   physics engine panics (loop stops once, no 60 Hz spam); banner when the
   gamepad disconnects mid-flight ("keyboard active") and a one-time toast
   when controller-mapping saves hit storage failures
+- Sun panel ±12 h shift slider relative to the picked date
 
 ### Changed
+- Every drone is a JSON config: the three wasm presets are translated to
+  `frontend/drones/*.json` (micro_whoop, cinelog35, mini_freestyle; the
+  Rust sources remain as test fixtures), the whole 8-drone library spawns
+  at startup filling number-row slots 1–8 (classic trio keeps 1–3), spread
+  in one row across the launch slab; the drone manager has one unified ADD
+  list
+- Ground contact convention: the terrain heightfield is the actual surface
+  and a resting craft holds its CoG its standing height above it (drones no
+  longer sink into the launch slab)
+- Static world scenery batched into ~25 draw calls (was ~5000 meshes — about
+  22 ms of per-frame draw-call overhead); DOM text panels and controller
+  bars refresh at ~15 Hz instead of every frame
 - main.js split into focused modules (drone-state, flight-actions,
   perf-meter, error-overlay, status-banner): 421 → 255 lines, behavior
   preserved; sortedDroneIds() now cached instead of re-sorted ~6×/frame
 - CineLog35 preset (C3): corrected mass/TWR to real DRONES.md specs — AUW 490 g
   (Analog 263.8 g dry + 226 g 6S 1300 mAh), 9.081 N/motor (TWR ≈ 7.6 vs old
   toy value ≈ 1.85); PID gains rescaled; hover throttle updated in tests.
+- Propwash retuned alongside the contact-hull work
 
 ### Fixed
 - Camera-angle preset-up from an off-preset angle jumped to the lowest
@@ -41,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Orphaned `simple` physics engine source (575 lines, no longer compiled),
   pre-audiolab aeroacoustics HTML prototypes, and the completed v0.1.1
   controller-mapping plan document
+- Preset buttons in the drone manager (superseded by the unified JSON
+  library; the wasm preset API remains for tests and the audio lab)
 
 ## [0.3.0] - 2026-06-12
 
