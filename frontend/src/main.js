@@ -77,9 +77,11 @@ async function main() {
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
+  // Pad before terrain: addTerrain dips the heightfield under the slab so
+  // its top face (the exact physics plateau) has nothing to z-fight.
+  renderer.addLaunchPad(sim.get_launch_pad());
   renderer.addTerrain(sim.get_terrain());
   renderer.addGates(sim.get_gates());
-  renderer.addLaunchPad(sim.get_launch_pad());
 
   // Procedural asset showcase (visual only for now; colliders are computed
   // and exposed on window for the upcoming Rust-side world collider pass).

@@ -78,7 +78,8 @@ const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 // stabilizing; this only represents aerodynamic rotation drag.
 const AERO_ANGULAR_DAMPING_TAU: f64 = 0.6;
 
-// Ground contact model. The ground plane is z = 0 at the resting CoG height.
+// Ground contact model. The terrain heightfield is the dirt/concrete
+// surface; a resting craft holds its CoG resting_cog_height_m above it.
 /// Coulomb friction coefficient against the ground (grass-ish).
 const GROUND_FRICTION_MU: f64 = 0.7;
 /// Effective friction once the craft is down and not under power: a crashed
@@ -105,8 +106,9 @@ const CRASH_TILT_MIN_SPEED: f64 = 1.0;
 /// edge-on (~0.5) — tie to a prop-geometry layer if one appears.
 const EDGE_ON_AREA_FRACTION: f64 = 0.35;
 
-/// Prop discs sit roughly this much below the CoG-resting plane that the
-/// terrain models (i.e. closer to the dirt), across all frame classes.
+/// Ground-effect height offset: keeps the prop-disc height estimate
+/// (CoG height minus this) at dirt level for a resting craft, across all
+/// frame classes.
 const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 
 // Propwash / vortex-ring-state: descending into the props' own wake makes
@@ -618,21 +620,25 @@ impl RealisticPhysics {
         (thrust_force + gravity + drag, torque)
     }
 
-    /// Resolve contact with the terrain surface (the CoG rests on it):
-    /// crash on hard touchdown, bounce or dead-stop the motion into the
-    /// surface, Coulomb friction on the slide, and a righting spring that
-    /// settles the craft onto the slope (or turtled onto it when inverted).
+    /// Resolve contact with the terrain surface: crash on hard touchdown,
+    /// bounce or dead-stop the motion into the surface, Coulomb friction on
+    /// the slide, and a righting spring that settles the craft onto the
+    /// slope (or turtled onto it when inverted). The CoG rests a frame-
+    /// proportional height above the surface (the craft stands on its
+    /// bottom plate/arms), so it visually sits ON hard ground — the launch
+    /// slab made the old CoG-on-the-surface convention read as sunken.
     /// Contact strength scales with how much weight actually rests on the
     /// ground, so a throttled-up quad lifts off unhindered.
     fn apply_ground_contact(&mut self, dt: f64) {
         let ground = self
             .terrain
             .height_at(self.state.position.x, self.state.position.y);
-        if self.state.position.z > ground {
+        let rest_z = ground + self.config.resting_cog_height_m();
+        if self.state.position.z > rest_z {
             self.state.on_ground = false;
             return;
         }
-        self.state.position.z = ground;
+        self.state.position.z = rest_z;
         let normal = self
             .terrain
             .normal_at(self.state.position.x, self.state.position.y);
@@ -864,7 +870,9 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn set_position(&mut self, position: DVec3) {
         self.state.position = position;
-        self.state.on_ground = position.z <= self.terrain.height_at(position.x, position.y);
+        self.state.on_ground = position.z
+            <= self.terrain.height_at(position.x, position.y)
+                + self.config.resting_cog_height_m();
     }
 
     fn set_terrain(&mut self, terrain: Rc<Terrain>) {
@@ -946,7 +954,13 @@ mod tests {
         }
         let state = physics.get_state();
         assert!(state.on_ground, "idle thrust must not lift the drone");
-        assert_eq!(state.position.z, 0.0);
+        // The CoG rests its standing height above the surface, not on it.
+        let rest = physics.config.resting_cog_height_m();
+        assert!(
+            (state.position.z - rest).abs() < 1e-9,
+            "resting CoG must sit {rest} m above flat ground, got {}",
+            state.position.z
+        );
     }
 
     #[test]
@@ -1595,9 +1609,10 @@ mod tests {
         assert!(state.on_ground);
         assert!(!state.crashed, "a 10 cm drop onto the ramp is not a crash");
         let ground = 0.3 * state.position.y;
+        let rest = physics.config.resting_cog_height_m();
         assert!(
-            (state.position.z - ground).abs() < 0.01,
-            "should rest on the ramp surface"
+            (state.position.z - ground - rest).abs() < 0.01,
+            "should rest its standing height above the ramp surface"
         );
         assert!(
             state.linear_velocity.length() < 0.01,

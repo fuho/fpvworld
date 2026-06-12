@@ -42,6 +42,10 @@ export class Renderer {
 
     this.droneMeshes = new Map();
 
+    // Set by addLaunchPad (before addTerrain) so the terrain mesh can dip
+    // under the slab footprint.
+    this._launchPad = null;
+
     this.activeDroneId = 0;
 
     // Prop blade geometry from the Blender part library (1 m nominal
@@ -167,7 +171,15 @@ export class Renderer {
         const i = iy * n + ix;
         const x = ix * spacing - half;
         const y = iy * spacing - half;
-        const h = heights[i];
+        let h = heights[i];
+        // Sink the heightfield under the launch slab (render only): the
+        // crisp box is the visible surface there, and coincident plateau
+        // triangles would z-fight its top face. The dipped skirt seam is
+        // hidden behind the slab's side walls.
+        const pad = this._launchPad;
+        if (pad && Math.abs(x) <= pad.half_extent_m && Math.abs(y) <= pad.half_extent_m) {
+          h -= 0.15;
+        }
         // Physics (x, y, z) -> three (x, z, -y).
         positions[i * 3] = x;
         positions[i * 3 + 1] = h;
@@ -329,14 +341,17 @@ export class Renderer {
 
   // Concrete launch slab at the origin, serialized from the physics world as
   // { half_extent_m, top_m, thickness_m }. Its collision plateau is baked
-  // into the terrain heightfield; this box is the crisp visual on top, raised
-  // 1 cm so it doesn't z-fight the coincident terrain triangles.
+  // into the terrain heightfield; this box is the crisp visual, its top
+  // EXACTLY at the physics plateau so resting drones touch the concrete.
+  // Must be registered before addTerrain, which dips the heightfield mesh
+  // under the footprint so nothing z-fights the top face.
   addLaunchPad(pad) {
+    this._launchPad = pad;
     const side = pad.half_extent_m * 2;
     const geo = new THREE.BoxGeometry(side, pad.thickness_m, side);
     const mat = new THREE.MeshLambertMaterial({ color: 0x8f8f8f });
     const slab = new THREE.Mesh(geo, mat);
-    slab.position.set(0, pad.top_m + 0.01 - pad.thickness_m / 2, 0);
+    slab.position.set(0, pad.top_m - pad.thickness_m / 2, 0);
     slab.castShadow = true;
     slab.receiveShadow = true;
     this.scene.add(slab);

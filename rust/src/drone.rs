@@ -224,6 +224,15 @@ impl DroneConfig {
         self.total_mass_g / 1000.0
     }
 
+    /// Resting CoG height above the ground surface: the frame stands on its
+    /// bottom plate/arms, so the CoG sits about half a body height up.
+    /// Matches the renderer's body proportions (body height = 0.12 *
+    /// wheelbase), so every craft visually rests ON a hard surface instead
+    /// of sinking into it.
+    pub fn resting_cog_height_m(&self) -> f64 {
+        self.frame.wheelbase_m * 0.06
+    }
+
     pub fn moment_of_inertia(&self) -> DVec3 {
         // Motors as point masses at their arm positions.
         let mut moi = DVec3::ZERO;
