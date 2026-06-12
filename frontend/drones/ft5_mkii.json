@@ -67,6 +67,7 @@
   "total_mass_g": 720.0,
   "drag_coefficient": 1.2,
   "cross_sectional_area": 0.01,
+  "drag_areas_m2": [0.005, 0.005, 0.012],
   "avionics_power_w": 10.0,
   "fc": {
     "rates": {

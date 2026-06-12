@@ -80,7 +80,8 @@ pub fn create_micro_whoop_config() -> DroneConfig {
         // Ducted whoop frames are draggy: terminal speed ~15 m/s.
         drag_coefficient: 1.1,
         cross_sectional_area: 0.003,
-        drag_areas_m2: None,
+        // Ducted whoop: draggy edge-on; top-down kept at the old scalar area.
+        drag_areas_m2: Some([0.0018, 0.0018, 0.003]),
         // AIO board with 25 mW VTX.
         avionics_power_w: 2.0,
         // Loop gain ~165k deg/s^2 per mix unit on pitch/roll, ~36k on yaw.

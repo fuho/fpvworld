@@ -79,7 +79,8 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
         total_mass_g: 650.0,
         drag_coefficient: 1.2,
         cross_sectional_area: 0.01,
-        drag_areas_m2: None,
+        // Open 5" freestyle silhouette; top-down kept at the old scalar.
+        drag_areas_m2: Some([0.0045, 0.0045, 0.01]),
         // FC stack + 1 W analog VTX + RX.
         avionics_power_w: 8.0,
         // Loop gain ~51k deg/s^2 per mix on pitch/roll, ~3k on yaw; freestyle
