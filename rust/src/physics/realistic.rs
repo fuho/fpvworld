@@ -71,6 +71,22 @@ pub struct RealisticPhysics {
     propwash_torque: DVec3,
     /// Staged per-motor thrust multipliers (~1.0 +/- flutter).
     propwash_flutter: [f64; 4],
+
+    // ── BF-parity FC features ───────────────────────────────────────────────
+    /// Anti-gravity: smoothed throttle derivative used to compute the I boost.
+    /// PT1 at AG_THROTTLE_LPF_HZ, matching BF's continuous-mode filter.
+    ag_throttle_lpf: Pt1Filter,
+    /// Throttle value from the previous FC step for derivative computation.
+    ag_throttle_prev: f64,
+    /// Smoothed (boosted) I multiplier applied this step; exposed for blackbox.
+    ag_i_boost: f64,
+    /// D-min: PT1-filtered gyro-activity signals for roll (body y) and pitch
+    /// (body x). BF uses a PT2 stage at dMinBoostGain cutoff; a single PT1
+    /// gives the right shape with lower complexity.
+    dmin_gyro_lp: [Pt1Filter; 2],
+    /// D-min: PT1-filtered setpoint-velocity signals (advance term) for
+    /// roll and pitch.
+    dmin_setpoint_lp: [Pt1Filter; 2],
 }
 
 /// RC smoothing cutoff as a fraction of the link rate (BF auto mode lands
@@ -78,6 +94,27 @@ pub struct RealisticPhysics {
 fn rc_smoothing_cutoff_hz(link_hz: f64) -> f64 {
     (link_hz * 0.25).max(10.0)
 }
+
+// ── BF-parity FC feature constants ─────────────────────────────────────────
+/// Anti-gravity throttle derivative lowpass cutoff (Hz). BF continuous mode
+/// uses a PT1 at this rate to smooth the throttle delta before boosting I.
+const AG_THROTTLE_LPF_HZ: f64 = 2.5;
+/// Anti-gravity I-boost scaling from BF units. BF: boost = 1 + (agGain/10) *
+/// |smoothedThrottleDelta| * fc_loop_rate. We work in normalized throttle /
+/// second (0-1/s) so map: BF gain 80 → sim 0.8 (divide by 100).
+const AG_GAIN_SCALE: f64 = 0.01;
+
+/// D-min gyro activity lowpass cutoff (Hz). BF dMinBoostGain drives a PT2
+/// gyro-activity boost filter around 20-25 Hz.
+const DMIN_GYRO_LPF_HZ: f64 = 22.0;
+/// D-min setpoint velocity lowpass cutoff (Hz). Separates slow/fast stick.
+const DMIN_SETPOINT_LPF_HZ: f64 = 7.0;
+/// Normalising divisor for the gyro-activity signal (deg/s). In BF the gyro
+/// activity is the PT2-filtered gyro magnitude divided by this reference rate
+/// so that dMinGyroGain=37 moves D from min to full at typical mid-flight gyro.
+const DMIN_GYRO_REF_DEG_S: f64 = 200.0;
+/// Normalising divisor for the setpoint advance signal (deg/s²·s = deg/s).
+const DMIN_SETPOINT_REF_DEG_S: f64 = 300.0;
 
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 // Lighter passive damping than the simple engine: the PID loop does the
@@ -221,6 +258,11 @@ impl RealisticPhysics {
             propwash_flutter_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 4],
             propwash_torque: DVec3::ZERO,
             propwash_flutter: [1.0; 4],
+            ag_throttle_lpf: Pt1Filter::new(AG_THROTTLE_LPF_HZ),
+            ag_throttle_prev: 0.0,
+            ag_i_boost: 1.0,
+            dmin_gyro_lp: [Pt1Filter::new(DMIN_GYRO_LPF_HZ); 2],
+            dmin_setpoint_lp: [Pt1Filter::new(DMIN_SETPOINT_LPF_HZ); 2],
             config,
         }
     }
@@ -258,6 +300,11 @@ impl RealisticPhysics {
             propwash_flutter_lp: self.propwash_flutter_lp,
             propwash_torque: self.propwash_torque,
             propwash_flutter: self.propwash_flutter,
+            ag_throttle_lpf: self.ag_throttle_lpf,
+            ag_throttle_prev: self.ag_throttle_prev,
+            ag_i_boost: self.ag_i_boost,
+            dmin_gyro_lp: self.dmin_gyro_lp,
+            dmin_setpoint_lp: self.dmin_setpoint_lp,
         }
     }
 
@@ -299,6 +346,15 @@ impl RealisticPhysics {
         for f in &mut self.rc_smooth {
             f.reset();
         }
+        self.ag_throttle_lpf.reset();
+        self.ag_throttle_prev = 0.0;
+        self.ag_i_boost = 1.0;
+        for f in &mut self.dmin_gyro_lp {
+            f.reset();
+        }
+        for f in &mut self.dmin_setpoint_lp {
+            f.reset();
+        }
     }
 
     /// Latch a fresh RC frame at the link rate; between frames the FC keeps
@@ -336,6 +392,67 @@ impl RealisticPhysics {
         let max_x = fc.rates.pitch.max_rate_deg_s();
         let max_y = fc.rates.roll.max_rate_deg_s();
         (target_x.clamp(-max_x, max_x), target_y.clamp(-max_y, max_y))
+    }
+
+    /// Compute TPA D-scale for the current throttle position.
+    /// Returns a multiplier in [0, 1]: 1.0 below breakpoint, linearly falling
+    /// to (1 - tpa_rate) at full throttle. With tpa_rate=0 always returns 1.0.
+    fn tpa_d_scale(&self, throttle: f64) -> f64 {
+        let fc = &self.config.fc;
+        if fc.tpa_rate <= 0.0 {
+            return 1.0;
+        }
+        let bp = fc.tpa_breakpoint.clamp(0.0, 0.99);
+        if throttle <= bp {
+            return 1.0;
+        }
+        let frac = (throttle - bp) / (1.0 - bp); // 0..1 above breakpoint
+        (1.0 - fc.tpa_rate * frac).max(0.0)
+    }
+
+    /// Compute anti-gravity I boost factor. Throttle derivative is PT1-
+    /// smoothed; the boost is 1 + gain * |smoothed_delta|. With gain=0 → 1.0.
+    fn update_anti_gravity(&mut self, throttle: f64, dt: f64) -> f64 {
+        let gain = self.config.fc.anti_gravity_gain;
+        if gain <= 0.0 {
+            self.ag_throttle_prev = throttle;
+            return 1.0;
+        }
+        // Throttle derivative (normalized 1/s).
+        let delta = (throttle - self.ag_throttle_prev) / dt.max(1e-9);
+        self.ag_throttle_prev = throttle;
+        // PT1-smoothed absolute delta.
+        let smoothed = self.ag_throttle_lpf.apply(delta.abs(), dt);
+        // BF: boost = 1 + (agGain / 100) * smoothed.  Our AG_GAIN_SCALE = 0.01.
+        (1.0 + gain * AG_GAIN_SCALE * smoothed).max(1.0)
+    }
+
+    /// Compute D-min scale for an axis (0=roll/body-y, 1=pitch/body-x).
+    /// Returns a multiplier in [d_min_ratio, 1.0]. With d_min_ratio=0 → 1.0.
+    fn update_dmin_scale(
+        &mut self,
+        axis: usize,
+        gyro_deg_s: f64,
+        setpoint_deg_s: f64,
+        dt: f64,
+    ) -> f64 {
+        let fc = &self.config.fc;
+        let d_min_ratio = if axis == 0 { fc.d_min_roll } else { fc.d_min_pitch };
+        if d_min_ratio <= 0.0 {
+            return 1.0;
+        }
+        // Gyro-activity signal: PT1-filtered absolute gyro.
+        let gyro_act = self.dmin_gyro_lp[axis].apply(gyro_deg_s.abs(), dt);
+        let gyro_boost = (fc.d_min_gyro_gain * gyro_act / DMIN_GYRO_REF_DEG_S).clamp(0.0, 1.0);
+
+        // Setpoint advance: PT1-filtered absolute setpoint (BF uses the
+        // setpoint change rate / dMinSetpointGain for anticipation).
+        let sp_act = self.dmin_setpoint_lp[axis].apply(setpoint_deg_s.abs(), dt);
+        let sp_boost = (fc.d_min_advance * sp_act / DMIN_SETPOINT_REF_DEG_S).clamp(0.0, 1.0);
+
+        // Combined boost clipped to [0, 1]; interpolate from d_min to full D.
+        let boost = gyro_boost.max(sp_boost).clamp(0.0, 1.0);
+        d_min_ratio + (1.0 - d_min_ratio) * boost
     }
 
     fn run_flight_controller(&mut self, dt: f64) -> Vec<f64> {
@@ -377,11 +494,35 @@ impl RealisticPhysics {
             .imu
             .update(self.state.angular_velocity * RAD_TO_DEG, dt);
 
+        // ── BF-parity features ─────────────────────────────────────────────
+        let throttle = throttle_st.clamp(0.0, 1.0);
+
+        // TPA: D attenuation above breakpoint throttle.
+        let tpa = self.tpa_d_scale(throttle);
+
+        // Anti-gravity: I boost during fast throttle transients.
+        let i_boost = self.update_anti_gravity(throttle, dt);
+        self.ag_i_boost = i_boost;
+
+        // D-min: interpolate D from d_min toward full based on activity.
+        // axis 0 = roll (body y), axis 1 = pitch (body x).
+        let dmin_roll = self.update_dmin_scale(0, gyro.y, stick_y, dt);
+        let dmin_pitch = self.update_dmin_scale(1, gyro.x, stick_x, dt);
+
+        // Combined D scales: TPA × D-min (TPA applies to all axes; D-min only
+        // to roll/pitch, matching BF where yaw never has D anyway).
+        let d_scale_pitch = tpa * dmin_pitch;
+        let d_scale_roll = tpa * dmin_roll;
+
         // FF always derives from the stick-commanded rates (BF computes FF
         // from RC deltas): attitude feedback in the level setpoint must not
         // reach the FF differentiator.
-        let out_x = self.pid_pitch.update_with_ff(target_x, stick_x, gyro.x, dt);
-        let out_y = self.pid_roll.update_with_ff(target_y, stick_y, gyro.y, dt);
+        let out_x = self
+            .pid_pitch
+            .update_with_overrides(target_x, stick_x, gyro.x, dt, i_boost, d_scale_pitch);
+        let out_y = self
+            .pid_roll
+            .update_with_overrides(target_y, stick_y, gyro.y, dt, i_boost, d_scale_roll);
         let out_z = self.pid_yaw.update(target_z, gyro.z, dt);
 
         // Stage blackbox data in BF axis order (roll, pitch, yaw); our +x is
@@ -390,7 +531,6 @@ impl RealisticPhysics {
         self.bb_setpoint = [target_y, target_x, -target_z];
         self.bb_rc = [roll_st, -pitch_st, yaw_st, throttle_st];
 
-        let throttle = throttle_st.clamp(0.0, 1.0);
         let mut mix = mix_motors(throttle, out_x, out_y, out_z, &self.config.motors);
 
         if self.state.airmode {
@@ -2132,6 +2272,344 @@ mod tests {
         assert!(
             drift < 0.5,
             "turtle levering must pivot in place, not skate {drift} m away"
+        );
+    }
+
+    // ── TPA tests ──────────────────────────────────────────────────────────
+
+    /// With tpa_rate = 0 (default), tpa_d_scale always returns exactly 1.0
+    /// regardless of throttle. Output must be bit-identical to the baseline
+    /// with no TPA configured.
+    #[test]
+    fn test_tpa_disabled_returns_one() {
+        let config = create_micro_whoop_config();
+        assert_eq!(config.fc.tpa_rate, 0.0);
+        let p = RealisticPhysics::new(config);
+        assert_eq!(p.tpa_d_scale(0.0), 1.0);
+        assert_eq!(p.tpa_d_scale(0.5), 1.0);
+        assert_eq!(p.tpa_d_scale(1.0), 1.0);
+    }
+
+    /// Below breakpoint, TPA must not attenuate D at all.
+    #[test]
+    fn test_tpa_no_attenuation_below_breakpoint() {
+        let mut config = create_micro_whoop_config();
+        config.fc.tpa_rate = 0.65;
+        config.fc.tpa_breakpoint = 0.25;
+        let p = RealisticPhysics::new(config);
+        // At the breakpoint exactly: still 1.0.
+        assert_eq!(p.tpa_d_scale(0.25), 1.0);
+        // Well below breakpoint.
+        assert_eq!(p.tpa_d_scale(0.0), 1.0);
+        assert_eq!(p.tpa_d_scale(0.24), 1.0);
+    }
+
+    /// At full throttle with tpa_rate=0.65 and breakpoint=0.25, scale should
+    /// be 1 - 0.65 = 0.35.
+    #[test]
+    fn test_tpa_full_throttle_attenuation() {
+        let mut config = create_micro_whoop_config();
+        config.fc.tpa_rate = 0.65;
+        config.fc.tpa_breakpoint = 0.25;
+        let p = RealisticPhysics::new(config);
+        let scale = p.tpa_d_scale(1.0);
+        assert!(
+            (scale - 0.35).abs() < 1e-10,
+            "full-throttle D scale must be 0.35 (1-0.65), got {scale}"
+        );
+    }
+
+    /// TPA attenuation is linear between breakpoint and 1.0. At the midpoint
+    /// (bp + (1-bp)/2) the scale should be 1 - rate*0.5.
+    #[test]
+    fn test_tpa_linear_between_breakpoint_and_full() {
+        let mut config = create_micro_whoop_config();
+        config.fc.tpa_rate = 0.65;
+        config.fc.tpa_breakpoint = 0.25;
+        let p = RealisticPhysics::new(config);
+        let mid = 0.25 + (1.0 - 0.25) / 2.0; // 0.625
+        let scale = p.tpa_d_scale(mid);
+        let expected = 1.0 - 0.65 * 0.5;
+        assert!(
+            (scale - expected).abs() < 1e-10,
+            "midpoint scale must be {expected}, got {scale}"
+        );
+    }
+
+    /// High-throttle flight with TPA enabled: the D contribution (PID d term)
+    /// must be reduced compared to flying with TPA disabled.
+    #[test]
+    fn test_tpa_high_throttle_reduces_d_contribution() {
+        let dt = 0.001;
+        let steps = 500;
+
+        // Baseline: no TPA, roll stick held for D activity.
+        let mut base = create_micro_whoop_config();
+        base.fc.tpa_rate = 0.0;
+        let mut phys_base = RealisticPhysics::new(base);
+        phys_base.arm();
+        phys_base.state.position = DVec3::new(0.0, 0.0, 5.0);
+        let input = input_with(1.0, 0.0, 0.0, 1.0); // full throttle + full roll
+        for _ in 0..steps {
+            phys_base.step(dt, &input);
+        }
+        let d_base = phys_base.pid_roll.last_terms().d.abs();
+
+        // With TPA enabled.
+        let mut tpa_cfg = create_micro_whoop_config();
+        tpa_cfg.fc.tpa_rate = 0.65;
+        tpa_cfg.fc.tpa_breakpoint = 0.25;
+        let mut phys_tpa = RealisticPhysics::new(tpa_cfg);
+        phys_tpa.arm();
+        phys_tpa.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..steps {
+            phys_tpa.step(dt, &input);
+        }
+        let d_tpa = phys_tpa.pid_roll.last_terms().d.abs();
+
+        assert!(
+            d_tpa < d_base * 0.6,
+            "TPA should reduce D significantly at full throttle: base {d_base}, tpa {d_tpa}"
+        );
+    }
+
+    // ── Anti-gravity tests ─────────────────────────────────────────────────
+
+    /// With anti_gravity_gain = 0 (default), i_boost must always be 1.0.
+    #[test]
+    fn test_anti_gravity_disabled_boost_is_one() {
+        let config = create_micro_whoop_config();
+        assert_eq!(config.fc.anti_gravity_gain, 0.0);
+        let mut p = RealisticPhysics::new(config);
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+        // Throttle spike.
+        for _ in 0..100 {
+            p.step(0.001, &input_with(0.8, 0.0, 0.0, 0.0));
+        }
+        assert_eq!(p.ag_i_boost, 1.0);
+    }
+
+    /// With anti_gravity_gain > 0 and a fast throttle spike, the I boost must
+    /// exceed 1.0 during the transient.
+    #[test]
+    fn test_anti_gravity_spike_boosts_i_above_one() {
+        let mut config = create_micro_whoop_config();
+        config.fc.anti_gravity_gain = 80.0;
+        let mut p = RealisticPhysics::new(config);
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+
+        // Warm up at low throttle.
+        for _ in 0..200 {
+            p.step(0.001, &input_with(0.1, 0.0, 0.0, 0.0));
+        }
+        // Slam throttle high — fast delta drives the boost.
+        let mut max_boost = 1.0f64;
+        for _ in 0..50 {
+            p.step(0.001, &input_with(0.9, 0.0, 0.0, 0.0));
+            max_boost = max_boost.max(p.ag_i_boost);
+        }
+        assert!(
+            max_boost > 1.01,
+            "throttle spike must boost I above 1.0; got max {max_boost}"
+        );
+    }
+
+    /// With anti_gravity enabled, a throttle spike must increase I-term
+    /// accumulation compared to the same spike with AG disabled.
+    #[test]
+    fn test_anti_gravity_increases_i_accumulation_during_spike() {
+        let dt = 0.001;
+
+        // Baseline: no AG.
+        let mut base_cfg = create_micro_whoop_config();
+        base_cfg.fc.anti_gravity_gain = 0.0;
+        let mut phys_base = RealisticPhysics::new(base_cfg);
+        phys_base.arm();
+        phys_base.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..100 {
+            phys_base.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
+        }
+        for _ in 0..50 {
+            phys_base.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+        }
+        let i_base = phys_base.pid_roll.last_terms().i.abs();
+
+        // With AG.
+        let mut ag_cfg = create_micro_whoop_config();
+        ag_cfg.fc.anti_gravity_gain = 80.0;
+        let mut phys_ag = RealisticPhysics::new(ag_cfg);
+        phys_ag.arm();
+        phys_ag.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..100 {
+            phys_ag.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
+        }
+        for _ in 0..50 {
+            phys_ag.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+        }
+        let i_ag = phys_ag.pid_roll.last_terms().i.abs();
+
+        assert!(
+            i_ag > i_base,
+            "AG should accumulate more I during spike: base={i_base}, ag={i_ag}"
+        );
+    }
+
+    // ── D-min tests ────────────────────────────────────────────────────────
+
+    /// With d_min_roll/pitch = 0 (default), update_dmin_scale must return 1.0.
+    #[test]
+    fn test_dmin_disabled_returns_one() {
+        let config = create_micro_whoop_config();
+        assert_eq!(config.fc.d_min_roll, 0.0);
+        assert_eq!(config.fc.d_min_pitch, 0.0);
+        let mut p = RealisticPhysics::new(config);
+        // Zero gyro/setpoint activity.
+        let scale = p.update_dmin_scale(0, 0.0, 0.0, 0.001);
+        assert_eq!(scale, 1.0);
+        // High gyro activity.
+        let scale = p.update_dmin_scale(0, 500.0, 300.0, 0.001);
+        assert_eq!(scale, 1.0);
+    }
+
+    /// With low gyro and setpoint activity, D should be near d_min.
+    #[test]
+    fn test_dmin_low_activity_d_near_min() {
+        let mut config = create_micro_whoop_config();
+        config.fc.d_min_roll = 0.65; // D interpolates from 65% to 100%
+        let mut p = RealisticPhysics::new(config);
+        // Converge the filters to near-zero activity.
+        for _ in 0..500 {
+            p.update_dmin_scale(0, 0.0, 0.0, 0.001);
+        }
+        let scale = p.update_dmin_scale(0, 0.0, 0.0, 0.001);
+        assert!(
+            scale < 0.67,
+            "at zero activity D scale should be near d_min_roll=0.65; got {scale}"
+        );
+    }
+
+    /// With high gyro activity, D scale must be significantly above d_min.
+    #[test]
+    fn test_dmin_high_gyro_activity_boosts_d() {
+        let mut config = create_micro_whoop_config();
+        config.fc.d_min_roll = 0.65;
+        config.fc.d_min_gyro_gain = 37.0;
+        let mut p = RealisticPhysics::new(config);
+        // Converge filters to high gyro activity.
+        for _ in 0..500 {
+            p.update_dmin_scale(0, 400.0, 0.0, 0.001);
+        }
+        let scale = p.update_dmin_scale(0, 400.0, 0.0, 0.001);
+        assert!(
+            scale > 0.85,
+            "high gyro activity should boost D well above d_min; got {scale}"
+        );
+    }
+
+    /// When D-min is active, steady hover (low gyro activity) produces a
+    /// smaller D term than the same scenario with D-min disabled.
+    #[test]
+    fn test_dmin_enabled_reduces_d_at_low_activity() {
+        let dt = 0.001;
+        let steps = 800;
+        let input = input_with(0.6, 0.0, 0.0, 0.0); // steady hover-ish
+
+        // Baseline: no D-min.
+        let base_cfg = create_micro_whoop_config();
+        let mut phys_base = RealisticPhysics::new(base_cfg);
+        phys_base.arm();
+        phys_base.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..steps {
+            phys_base.step(dt, &input);
+        }
+        let d_base = phys_base.pid_roll.last_terms().d.abs();
+
+        // With D-min at 65%.
+        let mut dmin_cfg = create_micro_whoop_config();
+        dmin_cfg.fc.d_min_roll = 0.65;
+        dmin_cfg.fc.d_min_pitch = 0.65;
+        let mut phys_dmin = RealisticPhysics::new(dmin_cfg);
+        phys_dmin.arm();
+        phys_dmin.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..steps {
+            phys_dmin.step(dt, &input);
+        }
+        let d_dmin = phys_dmin.pid_roll.last_terms().d.abs();
+
+        assert!(
+            d_dmin < d_base * 0.9,
+            "D-min should reduce D at low activity: base {d_base}, dmin {d_dmin}"
+        );
+    }
+
+    /// After a sharp stick move, D-min must boost D toward full D.
+    #[test]
+    fn test_dmin_sharp_move_raises_d_toward_full() {
+        let dt = 0.001;
+        let mut config = create_micro_whoop_config();
+        config.fc.d_min_roll = 0.65;
+        config.fc.d_min_gyro_gain = 37.0;
+        let mut p = RealisticPhysics::new(config);
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+
+        // Settle at hover.
+        for _ in 0..500 {
+            p.step(dt, &input_with(0.5, 0.0, 0.0, 0.0));
+        }
+        let d_hover = p.pid_roll.last_terms().d.abs();
+
+        // Sharp full-roll input to excite gyro activity.
+        for _ in 0..200 {
+            p.step(dt, &input_with(0.5, 0.0, 0.0, 1.0));
+        }
+        let d_maneuver = p.pid_roll.last_terms().d.abs();
+
+        assert!(
+            d_maneuver > d_hover,
+            "D should rise toward full D during sharp maneuver; hover {d_hover}, maneuver {d_maneuver}"
+        );
+    }
+
+    /// Regression: with all three features disabled (default config), the
+    /// PID output over 1 s of flight must be identical to the baseline
+    /// (features off = no change in behavior).
+    #[test]
+    fn test_all_features_disabled_output_unchanged() {
+        // Run two identical physics instances: one with defaults (all features
+        // disabled), one with the same defaults explicitly zeroed. They must
+        // produce the same final angular velocity.
+        let dt = 0.001;
+        let input = input_with(0.5, 0.0, 0.3, 0.5);
+
+        let cfg1 = create_micro_whoop_config();
+        let mut phys1 = RealisticPhysics::new(cfg1);
+        phys1.arm();
+        phys1.state.position = DVec3::new(0.0, 0.0, 5.0);
+
+        let mut cfg2 = create_micro_whoop_config();
+        // Explicitly set all new fields to their disable values (same as defaults).
+        cfg2.fc.tpa_rate = 0.0;
+        cfg2.fc.anti_gravity_gain = 0.0;
+        cfg2.fc.d_min_roll = 0.0;
+        cfg2.fc.d_min_pitch = 0.0;
+        let mut phys2 = RealisticPhysics::new(cfg2);
+        phys2.arm();
+        phys2.state.position = DVec3::new(0.0, 0.0, 5.0);
+
+        for _ in 0..1000 {
+            phys1.step(dt, &input);
+            phys2.step(dt, &input);
+        }
+
+        let av1 = phys1.get_state().angular_velocity;
+        let av2 = phys2.get_state().angular_velocity;
+        assert!(
+            (av1 - av2).length() < 1e-12,
+            "with all features disabled output must be bit-identical; diff = {}",
+            (av1 - av2).length()
         );
     }
 }

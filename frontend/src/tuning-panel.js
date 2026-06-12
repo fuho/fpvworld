@@ -30,6 +30,21 @@ const FC_LINK_FIELDS = [
   ['angle_limit_deg','Angle limit',     1,    '°',   10,   80,  60],
 ];
 
+// BF-parity feature knobs: TPA, anti-gravity, D-min.
+// [fc key, label, step, unit, min, max, default]
+const BF_FEATURE_FIELDS = [
+  // TPA
+  ['tpa_rate',        'TPA rate',        0.05, '',    0,    1,    0],
+  ['tpa_breakpoint',  'TPA breakpoint',  0.05, '',    0,  0.99,  0.25],
+  // Anti-gravity
+  ['anti_gravity_gain','AG gain',         5,   '',    0,  250,   0],
+  // D-min (expressed as fraction of configured D)
+  ['d_min_roll',      'D-min roll',       0.05,'',    0,    1,   0],
+  ['d_min_pitch',     'D-min pitch',      0.05,'',    0,    1,   0],
+  ['d_min_gyro_gain', 'D-min gyro gain', 1,    '',    0,  200,  37],
+  ['d_min_advance',   'D-min advance',   1,    '',    0,  200,  20],
+];
+
 let panelEl = null;
 let visible = false;
 let lastGetConfig = null;
@@ -115,6 +130,18 @@ function render(getConfig, applyConfig) {
   }
   html += '</div>';
 
+  // BF FEATURES section: TPA, anti-gravity, D-min.
+  html += '<div class="panel-section"><div class="panel-section-title">BF FEATURES</div>';
+  for (const [key, label, step, unit, min, max, dflt] of BF_FEATURE_FIELDS) {
+    const val = (fc[key] !== undefined && fc[key] !== null) ? fc[key] : dflt;
+    html += `<div class="config-row">`;
+    html += `<span class="config-label">${label}</span>`;
+    html += `<input type="number" class="tuning-input" id="tune-fc-${key}" value="${val}" step="${step}" min="${min}" max="${max}">`;
+    html += `<span class="config-unit">${unit}</span>`;
+    html += `</div>`;
+  }
+  html += '</div>';
+
   html += '<div class="panel-section">';
   html += '<button id="tuning-apply" class="tuning-btn">Apply</button> ';
   html += '<button id="tuning-revert" class="tuning-btn">Reload</button>';
@@ -149,6 +176,15 @@ function render(getConfig, applyConfig) {
     }
     // Collect FC link / level-mode scalar knobs.
     for (const [key, , , , min, max] of FC_LINK_FIELDS) {
+      const el = panelEl.querySelector(`#tune-fc-${key}`);
+      if (!el) continue;
+      let v = parseFloat(el.value);
+      if (!Number.isFinite(v)) continue;
+      v = Math.max(min, Math.min(max, v));
+      fresh.fc[key] = v;
+    }
+    // Collect BF feature knobs.
+    for (const [key, , , , min, max] of BF_FEATURE_FIELDS) {
       const el = panelEl.querySelector(`#tune-fc-${key}`);
       if (!el) continue;
       let v = parseFloat(el.value);

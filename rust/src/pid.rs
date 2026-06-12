@@ -123,7 +123,7 @@ impl PidController {
 
     /// target/measured in deg/s; returns a motor-mix contribution.
     pub fn update(&mut self, target: f64, measured: f64, dt: f64) -> f64 {
-        self.update_with_ff(target, target, measured, dt)
+        self.update_with_overrides(target, target, measured, dt, 1.0, 1.0)
     }
 
     /// Like `update`, but feedforward derives from `ff_setpoint` instead of
@@ -137,6 +137,25 @@ impl PidController {
         ff_setpoint: f64,
         measured: f64,
         dt: f64,
+    ) -> f64 {
+        self.update_with_overrides(target, ff_setpoint, measured, dt, 1.0, 1.0)
+    }
+
+    /// Full-featured update: like `update_with_ff` but with runtime gain
+    /// overrides for BF features computed outside the PID (TPA, anti-gravity,
+    /// D-min). `i_boost` multiplies Ki before accumulation (anti-gravity:
+    /// values > 1 boost I during throttle transients). `d_scale` multiplies
+    /// the D output (TPA attenuation and D-min interpolation; values 0..1
+    /// reduce D, > 1 would increase it). When both are 1.0 the output is
+    /// bit-identical to update_with_ff.
+    pub fn update_with_overrides(
+        &mut self,
+        target: f64,
+        ff_setpoint: f64,
+        measured: f64,
+        dt: f64,
+        i_boost: f64,
+        d_scale: f64,
     ) -> f64 {
         if !self.initialized {
             self.prev_measurement = measured;
@@ -162,12 +181,14 @@ impl PidController {
                 iterm_error *= relax_factor;
             }
         }
-        self.i_term =
-            (self.i_term + self.ki * iterm_error * dt).clamp(-I_TERM_LIMIT, I_TERM_LIMIT);
+        // Anti-gravity: i_boost > 1 during fast throttle transients, per BF.
+        self.i_term = (self.i_term + self.ki * i_boost * iterm_error * dt)
+            .clamp(-I_TERM_LIMIT, I_TERM_LIMIT);
 
         // D on measurement (not error) so setpoint steps don't spike D.
         let d_raw = -(measured - self.prev_measurement) / dt;
-        let d = self.kd * self.dterm_lowpass.apply(d_raw, dt);
+        // TPA / D-min: d_scale reduces D toward zero (TPA) or d_min value.
+        let d = self.kd * d_scale * self.dterm_lowpass.apply(d_raw, dt);
 
         let setpoint_velocity = (ff_setpoint - self.prev_setpoint) / dt;
         let ff = self.kf * self.ff_lowpass.apply(setpoint_velocity, dt);
