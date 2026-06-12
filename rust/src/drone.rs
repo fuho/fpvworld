@@ -219,18 +219,78 @@ fn default_avionics_power() -> f64 {
     3.0
 }
 
+/// One point of the drone's collision hull, in the body frame. `prop` names
+/// the motor index when the point sits on that prop's disc rim, so contact
+/// resolution knows a prop (not the frame) took the hit.
+#[derive(Debug, Clone, Copy)]
+pub struct ContactPoint {
+    pub pos: DVec3,
+    pub prop: Option<usize>,
+}
+
 impl DroneConfig {
     pub fn total_mass_kg(&self) -> f64 {
         self.total_mass_g / 1000.0
     }
 
-    /// Resting CoG height above the ground surface: the frame stands on its
-    /// bottom plate/arms, so the CoG sits about half a body height up.
-    /// Matches the renderer's body proportions (body height = 0.12 *
-    /// wheelbase), so every craft visually rests ON a hard surface instead
-    /// of sinking into it.
+    /// Body collision box full extents [w right, d forward, h up], solved
+    /// from the per-axis drag silhouettes when present (ax = d*h, ay = w*h,
+    /// az = w*d), clamped to frame-plausible proportions. The drag model and
+    /// the contact hull describe the same physical body.
+    pub fn body_box_m(&self) -> DVec3 {
+        let wb = self.frame.wheelbase_m;
+        let (w, d, h) = match self.drag_areas_m2 {
+            Some([ax, ay, az]) if ax > 0.0 && ay > 0.0 && az > 0.0 => {
+                ((ay * az / ax).sqrt(), (ax * az / ay).sqrt(), (ax * ay / az).sqrt())
+            }
+            _ => (wb * 0.85, wb * 0.85, wb * 0.12),
+        };
+        DVec3::new(
+            w.clamp(wb * 0.3, wb * 1.4),
+            d.clamp(wb * 0.3, wb * 1.4),
+            h.clamp(wb * 0.08, wb * 0.6),
+        )
+    }
+
+    /// The collision hull as contact points: the 8 corners of the body box
+    /// plus 4 rim points per prop disc (at the motor position, prop radius).
+    /// Ground/world contact resolves against these, so the craft rests on
+    /// its lowest real points, levers over its arms in turtle mode, and
+    /// knows which prop struck what.
+    pub fn contact_points(&self) -> Vec<ContactPoint> {
+        let half = self.body_box_m() / 2.0;
+        let mut pts = Vec::with_capacity(8 + self.motors.len() * 4);
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    pts.push(ContactPoint {
+                        pos: DVec3::new(half.x * sx, half.y * sy, half.z * sz),
+                        prop: None,
+                    });
+                }
+            }
+        }
+        let r = self.props.diameter_m / 2.0;
+        for (i, motor) in self.motors.iter().enumerate() {
+            for k in 0..4 {
+                let a = k as f64 * std::f64::consts::FRAC_PI_2;
+                pts.push(ContactPoint {
+                    pos: motor.position + DVec3::new(a.cos() * r, a.sin() * r, 0.0),
+                    prop: Some(i),
+                });
+            }
+        }
+        pts
+    }
+
+    /// Resting CoG height above flat ground: how far the lowest contact
+    /// point (body-box bottom or a prop rim) hangs below the CoG when the
+    /// craft sits level. Derived from the contact hull, not a magic number.
     pub fn resting_cog_height_m(&self) -> f64 {
-        self.frame.wheelbase_m * 0.06
+        self.contact_points()
+            .iter()
+            .map(|p| -p.pos.z)
+            .fold(0.0, f64::max)
     }
 
     pub fn moment_of_inertia(&self) -> DVec3 {
@@ -299,6 +359,11 @@ pub struct DroneState {
     /// after reset()).
     #[serde(default)]
     pub turtle_mode: bool,
+    /// Per-prop damage, 0 (pristine) to 1 (destroyed). A spinning prop that
+    /// strikes the ground or world geometry chips; damage scales its thrust
+    /// down. reset() fits fresh props; re-arming after a crash does not.
+    #[serde(default)]
+    pub prop_damage: [f64; 4],
 }
 
 fn default_true() -> bool {
@@ -337,6 +402,7 @@ pub struct DroneStateRepr {
     pub airmode: bool,
     pub god_mode: bool,
     pub turtle_mode: bool,
+    pub prop_damage: [f64; 4],
 }
 
 impl DroneState {
@@ -374,6 +440,7 @@ impl DroneState {
             airmode: self.airmode,
             god_mode: self.god_mode,
             turtle_mode: self.turtle_mode,
+            prop_damage: self.prop_damage,
         }
     }
 }
@@ -396,6 +463,7 @@ impl Default for DroneState {
             airmode: true,
             god_mode: false,
             turtle_mode: false,
+            prop_damage: [0.0; 4],
         }
     }
 }
@@ -435,5 +503,34 @@ mod tests {
             serde_json::to_string(&CameraFormat::Screen).unwrap(),
             "\"screen\""
         );
+    }
+
+    /// The body box inverts the drag silhouettes: ax = d*h, ay = w*h,
+    /// az = w*d must hold for the solved extents (within the clamps).
+    #[test]
+    fn test_body_box_solves_drag_areas() {
+        let config = crate::presets::micro_whoop::create_micro_whoop_config();
+        let [ax, ay, az] = config.drag_areas_m2.unwrap();
+        let b = config.body_box_m();
+        assert!((b.y * b.z - ax).abs() < 1e-9, "d*h must equal ax");
+        assert!((b.x * b.z - ay).abs() < 1e-9, "w*h must equal ay");
+        assert!((b.x * b.y - az).abs() < 1e-9, "w*d must equal az");
+        // And the proportions are frame-plausible for a 65 mm whoop.
+        assert!(b.x > 0.03 && b.x < 0.09, "width {b:?}");
+        assert!(b.z > 0.01 && b.z < 0.04, "height {b:?}");
+    }
+
+    /// Contact hull: 8 box corners + 4 rim points per prop, and the resting
+    /// height is exactly how far the lowest point hangs below the CoG.
+    #[test]
+    fn test_contact_points_and_resting_height() {
+        let config = crate::presets::micro_whoop::create_micro_whoop_config();
+        let pts = config.contact_points();
+        assert_eq!(pts.len(), 8 + 4 * 4);
+        assert_eq!(pts.iter().filter(|p| p.prop.is_some()).count(), 16);
+        let lowest = pts.iter().map(|p| -p.pos.z).fold(0.0, f64::max);
+        assert!((config.resting_cog_height_m() - lowest).abs() < 1e-12);
+        // Motors sit in the CoG plane, so the box bottom is the lowest point.
+        assert!((lowest - config.body_box_m().z / 2.0).abs() < 1e-12);
     }
 }

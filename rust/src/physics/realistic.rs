@@ -26,6 +26,9 @@ use crate::world::Terrain;
 pub struct RealisticPhysics {
     config: DroneConfig,
     state: DroneState,
+    /// Body-frame collision hull (box corners + prop rim points), derived
+    /// from the config once; ground/world contact resolves against these.
+    contact_points: Vec<crate::drone::ContactPoint>,
     imu: Imu,
     pid_pitch: PidController, // body x
     pid_roll: PidController,  // body y
@@ -100,6 +103,18 @@ const CRASH_TOTAL_SPEED: f64 = 9.0;
 /// Touching down tilted past ~72 deg means the props hit first.
 const CRASH_TILT_UP_Z: f64 = 0.3;
 const CRASH_TILT_MIN_SPEED: f64 = 1.0;
+/// Sequential-impulse sweeps over the contact set per physics step. The
+/// contacts couple through the body, so a few passes settle the residuals.
+const CONTACT_SOLVER_ITERATIONS: usize = 4;
+/// A spinning prop rim striking faster than this starts chipping.
+const PROP_STRIKE_MIN_SPEED: f64 = 2.0;
+/// Damage fraction per m/s of strike speed beyond the threshold: a 5 m/s
+/// prop-first hit wrecks the prop, a 2.5 m/s graze costs ~12% thrust.
+const PROP_STRIKE_DAMAGE_PER_M_S: f64 = 0.25;
+/// Thrust lost on a fully destroyed prop. Not 100%: a chipped/shattered
+/// blade set still moves some air, and a controllable limp-home is more
+/// fun than a brick.
+const PROP_DAMAGE_THRUST_LOSS: f64 = 0.6;
 
 /// Edge-on (body x/y) drag area as a fraction of the disc-plane area.
 /// A starting guess pending flight tests; ducted whoops are draggier
@@ -177,7 +192,9 @@ impl RealisticPhysics {
                 airmode: true,
                 god_mode: false,
                 turtle_mode: false,
+                prop_damage: [0.0; 4],
             },
+            contact_points: config.contact_points(),
             imu: Imu::new(0xF1EE7),
             pid_pitch: PidController::new(fc.pid.pitch),
             pid_roll: PidController::new(fc.pid.roll),
@@ -213,6 +230,7 @@ impl RealisticPhysics {
         Self {
             config: self.config.clone(),
             state: self.state.clone(),
+            contact_points: self.contact_points.clone(),
             imu: self.imu.clone(),
             pid_pitch: self.pid_pitch.clone(),
             pid_roll: self.pid_roll.clone(),
@@ -471,7 +489,12 @@ impl RealisticPhysics {
             // clamp keeps the reversed-thrust math sane.
             let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
-            motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
+            let damage = self.state.prop_damage.get(i).copied().unwrap_or(0.0);
+            motor.thrust = out.thrust_n
+                * inflow_factor
+                * ground_boost
+                * flutter
+                * (1.0 - PROP_DAMAGE_THRUST_LOSS * damage);
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -630,92 +653,148 @@ impl RealisticPhysics {
     /// Contact strength scales with how much weight actually rests on the
     /// ground, so a throttled-up quad lifts off unhindered.
     fn apply_ground_contact(&mut self, dt: f64) {
-        let ground = self
-            .terrain
-            .height_at(self.state.position.x, self.state.position.y);
-        let rest_z = ground + self.config.resting_cog_height_m();
-        if self.state.position.z > rest_z {
+        // Gather penetrating contact points (world frame).
+        struct Contact {
+            r: DVec3, // CoG -> contact point, world frame
+            n: DVec3, // surface normal
+            prop: Option<usize>,
+            splash: bool,
+        }
+        let rot = self.state.orientation;
+        let mut contacts: Vec<Contact> = Vec::new();
+        let mut max_depth = 0.0_f64;
+        for p in &self.contact_points {
+            let r = rot * p.pos;
+            let world = self.state.position + r;
+            let ground = self.terrain.height_at(world.x, world.y);
+            let depth = ground - world.z;
+            if depth <= 0.0 {
+                continue;
+            }
+            max_depth = max_depth.max(depth);
+            contacts.push(Contact {
+                r,
+                n: self.terrain.normal_at(world.x, world.y),
+                prop: p.prop,
+                splash: ground < self.terrain.water_level_m,
+            });
+        }
+        if contacts.is_empty() {
             self.state.on_ground = false;
             return;
         }
-        self.state.position.z = rest_z;
-        let normal = self
-            .terrain
-            .normal_at(self.state.position.x, self.state.position.y);
 
         let touchdown = !self.state.on_ground;
         self.state.on_ground = true;
 
+        let mass = self.config.total_mass_kg();
+        let moi = self.config.moment_of_inertia();
+        // Point velocity and the world-frame inverse-inertia map; angular
+        // velocity lives in the body frame, impulses arrive in world frame.
+        let omega_world = rot * self.state.angular_velocity;
+        let inv_inertia_world = |v: DVec3| {
+            let b = rot.inverse() * v;
+            rot * DVec3::new(b.x / moi.x, b.y / moi.y, b.z / moi.z)
+        };
+
         let vel = self.state.linear_velocity;
-        let up = self.state.orientation * DVec3::Z;
-        let impact = -vel.dot(normal); // speed into the surface
+        let up = rot * DVec3::Z;
+        // Worst point-impact speed into its surface decides crash/bounce;
+        // a flat drop and a one-corner clip both read correctly.
+        let impact = contacts
+            .iter()
+            .map(|c| -(vel + omega_world.cross(c.r)).dot(c.n))
+            .fold(0.0_f64, f64::max);
 
         // A turtle flip tumbles the craft on purpose — don't re-crash it.
         // Water is unforgiving either way: any splashdown (ground below the
         // water table) drowns the electronics.
         let turtling = self.state.turtle_mode && self.state.armed;
-        let splash = ground < self.terrain.water_level_m;
+        let splash = contacts.iter().any(|c| c.splash);
         if touchdown && !self.state.god_mode {
             let hard_normal = impact > CRASH_IMPACT_SPEED;
             let hard_total = vel.length() > CRASH_TOTAL_SPEED;
-            let props_first = up.dot(normal) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
+            let props_first =
+                up.dot(contacts[0].n) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
             if splash || (!turtling && (hard_normal || hard_total || props_first)) {
                 self.state.crashed = true;
                 self.state.armed = false;
             }
         }
 
-        // Kill the velocity into the surface; hard hits keep a small bounce.
-        if impact > 0.0 {
-            let bounce = if impact > GROUND_BOUNCE_MIN_SPEED {
-                impact * GROUND_RESTITUTION
-            } else {
-                0.0
-            };
-            self.state.linear_velocity += normal * (impact + bounce);
+        // A spinning prop that strikes the surface chips: damage scales with
+        // how hard the rim point hit, and bites only when the rotor carries
+        // real rpm (a parked prop touching grass is fine).
+        if !self.state.god_mode {
+            for c in &contacts {
+                let Some(i) = c.prop else { continue };
+                let strike = -(vel + omega_world.cross(c.r)).dot(c.n);
+                if strike <= PROP_STRIKE_MIN_SPEED {
+                    continue;
+                }
+                let max_rpm = self.config.battery.cell_count as f64
+                    * self.config.motors[i].kv
+                    * config::BATTERY_NOMINAL_VOLTAGE_PER_CELL;
+                let spinning = self.state.motors[i].current_rpm > 0.1 * max_rpm.max(1.0);
+                if spinning {
+                    let dmg = &mut self.state.prop_damage[i];
+                    *dmg = (*dmg + (strike - PROP_STRIKE_MIN_SPEED) * PROP_STRIKE_DAMAGE_PER_M_S)
+                        .min(1.0);
+                }
+            }
         }
 
-        // Normal load: thrust along the surface normal carries some weight.
-        let weight = config::GRAVITY * self.config.total_mass_kg();
-        let thrust: f64 = self.state.motors.iter().map(|m| m.thrust).sum();
-        let load = (normal.z - thrust * up.dot(normal) / weight).clamp(0.0, 1.0);
-
-        // Coulomb friction kills the slide along the surface. Unpowered
-        // (disarmed/crashed) the frame digs in instead of gliding: higher
-        // effective mu plus a speed-proportional ploughing term.
+        // Sequential impulses: kill each point's velocity into the surface
+        // (with a small bounce on hard hits) and apply Coulomb friction at
+        // the point. Off-center impulses torque the body, so the craft tips
+        // onto its support polygon, rocks, and settles — no righting spring.
         let powered = self.state.armed && !self.state.crashed;
         let mu = if powered { GROUND_FRICTION_MU } else { GROUND_FRICTION_MU_TUMBLE };
-        let plough = if powered { 0.0 } else { GROUND_PLOUGH_PER_S };
-        let v = self.state.linear_velocity;
-        let v_tangent = v - normal * v.dot(normal);
-        let t_speed = v_tangent.length();
-        if t_speed > 1e-9 {
-            let dv = ((mu * config::GRAVITY * load + plough * t_speed) * dt).min(t_speed);
-            self.state.linear_velocity -= v_tangent / t_speed * dv;
+        let restitution = if impact > GROUND_BOUNCE_MIN_SPEED { GROUND_RESTITUTION } else { 0.0 };
+        let apply_impulse = |state: &mut DroneState, r: DVec3, j: DVec3| {
+            state.linear_velocity += j / mass;
+            let dw = inv_inertia_world(r.cross(j));
+            state.angular_velocity += rot.inverse() * dw;
+        };
+        for _ in 0..CONTACT_SOLVER_ITERATIONS {
+            for c in &contacts {
+                let omega_w = rot * self.state.angular_velocity;
+                let v_pt = self.state.linear_velocity + omega_w.cross(c.r);
+                let v_n = v_pt.dot(c.n);
+                if v_n < 0.0 {
+                    let ang = inv_inertia_world(c.r.cross(c.n)).cross(c.r);
+                    let k_n = 1.0 / mass + c.n.dot(ang);
+                    let j_n = -(1.0 + restitution) * v_n / k_n;
+                    apply_impulse(&mut self.state, c.r, c.n * j_n);
+
+                    // Friction clamped by the Coulomb cone of this impulse.
+                    let omega_w = rot * self.state.angular_velocity;
+                    let v_pt = self.state.linear_velocity + omega_w.cross(c.r);
+                    let v_t = v_pt - c.n * v_pt.dot(c.n);
+                    let t_speed = v_t.length();
+                    if t_speed > 1e-9 {
+                        let t = -v_t / t_speed;
+                        let ang_t = inv_inertia_world(c.r.cross(t)).cross(c.r);
+                        let k_t = 1.0 / mass + t.dot(ang_t);
+                        let j_t = (t_speed / k_t).min(mu * j_n);
+                        apply_impulse(&mut self.state, c.r, t * j_t);
+                    }
+                }
+            }
         }
 
-        // Righting spring toward resting flat on the slope, with near-critical
-        // damping derived from each preset's inertia; friction also damps yaw.
-        let target_up = if up.dot(normal) >= 0.0 { normal } else { -normal };
-        // The settle-flat spring is an abstraction of the hull resting on
-        // its arms; while the pilot is deliberately levering the craft over
-        // in turtle mode it mostly gets out of the way.
-        let spring_scale = if turtling { 0.15 } else { 1.0 };
-        let k = weight * self.config.frame.arm_length_m * load * spring_scale;
-        let torque_world = k * up.cross(target_up);
-        let torque_body = self.state.orientation.inverse() * torque_world;
-        let moi = self.config.moment_of_inertia();
-        let omega = self.state.angular_velocity;
-        let damp = DVec3::new(
-            2.0 * (k * moi.x).sqrt() * omega.x,
-            2.0 * (k * moi.y).sqrt() * omega.y,
-            2.0 * (k * moi.z).sqrt() * omega.z,
-        );
-        self.state.angular_velocity += DVec3::new(
-            (torque_body.x - damp.x) / moi.x,
-            (torque_body.y - damp.y) / moi.y,
-            (torque_body.z - damp.z) / moi.z,
-        ) * dt;
+        // Unpowered slides plough: the frame snags the dirt instead of
+        // gliding, stopping a crash slide within a few meters.
+        if !powered {
+            let n0 = contacts[0].n;
+            let v = self.state.linear_velocity;
+            let v_t = v - n0 * v.dot(n0);
+            self.state.linear_velocity -= v_t * (GROUND_PLOUGH_PER_S * dt).min(1.0);
+        }
+
+        // Positional correction: lift straight out by the deepest remaining
+        // penetration, so a resting craft sits exactly on the surface.
+        self.state.position.z += max_depth;
     }
 }
 
@@ -832,6 +911,8 @@ impl PhysicsEngine for RealisticPhysics {
             god_mode: self.state.god_mode,
             // Turtle is situational; a reset puts the craft upright anyway.
             turtle_mode: false,
+            // A reset fits fresh props.
+            prop_damage: [0.0; 4],
         };
         self.reset_fc();
     }
@@ -850,6 +931,7 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn set_config(&mut self, config: DroneConfig) {
         self.config = config;
+        self.contact_points = self.config.contact_points();
         let fc = self.config.fc;
         self.pid_pitch = PidController::new(fc.pid.pitch);
         self.pid_roll = PidController::new(fc.pid.roll);
@@ -954,10 +1036,12 @@ mod tests {
         }
         let state = physics.get_state();
         assert!(state.on_ground, "idle thrust must not lift the drone");
-        // The CoG rests its standing height above the surface, not on it.
+        // The CoG rests its standing height above the surface, not on it
+        // (within a tenth of a millimeter: the point-contact solver settles
+        // by impulses, not an analytic clamp).
         let rest = physics.config.resting_cog_height_m();
         assert!(
-            (state.position.z - rest).abs() < 1e-9,
+            (state.position.z - rest).abs() < 1e-4,
             "resting CoG must sit {rest} m above flat ground, got {}",
             state.position.z
         );
@@ -1938,5 +2022,89 @@ mod tests {
                 "descent propwash should stay flyable, hit {max_rate} deg/s"
             );
         }
+    }
+
+    #[test]
+    fn test_prop_strike_damages_spinning_props_only() {
+        // Falling nose-down under power: spinning prop rims strike first
+        // and chip. The same fall disarmed (props stopped) costs nothing.
+        let drop = |armed: bool| {
+            let mut p = RealisticPhysics::new(create_micro_whoop_config());
+            if armed {
+                p.arm();
+            }
+            p.state.position = DVec3::new(0.0, 0.0, 1.5);
+            p.state.orientation = DQuat::from_axis_angle(DVec3::X, 1.5); // nose-down-ish
+            let input = input_with(if armed { 0.8 } else { 0.0 }, 0.0, 0.0, 0.0);
+            for _ in 0..1500 {
+                p.step(0.001, &input);
+            }
+            p.state.prop_damage.iter().copied().fold(0.0, f64::max)
+        };
+        assert!(
+            drop(true) > 0.1,
+            "a powered prop-first fall must chip a prop, got {}",
+            drop(true)
+        );
+        assert_eq!(drop(false), 0.0, "stopped props don't chip on the same fall");
+    }
+
+    #[test]
+    fn test_prop_damage_costs_thrust_and_reset_repairs() {
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        // Hover a moment to get a healthy-thrust baseline.
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        let healthy = p.state.motors[0].thrust;
+        p.state.prop_damage = [1.0; 4];
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        let damaged = p.state.motors[0].thrust;
+        assert!(
+            damaged < healthy * 0.55,
+            "a destroyed prop must lose most of its thrust: {damaged} vs {healthy}"
+        );
+        p.reset();
+        assert_eq!(p.state.prop_damage, [0.0; 4], "reset fits fresh props");
+    }
+
+    #[test]
+    fn test_god_mode_props_never_chip() {
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.state.god_mode = true;
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 1.5);
+        p.state.orientation = DQuat::from_axis_angle(DVec3::X, 1.5);
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        for _ in 0..1500 {
+            p.step(0.001, &input);
+        }
+        assert_eq!(p.state.prop_damage, [0.0; 4]);
+    }
+
+    #[test]
+    fn test_turtle_yaw_turns_against_ground_friction() {
+        // Turtled craft, yaw-ish stick: the reversed pair levers against
+        // the contact points, so the craft actually pivots over the ground
+        // instead of sliding away — the contact hull makes this real.
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.state.orientation = DQuat::from_axis_angle(DVec3::Y, std::f64::consts::PI);
+        p.state.turtle_mode = true;
+        p.arm();
+        let input = input_with(0.0, 0.0, 0.0, 0.6); // partial roll deflection
+        let start = p.state.position;
+        for _ in 0..600 {
+            p.step(0.001, &input);
+        }
+        let drift = (p.state.position - start).truncate().length();
+        assert!(
+            drift < 0.5,
+            "turtle levering must pivot in place, not skate {drift} m away"
+        );
     }
 }
