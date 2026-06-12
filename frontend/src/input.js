@@ -26,6 +26,7 @@ const KEY_MAP = {
   'KeyU': 'toggleTurtleMode',
   'KeyL': 'downloadBlackbox',
   'KeyN': 'toggleDroneManager',
+  'KeyK': 'toggleSunPanel',
   'KeyP': 'togglePause',
   'KeyY': 'cyclePrediction',
   'Digit1': 'selectDrone0',

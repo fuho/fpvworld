@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { sunPosition } from './sun-position.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -23,6 +24,12 @@ function physicsVecToThree(v, target) {
 }
 
 export class Renderer {
+  // Half-extent of the drone-following ortho shadow frustum.
+  static SUN_SHADOW_RANGE_M = 70;
+  static _ZERO3 = new THREE.Vector3();
+  static _XAXIS = new THREE.Vector3(1, 0, 0);
+  static _YAXIS = new THREE.Vector3(0, 1, 0);
+
   constructor(canvas) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -55,6 +62,10 @@ export class Renderer {
     this._propGeometryCache = new Map();
     // Wall-clock frame delta measured in render(); drives prop spin.
     this._frameDt = 1 / 60;
+    // Scratch vectors for the per-frame shadow-frustum placement.
+    this._tmpA = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
+    this._tmpC = new THREE.Vector3();
 
     this._setupScene();
     this._setupCameras();
@@ -67,28 +78,116 @@ export class Renderer {
   _setupScene() {
     // Keep ambient low so the directional light sculpts the terrain;
     // a hemisphere light adds sky/ground bounce without flattening relief.
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
-    this.scene.add(ambientLight);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.25);
+    this.scene.add(this.ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xbfd8ff, 0x5d6b45, 0.45);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0xbfd8ff, 0x5d6b45, 0.45);
+    this.scene.add(this.hemiLight);
 
-    // Late-afternoon sun: a lower angle sculpts the terrain relief.
+    // The sun: position and color driven by real solar geometry for the
+    // island's home coordinates (see setSunDate). The shadow frustum is a
+    // tight box that follows the active drone — at 4096 px over ~140 m
+    // that's ~3.5 cm per texel, so even a whoop casts a readable shadow
+    // (the old 600 m frustum spread one texel over 15 cm: invisible).
     const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.25);
     dirLight.position.set(240, 140, 100);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 4096;
     dirLight.shadow.mapSize.height = 4096;
-    // Ortho shadow frustum covers the whole 400 m playfield.
-    dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 800;
-    dirLight.shadow.camera.left = -300;
-    dirLight.shadow.camera.right = 300;
-    dirLight.shadow.camera.top = 300;
-    dirLight.shadow.camera.bottom = -300;
+    const range = Renderer.SUN_SHADOW_RANGE_M;
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 700;
+    dirLight.shadow.camera.left = -range;
+    dirLight.shadow.camera.right = range;
+    dirLight.shadow.camera.top = range;
+    dirLight.shadow.camera.bottom = -range;
+    // Low sun angles rake the surfaces; normal bias kills the acne without
+    // peter-panning the contact shadows.
+    dirLight.shadow.normalBias = 0.15;
+    this.sunLight = dirLight;
     this.scene.add(dirLight);
+    this.scene.add(dirLight.target);
+    // Direction the sunlight comes FROM (unit, three frame); updated by
+    // setSunDate, consumed by the per-frame shadow-frustum placement.
+    this._sunDirThree = new THREE.Vector3(240, 140, 100).normalize();
 
     this._addWorldAxes();
+  }
+
+  // Drive the lighting from real solar geometry at the island's home
+  // coordinates. Call again to change the time of day; getSunDate() returns
+  // the currently applied date.
+  setSunDate(date) {
+    this._sunDate = date;
+    const { azimuthDeg, elevationDeg } = sunPosition(date);
+    this._sunAzEl = { azimuthDeg, elevationDeg };
+
+    // Light direction: azimuth is from north, clockwise; physics frame is
+    // x east / y north / z up, three frame is x east / y up / z south.
+    // Below ~8 deg the light source pivots no lower (a sun on the horizon
+    // would rake shadows across the whole map) while intensity fades out.
+    const az = THREE.MathUtils.degToRad(azimuthDeg);
+    const el = THREE.MathUtils.degToRad(Math.max(elevationDeg, 8));
+    const east = Math.sin(az) * Math.cos(el);
+    const north = Math.cos(az) * Math.cos(el);
+    this._sunDirThree.set(east, Math.sin(el), -north).normalize();
+
+    // Day-night ramps. "dayness" fades over civil twilight (-6..+10 deg).
+    const t = (lo, hi, x) => Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+    const dayness = t(-6, 10, elevationDeg);
+    const warmth = 1 - t(2, 30, elevationDeg); // 1 = sun on the horizon
+
+    // Direct sun: warm and weak at the horizon, bright white-ish high up;
+    // a whisper of blue "moonlight" keeps night flyable.
+    const sunColor = new THREE.Color(0xfff4e0).lerp(new THREE.Color(0xff9a40), warmth);
+    const moonColor = new THREE.Color(0x8aa4d0);
+    this.sunLight.color.copy(dayness > 0.02 ? sunColor : moonColor);
+    this.sunLight.intensity = 0.08 + 1.3 * dayness;
+
+    this.hemiLight.intensity = 0.1 + 0.4 * dayness;
+    this.ambientLight.intensity = 0.08 + 0.18 * dayness;
+
+    // Sky: night -> sunset ember -> daylight blue.
+    const night = new THREE.Color(0x0b1026);
+    const ember = new THREE.Color(0xe08a52);
+    const day = new THREE.Color(0x87ceeb);
+    const sky = elevationDeg < 0
+      ? night.lerp(ember, t(-10, 0, elevationDeg) * 0.7)
+      : ember.lerp(day, t(0, 18, elevationDeg));
+    this.scene.background = sky;
+    // The fog is the horizon; it has to dissolve into the same sky.
+    if (this.scene.fog) this.scene.fog.color.copy(sky);
+  }
+
+  getSunDate() {
+    return this._sunDate ?? null;
+  }
+
+  getSunAzEl() {
+    return this._sunAzEl ?? null;
+  }
+
+  // Keep the tight shadow frustum centered on the active drone, snapped to
+  // shadow-texel multiples in light space so the shadows don't crawl as the
+  // drone moves.
+  _updateSunPlacement() {
+    const mesh = this.droneMeshes.get(this.activeDroneId);
+    const focus = mesh ? mesh.position : Renderer._ZERO3;
+    const dir = this._sunDirThree;
+    const texel = (2 * Renderer.SUN_SHADOW_RANGE_M) / this.sunLight.shadow.mapSize.width;
+
+    // Light-space basis for snapping.
+    const up = Math.abs(dir.y) > 0.95 ? Renderer._XAXIS : Renderer._YAXIS;
+    const right = this._tmpA.crossVectors(up, dir).normalize();
+    const lightUp = this._tmpB.crossVectors(dir, right).normalize();
+    const px = Math.round(focus.dot(right) / texel) * texel - focus.dot(right);
+    const py = Math.round(focus.dot(lightUp) / texel) * texel - focus.dot(lightUp);
+    const snapped = this._tmpC.copy(focus)
+      .addScaledVector(right, px)
+      .addScaledVector(lightUp, py);
+
+    this.sunLight.target.position.copy(snapped);
+    this.sunLight.position.copy(snapped).addScaledVector(dir, 320);
   }
 
   // Near-white grass-noise tile with mowing-stripe and speckle variation.
@@ -1167,6 +1266,7 @@ export class Renderer {
     }
     this._lastRenderMs = nowMs;
 
+    this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
 
     const formatAspect = this._fpvFormatAspect();

@@ -15,6 +15,7 @@ import { cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
 import { toggleTuningPanel } from './tuning-panel.js';
 import { toggleConfiguratorPanel } from './configurator-panel.js';
 import { toggleDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
+import { toggleSunPanel } from './sun-panel.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio } from './motor-audio.js';
 
@@ -122,6 +123,10 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleDroneManager) {
     toggleDroneManagerPanel(droneManagerCtx);
+  }
+
+  if (mergedActions.toggleSunPanel) {
+    toggleSunPanel(renderer);
   }
 
   if (mergedActions.cameraAnglePresetUp && mapping) {

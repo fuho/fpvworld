@@ -82,6 +82,8 @@ async function main() {
   renderer.addLaunchPad(sim.get_launch_pad());
   renderer.addTerrain(sim.get_terrain());
   renderer.addGates(sim.get_gates());
+  // The island lives in real time by default; the sun panel (K) changes it.
+  renderer.setSunDate(new Date());
 
   // Procedural world layout: settlement, hamlets, roads, river, power
   // lines. Its collision primitives go straight into the Rust sim, so the
