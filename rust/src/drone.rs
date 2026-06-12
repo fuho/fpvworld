@@ -190,6 +190,12 @@ pub struct DroneConfig {
     pub total_mass_g: f64,
     pub drag_coefficient: f64,
     pub cross_sectional_area: f64,
+    /// Optional per-body-axis drag reference areas [x=right, y=forward,
+    /// z=up] in m^2 (frontal, side, top-down silhouettes). When absent the
+    /// drag model falls back to cross_sectional_area scaled by the edge-on
+    /// fraction for x/y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drag_areas_m2: Option<[f64; 3]>,
     /// Constant draw of FC + RX + VTX in watts.
     #[serde(default = "default_avionics_power")]
     pub avionics_power_w: f64,

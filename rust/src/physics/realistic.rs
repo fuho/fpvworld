@@ -585,12 +585,18 @@ impl RealisticPhysics {
         let gravity = DVec3::new(0.0, 0.0, -config::GRAVITY * self.config.total_mass_kg());
 
         // Orientation-dependent aerodynamic drag: per body axis,
-        // F_i = -1/2 * rho * Cd * A_i * |v_i| * v_i. The preset area is the
-        // disc-plane (frontal-when-falling) area; edge-on the quad is much
-        // slimmer, so forward flight is cleaner than a flat fall.
+        // F_i = -1/2 * rho * Cd * A_i * |v_i| * v_i. Presets that ship real
+        // silhouette areas use them directly; otherwise the scalar preset
+        // area is the disc-plane (frontal-when-falling) area and edge-on the
+        // quad is much slimmer, so forward flight is cleaner than a flat fall.
         let v_body = self.state.orientation.inverse() * self.state.linear_velocity;
-        let area = self.config.cross_sectional_area;
-        let areas = DVec3::new(area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area);
+        let areas = match self.config.drag_areas_m2 {
+            Some([ax, ay, az]) => DVec3::new(ax, ay, az),
+            None => {
+                let area = self.config.cross_sectional_area;
+                DVec3::new(area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area)
+            }
+        };
         let half_rho_cd = 0.5 * config::AIR_DENSITY * self.config.drag_coefficient;
         let drag_body = DVec3::new(
             -half_rho_cd * areas.x * v_body.x.abs() * v_body.x,
@@ -1693,6 +1699,45 @@ mod tests {
                 "no thrust-asymmetry torque at omega {omega:?}, got {torque:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_drag_areas_override_matches_and_scales() {
+        // Drag force on an unpowered falling/translating craft, isolated by
+        // subtracting gravity (motors are stopped, so thrust is zero).
+        let drag_with = |drag_areas: Option<[f64; 3]>, velocity: DVec3| {
+            let mut config = create_micro_whoop_config();
+            config.drag_areas_m2 = drag_areas;
+            let mut physics = RealisticPhysics::new(config);
+            physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+            physics.state.linear_velocity = velocity;
+            let (force, _) = physics.calculate_forces();
+            force - DVec3::new(0.0, 0.0, -config::GRAVITY * physics.config.total_mass_kg())
+        };
+
+        let v = DVec3::new(3.0, -2.0, 4.0);
+        // Explicit areas equal to the fallback synthesis: identical drag.
+        let area = create_micro_whoop_config().cross_sectional_area;
+        let equivalent =
+            [area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area];
+        let fallback = drag_with(None, v);
+        let explicit = drag_with(Some(equivalent), v);
+        assert!(
+            (fallback - explicit).length() < 1e-12,
+            "explicit areas matching the fallback must not change drag: {fallback:?} vs {explicit:?}"
+        );
+
+        // Doubling one body axis doubles that component only (identity
+        // orientation: body axes == world axes).
+        let mut doubled_x = equivalent;
+        doubled_x[0] *= 2.0;
+        let scaled = drag_with(Some(doubled_x), v);
+        assert!(
+            (scaled.x - 2.0 * fallback.x).abs() < 1e-12
+                && (scaled.y - fallback.y).abs() < 1e-12
+                && (scaled.z - fallback.z).abs() < 1e-12,
+            "x area must scale x drag only: {scaled:?} vs {fallback:?}"
+        );
     }
 
     #[test]

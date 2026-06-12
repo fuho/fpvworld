@@ -91,6 +91,7 @@ pub fn create_cinelog35_config() -> DroneConfig {
         total_mass_g: 490.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
+        drag_areas_m2: None,
         // FC stack + digital VTX.
         avionics_power_w: 6.0,
         // With real DRONES.md motor specs (9.081 N/motor, 0.1567 Ω) the
