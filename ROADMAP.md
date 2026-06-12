@@ -29,7 +29,8 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       chart panel in the right-stack UI.
 - [x] Propwash / turbulence on descent into own wake (VRS torque burble +
       thrust flutter, 2026-06-11)
-- [ ] Damped light, TPA, anti-gravity
+- [x] Damped light, TPA, anti-gravity (ce3af74; default-off, T-panel BF FEATURES
+      section; 2026-06-13)
 - [x] Ground effect (image-rotor model in the engine; old `GROUND_EFFECT_*`
       constants deleted, 2026-06-11)
 
@@ -101,9 +102,14 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       drone-following shadow frustum (~3.5 cm/texel)
 - [x] Static scenery batched into ~25 draw calls (was ~5000 meshes ≈ 22 ms
       of draw-call overhead per frame)
-- Remaining niceties (user punch list): deeper village layout, container
-  depot polish, road texture/visibility, shadow coverage beyond 70 m of the
-  drone, prop-damage visuals/audio
+- [x] Rust gap tests: multi-drone add/remove lifecycle + terrain edge cases
+      (cc0143a; 17 tests; 2026-06-13)
+- [x] Track 6 world niceties: container depot polish, road texture/visibility,
+      village layout (f2bb4fa; 2026-06-13)
+- [x] Shadow coverage beyond 70 m of the drone (7556963; two-light cascade,
+      600 m / 2048 px wide at 50% intensity; 2026-06-13)
+- [x] Prop-damage visuals/HUD (74fe40f; thrust derating already existed;
+      2026-06-13)
 
 ## Track 7 — Cockpit UX (done 2026-06-13)
 - [x] All drones are JSON configs (`frontend/drones/*.json`, former wasm
