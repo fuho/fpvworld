@@ -429,10 +429,19 @@ impl RealisticPhysics {
         // thrust axis) against each prop's pitch speed; at pitch speed the
         // blades stop biting, descending rams extra air in (capped at +15%).
         // The matching current-draw reduction is second-order — not modeled.
+        //
+        // Each motor samples its own local airflow: body velocity plus the
+        // rotation-induced velocity ω × r at its arm. Under a pitch/roll rate
+        // the leading props see climbing inflow (unload) and the trailing
+        // props see descending inflow (load up) — a thrust asymmetry that
+        // physically damps the rotation ("locked-in" feel).
         let axial_inflow = self
             .state
             .linear_velocity
             .dot(self.state.orientation * DVec3::Z);
+        // Body-frame angular velocity; ω × r is body-frame, its z-component
+        // is the local airflow along the thrust axis.
+        let omega_body = self.state.angular_velocity;
         let pitch_m = self.config.props.pitch * 0.0254;
         let ground_boost = self.ground_effect_boost();
         self.update_propwash(dt);
@@ -444,9 +453,11 @@ impl RealisticPhysics {
             motor.current_rpm = out.rpm;
             motor.target_rpm = duty * voltage * self.config.motors[i].kv;
             let pitch_speed = out.rpm / 60.0 * pitch_m;
+            let local_inflow =
+                axial_inflow + omega_body.cross(self.config.motors[i].position).z;
             // Applied before the turtle-mode thrust sign flip; the >= 0
             // clamp keeps the reversed-thrust math sane.
-            let inflow_factor = (1.0 - axial_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
+            let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
             motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
             motor.current_draw_a = out.battery_current_a;
@@ -1613,6 +1624,75 @@ mod tests {
             climb < pitch_speed,
             "climb ({climb} m/s) must stay below pitch speed ({pitch_speed} m/s)"
         );
+    }
+
+    #[test]
+    fn test_pitch_rate_produces_counter_torque_from_inflow() {
+        // Per-motor inflow: under a pure nose-up pitch rate the front props
+        // sweep upward into their own inflow (unload) while the rear props
+        // load up — the thrust asymmetry must torque against the rotation.
+        let mut physics = airborne();
+        let mix = vec![0.5; 4];
+        for _ in 0..1000 {
+            physics.update_power_train(&mix, 0.001);
+        }
+        physics.state.linear_velocity = DVec3::ZERO;
+        physics.state.angular_velocity = DVec3::new(6.0, 0.0, 0.0); // nose-up
+        physics.update_power_train(&mix, 0.001);
+
+        let (front, rear): (f64, f64) = physics
+            .state
+            .motors
+            .iter()
+            .zip(&physics.config.motors)
+            .fold((0.0, 0.0), |(f, r), (m, mc)| {
+                if mc.position.y > 0.0 {
+                    (f + m.thrust, r)
+                } else {
+                    (f, r + m.thrust)
+                }
+            });
+        assert!(
+            front < rear * 0.995,
+            "front props must unload under a nose-up rate: front {front}, rear {rear}"
+        );
+        let (_, torque) = physics.calculate_forces();
+        assert!(
+            torque.x < -1e-6,
+            "thrust asymmetry must counter the +x pitch rate, torque.x = {}",
+            torque.x
+        );
+    }
+
+    #[test]
+    fn test_static_hover_inflow_is_symmetric() {
+        // No body rates, no linear velocity: every prop sees the same (zero)
+        // inflow, so equal duty must give exactly equal thrust and no
+        // roll/pitch torque. A pure yaw rate adds no axial component at the
+        // arms, so it must stay symmetric too.
+        for omega in [DVec3::ZERO, DVec3::new(0.0, 0.0, 8.0)] {
+            let mut physics = airborne();
+            let mix = vec![0.5; 4];
+            for _ in 0..1000 {
+                physics.update_power_train(&mix, 0.001);
+            }
+            physics.state.linear_velocity = DVec3::ZERO;
+            physics.state.angular_velocity = omega;
+            physics.update_power_train(&mix, 0.001);
+
+            let thrusts: Vec<f64> = physics.state.motors.iter().map(|m| m.thrust).collect();
+            for t in &thrusts {
+                assert!(
+                    (t - thrusts[0]).abs() < thrusts[0] * 1e-9,
+                    "equal duty at omega {omega:?} must give equal thrust, got {thrusts:?}"
+                );
+            }
+            let (_, torque) = physics.calculate_forces();
+            assert!(
+                torque.x.abs() < 1e-9 && torque.y.abs() < 1e-9,
+                "no thrust-asymmetry torque at omega {omega:?}, got {torque:?}"
+            );
+        }
     }
 
     #[test]
