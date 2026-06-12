@@ -157,10 +157,18 @@ pub struct CameraConfig {
     /// Image format / aspect ratio.
     #[serde(default)]
     pub format: CameraFormat,
+    /// Mounting tilt above the body's forward axis, in degrees. Racing
+    /// builds run steep (30-50°), cinematic rigs shallow (~10°).
+    #[serde(default = "default_camera_angle_deg")]
+    pub angle_deg: f64,
 }
 
 fn default_camera_fov_deg() -> f64 {
     120.0
+}
+
+fn default_camera_angle_deg() -> f64 {
+    30.0
 }
 
 impl Default for CameraConfig {
@@ -168,6 +176,7 @@ impl Default for CameraConfig {
         Self {
             fov_deg: default_camera_fov_deg(),
             format: CameraFormat::default(),
+            angle_deg: default_camera_angle_deg(),
         }
     }
 }

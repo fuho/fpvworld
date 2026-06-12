@@ -119,7 +119,8 @@ pub fn create_cinelog35_config() -> DroneConfig {
             motor_idle: 0.045,
             ..FcConfig::default()
         },
-        camera: CameraConfig::default(),
+        // Cinematic mount: shallow tilt for slow, level cruising shots.
+        camera: CameraConfig { angle_deg: 10.0, ..CameraConfig::default() },
     }
 }
 
