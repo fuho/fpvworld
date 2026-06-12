@@ -15,6 +15,7 @@ export const wasmsimulation_export_blackbox: (a: number, b: number) => [number, 
 export const wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_gates: (a: number) => [number, number, number];
+export const wasmsimulation_get_launch_pad: (a: number) => [number, number, number];
 export const wasmsimulation_get_terrain: (a: number) => [number, number, number];
 export const wasmsimulation_list_drones: (a: number) => [number, number];
 export const wasmsimulation_list_presets: () => [number, number];

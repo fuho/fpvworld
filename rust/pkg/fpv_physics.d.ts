@@ -24,6 +24,11 @@ export class WasmSimulation {
      */
     get_gates(): any;
     /**
+     * Launch pad dimensions (origin-centered) so the renderer can draw the
+     * concrete slab whose plateau is baked into the terrain heightfield.
+     */
+    get_launch_pad(): any;
+    /**
      * Terrain heightfield; the renderer displaces its ground mesh from the
      * same grid the physics grounds against.
      */
@@ -87,6 +92,7 @@ export interface InitOutput {
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_gates: (a: number) => [number, number, number];
+    readonly wasmsimulation_get_launch_pad: (a: number) => [number, number, number];
     readonly wasmsimulation_get_terrain: (a: number) => [number, number, number];
     readonly wasmsimulation_list_drones: (a: number) => [number, number];
     readonly wasmsimulation_list_presets: () => [number, number];

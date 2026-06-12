@@ -128,6 +128,18 @@ export class WasmSimulation {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * Launch pad dimensions (origin-centered) so the renderer can draw the
+     * concrete slab whose plateau is baked into the terrain heightfield.
+     * @returns {any}
+     */
+    get_launch_pad() {
+        const ret = wasm.wasmsimulation_get_launch_pad(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * Terrain heightfield; the renderer displaces its ground mesh from the
      * same grid the physics grounds against.
      * @returns {any}
