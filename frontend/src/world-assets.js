@@ -328,37 +328,75 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
 
 // --- 6. shipping container ----------------------------------------------------
 
+// Container color palette: red, blue, green, tan, grey, white, orange, dark-brown.
+const CONTAINER_COLORS = [0xb3503e, 0x3e6fb3, 0x4a7c3f, 0xc4a35a, 0x737b82, 0xcfccca, 0xc8621a, 0x5c3d2e];
+
 export function createContainer(seed = 1, {} = {}) {
   const rng = makeRng(seed);
   // Standard 20ft: 6.06 x 2.44 x 2.59 m.
   const w = 2.44, h = 2.59, len = 6.06;
   const group = new THREE.Group();
-  const matBody = rng() < 0.5 ? MAT.container : MAT.containerAlt;
-  group.add(mesh(new THREE.BoxGeometry(w, h, len), matBody, 0, h / 2, 0));
-  // Corrugation: dense ribs along both long sides.
-  for (let i = 0; i < 14; i++) {
-    const z = -len / 2 + (i + 0.5) * (len / 14);
+  // Pick from the wider palette so a depot reads as a real yard, not two tones.
+  const bodyColor = CONTAINER_COLORS[(seed ^ (seed >>> 3)) % CONTAINER_COLORS.length];
+  const matBody = new THREE.MeshLambertMaterial({ color: bodyColor });
+
+  // Main body — slightly inset from the rails so corrugation pops.
+  group.add(mesh(new THREE.BoxGeometry(w - 0.06, h - 0.08, len - 0.04), matBody, 0, h / 2, 0));
+
+  // Corrugation: 16 crisp ribs per long side, proud of the panel face.
+  // Ribs are slightly narrower than the rib pitch so the shadow gap reads.
+  const ribCount = 16;
+  const ribPitch = (len - 0.2) / ribCount;
+  const ribW = ribPitch * 0.55;
+  const ribProtrude = 0.06;
+  const ribMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(bodyColor).multiplyScalar(0.88),
+  });
+  for (let i = 0; i < ribCount; i++) {
+    const z = -len / 2 + 0.1 + (i + 0.5) * ribPitch;
     for (const xs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(0.05, h * 0.92, 0.22), matBody, xs * (w / 2 + 0.025), h / 2, z));
+      group.add(mesh(new THREE.BoxGeometry(ribProtrude, h * 0.94, ribW), ribMat,
+        xs * (w / 2 - 0.01 + ribProtrude / 2), h / 2, z));
     }
   }
-  // Corner posts, top and bottom rails.
+
+  // Corner castings (ISO corner blocks) — distinctly darker metal.
   for (const xs of [-1, 1]) {
     for (const zs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(0.14, h + 0.04, 0.14), MAT.metalDark, xs * (w / 2 - 0.02), h / 2, zs * (len / 2 - 0.02)));
+      for (const ys of [0.08, h - 0.08]) {
+        group.add(mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), MAT.metalDark,
+          xs * (w / 2 - 0.01), ys, zs * (len / 2 - 0.01)));
+      }
+      // Full-height corner post connecting top and bottom castings.
+      group.add(mesh(new THREE.BoxGeometry(0.12, h, 0.12), MAT.metalDark,
+        xs * (w / 2 - 0.02), h / 2, zs * (len / 2 - 0.02)));
     }
-    for (const ys of [0.05, h - 0.05]) {
-      group.add(mesh(new THREE.BoxGeometry(0.1, 0.1, len), MAT.metalDark, xs * (w / 2 - 0.02), ys, 0));
+    // Top and bottom rails.
+    for (const ys of [0.04, h - 0.04]) {
+      group.add(mesh(new THREE.BoxGeometry(0.08, 0.08, len - 0.16), MAT.metalDark,
+        xs * (w / 2 - 0.02), ys, 0));
     }
   }
-  // Door end (+z): two leaves with locking bars and handles.
+  // Top and bottom cross-members (centre sill).
+  for (const ys of [0.04, h - 0.04]) {
+    group.add(mesh(new THREE.BoxGeometry(w - 0.12, 0.08, 0.08), MAT.metalDark, 0, ys, 0));
+  }
+
+  // Door end (+z): two full-panel leaves with vertical locking rods and cam
+  // handles visible from outside.
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(w / 2 - 0.1, h * 0.94, 0.06), matBody, xs * w / 4, h / 2, len / 2 + 0.03));
-    for (const bx of [0.28, 0.62]) {
-      group.add(mesh(new THREE.BoxGeometry(0.05, h * 0.9, 0.06), MAT.metalDark, xs * (w / 2) * bx, h / 2, len / 2 + 0.08));
+    group.add(mesh(new THREE.BoxGeometry(w / 2 - 0.08, h * 0.92, 0.07), matBody,
+      xs * (w - 0.08) / 4, h / 2, len / 2 + 0.035));
+    // Two locking rods per leaf.
+    for (const bx of [0.22, 0.72]) {
+      group.add(mesh(new THREE.BoxGeometry(0.045, h * 0.88, 0.05), MAT.metalDark,
+        xs * (w / 2 - 0.06) * bx, h / 2, len / 2 + 0.08));
     }
-    group.add(mesh(new THREE.BoxGeometry(0.18, 0.05, 0.08), MAT.metalDark, xs * (w / 2) * 0.45, h * 0.45, len / 2 + 0.1));
+    // Cam handle.
+    group.add(mesh(new THREE.BoxGeometry(0.14, 0.05, 0.07), MAT.metalDark,
+      xs * (w / 2) * 0.48, h * 0.44, len / 2 + 0.1));
   }
+
   return {
     group,
     colliders: [
