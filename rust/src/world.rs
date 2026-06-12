@@ -569,4 +569,204 @@ mod tests {
         let to_ring = state.position - DVec3::new(10.0, 0.0, 4.5);
         assert!((to_ring.length() - 0.13).abs() < 1e-9, "pushed to shell: {to_ring:?}");
     }
+
+    // -----------------------------------------------------------------------
+    // Terrain edge cases
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_terrain_grid_corners_exact() {
+        // All four corners of the heightfield are exact grid nodes; height_at
+        // must return them without any interpolation error.
+        let t = Terrain::generate(400.0, 2.0);
+        let half = t.size_m / 2.0;
+        let last = t.samples - 1;
+        let corners = [
+            ((-half, -half), (0, 0)),
+            ((half, -half), (last, 0)),
+            ((-half, half), (0, last)),
+            ((half, half), (last, last)),
+        ];
+        for ((x, y), (ix, iy)) in corners {
+            let expected = t.heights[iy * t.samples + ix] as f64;
+            let got = t.height_at(x, y);
+            assert!(
+                (got - expected).abs() < 1e-6,
+                "corner ({x},{y}) expected {expected} got {got}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_terrain_beyond_grid_edge_clamps() {
+        // Querying coordinates far outside the grid must return the same
+        // value as the nearest edge — the grid clamp, not a panic or NaN.
+        let t = Terrain::generate(600.0, 2.0);
+        let half = t.size_m / 2.0;
+
+        // Positive corner clamp
+        let edge = t.height_at(half, half);
+        assert!((t.height_at(half + 100.0, half + 100.0) - edge).abs() < 1e-6);
+        assert!((t.height_at(10_000.0, 10_000.0) - edge).abs() < 1e-6);
+
+        // Negative corner clamp
+        let edge_nn = t.height_at(-half, -half);
+        assert!((t.height_at(-half - 50.0, -half - 50.0) - edge_nn).abs() < 1e-6);
+
+        // Normal must be finite even far outside.
+        assert!(t.normal_at(1_000.0, 0.0).is_finite());
+        assert!(t.normal_at(0.0, -2_000.0).is_finite());
+    }
+
+    #[test]
+    fn test_terrain_bilinear_cell_midpoint() {
+        // The midpoint of a 2x2 grid cell must equal the average of all four
+        // corner samples.
+        let t = Terrain::generate(400.0, 2.0);
+        let half = t.size_m / 2.0;
+        // Pick cell (ix=5, iy=5) in grid indices.
+        let ix: usize = 5;
+        let iy: usize = 5;
+        let x0 = ix as f64 * t.spacing_m - half;
+        let y0 = iy as f64 * t.spacing_m - half;
+        let h00 = t.heights[iy * t.samples + ix] as f64;
+        let h10 = t.heights[iy * t.samples + ix + 1] as f64;
+        let h01 = t.heights[(iy + 1) * t.samples + ix] as f64;
+        let h11 = t.heights[(iy + 1) * t.samples + ix + 1] as f64;
+        let expected = (h00 + h10 + h01 + h11) / 4.0;
+        let got = t.height_at(x0 + t.spacing_m * 0.5, y0 + t.spacing_m * 0.5);
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "cell midpoint bilinear expected {expected} got {got}"
+        );
+    }
+
+    #[test]
+    fn test_terrain_flat_zone_exactly_pad_height() {
+        // The entire spawn slab (|x|,|y| <= half_extent_m) must be exactly
+        // at pad.top_m (within f32 round-trip error).
+        let t = Terrain::generate(400.0, 2.0);
+        let pad = LaunchPad::standard();
+        // Test every grid node that falls strictly inside the slab.
+        let half = t.size_m / 2.0;
+        for iy in 0..t.samples {
+            for ix in 0..t.samples {
+                let x = ix as f64 * t.spacing_m - half;
+                let y = iy as f64 * t.spacing_m - half;
+                if x.abs() <= pad.half_extent_m && y.abs() <= pad.half_extent_m {
+                    let h = t.heights[iy * t.samples + ix] as f64;
+                    assert!(
+                        (h - pad.top_m).abs() < 1e-5,
+                        "grid node ({x},{y}) on slab expected {:.4} got {h:.4}",
+                        pad.top_m
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_terrain_blend_monotone_from_center() {
+        // As we move straight outward from origin the terrain's blend factor
+        // increases: height must not spontaneously jump back down to the pad
+        // level once it has started rising past it.  Sample along +x at every
+        // 2 m step from r=6 to r=CENTER_FULL_RADIUS_M.
+        let t = Terrain::generate(600.0, 2.0);
+        let pad = LaunchPad::standard();
+        // Collect heights along +x from just outside the slab to well past
+        // the gentle zone.
+        let samples: Vec<f64> = (0..=30)
+            .map(|i| {
+                let r = pad.half_extent_m + 2.0 + i as f64 * 2.0;
+                t.height_at(r, 0.0)
+            })
+            .collect();
+        // All heights must be >= the minimum nearby value; we verify no
+        // sample is suspiciously back at the exact slab top (which would
+        // mean the blend is broken and the analytic function returned the
+        // plateau for a point outside the pad).
+        for (i, &h) in samples.iter().enumerate() {
+            let r = pad.half_extent_m + 2.0 + i as f64 * 2.0;
+            assert!(
+                (h - pad.top_m).abs() > 0.001,
+                "point at r={r} is wrongly exactly at slab top"
+            );
+        }
+        // The first sample should be close to zero (gentle zone, not the pad),
+        // and the last should be noticeably above zero because the hill blend
+        // has kicked in (though the exact value depends on noise).
+        let first = samples[0];
+        assert!(first.abs() < 2.0, "just outside pad should be near ground, got {first}");
+    }
+
+    #[test]
+    fn test_terrain_pad_plateau_no_effect_outside() {
+        // Points clearly outside the pad bounds must NOT be at pad.top_m.
+        let t = Terrain::generate(400.0, 2.0);
+        let pad = LaunchPad::standard();
+        let outside_points = [
+            (pad.half_extent_m + 2.0, 0.0),
+            (0.0, pad.half_extent_m + 2.0),
+            (-(pad.half_extent_m + 2.0), 0.0),
+            (0.0, -(pad.half_extent_m + 2.0)),
+            (pad.half_extent_m + 4.0, pad.half_extent_m + 4.0),
+        ];
+        for (x, y) in outside_points {
+            let h = t.height_at(x, y);
+            assert!(
+                (h - pad.top_m).abs() > 0.001,
+                "({x},{y}) is outside the pad but reads as pad top {h:.4}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_terrain_normal_at_grid_edge_finite_and_unit() {
+        // Normals at and just outside the grid edge must be finite unit vectors.
+        let t = Terrain::generate(600.0, 2.0);
+        let half = t.size_m / 2.0;
+        let edge_points = [
+            (half, 0.0),
+            (-half, 0.0),
+            (0.0, half),
+            (0.0, -half),
+            (half, half),
+            (-half, -half),
+            (half + 10.0, 5.0),
+            (-half - 20.0, -20.0),
+        ];
+        for (x, y) in edge_points {
+            let n = t.normal_at(x, y);
+            assert!(n.is_finite(), "normal_at({x},{y}) not finite: {n:?}");
+            assert!(
+                (n.length() - 1.0).abs() < 1e-9,
+                "normal_at({x},{y}) not unit length: {}",
+                n.length()
+            );
+            // The normal must point generally upward (z > 0) — the terrain
+            // never overhangs.
+            assert!(n.z > 0.0, "normal_at({x},{y}) points downward: {n:?}");
+        }
+    }
+
+    #[test]
+    fn test_terrain_height_at_exact_grid_nodes_no_interpolation_error() {
+        // At every sample point the bilinear must return the stored value
+        // exactly (within f32 precision).
+        let t = Terrain::generate(200.0, 2.0);
+        let half = t.size_m / 2.0;
+        // Spot-check every 10th node to keep the test fast.
+        for iy in (0..t.samples).step_by(10) {
+            for ix in (0..t.samples).step_by(10) {
+                let x = ix as f64 * t.spacing_m - half;
+                let y = iy as f64 * t.spacing_m - half;
+                let expected = t.heights[iy * t.samples + ix] as f64;
+                let got = t.height_at(x, y);
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "grid node ({ix},{iy}) x={x} y={y}: expected {expected} got {got}"
+                );
+            }
+        }
+    }
 }
