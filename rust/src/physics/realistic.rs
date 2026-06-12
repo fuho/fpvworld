@@ -81,6 +81,13 @@ const AERO_ANGULAR_DAMPING_TAU: f64 = 0.6;
 // Ground contact model. The ground plane is z = 0 at the resting CoG height.
 /// Coulomb friction coefficient against the ground (grass-ish).
 const GROUND_FRICTION_MU: f64 = 0.7;
+/// Effective friction once the craft is down and not under power: a crashed
+/// quad doesn't glide on its belly, the arms and props dig into the dirt.
+const GROUND_FRICTION_MU_TUMBLE: f64 = 1.6;
+/// Velocity-proportional "ploughing" drag (1/s) for an unpowered slide:
+/// models the frame snagging the ground; on top of Coulomb friction this
+/// stops a 12 m/s crash slide within a few meters instead of ten.
+const GROUND_PLOUGH_PER_S: f64 = 2.5;
 /// Fraction of vertical speed kept on a hard bounce.
 const GROUND_RESTITUTION: f64 = 0.25;
 /// Impacts slower than this don't bounce at all.
@@ -106,13 +113,16 @@ const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 // the disc inflow turbulent, felt as roll/pitch torque noise and thrust
 // flutter. Intensity ramps in over the onset..full descent-speed band when
 // the horizontal speed is too low to fly out of the wake.
-/// Descent speed (m/s along the thrust axis) where propwash starts.
-const PROPWASH_ONSET_M_S: f64 = 2.0;
+/// Descent speed (m/s along the thrust axis) where propwash starts. Above
+/// the onset of a normal landing approach: only proper drops wash out.
+const PROPWASH_ONSET_M_S: f64 = 3.0;
 /// Descent speed where propwash reaches full intensity.
-const PROPWASH_FULL_M_S: f64 = 6.0;
+const PROPWASH_FULL_M_S: f64 = 8.0;
 /// Roll/pitch torque noise amplitude: intensity * weight * arm * this.
-/// Flight-test this number.
-const PROPWASH_TORQUE_SCALE: f64 = 0.3;
+/// Flight-tested down from 0.3: torque/inertia scales as 1/arm, so the
+/// original value tumbled small craft (whoop 157 deg/s, cinewhoop 113) on
+/// every descent; 0.12 keeps the burble felt without fighting the sticks.
+const PROPWASH_TORQUE_SCALE: f64 = 0.12;
 /// Peak per-motor thrust flutter fraction at full intensity.
 const PROPWASH_FLUTTER: f64 = 0.10;
 /// PT1 cutoff shaping the noise into a low-frequency burble.
@@ -635,12 +645,15 @@ impl RealisticPhysics {
         let impact = -vel.dot(normal); // speed into the surface
 
         // A turtle flip tumbles the craft on purpose — don't re-crash it.
+        // Water is unforgiving either way: any splashdown (ground below the
+        // water table) drowns the electronics.
         let turtling = self.state.turtle_mode && self.state.armed;
-        if touchdown && !self.state.god_mode && !turtling {
+        let splash = ground < self.terrain.water_level_m;
+        if touchdown && !self.state.god_mode {
             let hard_normal = impact > CRASH_IMPACT_SPEED;
             let hard_total = vel.length() > CRASH_TOTAL_SPEED;
             let props_first = up.dot(normal) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
-            if hard_normal || hard_total || props_first {
+            if splash || (!turtling && (hard_normal || hard_total || props_first)) {
                 self.state.crashed = true;
                 self.state.armed = false;
             }
@@ -661,12 +674,17 @@ impl RealisticPhysics {
         let thrust: f64 = self.state.motors.iter().map(|m| m.thrust).sum();
         let load = (normal.z - thrust * up.dot(normal) / weight).clamp(0.0, 1.0);
 
-        // Coulomb friction kills the slide along the surface.
+        // Coulomb friction kills the slide along the surface. Unpowered
+        // (disarmed/crashed) the frame digs in instead of gliding: higher
+        // effective mu plus a speed-proportional ploughing term.
+        let powered = self.state.armed && !self.state.crashed;
+        let mu = if powered { GROUND_FRICTION_MU } else { GROUND_FRICTION_MU_TUMBLE };
+        let plough = if powered { 0.0 } else { GROUND_PLOUGH_PER_S };
         let v = self.state.linear_velocity;
         let v_tangent = v - normal * v.dot(normal);
         let t_speed = v_tangent.length();
         if t_speed > 1e-9 {
-            let dv = (GROUND_FRICTION_MU * config::GRAVITY * load * dt).min(t_speed);
+            let dv = ((mu * config::GRAVITY * load + plough * t_speed) * dt).min(t_speed);
             self.state.linear_velocity -= v_tangent / t_speed * dv;
         }
 
@@ -1821,5 +1839,89 @@ mod tests {
         }
         let rate = physics.get_state().angular_velocity.length() * RAD_TO_DEG;
         assert!(rate < 20.0, "rates should settle after flip, got {rate} deg/s");
+    }
+
+    #[test]
+    fn test_splashdown_always_crashes() {
+        // A touchdown gentle enough to survive on land must still crash
+        // when the ground below is under the water table (open sea/lakes).
+        let terrain = std::rc::Rc::new(Terrain::generate(600.0, 2.0));
+        let drop_at = |x: f64, y: f64| {
+            let mut p = RealisticPhysics::new(create_micro_whoop_config());
+            p.set_terrain(terrain.clone());
+            let ground = terrain.height_at(x, y);
+            p.state.position = DVec3::new(x, y, ground + 0.3);
+            p.state.linear_velocity = DVec3::new(0.0, 0.0, -0.5); // soft landing
+            let idle = ControllerInput::default();
+            for _ in 0..1000 {
+                p.step(0.001, &idle);
+            }
+            p.get_state().crashed
+        };
+        let sea_ground = terrain.height_at(0.0, 295.0);
+        assert!(sea_ground < terrain.water_level_m, "(0,295) should be open sea");
+        assert!(drop_at(0.0, 295.0), "a splashdown must drown the craft");
+        assert!(!drop_at(0.0, 0.0), "the same soft landing on the pad is fine");
+    }
+
+    #[test]
+    fn test_crash_slide_stops_short() {
+        // A crashed quad must dig in and stop within a few meters, not
+        // glide across the field like a hockey puck.
+        for make in [
+            create_micro_whoop_config as fn() -> DroneConfig,
+            crate::presets::cinelog35::create_cinelog35_config,
+            crate::presets::mini_freestyle::create_mini_freestyle_config,
+        ] {
+            let mut p = RealisticPhysics::new(make());
+            p.state.position = DVec3::ZERO;
+            p.state.linear_velocity = DVec3::new(12.0, 0.0, 0.0);
+            p.state.crashed = true;
+            let idle = ControllerInput::default();
+            for _ in 0..3000 {
+                p.step(0.001, &idle);
+            }
+            let state = p.get_state();
+            assert!(
+                state.linear_velocity.length() < 0.05,
+                "slide should be over within 3 s, still at {} m/s",
+                state.linear_velocity.length()
+            );
+            assert!(
+                state.position.x < 4.0,
+                "12 m/s crash slide should stop within ~4 m, went {} m",
+                state.position.x
+            );
+        }
+    }
+
+    #[test]
+    fn test_descent_propwash_stays_flyable() {
+        // Propwash burble on an ordinary ~5-6 m/s vertical descent must
+        // disturb, not tumble: uncommanded rates stay well under stick
+        // authority for every preset (the whoop once peaked at 157 deg/s).
+        let presets: [(fn() -> DroneConfig, f32); 3] = [
+            (create_micro_whoop_config, 0.48),
+            (crate::presets::cinelog35::create_cinelog35_config, 0.25),
+            (crate::presets::mini_freestyle::create_mini_freestyle_config, 0.53),
+        ];
+        for (make, throttle) in presets {
+            let mut p = RealisticPhysics::new(make());
+            p.arm();
+            p.state.position = DVec3::new(0.0, 0.0, 200.0);
+            let descend = input_with(throttle, 0.0, 0.0, 0.0);
+            let mut max_rate: f64 = 0.0;
+            for i in 0..4000 {
+                p.step(0.001, &descend);
+                if i > 1000 {
+                    max_rate = max_rate
+                        .max(p.get_state().angular_velocity.length() * RAD_TO_DEG);
+                }
+            }
+            assert!(
+                max_rate < 80.0,
+                "descent propwash should stay flyable, hit {max_rate} deg/s"
+            );
+        }
     }
 }
