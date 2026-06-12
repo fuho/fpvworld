@@ -68,8 +68,12 @@ function mergeStaticMeshes(root) {
   return merged;
 }
 
-const ROAD_MAT = new THREE.MeshLambertMaterial({ color: 0x6e6a60 });
-const LANE_MAT = new THREE.MeshLambertMaterial({ color: 0x7d7464 });
+// Darker asphalt so roads read clearly from 30-100 m altitude.
+const ROAD_MAT = new THREE.MeshLambertMaterial({ color: 0x3a3830 });
+const LANE_MAT = new THREE.MeshLambertMaterial({ color: 0x4a453c });
+// Centre-line dashes and edge striping: bright enough to see at altitude.
+const ROAD_MARK_MAT = new THREE.MeshLambertMaterial({ color: 0xf0e060 });
+const ROAD_EDGE_MAT = new THREE.MeshLambertMaterial({ color: 0xe8e8d0 });
 // Matches the renderer's sea plane so river and lakes read as one water body.
 const RIVER_MAT = new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 });
 const PLINTH_MAT = new THREE.MeshLambertMaterial({ color: 0x9a958b });
@@ -376,6 +380,82 @@ export function buildWorldLayout(terrain = null) {
     root.add(m);
   }
 
+  // Road markings: yellow centre-line dashes + white edge stripes along `pts`.
+  // Dashes are separate thin quads so they survive the static-mesh merge.
+  // `dashLen` and `gapLen` in metres; stripes are continuous thin ribbons.
+  function roadMarkings(pts, roadWidth = 4) {
+    if (pts.length < 2) return;
+    const markLift = 0.09; // just above the asphalt
+    const edgeW = 0.18;    // white edge stripe width
+    const dashW = 0.14;    // yellow dash width
+    const dashLen = 3.0;   // metres painted
+    const gapLen = 4.5;    // metres gap
+
+    // Edge stripes: continuous white ribbons along each shoulder.
+    for (const side of [-1, 1]) {
+      const edgeOffset = (roadWidth / 2 - edgeW / 2 - 0.1) * side;
+      const sidePts = pts.map(([px, py], i) => {
+        const [tx, ty] = riverTangent(pts, i);
+        const nx = -ty, ny = tx;
+        return [px + nx * edgeOffset, py + ny * edgeOffset];
+      });
+      ribbonAlong(sidePts, edgeW, ROAD_EDGE_MAT, markLift);
+    }
+
+    // Centre-line dashes: walk the pts arc-length and emit short quads.
+    let acc = 0;
+    let inDash = true;
+    let dashAcc = 0;
+    const dashPos = [], dashIdx = [];
+    let baseIdx = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      const segLen = Math.hypot(bx - ax, by - ay);
+      let walked = 0;
+      while (walked < segLen) {
+        const phase = inDash ? dashLen : gapLen;
+        const remaining = phase - dashAcc;
+        const step = Math.min(remaining, segLen - walked);
+        const t0 = walked / segLen, t1 = (walked + step) / segLen;
+
+        if (inDash) {
+          // Emit a quad for this sub-segment.
+          const interpPts = [
+            [ax + (bx - ax) * t0, ay + (by - ay) * t0],
+            [ax + (bx - ax) * t1, ay + (by - ay) * t1],
+          ];
+          for (const [px, py] of interpPts) {
+            // Use the per-segment tangent for the half-normal.
+            const [tx, ty] = riverTangent(pts, i);
+            const nx = -ty, ny = tx;
+            for (const sShift of [-dashW / 2, dashW / 2]) {
+              const vx = px + nx * sShift, vy = py + ny * sShift;
+              dashPos.push(vx, groundH(vx, vy) + markLift + 0.005, -vy);
+            }
+          }
+          dashIdx.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx + 2, baseIdx + 3, baseIdx + 1);
+          baseIdx += 4;
+        }
+
+        dashAcc += step;
+        walked += step;
+        if (dashAcc >= phase) {
+          dashAcc = 0;
+          inDash = !inDash;
+        }
+      }
+    }
+    if (dashPos.length > 0) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3));
+      geo.setIndex(dashIdx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, ROAD_MARK_MAT);
+      m.receiveShadow = true;
+      root.add(m);
+    }
+  }
+
   // Resample a polyline at ~`step` m spacing (keeps corners, smooths joins).
   function resample(waypoints, step = 3) {
     const out = [waypoints[0]];
@@ -451,7 +531,10 @@ export function buildWorldLayout(terrain = null) {
       }
     }
     if (run.length > 1) runs.push(run);
-    for (const r of runs) ribbonAlong(r, width, ROAD_MAT);
+    for (const r of runs) {
+      ribbonAlong(r, width, ROAD_MAT);
+      roadMarkings(r, width);
+    }
   }
 
   // ==== power lines: poles face the run, wires hang between real anchors ====
@@ -485,60 +568,102 @@ export function buildWorldLayout(terrain = null) {
 
   // ==== stamps ================================================================
 
-  // Hamlet: a short lane with buildings facing it from both sides, a yard
-  // fence, parked car or bales, trees behind — reads as a place, not a
-  // scatter. `heading` should roughly match the road that serves it.
+  // Hamlet: a short lane with buildings facing it, per-house yard fences,
+  // varied setback spacing, trees behind, parked cars/bales, streetlights.
+  // Houses orient their doorway toward the lane on both sides.
+  // `heading` should roughly match the road that serves it.
   function hamlet(seed, hx, hy, heading = 0) {
     [hx, hy] = flatSpot(hx, hy);
     const rng = makeRng(seed);
-    const laneL = 28 + rng() * 12;
+    const laneL = 34 + rng() * 16; // slightly longer so more houses fit
     const c = Math.cos(heading), s = Math.sin(heading);
+    // Lane-local -> world coords. t in [-0.5, 0.5], offset = lateral metres.
     const lanePt = (t, offset = 0) => [
       hx + c * laneL * t - s * offset,
       hy + s * laneL * t + c * offset,
     ];
-    ribbonAlong(resample([lanePt(-0.5), lanePt(0.5)], 3), 3, LANE_MAT);
 
-    const n = 2 + Math.floor(rng() * 2);
-    const setback = 6.5;
+    // Lane surface — slightly wider than before so two cars can pass.
+    ribbonAlong(resample([lanePt(-0.5), lanePt(0.5)], 3), 3.5, LANE_MAT);
+
+    // Streetlights: one pair near the centre, one pair near the ends.
+    const lightPositions = [-0.35, -0.05, 0.05, 0.35];
+    for (let li = 0; li < lightPositions.length; li++) {
+      const lSide = li % 2 === 0 ? 1 : -1;
+      const [lx2, ly2] = lanePt(lightPositions[li], lSide * 2.5);
+      put(createStreetlight(seed + 400 + li), lx2, ly2, heading + Math.PI / 2);
+    }
+
+    // Houses: 3-5 per village, alternating sides, varied setback + spacing
+    // so the street feels organic rather than grid-stamped.
+    const n = 3 + Math.floor(rng() * 3);
+    const positions = [];
+    // Build t-positions with irregular spacing.
+    const tStart = -0.42, tEnd = 0.42;
     for (let i = 0; i < n; i++) {
-      const t = -0.32 + i * (0.64 / Math.max(1, n - 1));
-      const side = i % 2 === 0 ? 1 : -1;
-      const [bx, by] = lanePt(t + range(rng, -0.05, 0.05), side * (setback + rng() * 2));
-      const big = rng() < 0.3;
-      // Door (local +y) faces the lane: side +1 looks -offset, side -1 +offset.
-      const yaw = side > 0 ? heading + Math.PI : heading;
-      put(createBuilding(seed + i, big
-        ? { w: 8 + rng() * 2, d: 10 + rng() * 3, wallH: 3.5, roofH: 2.0 }
-        : { w: 4.5 + rng() * 2.5, d: 5 + rng() * 3 }), bx, by, yaw, 1, 'pad');
-      // Trees behind the building.
-      for (let k = 0; k < 2; k++) {
-        const [tx2, ty2] = lanePt(t + range(rng, -0.12, 0.12), side * (setback + 8 + rng() * 6));
-        put(createTree(seed * 7 + i * 2 + k), tx2, ty2, rng() * 6, 0.8 + rng() * 0.5);
+      const base = tStart + (i / Math.max(1, n - 1)) * (tEnd - tStart);
+      positions.push(base + range(rng, -0.06, 0.06));
+    }
+
+    for (let i = 0; i < n; i++) {
+      const t = positions[i];
+      // Alternate sides; last house may break the alternation for drama.
+      const side = (i % 2 === 0 ? 1 : -1) * (rng() < 0.15 ? -1 : 1);
+      // Varied setback: closer houses feel denser, farther ones more rural.
+      const setback = 6.0 + rng() * 4.0;
+      const [bx, by] = lanePt(t, side * setback);
+      const big = rng() < 0.25;
+      // Door faces the lane: heading +π for side>0, heading for side<0.
+      const houseYaw = side > 0 ? heading + Math.PI : heading;
+      const bldW = big ? 8 + rng() * 2 : 4.5 + rng() * 3.0;
+      const bldD = big ? 10 + rng() * 3 : 5 + rng() * 4;
+      put(createBuilding(seed + i, { w: bldW, d: bldD,
+        wallH: big ? 3.5 : 2.8 + rng() * 0.6,
+        roofH: big ? 2.0 : 1.4 + rng() * 0.6,
+      }), bx, by, houseYaw, 1, 'pad');
+
+      // Yard fence: front gate posts along the lane side, side fence closing
+      // the yard so each property reads as an enclosed plot.
+      const fenceBase = side * (setback - bldD / 2 - 0.4);
+      const [ffx, ffy] = lanePt(t, fenceBase);
+      // Front fence (parallel to lane).
+      putFence(seed + 30 + i, { length: bldW + 2 + rng() * 3, height: 1.1 },
+        ffx - c * (bldW / 2 + 1), ffy - s * (bldW / 2 + 1), heading);
+      // One side fence (perpendicular to lane).
+      const sideLen = setback * 0.7 + rng() * 3;
+      const [sfx, sfy] = lanePt(t - 0.5 * (bldW / laneL + 0.04), side * (setback - bldD / 2));
+      putFence(seed + 60 + i, { length: sideLen, height: 1.1 }, sfx, sfy,
+        heading + Math.PI / 2 * Math.sign(side));
+
+      // Trees behind the building (away from the lane).
+      const treeCnt = 2 + Math.floor(rng() * 2);
+      for (let k = 0; k < treeCnt; k++) {
+        const [tx2, ty2] = lanePt(t + range(rng, -0.14, 0.14), side * (setback + bldD / 2 + 3 + rng() * 5));
+        put(createTree(seed * 7 + i * 3 + k), tx2, ty2, rng() * 6, 0.8 + rng() * 0.5);
       }
     }
-    // Yard fence behind the first building, two runs at right angles.
-    const fSide = rng() < 0.5 ? 1 : -1;
-    const [fx, fy] = lanePt(-0.3, fSide * (setback + 5));
-    putFence(seed + 20, { length: 10 + rng() * 8 }, fx, fy, heading);
-    putFence(seed + 21, { length: 8 + rng() * 6 }, fx, fy, heading + Math.PI / 2);
-    // Parked car on the lane shoulder, or bales for the farm flavor.
-    if (rng() < 0.6) {
-      const [cx2, cy2] = lanePt(range(rng, -0.2, 0.2), 2.6);
-      put(createCar(seed + 3), cx2, cy2, heading + range(rng, -0.15, 0.15), 1, 'tilt');
-    } else {
-      const [bx2, by2] = lanePt(0.35, -(setback + 4));
-      putBales(seed + 3, { count: 3 }, bx2, by2, heading + rng());
+
+    // Parked cars along the lane shoulder (1-2 cars).
+    const carCnt = 1 + (rng() < 0.5 ? 1 : 0);
+    for (let ci = 0; ci < carCnt; ci++) {
+      const [cx2, cy2] = lanePt(range(rng, -0.3, 0.3), (ci % 2 === 0 ? 1 : -1) * 2.8);
+      put(createCar(seed + 3 + ci), cx2, cy2, heading + range(rng, -0.2, 0.2), 1, 'tilt');
     }
+
+    // Optional bale cluster for a farm flavour.
+    if (rng() < 0.45) {
+      const [bx2, by2] = lanePt(0.35, -(positions[0] > 0 ? 1 : -1) * (8 + rng() * 4));
+      putBales(seed + 8, { count: 3 + Math.floor(rng() * 3) }, bx2, by2, heading + rng());
+    }
+
+    // Optional water tower.
     if (rng() < 0.4) {
-      const [wx, wy] = lanePt(0.5, fSide * (setback + 3));
+      const twSide = rng() < 0.5 ? 1 : -1;
+      const [wx, wy] = lanePt(0.45, twSide * (10 + rng() * 4));
       put(createWaterTower(seed + 4, { height: 10 + rng() * 5, tankR: 2 + rng() }), wx, wy, 0, 1, 'pad');
     }
-    if (rng() < 0.5) {
-      const [lx2, ly2] = lanePt(0.1, 2.2);
-      put(createStreetlight(seed + 5), lx2, ly2, heading + Math.PI / 2);
-    }
-    putGrass(seed + 6, { count: 380, radius: 19 }, hx, hy);
+
+    putGrass(seed + 6, { count: 480, radius: 22 }, hx, hy);
     return [hx, hy];
   }
   function range(rng, lo, hi) { return lo + rng() * (hi - lo); }
@@ -556,32 +681,125 @@ export function buildWorldLayout(terrain = null) {
     putRocks(seed + 500, { count: 3 + (seed % 3) }, x + r * 0.4, y - r * 0.3);
   }
 
-  // Container depot: an aligned grid (like a real yard), one or two stacked
-  // exactly on top of their base box, one askew like it was dropped.
+  // Container depot: a proper yard with aligned rows, realistic 1-3-high
+  // stacking, varied container colours, perimeter chain-link fence, and a
+  // minimal crane-mast accent so the yard reads from altitude.
   function depot(seed, x, y, yaw, n = 4) {
-    [x, y] = flatSpot(x, y, 12, 7);
+    [x, y] = flatSpot(x, y, 14, 9);
     const rng = makeRng(seed);
+    const CON_H = 2.59; // standard 20-ft height
+    const CON_L = 6.06; // length (local z on each container)
+    const CON_W = 2.44; // width
+    // Row/column grid: containers aligned along their length, rows spaced by
+    // width + aisle. Local yaw=0 means the container length runs along y-axis,
+    // so the long rows go along the depot's y-axis.
+    const rowSpacing = CON_L + 1.2; // gap between rows (aisle)
+    const colSpacing = CON_W + 0.5; // gap between columns (tight)
+
+    // How many rows and columns to lay out n containers.
+    const cols = 3;
+    const rows = Math.ceil(n / cols);
+
+    // Centre the grid on (x, y).
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const slot = (row, col) => [
-      x + c * (row * 7.2) - s * (col * 3.0),
-      y + s * (row * 7.2) + c * (col * 3.0),
-    ];
-    const bases = [];
+    const slot = (row, col) => {
+      const lx = (col - (cols - 1) / 2) * colSpacing;
+      const ly = (row - (rows - 1) / 2) * rowSpacing;
+      return [
+        x + c * lx - s * ly,
+        y + s * lx + c * ly,
+      ];
+    };
+
+    // Build a flat ground height for all stacked containers (use the depot
+    // centre, not each slot, so the stack heights are consistent).
+    const baseZ = groundH(x, y);
+
+    const placements = []; // { px, py, z, stackH } per ground slot
     for (let i = 0; i < n; i++) {
-      const [cx2, cy2] = slot(Math.floor(i / 3), i % 3);
-      bases.push(put(createContainer(seed + i), cx2, cy2, yaw, 1, 'tilt'));
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const [cx2, cy2] = slot(row, col);
+      const p = put(createContainer(seed + i), cx2, cy2, yaw, 1, 'pad');
+      placements.push({ px: cx2, py: cy2, z: p.z, stackH: 1 });
     }
-    // Stack: same x/y as a base container, resting exactly on its roof.
-    const baseOn = bases[Math.min(1, bases.length - 1)];
-    const stacked = createContainer(seed + 10);
-    const sz = baseOn.z + 2.59;
-    stacked.group.position.set(baseOn.px, sz, -baseOn.py);
-    stacked.group.rotation.y = yaw;
-    root.add(stacked.group);
-    colliders.push(...placeColliders(stacked.colliders, [baseOn.px, baseOn.py, sz], yaw, 1));
-    // The askew one, dropped at an angle by the yard entrance.
-    const [ax2, ay2] = slot(-0.9, 1.8);
-    put(createContainer(seed + 11), ax2, ay2, yaw + range(rng, 0.25, 0.5), 1, 'tilt');
+
+    // Stack additional containers on top of some ground slots (1-3 high).
+    // Stack on every other slot in the first two rows; keep the last row flat.
+    const stackSeeds = [seed + 100, seed + 101, seed + 102, seed + 103];
+    let ss = 0;
+    for (let i = 0; i < Math.min(placements.length, cols * Math.max(1, rows - 1)); i += 2) {
+      const base = placements[i];
+      const levels = rng() < 0.4 ? 2 : 1; // 1 or 2 extra layers (2 or 3 total)
+      for (let lev = 1; lev <= levels; lev++) {
+        const stackZ = base.z + lev * CON_H;
+        // Slight offset for realism (top containers are sometimes nudged).
+        const offX = (rng() - 0.5) * 0.08;
+        const offY = (rng() - 0.5) * 0.08;
+        const stackCon = createContainer(stackSeeds[ss++ % stackSeeds.length] + lev);
+        stackCon.group.position.set(base.px + offX, stackZ, -(base.py + offY));
+        stackCon.group.rotation.y = yaw;
+        root.add(stackCon.group);
+        colliders.push(...placeColliders(stackCon.colliders, [base.px + offX, base.py + offY, stackZ], yaw, 1));
+      }
+      base.stackH = 1 + levels;
+    }
+
+    // One container dropped at the yard entrance at a slight angle (just
+    // arrived / waiting to be sorted).
+    const entrance = slot(rows - 0.3, cols - 0.5);
+    put(createContainer(seed + 50), entrance[0], entrance[1], yaw + range(rng, 0.22, 0.42), 1, 'tilt');
+
+    // Perimeter chain-link fence: four runs around the yard.
+    const halfFx = (cols * colSpacing) / 2 + 2.0;
+    const halfFy = (rows * rowSpacing) / 2 + 3.5;
+    // Four corners in local depot frame.
+    const corners = [
+      [-halfFx, -halfFy], [halfFx, -halfFy],
+      [halfFx, halfFy], [-halfFx, halfFy],
+    ];
+    const toWorld = ([lx, ly]) => [
+      x + c * lx - s * ly,
+      y + s * lx + c * ly,
+    ];
+    // Four fence runs.
+    for (let side = 0; side < 4; side++) {
+      const [ax3, ay3] = toWorld(corners[side]);
+      const [bx3, by3] = toWorld(corners[(side + 1) % 4]);
+      const fLen = Math.hypot(bx3 - ax3, by3 - ay3);
+      const fYaw = Math.atan2(by3 - ay3, bx3 - ax3);
+      putFence(seed + 200 + side, { length: fLen, height: 2.2 }, ax3, ay3, fYaw);
+    }
+
+    // Crane mast: two tall poles with a horizontal beam, no physics needed
+    // beyond the capsule colliders — it's the visual landmark.
+    const mastX = x + c * halfFx * 0.5 - s * (-halfFy * 0.6);
+    const mastY = y + s * halfFx * 0.5 + c * (-halfFy * 0.6);
+    const mastZ = groundH(mastX, mastY);
+    const mastH = 14;
+    const beamLen = 10;
+    const mastMat = new THREE.MeshLambertMaterial({ color: 0xe8c830 }); // safety yellow
+    // Two mast legs.
+    for (const offset of [-1.0, 1.0]) {
+      const mx = mastX + c * offset, mz = mastY + s * offset;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, mastH, 8), mastMat);
+      mast.position.set(mx, mastZ + mastH / 2, -mz);
+      mast.castShadow = true;
+      root.add(mast);
+      colliders.push({ type: 'capsule', a: [mx, mz, mastZ], b: [mx, mz, mastZ + mastH], radius: 0.14 });
+    }
+    // Horizontal beam at the top.
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(beamLen, 0.22, 0.22), mastMat);
+    beam.position.set(mastX, mastZ + mastH + 0.1, -mastY);
+    beam.rotation.y = yaw;
+    beam.castShadow = true;
+    root.add(beam);
+    // Hanging hook cable.
+    const hkX = mastX, hkY = mastY;
+    const cableMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 5, 6), cableMat);
+    cable.position.set(hkX, mastZ + mastH - 2.5, -hkY);
+    root.add(cable);
   }
 
   // ==== the map ==============================================================
