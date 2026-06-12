@@ -30,6 +30,7 @@ const KEY_MAP = {
   'KeyP': 'togglePause',
   'KeyY': 'cyclePrediction',
   'KeyH': 'toggleHud',
+  'KeyX': 'cycleFpvFilter',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

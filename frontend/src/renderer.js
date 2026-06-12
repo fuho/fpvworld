@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sunPosition } from './sun-position.js';
+import { FpvFilter } from './fpv-filter.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -66,6 +67,9 @@ export class Renderer {
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
     this._tmpC = new THREE.Vector3();
+
+    // Video-link look (digital/analog/none) for the FPV view; X key cycles.
+    this.fpvFilter = new FpvFilter();
 
     this._setupScene();
     this._setupCameras();
@@ -886,6 +890,14 @@ export class Renderer {
     ribbon.visible = true;
   }
 
+  cycleFpvFilter() {
+    return this.fpvFilter.cycle();
+  }
+
+  getFpvFilterMode() {
+    return this.fpvFilter.mode;
+  }
+
   switchCamera() {
     this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
     this.cameraMode = this.cameraOrder[this.cameraIndex];
@@ -1269,12 +1281,14 @@ export class Renderer {
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
 
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     const formatAspect = this._fpvFormatAspect();
+
+    // Fixed-format FPV feed: largest centered rect of that aspect inside
+    // the canvas, with black letterbox/pillarbox bars around it.
+    let rect = null;
     if (this.cameraMode === 'fpv' && formatAspect !== null) {
-      // Fixed-format FPV feed: largest centered rect of that aspect inside
-      // the canvas, with black letterbox/pillarbox bars around it.
-      const w = window.innerWidth;
-      const h = window.innerHeight;
       let vw = w;
       let vh = h;
       if (w / h > formatAspect) {
@@ -1282,16 +1296,27 @@ export class Renderer {
       } else {
         vh = w / formatAspect; // window taller than format: letterbox
       }
-      const x = (w - vw) / 2;
-      const y = (h - vh) / 2;
+      rect = { x: (w - vw) / 2, y: (h - vh) / 2, w: vw, h: vh };
+    }
 
+    // Video-link filter: only the FPV view goes through the "transmission";
+    // chase/orbit cameras are observer views, not the radio feed.
+    if (this.cameraMode === 'fpv' && this.fpvFilter.mode !== 'none') {
+      this.fpvFilter.render(
+        this.renderer, this.scene, this.activeCamera,
+        rect ?? { x: 0, y: 0, w, h }, w, h,
+      );
+      return;
+    }
+
+    if (rect) {
       const r = this.renderer;
       r.setScissorTest(false);
       r.setViewport(0, 0, w, h);
       r.setClearColor(0x000000, 1);
       r.clear(); // paint the bars black across the full canvas
-      r.setViewport(x, y, vw, vh);
-      r.setScissor(x, y, vw, vh);
+      r.setViewport(rect.x, rect.y, rect.w, rect.h);
+      r.setScissor(rect.x, rect.y, rect.w, rect.h);
       r.setScissorTest(true);
       r.render(this.scene, this.activeCamera);
       // Restore full-canvas state for other camera modes / overlays.

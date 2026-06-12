@@ -18,6 +18,7 @@ import { toggleDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { toggleSunPanel } from './sun-panel.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio } from './motor-audio.js';
+import { flashBanner } from './status-banner.js';
 
 // Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
 export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
@@ -101,6 +102,10 @@ export function handleActions(mergedActions, ctx) {
   // (index.html scopes the CSS to #ui-overlay children).
   if (mergedActions.toggleHud) {
     document.body.classList.toggle('hud-hidden');
+  }
+
+  if (mergedActions.cycleFpvFilter) {
+    flashBanner('fpv-filter', `FPV filter: ${renderer.cycleFpvFilter().toUpperCase()}`);
   }
 
   if (mergedActions.cyclePrediction) {
