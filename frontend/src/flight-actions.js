@@ -8,7 +8,7 @@
 // render cadence; everything drone-related lives in drone-state.js.
 
 import {
-  getSimRef, getActiveDroneId, isArmed, setArmed,
+  getSimRef, getActiveDroneId, isArmed, setArmed, getBaselineConfig,
   selectDrone, spawnX, spawnZ, sortedDroneIds, applyActiveConfig, droneManagerCtx,
 } from './drone-state.js';
 import { cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
@@ -118,7 +118,11 @@ export function handleActions(mergedActions, ctx) {
   }
 
   if (mergedActions.toggleConfigurator) {
-    toggleConfiguratorPanel(() => sim.get_drone_config(getActiveDroneId()), applyActiveConfig);
+    toggleConfiguratorPanel(
+      () => sim.get_drone_config(getActiveDroneId()),
+      applyActiveConfig,
+      () => getBaselineConfig(getActiveDroneId()),
+    );
   }
 
   if (mergedActions.toggleDroneManager) {

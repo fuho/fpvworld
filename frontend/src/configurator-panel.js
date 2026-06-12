@@ -1,6 +1,8 @@
 // Drone configurator panel (C key): edit the active drone's physical build —
 // mass, frame, motors, props, battery — the way the tuning panel (T) edits
 // the FC. Applies via set_drone_config, which preserves the drone state.
+// Edits auto-apply on change; each row's R button (and Reset All) returns to
+// the config the drone spawned with (its baseline in drone-state.js).
 
 // [path within config, label, step, unit, options?]. Motor fields apply to
 // all motors. Rows with an options array render as a <select> (string value)
@@ -48,11 +50,13 @@ let panelEl = null;
 let visible = false;
 let lastGetConfig = null;
 let lastApplyConfig = null;
+let lastGetBaseline = null;
 
-export function toggleConfiguratorPanel(getConfig, applyConfig) {
+export function toggleConfiguratorPanel(getConfig, applyConfig, getBaseline) {
   visible = !visible;
   lastGetConfig = getConfig;
   lastApplyConfig = applyConfig;
+  lastGetBaseline = getBaseline;
   if (!visible) {
     if (panelEl) panelEl.style.display = 'none';
     return;
@@ -62,14 +66,14 @@ export function toggleConfiguratorPanel(getConfig, applyConfig) {
     panelEl.id = 'config-panel';
     document.getElementById('right-stack').appendChild(panelEl);
   }
-  render(getConfig, applyConfig);
+  render(getConfig, applyConfig, getBaseline);
   panelEl.style.display = 'block';
 }
 
 /// Re-render with current values (e.g. after switching the active drone).
 export function refreshConfiguratorPanel() {
   if (visible && panelEl && lastGetConfig) {
-    render(lastGetConfig, lastApplyConfig);
+    render(lastGetConfig, lastApplyConfig, lastGetBaseline);
   }
 }
 
@@ -86,10 +90,10 @@ function fieldId(path) {
   return `cfg-${path.join('-')}`;
 }
 
-function render(getConfig, applyConfig) {
+function render(getConfig, applyConfig, getBaseline) {
   const config = getConfig();
 
-  let html = `<div class="panel-header">Configurator — ${escapeHtml(config.name)} <span class="tuning-hint">(C to close)</span></div>`;
+  let html = `<div class="panel-header">Configurator — ${escapeHtml(config.name)} <span class="tuning-hint">(C to close, edits apply live)</span></div>`;
 
   for (const [title, fields] of SECTIONS) {
     html += `<div class="panel-section"><div class="panel-section-title">${title}</div>`;
@@ -106,19 +110,20 @@ function render(getConfig, applyConfig) {
       } else {
         html += `<input type="number" class="tuning-input" id="${fieldId(path)}" value="${val}" step="${step}">`;
       }
-      html += `<span class="config-unit">${unit}</span></div>`;
+      html += `<span class="config-unit">${unit}</span>`;
+      html += `<button class="config-row-reset" data-field="${fieldId(path)}" title="Reset to the drone's spawn value">R</button>`;
+      html += '</div>';
     }
     html += '</div>';
   }
 
-  // Derived stats, recomputed live from the input fields (not the applied
-  // config) so the impact of an edit shows before hitting Apply.
+  // Derived stats, recomputed live from the input fields so the impact of an
+  // edit shows even while a half-typed value hasn't been applied yet.
   html += '<div class="panel-section"><div class="panel-section-title">DERIVED STATS</div>';
   html += '<div id="config-stats"></div></div>';
 
   html += '<div class="panel-section">';
-  html += '<button id="config-apply" class="tuning-btn">Apply</button> ';
-  html += '<button id="config-revert" class="tuning-btn">Reload</button>';
+  html += '<button id="config-reset-all" class="tuning-btn">Reset All</button>';
   html += '<span id="config-status" class="tuning-status"></span>';
   html += '</div>';
 
@@ -162,17 +167,18 @@ function render(getConfig, applyConfig) {
     if (el) el.innerHTML = renderStats(collectPanelValues(getConfig()));
   };
   updateStats();
-  for (const input of panelEl.querySelectorAll('.tuning-input')) {
-    input.addEventListener('input', updateStats);
-    input.addEventListener('change', updateStats);
-  }
 
-  panelEl.querySelector('#config-apply').addEventListener('click', () => {
+  const setStatus = (msg, ok) => {
+    const status = panelEl.querySelector('#config-status');
+    status.textContent = msg;
+    status.style.color = ok ? '#00ff88' : '#ff4444';
+  };
+
+  // Auto-apply the panel's current values, rescaling motor positions when
+  // the arm length changed so the motors keep their angles.
+  const applyEdits = () => {
     const fresh = collectPanelValues(getConfig());
     const oldArm = getConfig().frame.arm_length_m;
-
-    // Motor positions were derived from the arm length; keep them on the
-    // same angles when the arm is resized.
     const newArm = fresh.frame.arm_length_m;
     if (oldArm > 0 && Math.abs(newArm - oldArm) > 1e-12) {
       const scale = newArm / oldArm;
@@ -181,21 +187,56 @@ function render(getConfig, applyConfig) {
         motor.position[1] *= scale;
       }
     }
-
-    const status = panelEl.querySelector('#config-status');
     try {
       applyConfig(fresh);
-      status.textContent = 'applied';
-      status.style.color = '#00ff88';
+      setStatus('applied', true);
     } catch (e) {
       console.error('Failed to apply config:', e);
-      status.textContent = 'failed (see console)';
-      status.style.color = '#ff4444';
+      setStatus('failed (see console)', false);
     }
-  });
+  };
 
-  panelEl.querySelector('#config-revert').addEventListener('click', () => {
-    render(getConfig, applyConfig);
+  // 'input' (every keystroke/spinner click) only refreshes the stats preview;
+  // 'change' (Enter, blur, spinner, select) applies — half-typed numbers like
+  // "0." parse to 0 and must not hit the sim.
+  for (const input of panelEl.querySelectorAll('.tuning-input')) {
+    input.addEventListener('input', updateStats);
+    input.addEventListener('change', () => {
+      applyEdits();
+      updateStats();
+    });
+  }
+
+  // Per-row R: put the baseline (spawn-time) value back into the field, then
+  // run the normal auto-apply path.
+  for (const btn of panelEl.querySelectorAll('.config-row-reset')) {
+    btn.addEventListener('click', () => {
+      const baseline = getBaseline && getBaseline();
+      if (!baseline) return;
+      for (const [, fields] of SECTIONS) {
+        for (const [path, , , , options] of fields) {
+          if (fieldId(path) !== btn.dataset.field) continue;
+          const el = panelEl.querySelector(`#${CSS.escape(fieldId(path))}`);
+          if (el) el.value = options ? getPath(baseline, path) : String(getPath(baseline, path));
+        }
+      }
+      applyEdits();
+      updateStats();
+    });
+  }
+
+  panelEl.querySelector('#config-reset-all').addEventListener('click', () => {
+    const baseline = getBaseline && getBaseline();
+    if (!baseline) return;
+    try {
+      applyConfig(baseline);
+    } catch (e) {
+      console.error('Failed to reset config:', e);
+      setStatus('reset failed (see console)', false);
+      return;
+    }
+    render(getConfig, applyConfig, getBaseline); // reflect baseline in the fields
+    setStatus('reset to spawn config', true);
   });
 
   const fileStatus = (msg, ok) => {
@@ -247,7 +288,7 @@ function render(getConfig, applyConfig) {
         return;
       }
       fileStatus(`imported ${file.name}`, true);
-      render(getConfig, applyConfig); // reflect the new values in the fields
+      render(getConfig, applyConfig, getBaseline); // reflect the new values in the fields
     });
     input.click();
   });

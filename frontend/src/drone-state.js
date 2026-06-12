@@ -22,6 +22,9 @@ let controllerId = 0;
 let armed = false;
 // Keyed by droneId; names live on the configs.
 const droneConfigs = new Map();
+// The config each drone spawned with, frozen at registration: the "factory"
+// state the configurator's per-row R and Reset All buttons return to.
+const baselineConfigs = new Map();
 // Set true after a crash so the UI flash fires once per crash, reset on
 // (re)selection. Tracked here because selectDrone re-arms it.
 let wasCrashed = false;
@@ -41,6 +44,11 @@ export function setControllerId(id) { controllerId = id; }
 export function isArmed() { return armed; }
 export function setArmed(v) { armed = v; }
 export function getDroneConfig(id) { return droneConfigs.get(id); }
+// Deep copy so panel edits can never mutate the stored baseline.
+export function getBaselineConfig(id) {
+  const cfg = baselineConfigs.get(id);
+  return cfg ? structuredClone(cfg) : undefined;
+}
 export function getWasCrashed() { return wasCrashed; }
 export function setWasCrashed(v) { wasCrashed = v; }
 
@@ -104,6 +112,7 @@ function registerNewDrone(droneId) {
   invalidateSortedIds(); // list_drones() membership changed
   const config = sim.get_drone_config(droneId);
   droneConfigs.set(droneId, config);
+  baselineConfigs.set(droneId, structuredClone(config));
   renderer.addDrone(droneId, config);
   sim.set_drone_position(droneId, spawnX(droneId), 0, spawnZ());
   refreshDroneManagerPanel();
@@ -143,6 +152,7 @@ export function removeDroneById(droneId) {
   invalidateSortedIds(); // list_drones() membership changed
   renderer.removeDrone(droneId);
   droneConfigs.delete(droneId);
+  baselineConfigs.delete(droneId);
   refreshDroneManagerPanel();
   return true;
 }
