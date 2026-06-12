@@ -15,6 +15,11 @@ const motorRpmEls = [
 ];
 const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 
+// The text panels are rebuilt with innerHTML — parsing + layout 60x/s adds
+// up. ~15 Hz is plenty for telemetry numbers; only the stick overlay (two
+// cheap transform writes) tracks every rendered frame.
+let lastTextUpdateMs = 0;
+
 export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused, predictionHorizon) {
   const sticks = getStickPositions();
 
@@ -30,6 +35,10 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     console.error('Invalid state object:', state);
     return;
   }
+
+  const nowMs = performance.now();
+  if (nowMs - lastTextUpdateMs < 66) return;
+  lastTextUpdateMs = nowMs;
 
   const pos = state.position;
   const vel = state.linear_velocity;

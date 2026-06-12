@@ -345,8 +345,15 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   return panel;
 }
 
+// The live bars/indicators are a monitoring aid, not flight UI: ~15 Hz reads
+// fine and saves a few dozen querySelector + style writes per rendered frame.
+let lastPanelUpdateMs = 0;
+
 export function updateControllerPanel(gamepad, mapping) {
   if (!panelEl || !gamepad) return;
+  const now = performance.now();
+  if (now - lastPanelUpdateMs < 66) return;
+  lastPanelUpdateMs = now;
 
   for (let i = 0; i < mapping.axisCount; i++) {
     const bar = panelEl.querySelector(`#axis-bar-${i}`);

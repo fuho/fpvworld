@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
   createRocks, createContainer, createCar, createSquareGate, createGrassField,
@@ -10,6 +11,62 @@ import {
 // power lines following the main roads, and a river traced downhill through
 // the actual terrain valleys with bridges wherever a road crosses it.
 // Physics frame for placement: x east, y north, z up.
+
+// Collapse the static layout into one mesh per distinct material. The raw
+// layout is ~5000 individual meshes; submitted twice per frame (shadow pass
+// + main pass) that is pure CPU draw-call overhead — measured at ~22 ms a
+// frame, the whole 60 fps budget. Everything here is static scenery, so the
+// world transforms are baked into one big geometry per material bucket
+// (~25 draw calls). Lines (power wires) and InstancedMesh (grass) already
+// render as one call each and pass through untouched.
+function mergeStaticMeshes(root) {
+  root.updateMatrixWorld(true);
+  const buckets = new Map();
+  const keepers = [];
+  root.traverse((o) => {
+    if (o.isInstancedMesh || o.isLine) {
+      keepers.push(o);
+      return;
+    }
+    if (!o.isMesh) return;
+    const m = o.material;
+    // Bucket by visual properties, not material identity: several
+    // generators construct an identical material per call (hay, flags,
+    // lamps) and those should still land in one draw call.
+    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading].join('|');
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material: m, geos: [] };
+      buckets.set(key, bucket);
+    }
+    // Geometries are shared across meshes (wheels, gate bars), so always
+    // work on a copy; non-indexed everywhere makes the merge uniform.
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    // Only position + normal survive: no layout material uses uv, and the
+    // attribute sets must match across a bucket for mergeGeometries.
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    }
+    bucket.geos.push(g);
+  });
+
+  const merged = new THREE.Group();
+  for (const { material, geos } of buckets.values()) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false), material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    merged.add(mesh);
+  }
+  for (const k of keepers) {
+    // Re-parenting flattens the (identity-rooted) ancestor chain into the
+    // object's own transform.
+    k.matrixWorld.decompose(k.position, k.quaternion, k.scale);
+    merged.add(k);
+  }
+  return merged;
+}
 
 const ROAD_MAT = new THREE.MeshLambertMaterial({ color: 0x6e6a60 });
 const LANE_MAT = new THREE.MeshLambertMaterial({ color: 0x7d7464 });
@@ -664,7 +721,7 @@ export function buildWorldLayout(terrain = null) {
   }
 
   return {
-    group: root,
+    group: mergeStaticMeshes(root),
     colliders,
     debug: { river: river ? { pts: river.pts, zs: river.zs } : null, bridges: bridgesPlaced },
   };
