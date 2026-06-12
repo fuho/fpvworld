@@ -29,6 +29,7 @@ export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, 
 export const wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
 export const wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
+export const wasmsimulation_set_world_colliders: (a: number, b: number, c: number) => [number, number, number];
 export const wasmsimulation_step: (a: number, b: number) => void;
 export const wasmsimulation_unbind_controller: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;

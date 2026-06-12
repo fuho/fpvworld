@@ -121,9 +121,19 @@ impl Simulation {
         let id = self.next_drone_id;
         let mut drone = Drone::new(id, config);
         drone.engine.set_terrain(self.world.terrain.clone());
+        drone.engine.set_static_colliders(self.world.colliders.clone());
         self.drones.insert(id, drone);
         self.next_drone_id += 1;
         id
+    }
+
+    /// Install the static world colliders (procedural assets from the
+    /// frontend layout) and hand them to every live drone engine.
+    pub fn set_world_colliders(&mut self, shapes: Vec<crate::colliders::ColliderShape>) {
+        self.world.colliders = std::rc::Rc::new(crate::colliders::ColliderSet::new(shapes));
+        for drone in self.drones.values_mut() {
+            drone.engine.set_static_colliders(self.world.colliders.clone());
+        }
     }
 
     pub fn remove_drone(&mut self, id: DroneId) -> Option<Drone> {
@@ -454,6 +464,66 @@ mod tests {
             path[first * 8 + 2]
         );
         assert!(first > 10, "free-fall from 8 m takes >0.5 s, event at sample {first}");
+    }
+
+    #[test]
+    fn test_world_colliders_block_flight() {
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+        let ctrl = sim.add_controller();
+        sim.bind_controller(ctrl, id);
+        // A wall installed AFTER the drone exists (the frontend pushes the
+        // layout colliders post-init) must still reach the live engine.
+        sim.set_world_colliders(vec![crate::colliders::ColliderShape::Box {
+            center: [2.0, 0.0, 1.5],
+            half: [0.2, 3.0, 1.5],
+            yaw: 0.0,
+        }]);
+        let drone = sim.get_drone_mut(id).unwrap();
+        drone.set_position(glam::DVec3::new(0.0, 0.0, 1.5));
+        let mut st = drone.get_state().clone();
+        st.linear_velocity = glam::DVec3::new(8.0, 0.0, 0.0);
+        st.on_ground = false;
+        drone.engine.set_state(st);
+        for _ in 0..1000 {
+            sim.step(0.001);
+        }
+        let state = sim.get_drone(id).unwrap().get_state();
+        assert!(
+            state.position.x < 2.0,
+            "the wall must stop the drone, x = {}",
+            state.position.x
+        );
+        assert!(state.crashed, "an 8 m/s wall strike is a crash");
+    }
+
+    #[test]
+    fn test_drone_rests_on_world_collider_roof() {
+        let mut sim = Simulation::new();
+        let id = sim.add_drone(create_micro_whoop_config());
+        let ctrl = sim.add_controller();
+        sim.bind_controller(ctrl, id);
+        // A container-ish box; the drone settles onto its roof from a few
+        // cm and rests there exactly like on the ground.
+        sim.set_world_colliders(vec![crate::colliders::ColliderShape::Box {
+            center: [10.0, 0.0, 1.0],
+            half: [1.2, 3.0, 1.0],
+            yaw: 0.0,
+        }]);
+        let drone = sim.get_drone_mut(id).unwrap();
+        drone.set_position(glam::DVec3::new(10.0, 0.0, 2.3));
+        for _ in 0..2000 {
+            sim.step(0.001);
+        }
+        let state = sim.get_drone(id).unwrap().get_state();
+        let rest = sim.get_drone(id).unwrap().config.resting_cog_height_m();
+        assert!(!state.crashed, "a soft rooftop touchdown is not a crash");
+        assert!(state.on_ground, "resting on a roof counts as grounded");
+        assert!(
+            (state.position.z - (2.0 + rest)).abs() < 0.02,
+            "must rest its standing height above the roof, z = {} vs roof 2.0 + {rest}",
+            state.position.z
+        );
     }
 
     #[test]

@@ -36,6 +36,9 @@ pub struct RealisticPhysics {
     motors_elec: Vec<ElectricalMotor>,
     battery: BatteryModel,
     terrain: Rc<Terrain>,
+    /// Static world colliders (procedural assets); empty until the
+    /// simulation hands the world's set over.
+    world_colliders: Rc<crate::colliders::ColliderSet>,
     /// RC link model: the FC only sees a fresh stick frame every
     /// 1/rc_link_hz of sim time (like ELRS packets), then smooths it.
     rc_frame: ControllerInput,
@@ -202,6 +205,7 @@ impl RealisticPhysics {
             motors_elec,
             battery,
             terrain: Rc::new(Terrain::flat()),
+            world_colliders: Rc::new(crate::colliders::ColliderSet::default()),
             rc_frame: ControllerInput::default(),
             rc_acc: f64::MAX, // latch a fresh frame on the very first step
             rc_smooth: [Pt3Filter::new(rc_smoothing_cutoff_hz(config.fc.rc_link_hz)); 4],
@@ -238,6 +242,7 @@ impl RealisticPhysics {
             motors_elec: self.motors_elec.clone(),
             battery: self.battery.clone(),
             terrain: self.terrain.clone(),
+            world_colliders: self.world_colliders.clone(),
             rc_frame: self.rc_frame,
             rc_acc: self.rc_acc,
             rc_smooth: self.rc_smooth,
@@ -663,21 +668,37 @@ impl RealisticPhysics {
         let rot = self.state.orientation;
         let mut contacts: Vec<Contact> = Vec::new();
         let mut max_depth = 0.0_f64;
+        // Deepest world-collider push (normal * depth) for the positional
+        // correction; terrain corrects vertically, colliders along their
+        // own normal (think hovering against a wall or resting on a roof).
+        let mut collider_push = DVec3::ZERO;
         for p in &self.contact_points {
             let r = rot * p.pos;
             let world = self.state.position + r;
             let ground = self.terrain.height_at(world.x, world.y);
             let depth = ground - world.z;
-            if depth <= 0.0 {
-                continue;
+            if depth > 0.0 {
+                max_depth = max_depth.max(depth);
+                contacts.push(Contact {
+                    r,
+                    n: self.terrain.normal_at(world.x, world.y),
+                    prop: p.prop,
+                    splash: ground < self.terrain.water_level_m,
+                });
             }
-            max_depth = max_depth.max(depth);
-            contacts.push(Contact {
-                r,
-                n: self.terrain.normal_at(world.x, world.y),
-                prop: p.prop,
-                splash: ground < self.terrain.water_level_m,
-            });
+            if let Some(hit) =
+                self.world_colliders.point_hit(world, crate::colliders::POINT_SKIN_M)
+            {
+                // Impulses engage anywhere inside the skin (so wires catch),
+                // but the positional push only resolves true surface
+                // penetration — a resting craft sits ON the shape, not
+                // hovering a skin above it.
+                let push = (hit.depth - crate::colliders::POINT_SKIN_M).max(0.0);
+                if push > collider_push.length() {
+                    collider_push = hit.normal * push;
+                }
+                contacts.push(Contact { r, n: hit.normal, prop: p.prop, splash: false });
+            }
         }
         if contacts.is_empty() {
             self.state.on_ground = false;
@@ -793,8 +814,10 @@ impl RealisticPhysics {
         }
 
         // Positional correction: lift straight out by the deepest remaining
-        // penetration, so a resting craft sits exactly on the surface.
+        // terrain penetration (so a resting craft sits exactly on the
+        // surface), plus the deepest world-collider push along its normal.
         self.state.position.z += max_depth;
+        self.state.position += collider_push;
     }
 }
 
@@ -959,6 +982,10 @@ impl PhysicsEngine for RealisticPhysics {
 
     fn set_terrain(&mut self, terrain: Rc<Terrain>) {
         self.terrain = terrain;
+    }
+
+    fn set_static_colliders(&mut self, colliders: Rc<crate::colliders::ColliderSet>) {
+        self.world_colliders = colliders;
     }
 
     fn set_state(&mut self, state: DroneState) {

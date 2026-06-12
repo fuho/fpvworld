@@ -18,6 +18,9 @@ pub trait PhysicsEngine {
     /// Terrain the engine grounds against. Engines start with flat terrain;
     /// the simulation hands its world's terrain to every drone it adds.
     fn set_terrain(&mut self, terrain: Rc<Terrain>);
+    /// Static world colliders (procedural assets) the engine's contact hull
+    /// resolves against alongside the terrain. Default: ignore them.
+    fn set_static_colliders(&mut self, _colliders: Rc<crate::colliders::ColliderSet>) {}
     fn get_config(&self) -> &DroneConfig;
     fn set_config(&mut self, config: DroneConfig);
     fn set_position(&mut self, position: DVec3);
@@ -81,6 +84,10 @@ impl EngineType {
 
     pub fn set_terrain(&mut self, terrain: Rc<Terrain>) {
         self.inner_mut().set_terrain(terrain)
+    }
+
+    pub fn set_static_colliders(&mut self, colliders: Rc<crate::colliders::ColliderSet>) {
+        self.inner_mut().set_static_colliders(colliders)
     }
 
     pub fn get_config(&self) -> &DroneConfig {

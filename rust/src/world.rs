@@ -211,6 +211,9 @@ pub struct World {
     pub gates: Vec<Gate>,
     pub terrain: Rc<Terrain>,
     pub pad: LaunchPad,
+    /// Procedural asset colliders (trees, buildings, wires, ...) pushed in
+    /// by the frontend after it builds the world layout. Starts empty.
+    pub colliders: Rc<crate::colliders::ColliderSet>,
 }
 
 impl World {
@@ -261,7 +264,12 @@ impl World {
             })
             .collect();
 
-        Self { gates, terrain, pad: LaunchPad::standard() }
+        Self {
+            gates,
+            terrain,
+            pad: LaunchPad::standard(),
+            colliders: Rc::new(crate::colliders::ColliderSet::default()),
+        }
     }
 
     /// Resolve collisions between a drone (a sphere of `drone_radius`) and
@@ -335,6 +343,7 @@ mod tests {
             }],
             terrain: Rc::new(Terrain::flat()),
             pad: LaunchPad::standard(),
+            colliders: Rc::new(crate::colliders::ColliderSet::default()),
         }
     }
 

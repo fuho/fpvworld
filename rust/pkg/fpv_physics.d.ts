@@ -62,6 +62,13 @@ export class WasmSimulation {
      * upright. Toggle off and re-arm to fly away.
      */
     set_turtle_mode(drone_id: number, enabled: boolean): void;
+    /**
+     * Install the procedural world's collision primitives (JSON array of
+     * capsule/sphere/box shapes in the physics frame, as produced by the
+     * frontend world layout). Every drone's contact hull then resolves
+     * against them. Returns how many shapes were installed.
+     */
+    set_world_colliders(json: string): number;
     step(dt: number): void;
     unbind_controller(controller_id: number): void;
 }
@@ -106,6 +113,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
+    readonly wasmsimulation_set_world_colliders: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_step: (a: number, b: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

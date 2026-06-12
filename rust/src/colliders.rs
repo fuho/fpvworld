@@ -1,0 +1,258 @@
+use std::collections::HashMap;
+
+use glam::{DQuat, DVec3};
+use serde::Deserialize;
+
+/// Static world collision primitives, deserialized straight from the
+/// frontend's procedural world layout (frontend/src/world-assets.js authors
+/// them in the physics frame: x east, y north, z up).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ColliderShape {
+    Capsule {
+        a: [f64; 3],
+        b: [f64; 3],
+        radius: f64,
+    },
+    Sphere {
+        center: [f64; 3],
+        radius: f64,
+    },
+    Box {
+        center: [f64; 3],
+        half: [f64; 3],
+        #[serde(default)]
+        yaw: f64,
+    },
+}
+
+/// Contact thickness of a drone hull point against world geometry: hull
+/// points are mathematical points, this gives them a frame's worth of skin
+/// so wires and thin rails still register.
+pub const POINT_SKIN_M: f64 = 0.012;
+
+/// A point-vs-shape penetration result.
+#[derive(Debug, Clone, Copy)]
+pub struct PointHit {
+    /// Push-out direction (unit, away from the shape surface).
+    pub normal: DVec3,
+    /// Penetration depth along the normal (already includes the skin).
+    pub depth: f64,
+}
+
+impl ColliderShape {
+    fn xy_aabb(&self) -> (f64, f64, f64, f64) {
+        match self {
+            ColliderShape::Capsule { a, b, radius } => (
+                a[0].min(b[0]) - radius,
+                a[1].min(b[1]) - radius,
+                a[0].max(b[0]) + radius,
+                a[1].max(b[1]) + radius,
+            ),
+            ColliderShape::Sphere { center, radius } => (
+                center[0] - radius,
+                center[1] - radius,
+                center[0] + radius,
+                center[1] + radius,
+            ),
+            ColliderShape::Box { center, half, .. } => {
+                // Conservative: circumscribed radius in the XY plane.
+                let r = half[0].hypot(half[1]);
+                (center[0] - r, center[1] - r, center[0] + r, center[1] + r)
+            }
+        }
+    }
+
+    /// Penetration of point `p` (with `skin` radius) into this shape.
+    pub fn point_penetration(&self, p: DVec3, skin: f64) -> Option<PointHit> {
+        match self {
+            ColliderShape::Sphere { center, radius } => {
+                let c = DVec3::from(*center);
+                let d = p - c;
+                let dist = d.length();
+                let depth = radius + skin - dist;
+                if depth <= 0.0 {
+                    return None;
+                }
+                let normal = if dist > 1e-9 { d / dist } else { DVec3::Z };
+                Some(PointHit { normal, depth })
+            }
+            ColliderShape::Capsule { a, b, radius } => {
+                let a = DVec3::from(*a);
+                let b = DVec3::from(*b);
+                let ab = b - a;
+                let t = if ab.length_squared() > 1e-12 {
+                    ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let closest = a + ab * t;
+                let d = p - closest;
+                let dist = d.length();
+                let depth = radius + skin - dist;
+                if depth <= 0.0 {
+                    return None;
+                }
+                let normal = if dist > 1e-9 { d / dist } else { DVec3::Z };
+                Some(PointHit { normal, depth })
+            }
+            ColliderShape::Box { center, half, yaw } => {
+                let rot = DQuat::from_rotation_z(*yaw);
+                let local = rot.inverse() * (p - DVec3::from(*center));
+                let h = DVec3::from(*half);
+                let q = local.abs() - h;
+                if q.max_element() >= skin {
+                    return None;
+                }
+                if q.max_element() <= 0.0 {
+                    // Inside: push out through the nearest face.
+                    let (axis, depth) = if q.x >= q.y && q.x >= q.z {
+                        (DVec3::new(local.x.signum(), 0.0, 0.0), -q.x + skin)
+                    } else if q.y >= q.z {
+                        (DVec3::new(0.0, local.y.signum(), 0.0), -q.y + skin)
+                    } else {
+                        (DVec3::new(0.0, 0.0, local.z.signum()), -q.z + skin)
+                    };
+                    Some(PointHit { normal: rot * axis, depth })
+                } else {
+                    // Outside the box but inside the skin: closest-point push.
+                    let clamped = local.clamp(-h, h);
+                    let d = local - clamped;
+                    let dist = d.length();
+                    if dist >= skin || dist <= 1e-12 {
+                        return None;
+                    }
+                    Some(PointHit { normal: rot * (d / dist), depth: skin - dist })
+                }
+            }
+        }
+    }
+}
+
+/// All static world colliders with a uniform XY grid broadphase. Shapes are
+/// registered into every cell their AABB (padded by the query margin)
+/// touches, so a point lookup is a single-cell scan.
+#[derive(Debug, Default)]
+pub struct ColliderSet {
+    shapes: Vec<ColliderShape>,
+    grid: HashMap<(i32, i32), Vec<u32>>,
+    cell_m: f64,
+}
+
+const GRID_CELL_M: f64 = 8.0;
+/// Registration padding: must cover POINT_SKIN_M plus any single-step
+/// motion that matters; generous costs only a little memory.
+const GRID_PAD_M: f64 = 0.5;
+
+impl ColliderSet {
+    pub fn new(shapes: Vec<ColliderShape>) -> Self {
+        let cell_m = GRID_CELL_M;
+        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (i, s) in shapes.iter().enumerate() {
+            let (x0, y0, x1, y1) = s.xy_aabb();
+            let cx0 = ((x0 - GRID_PAD_M) / cell_m).floor() as i32;
+            let cy0 = ((y0 - GRID_PAD_M) / cell_m).floor() as i32;
+            let cx1 = ((x1 + GRID_PAD_M) / cell_m).floor() as i32;
+            let cy1 = ((y1 + GRID_PAD_M) / cell_m).floor() as i32;
+            for cx in cx0..=cx1 {
+                for cy in cy0..=cy1 {
+                    grid.entry((cx, cy)).or_default().push(i as u32);
+                }
+            }
+        }
+        Self { shapes, grid, cell_m }
+    }
+
+    pub fn len(&self) -> usize {
+        self.shapes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty()
+    }
+
+    /// Deepest penetration of a skinned point into any nearby shape.
+    pub fn point_hit(&self, p: DVec3, skin: f64) -> Option<PointHit> {
+        let key = ((p.x / self.cell_m).floor() as i32, (p.y / self.cell_m).floor() as i32);
+        let ids = self.grid.get(&key)?;
+        let mut best: Option<PointHit> = None;
+        for &i in ids {
+            if let Some(hit) = self.shapes[i as usize].point_penetration(p, skin) {
+                if best.map_or(true, |b| hit.depth > b.depth) {
+                    best = Some(hit);
+                }
+            }
+        }
+        best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_json_shapes_parse() {
+        let json = r#"[
+            {"type":"capsule","a":[0,0,0],"b":[0,0,5],"radius":0.1},
+            {"type":"sphere","center":[1,2,0.5],"radius":0.8,"extra":"ignored"},
+            {"type":"box","center":[5,5,1],"half":[2,1,1],"yaw":0.4},
+            {"type":"box","center":[9,9,1],"half":[1,1,1]}
+        ]"#;
+        let shapes: Vec<ColliderShape> = serde_json::from_str(json).unwrap();
+        assert_eq!(shapes.len(), 4);
+        let set = ColliderSet::new(shapes);
+        assert_eq!(set.len(), 4);
+    }
+
+    #[test]
+    fn test_sphere_and_capsule_point_hits() {
+        let set = ColliderSet::new(vec![
+            ColliderShape::Sphere { center: [0.0, 0.0, 1.0], radius: 0.5 },
+            ColliderShape::Capsule { a: [3.0, 0.0, 0.0], b: [3.0, 0.0, 4.0], radius: 0.1 },
+        ]);
+        // 10 cm inside the sphere surface, straight above the center.
+        let hit = set.point_hit(DVec3::new(0.0, 0.0, 1.4), 0.0).unwrap();
+        assert!((hit.depth - 0.1).abs() < 1e-9, "depth {}", hit.depth);
+        assert!(hit.normal.z > 0.99, "push up out of the top, got {:?}", hit.normal);
+        // Brushing the pole at mid-height.
+        let hit = set.point_hit(DVec3::new(3.05, 0.0, 2.0), 0.06).unwrap();
+        assert!(hit.normal.x > 0.99);
+        assert!(hit.depth > 0.0 && hit.depth < 0.16);
+        // Far away: nothing.
+        assert!(set.point_hit(DVec3::new(100.0, 100.0, 0.0), 0.05).is_none());
+    }
+
+    #[test]
+    fn test_yawed_box_point_hit() {
+        let yaw = std::f64::consts::FRAC_PI_4;
+        let set = ColliderSet::new(vec![ColliderShape::Box {
+            center: [0.0, 0.0, 1.0],
+            half: [2.0, 0.1, 1.0],
+            yaw,
+        }]);
+        // A thin wall rotated 45 deg: a point just inside its +normal face
+        // pushes out along the rotated normal (-x +y direction).
+        let n = DVec3::new(-(yaw.sin()), yaw.cos(), 0.0);
+        let p = DVec3::new(0.0, 0.0, 1.0) + n * 0.05;
+        let hit = set.point_hit(p, 0.0).unwrap();
+        assert!(hit.normal.dot(n) > 0.99, "normal {:?} vs wall normal {n:?}", hit.normal);
+        assert!((hit.depth - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_grid_covers_large_shapes() {
+        // A 30 m capsule spans several 8 m cells; every cell along it hits.
+        let set = ColliderSet::new(vec![ColliderShape::Capsule {
+            a: [-15.0, 0.0, 2.0],
+            b: [15.0, 0.0, 2.0],
+            radius: 0.05,
+        }]);
+        for x in [-14.0, -6.0, 0.0, 6.0, 14.0] {
+            assert!(
+                set.point_hit(DVec3::new(x, 0.0, 2.0), 0.1).is_some(),
+                "should hit the wire at x = {x}"
+            );
+        }
+    }
+}

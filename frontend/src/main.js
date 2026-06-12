@@ -83,11 +83,13 @@ async function main() {
   renderer.addTerrain(sim.get_terrain());
   renderer.addGates(sim.get_gates());
 
-  // Procedural world layout: settlement, hamlets, roads, river, power lines
-  // (visual only for now; colliders are computed and exposed on window for
-  // the upcoming Rust-side world collider pass).
+  // Procedural world layout: settlement, hamlets, roads, river, power
+  // lines. Its collision primitives go straight into the Rust sim, so the
+  // drone hull collides with everything the layout draws.
   const layout = buildWorldLayout(sim.get_terrain());
   renderer.scene.add(layout.group);
+  const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
+  console.log(`World layout: ${colliderCount} colliders live in the physics`);
   window.fpvShowcaseColliders = layout.colliders;
   window.fpvWorldDebug = layout.debug;
 

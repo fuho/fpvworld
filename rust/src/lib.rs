@@ -1,5 +1,6 @@
 pub mod battery;
 pub mod blackbox;
+pub mod colliders;
 pub mod config;
 pub mod controller;
 pub mod drone;
@@ -233,6 +234,18 @@ impl WasmSimulation {
             .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
         drone.set_turtle_mode(enabled);
         Ok(())
+    }
+
+    /// Install the procedural world's collision primitives (JSON array of
+    /// capsule/sphere/box shapes in the physics frame, as produced by the
+    /// frontend world layout). Every drone's contact hull then resolves
+    /// against them. Returns how many shapes were installed.
+    pub fn set_world_colliders(&mut self, json: &str) -> Result<usize, JsError> {
+        let shapes: Vec<colliders::ColliderShape> = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid collider JSON: {}", e)))?;
+        let count = shapes.len();
+        self.sim.set_world_colliders(shapes);
+        Ok(count)
     }
 
     /// Static world geometry (gates) so the renderer draws exactly what the

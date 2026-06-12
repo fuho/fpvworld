@@ -285,6 +285,23 @@ export class WasmSimulation {
         }
     }
     /**
+     * Install the procedural world's collision primitives (JSON array of
+     * capsule/sphere/box shapes in the physics frame, as produced by the
+     * frontend world layout). Every drone's contact hull then resolves
+     * against them. Returns how many shapes were installed.
+     * @param {string} json
+     * @returns {number}
+     */
+    set_world_colliders(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_set_world_colliders(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {
