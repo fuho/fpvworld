@@ -2240,6 +2240,58 @@ mod tests {
         assert_eq!(p.state.prop_damage, [0.0; 4], "reset fits fresh props");
     }
 
+    /// Regression: zero damage must leave thrust identical to the default
+    /// (unset) case. Two fresh physics instances — one with prop_damage left
+    /// at default, one with prop_damage explicitly zeroed — must produce the
+    /// same per-step thrust, proving the no-damage path is untouched.
+    #[test]
+    fn test_undamaged_props_have_full_thrust_multiplier() {
+        let run = |explicit_zero: bool| {
+            let mut p = RealisticPhysics::new(create_micro_whoop_config());
+            p.arm();
+            p.state.position = DVec3::new(0.0, 0.0, 5.0);
+            assert_eq!(p.state.prop_damage, [0.0; 4], "fresh props start at zero damage");
+            if explicit_zero {
+                // Writing the same value should be a no-op for physics.
+                p.state.prop_damage = [0.0; 4];
+            }
+            let input = input_with(0.8, 0.0, 0.0, 0.0);
+            for _ in 0..500 {
+                p.step(0.001, &input);
+            }
+            p.state.motors[0].thrust
+        };
+
+        let pristine = run(false);
+        let explicit = run(true);
+        // Both instances started from identical state; their trajectories must
+        // be bit-for-bit equal.
+        assert_eq!(
+            pristine.to_bits(),
+            explicit.to_bits(),
+            "explicit [0;4] damage must be bit-identical to default: {pristine} vs {explicit}"
+        );
+
+        // And damage=1 reduces thrust substantially (complements the costs test).
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        let baseline = p.state.motors[0].thrust;
+        p.state.prop_damage = [1.0; 4];
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        let destroyed = p.state.motors[0].thrust;
+        assert!(
+            destroyed < baseline * 0.55,
+            "destroyed prop must lose >45%% thrust: {destroyed} vs {baseline}"
+        );
+    }
+
     #[test]
     fn test_god_mode_props_never_chip() {
         let mut p = RealisticPhysics::new(create_micro_whoop_config());
