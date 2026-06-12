@@ -77,23 +77,33 @@ export function createTree(seed = 1, { height = null } = {}) {
   const trunkR = h * range(rng, 0.022, 0.035);
   const group = new THREE.Group();
 
+  // The trunk runs all the way to the crown center, so canopy and trunk
+  // always connect no matter how the blobs scatter.
+  const crownY = trunkH + (h - trunkH) * 0.45;
   const trunk = mesh(
-    new THREE.CylinderGeometry(trunkR * 0.7, trunkR, trunkH, 7),
-    MAT.bark, 0, trunkH / 2, 0,
+    new THREE.CylinderGeometry(trunkR * 0.55, trunkR, crownY, 7),
+    MAT.bark, 0, crownY / 2, 0,
   );
   group.add(trunk);
 
-  // Canopy: 3-6 squashed icosahedra clustered around the crown.
-  const blobs = 3 + Math.floor(rng() * 4);
-  const crownY = trunkH + (h - trunkH) * 0.45;
+  // Canopy: a core blob anchored on the crown, satellites kept close
+  // enough to always intersect it (no floating leaf balls).
+  const r0 = (h - trunkH) * range(rng, 0.4, 0.5);
+  const core = mesh(new THREE.IcosahedronGeometry(r0, 1), MAT.leaf, 0, crownY, 0);
+  core.scale.y = range(rng, 0.75, 0.9);
+  group.add(core);
+  const blobs = 2 + Math.floor(rng() * 4);
   for (let i = 0; i < blobs; i++) {
-    const r = (h - trunkH) * range(rng, 0.28, 0.45);
+    const r = r0 * range(rng, 0.55, 0.85);
+    const d = (r0 + r) * 0.55 * rng(); // < r0 + r, so it overlaps the core
+    const a = rng() * Math.PI * 2;
+    const lift = range(rng, -0.3, 0.7);
     const blob = mesh(
       new THREE.IcosahedronGeometry(r, 1),
       rng() < 0.5 ? MAT.leaf : MAT.leafDark,
-      range(rng, -1, 1) * r * 0.8,
-      crownY + range(rng, -0.3, 0.8) * r,
-      range(rng, -1, 1) * r * 0.8,
+      Math.cos(a) * d,
+      crownY + lift * d,
+      Math.sin(a) * d,
     );
     blob.scale.y = range(rng, 0.7, 0.95);
     group.add(blob);
@@ -102,30 +112,53 @@ export function createTree(seed = 1, { height = null } = {}) {
   return {
     group,
     colliders: [
-      { type: 'capsule', a: [0, 0, 0], b: [0, 0, trunkH + trunkR], radius: trunkR * 1.1 },
+      { type: 'capsule', a: [0, 0, 0], b: [0, 0, crownY], radius: trunkR * 1.1 },
     ],
   };
 }
 
 // --- 2. building (shed/barn with doorway) -------------------------------------
 
-export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6 } = {}) {
+// Doorway(s) are real holes; bigger barns get one in the back wall too, so
+// the classic in-one-door-out-the-other line works. `backDoor` overrides.
+export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6, backDoor = null } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
-  const t = 0.15; // wall thickness
-  const doorW = range(rng, 1.4, 2.2);
+  const t = 0.24; // wall thickness
+  const doorW = range(rng, 1.6, 2.3);
   const doorH = Math.min(wallH - 0.3, range(rng, 2.0, 2.6));
+  const through = backDoor ?? w >= 7;
+  const colliders = [];
+  const cap = (x, y, z, hx, hy, hz) => (
+    { type: 'box', center: threeToPhys(x, y, z), half: [hx, hz, hy], yaw: 0 }
+  );
 
-  // Front wall (at -z) split into two segments around the doorway, plus a
-  // lintel above it — the hole is real so you can fly through.
-  const segW = (w - doorW) / 2;
-  group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), MAT.wall, -(doorW + segW) / 2, wallH / 2, -d / 2));
-  group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), MAT.wall, (doorW + segW) / 2, wallH / 2, -d / 2));
-  group.add(mesh(new THREE.BoxGeometry(doorW, wallH - doorH, t), MAT.wall, 0, doorH + (wallH - doorH) / 2, -d / 2));
-  // Back and side walls.
-  group.add(mesh(new THREE.BoxGeometry(w, wallH, t), MAT.wall, 0, wallH / 2, d / 2));
+  // A wall with a doorway: two segments plus a lintel; the hole is real.
+  const doorWall = (zSide) => {
+    const segW = (w - doorW) / 2;
+    group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), MAT.wall, -(doorW + segW) / 2, wallH / 2, zSide));
+    group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), MAT.wall, (doorW + segW) / 2, wallH / 2, zSide));
+    group.add(mesh(new THREE.BoxGeometry(doorW, wallH - doorH, t), MAT.wall, 0, doorH + (wallH - doorH) / 2, zSide));
+    colliders.push(
+      cap(-(doorW + segW) / 2, wallH / 2, zSide, segW / 2, wallH / 2, t / 2),
+      cap((doorW + segW) / 2, wallH / 2, zSide, segW / 2, wallH / 2, t / 2),
+      cap(0, doorH + (wallH - doorH) / 2, zSide, doorW / 2, (wallH - doorH) / 2, t / 2),
+    );
+  };
+  doorWall(-d / 2);
+  if (through) {
+    doorWall(d / 2);
+  } else {
+    group.add(mesh(new THREE.BoxGeometry(w, wallH, t), MAT.wall, 0, wallH / 2, d / 2));
+    colliders.push(cap(0, wallH / 2, d / 2, w / 2, wallH / 2, t / 2));
+  }
+  // Side walls.
   group.add(mesh(new THREE.BoxGeometry(t, wallH, d), MAT.wall, -w / 2, wallH / 2, 0));
   group.add(mesh(new THREE.BoxGeometry(t, wallH, d), MAT.wall, w / 2, wallH / 2, 0));
+  colliders.push(
+    cap(-w / 2, wallH / 2, 0, t / 2, wallH / 2, d / 2),
+    cap(w / 2, wallH / 2, 0, t / 2, wallH / 2, d / 2),
+  );
 
   // Gabled roof: two slabs.
   const slope = Math.hypot(w / 2, roofH);
@@ -135,35 +168,47 @@ export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6 
   const right = mesh(new THREE.BoxGeometry(slope + 0.3, 0.1, d + 0.6), MAT.roof, w / 4, wallH + roofH / 2, 0);
   right.rotation.z = -ang;
   group.add(left, right);
-  // Gable end triangles (cheap: thin boxes scaled — use prisms via cylinder).
+  // Gable ends: real triangular prisms matching the roof pitch.
+  const gable = new THREE.Shape();
+  gable.moveTo(-w / 2, 0);
+  gable.lineTo(w / 2, 0);
+  gable.lineTo(0, roofH);
+  gable.closePath();
+  const gableGeo = new THREE.ExtrudeGeometry(gable, { depth: t, bevelEnabled: false });
+  gableGeo.translate(0, 0, -t / 2);
   for (const zs of [-1, 1]) {
-    const tri = new THREE.Mesh(
-      new THREE.CylinderGeometry(0, w / 2, roofH, 4, 1),
-      MAT.wall,
-    );
-    tri.scale.z = 0.02;
-    tri.rotation.y = Math.PI / 4;
-    tri.position.set(0, wallH + roofH / 2, zs * (d / 2));
-    group.add(tri);
+    group.add(mesh(gableGeo, MAT.wall, 0, wallH, zs * (d / 2)));
+  }
+  // Gable-end colliders: a few stacked boxes shrinking toward the ridge.
+  for (const zs of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const y0 = (i / 3) * roofH;
+      const y1 = ((i + 1) / 3) * roofH;
+      const hw = (w / 2) * (1 - (y0 + y1) / (2 * roofH));
+      colliders.push(cap(0, wallH + (y0 + y1) / 2, zs * (d / 2), hw, (y1 - y0) / 2, t / 2));
+    }
+  }
+  // Roof colliders: capsule rails laid down each slope, so landing on (and
+  // sliding off) the roof follows the actual pitch instead of a flat box.
+  const rails = 4;
+  const railR = (slope / rails) * 0.55;
+  for (let i = 0; i <= rails; i++) {
+    const f = i / rails;
+    const x = (w / 2 + 0.15) * (1 - f);
+    // Axis sunk by the radius so the capsule tops out at the roof plane.
+    const y = wallH + roofH * f + 0.08 - railR;
+    for (const xs of [-1, 1]) {
+      colliders.push({
+        type: 'capsule',
+        a: threeToPhys(xs * x, y, -(d / 2 + 0.3)),
+        b: threeToPhys(xs * x, y, d / 2 + 0.3),
+        radius: railR,
+      });
+      if (x < 0.01) break; // ridge rail once, not twice
+    }
   }
 
-  const cap = (x, y, z, hx, hy, hz) => (
-    { type: 'box', center: threeToPhys(x, y, z), half: [hx, hz, hy], yaw: 0 }
-  );
-  return {
-    group,
-    colliders: [
-      cap(-(doorW + segW) / 2, wallH / 2, -d / 2, segW / 2, wallH / 2, t / 2),
-      cap((doorW + segW) / 2, wallH / 2, -d / 2, segW / 2, wallH / 2, t / 2),
-      cap(0, doorH + (wallH - doorH) / 2, -d / 2, doorW / 2, (wallH - doorH) / 2, t / 2),
-      cap(0, wallH / 2, d / 2, w / 2, wallH / 2, t / 2),
-      cap(-w / 2, wallH / 2, 0, t / 2, wallH / 2, d / 2),
-      cap(w / 2, wallH / 2, 0, t / 2, wallH / 2, d / 2),
-      // Roof approximated by one flat box at the eaves-to-ridge midplane —
-      // landing on the roof works; the gable point is forgiving.
-      cap(0, wallH + roofH * 0.5, 0, w / 2, roofH * 0.5, d / 2 + 0.3),
-    ],
-  };
+  return { group, colliders };
 }
 
 // --- 3. power pole + wire span -----------------------------------------------
@@ -217,33 +262,48 @@ export function createWireSpan(from, to, { sag = 0.8, segments = 16 } = {}) {
 // --- 4. fence run ------------------------------------------------------------
 
 // Post-and-rail fence along +x from the origin. length in meters.
-export function createFence(seed = 1, { length = 12, height = 1.1, spacing = 2.0 } = {}) {
+// `groundAt(localX, localY)` (physics local frame -> height above the asset
+// origin) lets every post stand on the terrain; rails run post-top to
+// post-top, so the fence follows the slope instead of floating off it.
+export function createFence(seed = 1, { length = 12, height = 1.1, spacing = 2.0, groundAt = null } = {}) {
   const rng = makeRng(seed);
+  const gAt = groundAt ?? (() => 0);
   const group = new THREE.Group();
   const colliders = [];
   const posts = Math.max(2, Math.round(length / spacing) + 1);
   const step = length / (posts - 1);
+  const base = [];
   for (let i = 0; i < posts; i++) {
     const x = i * step;
+    const g = gAt(x, 0);
+    base.push(g);
     const lean = range(rng, -0.03, 0.03);
-    const post = mesh(new THREE.BoxGeometry(0.09, height, 0.09), MAT.wood, x, height / 2, 0);
+    const post = mesh(new THREE.BoxGeometry(0.09, height, 0.09), MAT.wood, x, g + height / 2, 0);
     post.rotation.z = lean;
     group.add(post);
-    colliders.push({ type: 'capsule', a: [x, 0, 0], b: [x, 0, height], radius: 0.05 });
+    colliders.push({ type: 'capsule', a: [x, 0, g], b: [x, 0, g + height], radius: 0.05 });
   }
   for (const fy of [height * 0.55, height * 0.95]) {
-    group.add(mesh(new THREE.BoxGeometry(length, 0.07, 0.04), MAT.wood, length / 2, fy, 0));
-    colliders.push({
-      type: 'capsule', a: [0, 0, fy], b: [length, 0, fy], radius: 0.035,
-    });
+    for (let i = 0; i < posts - 1; i++) {
+      const x0 = i * step, x1 = (i + 1) * step;
+      const y0 = base[i] + fy, y1 = base[i + 1] + fy;
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      const rail = mesh(new THREE.BoxGeometry(len, 0.07, 0.04), MAT.wood, (x0 + x1) / 2, (y0 + y1) / 2, 0);
+      rail.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+      group.add(rail);
+      colliders.push({
+        type: 'capsule', a: [x0, 0, y0], b: [x1, 0, y1], radius: 0.035,
+      });
+    }
   }
   return { group, colliders };
 }
 
 // --- 5. rock cluster ---------------------------------------------------------
 
-export function createRocks(seed = 1, { count = 4, maxR = 0.9 } = {}) {
+export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null } = {}) {
   const rng = makeRng(seed);
+  const gAt = groundAt ?? (() => 0);
   const group = new THREE.Group();
   const colliders = [];
   for (let i = 0; i < count; i++) {
@@ -257,10 +317,11 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9 } = {}) {
     geo.computeVertexNormals();
     const x = range(rng, -1, 1) * maxR * 1.6;
     const z = range(rng, -1, 1) * maxR * 1.6;
-    const rock = mesh(geo, MAT.rock, x, r * 0.55, z);
+    const g = gAt(x, -z);
+    const rock = mesh(geo, MAT.rock, x, g + r * 0.55, z);
     rock.rotation.y = rng() * Math.PI * 2;
     group.add(rock);
-    colliders.push({ type: 'sphere', center: threeToPhys(x, r * 0.5, z), radius: r * 0.85 });
+    colliders.push({ type: 'sphere', center: threeToPhys(x, g + r * 0.5, z), radius: r * 0.85 });
   }
   return { group, colliders };
 }
@@ -274,18 +335,36 @@ export function createContainer(seed = 1, {} = {}) {
   const group = new THREE.Group();
   const matBody = rng() < 0.5 ? MAT.container : MAT.containerAlt;
   group.add(mesh(new THREE.BoxGeometry(w, h, len), matBody, 0, h / 2, 0));
-  // Corrugation hint: thin ribs along the sides.
-  for (let i = 0; i < 7; i++) {
-    const z = -len / 2 + (i + 0.5) * (len / 7);
+  // Corrugation: dense ribs along both long sides.
+  for (let i = 0; i < 14; i++) {
+    const z = -len / 2 + (i + 0.5) * (len / 14);
     for (const xs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(0.04, h * 0.9, 0.18), matBody, xs * (w / 2 + 0.02), h / 2, z));
+      group.add(mesh(new THREE.BoxGeometry(0.05, h * 0.92, 0.22), matBody, xs * (w / 2 + 0.025), h / 2, z));
     }
+  }
+  // Corner posts, top and bottom rails.
+  for (const xs of [-1, 1]) {
+    for (const zs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.14, h + 0.04, 0.14), MAT.metalDark, xs * (w / 2 - 0.02), h / 2, zs * (len / 2 - 0.02)));
+    }
+    for (const ys of [0.05, h - 0.05]) {
+      group.add(mesh(new THREE.BoxGeometry(0.1, 0.1, len), MAT.metalDark, xs * (w / 2 - 0.02), ys, 0));
+    }
+  }
+  // Door end (+z): two leaves with locking bars and handles.
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(w / 2 - 0.1, h * 0.94, 0.06), matBody, xs * w / 4, h / 2, len / 2 + 0.03));
+    for (const bx of [0.28, 0.62]) {
+      group.add(mesh(new THREE.BoxGeometry(0.05, h * 0.9, 0.06), MAT.metalDark, xs * (w / 2) * bx, h / 2, len / 2 + 0.08));
+    }
+    group.add(mesh(new THREE.BoxGeometry(0.18, 0.05, 0.08), MAT.metalDark, xs * (w / 2) * 0.45, h * 0.45, len / 2 + 0.1));
   }
   return {
     group,
     colliders: [
       { type: 'box', center: [0, 0, h / 2], half: [w / 2, len / 2, h / 2], yaw: 0 },
     ],
+    size: { w, h, len },
   };
 }
 
@@ -352,12 +431,29 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
 
 // --- 9. grass tufts (instanced, no colliders) -----------------------------------
 
-// Pure speed-perception dressing: `count` cross-quad tufts scattered in a
-// radius around the origin. Returns a single InstancedMesh.
-export function createGrassField(seed = 1, { count = 800, radius = 40 } = {}) {
+// Pure speed-perception dressing: `count` crossed-quad tufts scattered in a
+// radius around the origin. Returns a single InstancedMesh. `groundAt`
+// (physics local frame -> height above the asset origin) drops every tuft
+// onto the terrain so none of them hover on slopes.
+export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt = null } = {}) {
   const rng = makeRng(seed);
-  const blade = new THREE.PlaneGeometry(0.35, 0.45);
-  blade.translate(0, 0.22, 0);
+  const gAt = groundAt ?? (() => 0);
+  // Tuft = two quads crossed at 90 deg, merged into one geometry so a tuft
+  // reads as a clump from every angle instead of a lone billboard card.
+  const p1 = new THREE.PlaneGeometry(0.35, 0.45);
+  p1.translate(0, 0.2, 0);
+  const p2 = p1.clone();
+  p2.rotateY(Math.PI / 2);
+  const blade = new THREE.BufferGeometry();
+  const pos1 = p1.getAttribute('position'), pos2 = p2.getAttribute('position');
+  const merged = new Float32Array((pos1.count + pos2.count) * 3);
+  merged.set(pos1.array, 0);
+  merged.set(pos2.array, pos1.count * 3);
+  blade.setAttribute('position', new THREE.Float32BufferAttribute(merged, 3));
+  const idx1 = p1.getIndex().array, idx2 = p2.getIndex().array;
+  blade.setIndex([...idx1, ...idx2.map((i) => i + pos1.count)]);
+  blade.computeVertexNormals();
+
   const inst = new THREE.InstancedMesh(blade, MAT.grass, count);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -365,10 +461,12 @@ export function createGrassField(seed = 1, { count = 800, radius = 40 } = {}) {
   for (let i = 0; i < count; i++) {
     const a = rng() * Math.PI * 2;
     const r = Math.sqrt(rng()) * radius;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
     q.setFromAxisAngle(up, rng() * Math.PI);
     const s = range(rng, 0.6, 1.5);
     m.compose(
-      new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r),
+      // Sunk a touch so blade roots never float on micro-slopes.
+      new THREE.Vector3(x, gAt(x, -z) - 0.04, z),
       q,
       new THREE.Vector3(s, s, s),
     );
@@ -441,4 +539,155 @@ export function placeColliders(colliders, pos, yaw = 0, scale = 1) {
         return col;
     }
   });
+}
+
+// --- 11. bridge / overpass ------------------------------------------------------
+
+// Flat deck on two pillars, spanning along local x. The under-then-over move.
+export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {}) {
+  const group = new THREE.Group();
+  const deckT = 0.4;
+  group.add(mesh(new THREE.BoxGeometry(span, deckT, width), MAT.metalDark, 0, deckH + deckT / 2, 0));
+  // Side rails.
+  for (const zs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(span, 0.6, 0.08), MAT.metal, 0, deckH + deckT + 0.3, zs * (width / 2 - 0.04)));
+  }
+  const pillarW = 0.8;
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(pillarW, deckH, width * 0.8), MAT.wall, xs * (span / 2 - pillarW / 2), deckH / 2, 0));
+  }
+  const box = (x, y, z, hx, hy, hz) => (
+    { type: 'box', center: threeToPhys(x, y, z), half: [hx, hz, hy], yaw: 0 }
+  );
+  return {
+    group,
+    colliders: [
+      box(0, deckH + deckT / 2, 0, span / 2, deckT / 2, width / 2),
+      box(0, deckH + deckT + 0.3, -(width / 2 - 0.04), span / 2, 0.3, 0.06),
+      box(0, deckH + deckT + 0.3, width / 2 - 0.04, span / 2, 0.3, 0.06),
+      box(-(span / 2 - pillarW / 2), deckH / 2, 0, pillarW / 2, deckH / 2, width * 0.4),
+      box(span / 2 - pillarW / 2, deckH / 2, 0, pillarW / 2, deckH / 2, width * 0.4),
+    ],
+  };
+}
+
+// --- 12. pipe tunnel --------------------------------------------------------------
+
+// Open-ended horizontal pipe along local z, big enough to fly through.
+// Collider: a ring of capsules around the bore so the inside stays hollow.
+export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
+  const group = new THREE.Group();
+  const wallT = 0.12;
+  const geo = new THREE.CylinderGeometry(radius + wallT, radius + wallT, length, 20, 1, true);
+  const pipe = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x7a7f85, side: THREE.DoubleSide }));
+  pipe.rotation.x = Math.PI / 2;
+  pipe.position.y = radius + wallT;
+  pipe.castShadow = true;
+  group.add(pipe);
+  const colliders = [];
+  const n = 12;
+  const cy = radius + wallT;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const x = Math.cos(a) * (radius + wallT / 2);
+    const y = cy + Math.sin(a) * (radius + wallT / 2);
+    colliders.push({
+      type: 'capsule',
+      a: threeToPhys(x, y, -length / 2),
+      b: threeToPhys(x, y, length / 2),
+      radius: (Math.PI * radius) / n, // capsules overlap to close the shell
+    });
+  }
+  return { group, colliders, boreCenterHeight: cy };
+}
+
+// --- 13. streetlight ---------------------------------------------------------------
+
+export function createStreetlight(seed = 1, { height = 6 } = {}) {
+  const group = new THREE.Group();
+  const r = 0.07;
+  group.add(mesh(new THREE.CylinderGeometry(r * 0.8, r, height, 8), MAT.metalDark, 0, height / 2, 0));
+  // Curved arm approximated by two segments reaching 1.2 m out.
+  const arm1 = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6), MAT.metalDark, 0.3, height + 0.25, 0);
+  arm1.rotation.z = -1.0;
+  group.add(arm1);
+  const head = mesh(new THREE.BoxGeometry(0.6, 0.12, 0.25), MAT.metal, 0.95, height + 0.55, 0);
+  group.add(head);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.18), new THREE.MeshBasicMaterial({ color: 0xfff2c0 }));
+  lamp.position.set(0.95, height + 0.48, 0);
+  group.add(lamp);
+  return {
+    group,
+    colliders: [
+      { type: 'capsule', a: [0, 0, 0], b: [0, 0, height], radius: r },
+      { type: 'capsule', a: threeToPhys(0, height, 0), b: threeToPhys(1.1, height + 0.55, 0), radius: 0.08 },
+    ],
+  };
+}
+
+// --- 14. hay bales -------------------------------------------------------------------
+
+// Round bales: chunky, knee-height, perfect low-proximity slalom and soft
+// visual language for fields. Lying on their side, axis along local x.
+export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
+  const rng = makeRng(seed);
+  const gAt = groundAt ?? (() => 0);
+  const group = new THREE.Group();
+  const colliders = [];
+  const hay = new THREE.MeshLambertMaterial({ color: 0xc9a84c });
+  for (let i = 0; i < count; i++) {
+    const r = range(rng, 0.7, 0.85);
+    const w = range(rng, 1.2, 1.5);
+    const x = i * 3.2 + range(rng, -0.6, 0.6);
+    const z = range(rng, -1.5, 1.5);
+    const g = gAt(x, -z);
+    const bale = mesh(new THREE.CylinderGeometry(r, r, w, 14), hay, x, g + r, z);
+    bale.rotation.z = Math.PI / 2;
+    bale.rotation.y = range(rng, -0.4, 0.4);
+    group.add(bale);
+    colliders.push({
+      type: 'capsule',
+      a: threeToPhys(x - w / 2, g + r, z),
+      b: threeToPhys(x + w / 2, g + r, z),
+      radius: r,
+    });
+  }
+  return { group, colliders };
+}
+
+// --- 15. flag pylon ------------------------------------------------------------------
+
+// Tall slalom marker with a triangular flag — classic race-course furniture.
+export function createFlagPylon(seed = 1, { height = 4 } = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const r = 0.05;
+  group.add(mesh(new THREE.CylinderGeometry(r, r * 1.4, height, 8), MAT.gateAlt, 0, height / 2, 0));
+  // Flat pennant: a vertical triangle off the pole tip with a soft bend (two
+  // panels) so it reads as cloth, not a cone.
+  const flagH = height * 0.32;
+  const flagL = flagH * 1.5;
+  const tipBend = flagL * 0.12;
+  const fGeo = new THREE.BufferGeometry();
+  fGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, 0, 0, //          hoist top
+    0, -flagH, 0, //     hoist bottom
+    flagL * 0.55, -flagH * 0.45, tipBend * 0.4, // mid-fly crease
+    flagL, -flagH * 0.5, tipBend, //             fly tip
+  ], 3));
+  fGeo.setIndex([0, 1, 2, 0, 2, 3, 1, 3, 2]);
+  fGeo.computeVertexNormals();
+  const flag = new THREE.Mesh(fGeo, new THREE.MeshLambertMaterial({
+    color: rng() < 0.5 ? 0xff6a00 : 0xe6007e,
+    side: THREE.DoubleSide,
+  }));
+  flag.position.set(0, height - 0.05, 0);
+  flag.rotation.y = range(rng, -0.4, 0.4);
+  group.add(flag);
+  return {
+    group,
+    colliders: [
+      { type: 'capsule', a: [0, 0, 0], b: [0, 0, height], radius: r * 1.4 },
+    ],
+  };
 }

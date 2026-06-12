@@ -15,7 +15,7 @@ import {
 } from './drone-state.js';
 import { handleActions } from './flight-actions.js';
 import { showFatalError, isFatalErrorShown } from './error-overlay.js';
-import { buildAssetShowcase } from './asset-showcase.js';
+import { buildWorldLayout } from './world-layout.js';
 import { showBanner, clearBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 
@@ -83,11 +83,13 @@ async function main() {
   renderer.addTerrain(sim.get_terrain());
   renderer.addGates(sim.get_gates());
 
-  // Procedural asset showcase (visual only for now; colliders are computed
-  // and exposed on window for the upcoming Rust-side world collider pass).
-  const showcase = buildAssetShowcase({ origin: [0, 40, 0] });
-  renderer.scene.add(showcase.group);
-  window.fpvShowcaseColliders = showcase.colliders;
+  // Procedural world layout: settlement, hamlets, roads, river, power lines
+  // (visual only for now; colliders are computed and exposed on window for
+  // the upcoming Rust-side world collider pass).
+  const layout = buildWorldLayout(sim.get_terrain());
+  renderer.scene.add(layout.group);
+  window.fpvShowcaseColliders = layout.colliders;
+  window.fpvWorldDebug = layout.debug;
 
   initDroneState(sim, renderer);
 
