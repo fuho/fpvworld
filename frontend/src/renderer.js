@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -39,16 +40,17 @@ export class Renderer {
     this.activeCamera = null;
     this.cameraMode = 'fpv';
 
-    // FPV camera lens/format, per drone config (see setFpvCameraConfig).
-    // 'screen' fills the window; '4:3'/'16:9' letterbox to a fixed aspect.
-    this.fpvFov = 120;
-    this.fpvFormat = 'screen';
-
     this.droneMeshes = new Map();
 
     this.activeDroneId = 0;
-    this.targetCameraAngle = 30;
-    this.currentCameraAngle = 30;
+
+    // Prop blade geometry from the Blender part library (1 m nominal
+    // diameter, hub at origin, Z-up — assets/blender/README.md), cached as
+    // one Promise per blade count and shared across every drone's clones.
+    this._gltfLoader = new GLTFLoader();
+    this._propGeometryCache = new Map();
+    // Wall-clock frame delta measured in render(); drives prop spin.
+    this._frameDt = 1 / 60;
 
     this._setupScene();
     this._setupCameras();
@@ -147,14 +149,12 @@ export class Renderer {
     const { samples: n, spacing_m: spacing, size_m: size, heights } = terrain;
     const half = size / 2;
 
-    let minH = Infinity, maxH = -Infinity;
-    for (const h of heights) {
-      if (h < minH) minH = h;
-      if (h > maxH) maxH = h;
-    }
-    const baseColor = new THREE.Color(0x4d9445); // flat ground: grass green
-    const lowColor = new THREE.Color(0x255c2e);  // valleys: deep green
+    const wl = terrain.water_level_m ?? -1.0;
+    const wetColor = new THREE.Color(0x57533e);  // flooded ground, under water
+    const sandColor = new THREE.Color(0xc4b287); // beaches and lake shores
+    const baseColor = new THREE.Color(0x4d9445); // meadows: grass green
     const highColor = new THREE.Color(0x96915a); // hilltops: dry grass
+    const rockColor = new THREE.Color(0x7d7a72); // rim mountains: bare rock
 
     const slopeColor = new THREE.Color(0x8a7351); // steep faces: dirt/rock
 
@@ -174,10 +174,21 @@ export class Renderer {
         positions[i * 3 + 2] = -y;
         uvs[i * 2] = ix / (n - 1);
         uvs[i * 2 + 1] = iy / (n - 1);
-        if (h >= 0) {
-          color.lerpColors(baseColor, highColor, maxH > 0 ? h / maxH : 0);
+        // Fixed height bands relative to the water line: wet ground under
+        // the sea/lakes, sandy shores, grass over the rolling hills, dry
+        // grass on the crests, bare rock up the rim mountains.
+        if (h < wl - 0.2) {
+          color.copy(wetColor);
+        } else if (h <= wl + 0.6) {
+          color.lerpColors(wetColor, sandColor, (h - (wl - 0.2)) / 0.8);
+        } else if (h <= wl + 2.8) {
+          color.lerpColors(sandColor, baseColor, (h - (wl + 0.6)) / 2.2);
+        } else if (h <= 9) {
+          color.lerpColors(baseColor, highColor, (h - (wl + 2.8)) / (9 - wl - 2.8));
+        } else if (h <= 20) {
+          color.lerpColors(highColor, rockColor, (h - 9) / 11);
         } else {
-          color.lerpColors(baseColor, lowColor, minH < 0 ? h / minH : 0);
+          color.copy(rockColor);
         }
         colors[i * 3] = color.r;
         colors[i * 3 + 1] = color.g;
@@ -227,6 +238,20 @@ export class Renderer {
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     this.scene.add(ground);
+
+    // Sea/lake surface: one huge plane at the water line. It extends far
+    // past the heightfield, matching the physics clamp (seafloor forever),
+    // so the world ends in visible water instead of an invisible wall.
+    const waterGeo = new THREE.PlaneGeometry(6000, 6000);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshLambertMaterial({
+      color: 0x2e6f9e,
+      transparent: true,
+      opacity: 0.82,
+    });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = wl;
+    this.scene.add(water);
   }
 
   _addWorldAxes() {
@@ -302,11 +327,27 @@ export class Renderer {
     }
   }
 
+  // Concrete launch slab at the origin, serialized from the physics world as
+  // { half_extent_m, top_m, thickness_m }. Its collision plateau is baked
+  // into the terrain heightfield; this box is the crisp visual on top, raised
+  // 1 cm so it doesn't z-fight the coincident terrain triangles.
+  addLaunchPad(pad) {
+    const side = pad.half_extent_m * 2;
+    const geo = new THREE.BoxGeometry(side, pad.thickness_m, side);
+    const mat = new THREE.MeshLambertMaterial({ color: 0x8f8f8f });
+    const slab = new THREE.Mesh(geo, mat);
+    slab.position.set(0, pad.top_m + 0.01 - pad.thickness_m / 2, 0);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    this.scene.add(slab);
+  }
+
   _setupCameras() {
-    // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
-    this.cameras.fpv = new THREE.PerspectiveCamera(this.fpvFov, window.innerWidth / window.innerHeight, 0.003, 1200);
-    // fpvFov is a diagonal spec; derive the actual vertical FOV from it.
-    this._applyFpvProjection(window.innerWidth, window.innerHeight);
+    // Each drone carries its own FPV camera, built in addDrone and parented
+    // to its gimbal; cameras.fpv tracks the active drone's instance. The
+    // placeholder covers the frames before the first drone registers.
+    this._placeholderFpv = this._makeFpvCamera(undefined);
+    this.cameras.fpv = this._placeholderFpv;
     this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
     this.cameras.spv.position.set(-5, 5, -5);
     this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
@@ -429,7 +470,7 @@ export class Renderer {
       this.debugDroneGroup.add(motorMesh);
       this.debugMotorCylinders.push(motorMesh);
 
-      const propGeo = new THREE.CircleGeometry(propRadius, 24);
+      const propGeo = new THREE.CircleGeometry(propRadius, 48);
       const propMat = new THREE.MeshBasicMaterial({ 
         color: propColors[i], 
         transparent: true, 
@@ -743,35 +784,73 @@ export class Renderer {
     return this.cameraMode;
   }
 
+  // Commanded camera tilt for the ACTIVE drone (the radio's live adjustment);
+  // each drone keeps its own angle, seeded from its config's angle_deg.
   setCameraAngle(degrees) {
-    this.targetCameraAngle = Math.max(-10, Math.min(50, degrees));
+    const mesh = this.droneMeshes.get(this.activeDroneId);
+    if (mesh) mesh.userData.targetCameraAngle = Math.max(-10, Math.min(50, degrees));
+  }
+
+  getCameraAngle() {
+    return this.droneMeshes.get(this.activeDroneId)?.userData.targetCameraAngle ?? 30;
   }
 
   setActiveDrone(id) {
     this.activeDroneId = id;
+    this._bindActiveFpvCamera();
   }
 
-  // Apply a drone config's camera section ({ fov_deg, format }) to the FPV
-  // camera. Tolerates undefined/partial configs (older saves) -> defaults.
-  // Only the FPV camera is affected, never the orbit/global/spv views.
+  // Point cameras.fpv at the active drone's own camera instance (placeholder
+  // when that drone isn't registered, e.g. mid configurator rebuild).
+  _bindActiveFpvCamera() {
+    const cam = this.droneMeshes.get(this.activeDroneId)?.userData.fpvCamera
+      ?? this._placeholderFpv;
+    if (cam === this.cameras.fpv) return;
+    this.cameras.fpv = cam;
+    if (this.cameraMode === 'fpv') this.activeCamera = cam;
+  }
+
+  // Tolerates undefined/partial camera config sections (older saves).
+  _normalizeCameraConfig(camera) {
+    return {
+      fovDeg: Number.isFinite(camera?.fov_deg) ? camera.fov_deg : 120,
+      format: camera?.format === '4:3' || camera?.format === '16:9'
+        ? camera.format : 'screen',
+      angleDeg: Number.isFinite(camera?.angle_deg) ? camera.angle_deg : 30,
+    };
+  }
+
+  // A drone's own FPV camera, lens/format from its config's camera section.
+  _makeFpvCamera(camera) {
+    // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
+    const cam = new THREE.PerspectiveCamera(60, 1, 0.003, 1200);
+    const { fovDeg, format } = this._normalizeCameraConfig(camera);
+    cam.userData.fovDeg = fovDeg;
+    cam.userData.format = format;
+    this._applyFpvProjection(cam, window.innerWidth, window.innerHeight);
+    return cam;
+  }
+
+  // Apply a drone config's camera section ({ fov_deg, format }) to the
+  // active drone's FPV camera, so configurator edits land live. The tilt
+  // (angle_deg) is deliberately not reset here: it is radio-adjustable and
+  // this runs every frame — it would stomp the pilot's setting.
   setFpvCameraConfig(camera) {
-    const fov = Number.isFinite(camera?.fov_deg) ? camera.fov_deg : 120;
-    const format = camera?.format === '4:3' || camera?.format === '16:9'
-      ? camera.format : 'screen';
-    if (fov === this.fpvFov && format === this.fpvFormat) return;
-    this.fpvFov = fov;
-    this.fpvFormat = format;
-    this._applyFpvProjection(window.innerWidth, window.innerHeight);
+    const cam = this.cameras.fpv;
+    const { fovDeg, format } = this._normalizeCameraConfig(camera);
+    if (fovDeg === cam.userData.fovDeg && format === cam.userData.format) return;
+    cam.userData.fovDeg = fovDeg;
+    cam.userData.format = format;
+    this._applyFpvProjection(cam, window.innerWidth, window.innerHeight);
   }
 
   // config fov_deg is the DIAGONAL field of view, the way real FPV cameras
   // are specced (DJI O3 155°, analog nano cams ~160°). three.js wants the
   // vertical FOV, so convert for the current aspect:
   // tan(d/2)² = tan(h/2)² + tan(v/2)² with tan(h/2) = aspect·tan(v/2).
-  _applyFpvProjection(w, h) {
-    const cam = this.cameras.fpv;
-    const aspect = this._fpvAspect(w, h);
-    const d = THREE.MathUtils.degToRad(Math.min(this.fpvFov, 178));
+  _applyFpvProjection(cam, w, h) {
+    const aspect = this._formatAspect(cam.userData.format) ?? w / h;
+    const d = THREE.MathUtils.degToRad(Math.min(cam.userData.fovDeg, 178));
     const v = 2 * Math.atan(Math.tan(d / 2) / Math.sqrt(1 + aspect * aspect));
     cam.aspect = aspect;
     cam.fov = THREE.MathUtils.radToDeg(v);
@@ -779,14 +858,14 @@ export class Renderer {
   }
 
   // Numeric aspect of a fixed FPV format, or null for screen-fill.
-  _fpvFormatAspect() {
-    if (this.fpvFormat === '4:3') return 4 / 3;
-    if (this.fpvFormat === '16:9') return 16 / 9;
+  _formatAspect(format) {
+    if (format === '4:3') return 4 / 3;
+    if (format === '16:9') return 16 / 9;
     return null;
   }
 
-  _fpvAspect(w, h) {
-    return this._fpvFormatAspect() ?? w / h;
+  _fpvFormatAspect() {
+    return this._formatAspect(this.cameras.fpv.userData.format);
   }
 
   addDrone(id, config) {
@@ -802,6 +881,7 @@ export class Renderer {
     const motorRadius = wheelbase * 0.045;
     const motorHeight = bodyH;
     const propColors = [0xff3333, 0xff3333, 0x33ff33, 0x33ff33];
+    const motorVisuals = [];
 
     for (let i = 0; i < config.motors.length; i++) {
       const motor = config.motors[i];
@@ -810,7 +890,7 @@ export class Renderer {
       const physY = motor.position[1] * s;
 
       const armLength = Math.sqrt(physX * physX + physY * physY);
-      const armGeo = new THREE.CylinderGeometry(wheelbase * 0.02, wheelbase * 0.02, armLength, 8);
+      const armGeo = new THREE.CylinderGeometry(wheelbase * 0.02, wheelbase * 0.02, armLength, 16);
       const armMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
       const arm = new THREE.Mesh(armGeo, armMat);
       arm.castShadow = true;
@@ -819,7 +899,7 @@ export class Renderer {
       arm.rotation.z = Math.atan2(physY, physX) - Math.PI / 2;
       group.add(arm);
 
-      const motorGeo = new THREE.CylinderGeometry(motorRadius, motorRadius, motorHeight, 12);
+      const motorGeo = new THREE.CylinderGeometry(motorRadius, motorRadius, motorHeight, 24);
       const motorMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
       const motorMesh = new THREE.Mesh(motorGeo, motorMat);
       motorMesh.castShadow = true;
@@ -828,17 +908,28 @@ export class Renderer {
       motorMesh.userData.motorIndex = i;
       group.add(motorMesh);
 
-      const propGeo = new THREE.CircleGeometry(propRadius, 24);
+      // The disc is the motion-blur layer: invisible at rest, fading in as
+      // the motor spools while the blade mesh (attached async below)
+      // dissolves — real props vanish into a shimmer within a few k rpm.
+      const propGeo = new THREE.CircleGeometry(propRadius, 64);
       const propMat = new THREE.MeshBasicMaterial({
         color: propColors[i],
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0,
       });
       const prop = new THREE.Mesh(propGeo, propMat); // circle already faces +Z
       prop.position.set(physX, physY, motorHeight + wheelbase * 0.015);
       prop.userData.motorIndex = i;
       group.add(prop);
+
+      motorVisuals.push({
+        disc: prop,
+        bladeMesh: null, // filled by _attachPropBlades once the glb lands
+        direction: Math.sign(motor.direction) || 1,
+        maxRpm: config.battery.cell_count * motor.kv * 3.7,
+        spinAngle: 0,
+      });
     }
 
     const bodyGeo = new THREE.BoxGeometry(bodyW, bodyL, bodyH);
@@ -847,12 +938,15 @@ export class Renderer {
     body.castShadow = true;
     group.add(body);
 
-    // FPV camera on the nose, tilted up like the real camera. The pyramid
-    // depicts the field of view: apex at the lens, base opening outward.
+    // FPV camera rig on the nose: a gimbal pivot at the lens carries both
+    // the cone "actor" (apex at the lens, base — the field of view —
+    // opening outward) and this drone's own camera, so the depicted tilt,
+    // the rendered view, and any future per-drone lens effects always agree.
     const camSize = wheelbase * 0.08;
-    const camTilt = THREE.MathUtils.degToRad(30);
-    const viewDir = new THREE.Vector3(0, Math.cos(camTilt), Math.sin(camTilt));
-    const camPos = new THREE.Vector3(0, bodyL / 2, bodyH * 0.4);
+    const camAngleDeg = this._normalizeCameraConfig(config.camera).angleDeg;
+    const gimbal = new THREE.Group();
+    gimbal.position.set(0, bodyL / 2, bodyH * 0.4);
+    gimbal.rotation.x = THREE.MathUtils.degToRad(camAngleDeg);
     const cameraGeo = new THREE.ConeGeometry(camSize, camSize * 2, 4);
     const cameraMat = new THREE.MeshLambertMaterial({
       color: 0x3399ff,
@@ -860,18 +954,83 @@ export class Renderer {
       opacity: 0.7,
     });
     const cameraMesh = new THREE.Mesh(cameraGeo, cameraMat);
-    cameraMesh.position.copy(camPos).addScaledVector(viewDir, camSize);
-    cameraMesh.rotation.x = Math.PI + camTilt; // cone apex +Y -> backward into the lens
-    group.add(cameraMesh);
+    cameraMesh.position.set(0, camSize, 0);
+    cameraMesh.rotation.x = Math.PI; // cone apex +Y -> backward into the lens
+    gimbal.add(cameraMesh);
+
+    const fpvCamera = this._makeFpvCamera(config.camera);
+    // three.js cameras look down -Z with +Y up; the body-frame view is +Y
+    // (forward) with +Z (body up) up.
+    fpvCamera.rotation.x = Math.PI / 2;
+    gimbal.add(fpvCamera);
+    group.add(gimbal);
 
     // Rest the model on its body bottom when the physics CoG sits at z = 0.
     group.userData.groundOffset = bodyH / 2 + wheelbase * 0.02;
-    group.userData.cameraLocalPos = camPos.clone();
+    group.userData.gimbal = gimbal;
+    group.userData.coneMesh = cameraMesh;
+    group.userData.fpvCamera = fpvCamera;
+    group.userData.targetCameraAngle = camAngleDeg;
+    group.userData.currentCameraAngle = camAngleDeg;
+    group.userData.motorVisuals = motorVisuals;
 
     this.scene.add(group);
     this.droneMeshes.set(id, group);
     this.droneConfigs = this.droneConfigs || new Map();
     this.droneConfigs.set(id, config);
+    // Configurator rebuilds re-add the active drone: re-point cameras.fpv.
+    this._bindActiveFpvCamera();
+
+    // The discs alone cover the frames until the blade glb arrives (and the
+    // armed look forever, if it never does).
+    this._attachPropBlades(id, group, config).catch((e) => {
+      console.warn('Prop blade model unavailable, keeping blur discs:', e);
+    });
+  }
+
+  // Blade geometry for a blade count, loaded once and shared by reference
+  // across all drones. Counts without an authored part fall back to 3-blade
+  // (what every current preset flies anyway).
+  _loadPropGeometry(bladeCount) {
+    const n = [2, 3, 4].includes(bladeCount) ? bladeCount : 3;
+    if (!this._propGeometryCache.has(n)) {
+      this._propGeometryCache.set(n, new Promise((resolve, reject) => {
+        this._gltfLoader.load(`/models/prop_${n}blade.glb`, (gltf) => {
+          let geo = null;
+          gltf.scene.updateMatrixWorld(true);
+          gltf.scene.traverse((c) => {
+            if (!geo && c.isMesh) {
+              geo = c.geometry;
+              geo.applyMatrix4(c.matrixWorld); // bake any node transform
+            }
+          });
+          if (geo) resolve(geo);
+          else reject(new Error(`no mesh in prop_${n}blade.glb`));
+        }, undefined, reject);
+      }));
+    }
+    return this._propGeometryCache.get(n);
+  }
+
+  async _attachPropBlades(id, group, config) {
+    const geo = await this._loadPropGeometry(config.props.blade_count);
+    if (this.droneMeshes.get(id) !== group) return; // rebuilt/removed meanwhile
+    const d = config.props.diameter_m * RENDER_SCALE;
+    for (const v of group.userData.motorVisuals) {
+      const mat = new THREE.MeshLambertMaterial({
+        color: v.disc.material.color,
+        transparent: true,
+        side: THREE.DoubleSide, // mirrored clones flip the winding order
+      });
+      const blade = new THREE.Mesh(geo, mat);
+      blade.userData.sharedGeometry = true; // cache-owned: never dispose
+      blade.position.copy(v.disc.position);
+      // CW and CCW props are mirror-handed; flip one side across X.
+      blade.scale.set(v.direction < 0 ? -d : d, d, d);
+      blade.castShadow = true;
+      group.add(blade);
+      v.bladeMesh = blade;
+    }
   }
 
   removeDrone(id) {
@@ -879,13 +1038,16 @@ export class Renderer {
     if (mesh) {
       this.scene.remove(mesh);
       mesh.traverse((child) => {
-        if (child.geometry) child.geometry.dispose();
+        // Blade clones reference cache-owned geometry shared across drones.
+        if (child.geometry && !child.userData.sharedGeometry) child.geometry.dispose();
         if (child.material) {
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           for (const m of mats) m.dispose();
         }
       });
       this.droneMeshes.delete(id);
+      // Removing the active drone takes its camera with it.
+      this._bindActiveFpvCamera();
     }
   }
 
@@ -897,25 +1059,40 @@ export class Renderer {
     mesh.position.set(state.position.x, state.position.z + groundOffset, -state.position.y);
     physicsQuatToThree(state.orientation, mesh.quaternion);
 
-    mesh.visible = this.cameraMode !== 'fpv' || id !== this.activeDroneId;
-
-    // Cameras track only the drone being flown.
-    if (id !== this.activeDroneId) return;
-
-    if (this.cameraMode === 'fpv') {
-      this.currentCameraAngle += (this.targetCameraAngle - this.currentCameraAngle) * 0.1;
-      const cameraOffset = (mesh.userData.cameraLocalPos || new THREE.Vector3()).clone();
-      cameraOffset.applyQuaternion(mesh.quaternion);
-      this.cameras.fpv.position.copy(mesh.position).add(cameraOffset);
-
-      // Body frame: forward is +Y, tilted up by the camera angle about body X.
-      const rad = THREE.MathUtils.degToRad(this.currentCameraAngle);
-      const lookDir = new THREE.Vector3(0, Math.cos(rad), Math.sin(rad));
-      lookDir.applyQuaternion(mesh.quaternion);
-      // Roll with the drone: camera up is the body's up, not the world's.
-      this.cameras.fpv.up.set(0, 0, 1).applyQuaternion(mesh.quaternion);
-      this.cameras.fpv.lookAt(this.cameras.fpv.position.clone().add(lookDir));
+    // Prop spin + blade/blur crossfade, for every drone in view.
+    const ud = mesh.userData;
+    for (let i = 0; i < ud.motorVisuals.length && i < state.motors.length; i++) {
+      const v = ud.motorVisuals[i];
+      const rpm = state.motors[i].current_rpm;
+      const ratio = Math.min(rpm / v.maxRpm, 1);
+      // Crisp blades at rest, dissolving into the blur disc as the motor
+      // spools; a sliver of blade ghost stays so the disc reads as a prop.
+      const blur = THREE.MathUtils.smoothstep(ratio, 0.02, 0.15);
+      v.disc.material.opacity = 0.45 * blur;
+      // True spin rate up to a cap (~4 rev/s) past which rotation would
+      // just strobe — by then the blur disc carries the motion anyway.
+      const radPerSec = (Math.min(rpm, 240) / 60) * 2 * Math.PI;
+      v.spinAngle += v.direction * radPerSec * this._frameDt;
+      if (v.bladeMesh) {
+        v.bladeMesh.rotation.z = v.spinAngle;
+        v.bladeMesh.material.opacity = 1 - 0.85 * blur;
+      }
     }
+
+    // Ease the gimbal toward its commanded tilt. The drone's own camera
+    // rides the gimbal, and in third-person views the cone "actor" shows
+    // each drone's actual camera angle.
+    ud.currentCameraAngle += (ud.targetCameraAngle - ud.currentCameraAngle) * 0.1;
+    ud.gimbal.rotation.x = THREE.MathUtils.degToRad(ud.currentCameraAngle);
+
+    // The craft stays visible in its own FPV view (props in frame, shadow on
+    // the ground). Only the cone hides: a lens can't see itself, and the
+    // translucent pyramid would sit dead center in the picture.
+    ud.coneMesh.visible = this.cameraMode !== 'fpv' || id !== this.activeDroneId;
+
+    // Chase/orbit cameras track only the drone being flown; the FPV camera
+    // needs no per-frame work at all — it is parented to the gimbal.
+    if (id !== this.activeDroneId) return;
 
     if (this.cameraMode === 'spv' && config) {
       // True-size drones are small; keep a floor on the chase distance so
@@ -952,6 +1129,13 @@ export class Renderer {
   }
 
   render() {
+    const nowMs = performance.now();
+    if (this._lastRenderMs !== undefined) {
+      // Clamped so a background tab doesn't whip the props on return.
+      this._frameDt = Math.min((nowMs - this._lastRenderMs) / 1000, 0.1);
+    }
+    this._lastRenderMs = nowMs;
+
     if (this.orbitControls.enabled) this.orbitControls.update();
 
     const formatAspect = this._fpvFormatAspect();
@@ -994,15 +1178,16 @@ export class Renderer {
     const h = window.innerHeight;
     this.renderer.setSize(w, h);
     for (const [name, cam] of Object.entries(this.cameras)) {
-      if (name === 'fpv') {
-        // Fixed aspect (if any) is kept — the viewport bars in render()
-        // absorb the window-shape change. Vertical FOV re-derives from the
-        // diagonal spec because it depends on the aspect.
-        this._applyFpvProjection(w, h);
-        continue;
-      }
+      if (name === 'fpv') continue; // handled with the per-drone cameras below
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
+    }
+    // Every FPV camera re-derives its vertical FOV from the diagonal spec:
+    // a fixed format (if any) is kept — the viewport bars in render() absorb
+    // the window-shape change — but the conversion depends on the aspect.
+    this._applyFpvProjection(this._placeholderFpv, w, h);
+    for (const mesh of this.droneMeshes.values()) {
+      this._applyFpvProjection(mesh.userData.fpvCamera, w, h);
     }
   }
 }

@@ -15,6 +15,7 @@ import {
 } from './drone-state.js';
 import { handleActions } from './flight-actions.js';
 import { showFatalError, isFatalErrorShown } from './error-overlay.js';
+import { buildAssetShowcase } from './asset-showcase.js';
 import { showBanner, clearBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 
@@ -34,6 +35,10 @@ let renderer = null;
 let accumulator = 0;
 let lastTime = 0;
 let lastPredictionMs = 0;
+// The radio's camera-angle value last seen; only an actual change pushes to
+// the renderer, so each drone keeps its config's mount angle until the pilot
+// really adjusts it. null = not sampled yet (first frame must not push).
+let lastMappedCameraAngle = null;
 
 // State the loop owns; handed to flight-actions by reference so its handlers
 // can flip them. paused zeroes the accumulator each frame so unpausing never
@@ -74,6 +79,13 @@ async function main() {
   renderer = new Renderer(canvas);
   renderer.addTerrain(sim.get_terrain());
   renderer.addGates(sim.get_gates());
+  renderer.addLaunchPad(sim.get_launch_pad());
+
+  // Procedural asset showcase (visual only for now; colliders are computed
+  // and exposed on window for the upcoming Rust-side world collider pass).
+  const showcase = buildAssetShowcase({ origin: [0, 40, 0] });
+  renderer.scene.add(showcase.group);
+  window.fpvShowcaseColliders = showcase.colliders;
 
   initDroneState(sim, renderer);
 
@@ -200,7 +212,12 @@ function runFrame(now) {
   }
 
   if (mapping) {
-    renderer.setCameraAngle(mapping.getCameraAngle());
+    const mappedAngle = mapping.getCameraAngle();
+    if (lastMappedCameraAngle === null) lastMappedCameraAngle = mappedAngle;
+    if (mappedAngle !== lastMappedCameraAngle) {
+      lastMappedCameraAngle = mappedAngle;
+      renderer.setCameraAngle(mappedAngle);
+    }
   }
 
   const activeState = sim.get_drone_state(activeDroneId);
@@ -221,7 +238,7 @@ function runFrame(now) {
     activeConfig?.name || 'Unknown',
     renderer.getCameraMode(),
     isArmed(),
-    mapping ? mapping.getCameraAngle() : 30,
+    Math.round(renderer.getCameraAngle()),
     getPerf(),
     isMotorAudioEnabled(),
     loopState.paused,

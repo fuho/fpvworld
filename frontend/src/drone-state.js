@@ -57,10 +57,19 @@ export function sortedDroneIds() {
   return sortedIdsCache;
 }
 
-// Spread drones out at spawn so they don't overlap at the origin. Keyed on
-// droneId, which stays distinct even after removals leave ids sparse.
+// Spread drones out at spawn so they don't overlap at the origin, clamped so
+// every slot stays on the launch slab. Keyed on droneId, which stays distinct
+// even after removals leave ids sparse.
 export function spawnX(droneId) {
-  return (droneId - 1) * 1.5;
+  return Math.min((droneId - 1) * 1.5, 3.5);
+}
+
+// Drones spawn resting on the concrete launch slab, not at z = 0 (which is
+// now inside it). Cached: the pad never changes after world creation.
+let padTop = null;
+export function spawnZ() {
+  if (padTop === null) padTop = sim.get_launch_pad().top_m;
+  return padTop;
 }
 
 // Shared apply path for the tuning and configurator panels. Rebuilds the
@@ -96,7 +105,7 @@ function registerNewDrone(droneId) {
   const config = sim.get_drone_config(droneId);
   droneConfigs.set(droneId, config);
   renderer.addDrone(droneId, config);
-  sim.set_drone_position(droneId, spawnX(droneId), 0, 0);
+  sim.set_drone_position(droneId, spawnX(droneId), 0, spawnZ());
   refreshDroneManagerPanel();
   return droneId;
 }

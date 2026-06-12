@@ -33,6 +33,7 @@ const SECTIONS = [
   ]],
   ['CAMERA', [
     [['camera', 'fov_deg'], 'FOV (diagonal)', 1, '°'],
+    [['camera', 'angle_deg'], 'Tilt angle', 1, '°'],
     [['camera', 'format'], 'Format', 0, '', ['screen', '4:3', '16:9']],
   ]],
   ['SYSTEM', [

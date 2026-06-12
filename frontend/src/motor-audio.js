@@ -10,30 +10,30 @@
 // which is how a tuning made in the lab becomes the sim's sound.
 
 /// Declarative registry of everything tunable. `bank` groups params into
-/// rows of 8 to match the MPK Mini's knobs. Defaults are the first audiolab
-/// tuning (2026-06-11); the original hardcoded sound was volume 0.4,
+/// rows of 8 to match the MPK Mini's knobs. Defaults are the audiolab
+/// tuning of 2026-06-12; the original hardcoded sound was volume 0.4,
 /// jitter 0.5, chop 0.75, whine 0.45, drive 0.3, comb 0.4, tonal 0.5,
 /// noise 0.6, rolloff 1.8, reso 1, whineHz 800, detune 0, combMs 2,
 /// noiseLo 200, bpRatio 2.5, amFloor 0.
 export const AUDIO_PARAMS = [
   // Bank A — the original modifier set.
-  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.7953, bank: 0 },
-  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.6772, bank: 0 },
-  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.8346, bank: 0 },
-  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.6535, bank: 0 },
-  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.5669, bank: 0 },
-  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.2913, bank: 0 },
-  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.748,  bank: 0 },
-  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 0.5669, bank: 0 },
+  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.4961, bank: 0 },
+  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.8189, bank: 0 },
+  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.7638, bank: 0 },
+  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.9528, bank: 0 },
+  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.8898, bank: 0 },
+  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.748,  bank: 0 },
+  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.8583, bank: 0 },
+  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 0.626,  bank: 0 },
   // Bank B — formerly buried constants.
-  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 2.2953,    bank: 1 },
-  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 2.1732,    bank: 1 },
-  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 2683.4646, bank: 1 },
-  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0.0373,    bank: 1 },
-  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 3.7559,    bank: 1 },
-  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 214.5669,  bank: 1 },
-  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.3622,    bank: 1 },
-  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0.6063,    bank: 1 },
+  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 1.4685,    bank: 1 },
+  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 2.5197,    bank: 1 },
+  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 2892.9134, bank: 1 },
+  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0.0496,    bank: 1 },
+  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 7.0299,    bank: 1 },
+  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 543.7008,  bank: 1 },
+  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.3189,    bank: 1 },
+  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0.9528,    bank: 1 },
 ];
 
 const STORAGE_KEY = 'fpvsim.audioParams';

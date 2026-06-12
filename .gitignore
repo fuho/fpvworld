@@ -39,3 +39,4 @@ logs/
 # Test artifacts
 .playwright-mcp/
 .claude/worktrees/
+__pycache__/

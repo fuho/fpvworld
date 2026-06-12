@@ -9,7 +9,7 @@
 
 import {
   getSimRef, getActiveDroneId, isArmed, setArmed,
-  selectDrone, spawnX, sortedDroneIds, applyActiveConfig, droneManagerCtx,
+  selectDrone, spawnX, spawnZ, sortedDroneIds, applyActiveConfig, droneManagerCtx,
 } from './drone-state.js';
 import { cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
 import { toggleTuningPanel } from './tuning-panel.js';
@@ -103,7 +103,7 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
-    sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, 0);
+    sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, spawnZ());
     setArmed(false);
     resetTelemetryChart(); // fresh pack, fresh trace
   }
