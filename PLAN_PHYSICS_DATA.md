@@ -154,8 +154,11 @@ the BF C# port (out of scope here) and empirical validation.
 
 Status:
 - [x] C1 wind → drag (dbcf0ed): air-relative velocity in `calculate_forces`,
-      stepped per tick, reset, engine setters, 2 smoke tests. WASM/JS exposure
-      (C1b) still pending.
+      stepped per tick, reset, engine setters, 2 smoke tests.
+- [x] C1b wind exposure (13b2b11): WASM set_wind/set_wind_turbulence/
+      trigger_wind_gust → Simulation fan-out (+ inherited by drones spawned
+      later) → EngineType. Weather panel (Z) WIND section: Speed/Dir/Turb +
+      Gust; presets carry wind. Sim-level drift test.
 - [x] C2 KISS/QuickRates/FL1 rates: stored as **raw BF u8** (rc_rate/rc_expo/
       super_rate) with per-axis `curve`; all 5 `apply*` verbatim from rc.c; FL1 =
       Raceflight. Blackbox export now emits raw integers directly (true 1:1).
@@ -207,24 +210,34 @@ Status:
 - Follow-on (C2b, not "easy"): three rate profiles per model like VelociDrone —
   needs state plumbing + an aux-channel switch, deferred.
 
-### C3. ESC layer (duty slew + active braking) between mixer and motor
-- Gap: VelociDrone models an ESC ("throttle ramping, braking, mark-space"); we
-  go FC-mixer-duty → `motor.rs` directly. Cheap on sim time (4 scalar updates /
-  tick). NOTE: "mark-space ratio" is just the duty we already pass — no new
-  physics there.
-- CRITICAL: `motor.rs` already models spin-up/down lag via rotor inertia
-  (~150 ms to 90%) + `k_q·ω²` coast-down. An ESC layer must AUGMENT, not
-  double-count. At steady state the ESC is transparent; only transients change.
-- Two parts worth modeling: (a) a per-motor duty slew/ramp limit (`esc_ramp_hz`,
-  PT1 or rate clamp on the demanded duty); (b) active braking — modern ESCs
-  brake on throttle chop instead of free-coasting, so spin-down is faster than
-  the bare `k_q·ω²` coast. (b) is the bigger FEEL win (snappier throttle, changes
-  dive/propwash behavior). Config-driven (`esc_ramp_hz`, `esc_braking`) so cheap
-  vs. modern ESCs differ per drone JSON.
-- New `rust/src/esc.rs` holding per-motor state; called between
-  `mix_motors`/`apply_airmode` and `update_power_train`. Defaults must reproduce
-  current behavior (fast ramp, modest braking) so presets don't need a retune;
-  flight-test the feel. Likely small/no retune since steady-state is unchanged.
+### C3. Wire the (dead) ESC block + add active braking — DESIGN LOCKED 2026-06-13
+- FINDING: `EscConfig {deadband, min_throttle, max_throttle, throttle_curve,
+  response_time}` already exists on `DroneConfig` (drone.rs) and is populated
+  per-drone in all 11 JSONs, but has ZERO consumers — fully dead. So C3 is
+  "wire it up + add braking", not "build from scratch".
+- The stage sits in `update_power_train`, per motor, just before
+  `motor.step(duty, …)` (~realistic.rs:653); collective `throttle_curve` applies
+  to `throttle` before the mixer (~:523).
+- Decisions (from the C3 interview):
+  - **Active braking: YES** — add a new `EscConfig.braking` field (0 = coast,
+    1 = hard brake). When commanded duty < current effective duty, apply extra
+    spin-down torque so chop is faster than the bare `k_q·ω²` coast. THE feel
+    win (snappier throttle, punchier dives). Add to struct + 11 JSONs + presets.
+  - **throttle_curve: WIRE IT** — ESC throttle map (curve>1 = gentler low-end),
+    applied to collective throttle. Document the divergence from BF's FC-side
+    thr_mid/thr_expo (update BETAFLIGHT_ALIGNMENT — it currently lists thrust
+    linearization as "probably never").
+  - **Duty floor: ESC = final clamp** — ESC applies `[min_throttle,
+    max_throttle]` as the LAST stage; `fc.motor_idle` stays the airmode floor
+    upstream (mixer). Matches real hardware (ESC has final say).
+  - **Realism over neutrality** — let the bench-authored esc values take effect
+    everywhere; ACCEPT feel changes and re-pin affected tests (rate-tracking,
+    hover-throttle, propwash). NOT retune-neutral. Expect to touch preset/JSON
+    tunes and the pinned-number tests; flight-test after.
+  - `response_time`: PT1 duty slew (tau = response_time); augments rotor inertia
+    (small extra lag), not a replacement. `deadband`: duty below it → 0.
+- Likely a new `rust/src/esc.rs` holding per-motor slew state, called from
+  `update_power_train`. cargo test (+ retunes), then wasm rebuild + flight test.
 
 ## Verification
 - cargo test green after every A step (retunes included).
