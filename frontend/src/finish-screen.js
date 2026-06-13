@@ -1,0 +1,276 @@
+// finish-screen.js — full-screen overlay shown when a race completes (N_LAPS or
+// GATE_RUSH). Displays the finishing time, a delta to personal best, the last
+// few leaderboard rows, and a dismiss prompt. Auto-dismisses after 8 s.
+//
+// Usage:
+//   showFinishScreen(result, onDismiss)
+//   hideFinishScreen()
+//
+// result shape:
+//   { lapMs, isBest, deltaMs|null, mode, lapCount, leaderboard: Entry[] }
+// Each Entry: { name, lapMs }
+
+import { formatLapTime } from './race.js';
+import { formatSplitDelta } from './race-modes.js';
+
+let overlayEl = null;
+let _dismissTimer = null;
+let _keyHandler = null;
+
+const AUTO_DISMISS_MS = 8000;
+const MAX_LB_ROWS = 3;
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/**
+ * Show the finish screen overlay.
+ *
+ * @param {object} result
+ *   lapMs      {number}          Finishing time in milliseconds.
+ *   isBest     {boolean}         Whether this is a new personal best.
+ *   deltaMs    {number|null}     Signed delta to previous best (null if no prior best).
+ *   mode       {string}          RaceMode value ('time_trial'|'n_laps'|'gate_rush').
+ *   lapCount   {number}          Number of laps completed.
+ *   leaderboard {Array<{name:string, lapMs:number}>}  Optional leaderboard entries.
+ * @param {Function} onDismiss  Called once when the overlay is dismissed.
+ */
+export function showFinishScreen(result, onDismiss) {
+  hideFinishScreen(); // clean up any previous instance
+
+  overlayEl = _buildOverlay(result, () => _dismiss(onDismiss));
+
+  const container = document.getElementById('ui-overlay') || document.body;
+  container.appendChild(overlayEl);
+
+  // Key handler — stored so we can remove it on programmatic hide.
+  _keyHandler = (e) => {
+    // Ignore modifier-only keys so a bare Shift/Ctrl tap doesn't close it.
+    if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+    _dismiss(onDismiss);
+  };
+  window.addEventListener('keydown', _keyHandler, { once: true });
+
+  // Auto-dismiss after 8 s.
+  _dismissTimer = setTimeout(() => _dismiss(onDismiss), AUTO_DISMISS_MS);
+}
+
+/**
+ * Programmatically hide the finish screen (e.g. on race reset) without
+ * triggering the onDismiss callback.
+ */
+export function hideFinishScreen() {
+  _cleanup(null);
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+function _dismiss(onDismiss) {
+  _cleanup(onDismiss);
+}
+
+function _cleanup(onDismiss) {
+  if (_dismissTimer !== null) {
+    clearTimeout(_dismissTimer);
+    _dismissTimer = null;
+  }
+  if (_keyHandler !== null) {
+    window.removeEventListener('keydown', _keyHandler);
+    _keyHandler = null;
+  }
+  if (overlayEl && overlayEl.parentNode) {
+    overlayEl.parentNode.removeChild(overlayEl);
+  }
+  overlayEl = null;
+  if (typeof onDismiss === 'function') onDismiss();
+}
+
+/** Map internal RaceMode values to human-readable labels. */
+function _modeLabel(mode, lapCount) {
+  switch (mode) {
+    case 'n_laps':    return `${lapCount}-Lap Race`;
+    case 'gate_rush': return 'Gate Rush';
+    case 'time_trial':
+    default:          return 'Time Trial';
+  }
+}
+
+/**
+ * Build the overlay DOM element.
+ *
+ * @param {object}   result
+ * @param {Function} onDismiss
+ * @returns {HTMLElement}
+ */
+function _buildOverlay(result, onDismiss) {
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [] } = result;
+
+  const el = document.createElement('div');
+  el.id = 'finish-screen';
+  Object.assign(el.style, {
+    position: 'fixed',
+    inset: '0',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: 'rgba(0, 0, 0, 0.75)',
+    zIndex: '9000',
+    pointerEvents: 'auto',
+    fontFamily: '"Courier New", monospace',
+    userSelect: 'none',
+  });
+
+  // --- Mode + lap label ---
+  const modeDiv = document.createElement('div');
+  modeDiv.textContent = _modeLabel(mode, lapCount).toUpperCase();
+  Object.assign(modeDiv.style, {
+    color: '#7a9cc2',
+    fontSize: '14px',
+    letterSpacing: '0.15em',
+    marginBottom: '12px',
+  });
+
+  // --- Big finishing time ---
+  const timeDiv = document.createElement('div');
+  timeDiv.textContent = formatLapTime(lapMs);
+  Object.assign(timeDiv.style, {
+    color: '#00e0ff',
+    fontSize: '56px',
+    fontWeight: 'bold',
+    letterSpacing: '0.05em',
+    lineHeight: '1',
+    marginBottom: '16px',
+    textShadow: '0 0 20px rgba(0, 224, 255, 0.6)',
+  });
+
+  // --- Delta / record badge ---
+  const deltaDiv = document.createElement('div');
+  if (isBest) {
+    deltaDiv.textContent = 'NEW RECORD!';
+    Object.assign(deltaDiv.style, {
+      color: '#00ff88',
+      fontSize: '22px',
+      fontWeight: 'bold',
+      letterSpacing: '0.12em',
+      marginBottom: '20px',
+      animation: 'fpv-flash 0.6s ease-in-out infinite alternate',
+    });
+    // Inject keyframes once.
+    _ensureFlashKeyframes();
+  } else if (deltaMs !== null) {
+    const formatted = formatSplitDelta(deltaMs);
+    const positive = deltaMs > 0;
+    deltaDiv.textContent = positive ? `+${formatted.replace(/^[+\-±]/, '')}` : formatted;
+    Object.assign(deltaDiv.style, {
+      color: positive ? '#ff4455' : '#00ff88',
+      fontSize: '20px',
+      marginBottom: '20px',
+    });
+  } else {
+    deltaDiv.textContent = 'First run — no comparison yet';
+    Object.assign(deltaDiv.style, {
+      color: '#7a9cc2',
+      fontSize: '15px',
+      marginBottom: '20px',
+    });
+  }
+
+  // --- Leaderboard (up to MAX_LB_ROWS rows) ---
+  const lbSection = document.createElement('div');
+  const rows = leaderboard.slice(0, MAX_LB_ROWS);
+  if (rows.length > 0) {
+    Object.assign(lbSection.style, {
+      marginBottom: '24px',
+      textAlign: 'left',
+    });
+    const header = document.createElement('div');
+    header.textContent = 'LEADERBOARD';
+    Object.assign(header.style, {
+      color: '#7a9cc2',
+      fontSize: '11px',
+      letterSpacing: '0.15em',
+      marginBottom: '6px',
+    });
+    lbSection.appendChild(header);
+
+    rows.forEach((entry, i) => {
+      const row = document.createElement('div');
+      const rank = String(i + 1).padStart(2, ' ');
+      const name = (entry.name || 'Unknown').padEnd(12, ' ');
+      const time = formatLapTime(entry.lapMs);
+      row.textContent = `${rank}.  ${name}  ${time}`;
+      Object.assign(row.style, {
+        color: '#cfe3ff',
+        fontSize: '14px',
+        lineHeight: '1.7',
+        fontFamily: '"Courier New", monospace',
+      });
+      lbSection.appendChild(row);
+    });
+  }
+
+  // --- Continue button ---
+  const btnDiv = document.createElement('div');
+  const btn = document.createElement('button');
+  btn.textContent = 'Continue';
+  Object.assign(btn.style, {
+    background: '#22224a',
+    color: '#cfe3ff',
+    border: '1px solid #3a3a6a',
+    borderRadius: '6px',
+    padding: '8px 28px',
+    fontSize: '14px',
+    fontFamily: 'inherit',
+    cursor: 'pointer',
+    marginBottom: '10px',
+    letterSpacing: '0.08em',
+  });
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onDismiss();
+  });
+  btnDiv.appendChild(btn);
+
+  // --- Dismiss hint ---
+  const hintDiv = document.createElement('div');
+  hintDiv.textContent = 'Press any key to continue';
+  Object.assign(hintDiv.style, {
+    color: 'rgba(160, 180, 210, 0.5)',
+    fontSize: '11px',
+    letterSpacing: '0.1em',
+    marginTop: '4px',
+  });
+
+  // Clicking the dark backdrop also dismisses.
+  el.addEventListener('click', (e) => {
+    if (e.target === el) onDismiss();
+  });
+
+  el.appendChild(modeDiv);
+  el.appendChild(timeDiv);
+  el.appendChild(deltaDiv);
+  if (rows.length > 0) el.appendChild(lbSection);
+  el.appendChild(btnDiv);
+  el.appendChild(hintDiv);
+
+  return el;
+}
+
+/** Inject the CSS keyframes for the NEW RECORD flash (idempotent). */
+function _ensureFlashKeyframes() {
+  const id = 'finish-screen-styles';
+  if (document.getElementById(id)) return;
+  const style = document.createElement('style');
+  style.id = id;
+  style.textContent = `
+    @keyframes fpv-flash {
+      from { opacity: 1; text-shadow: 0 0 12px rgba(0, 255, 136, 0.8); }
+      to   { opacity: 0.55; text-shadow: 0 0 4px rgba(0, 255, 136, 0.3); }
+    }
+  `;
+  document.head.appendChild(style);
+}
