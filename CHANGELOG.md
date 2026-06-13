@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Release headers carry a date and time (`YYYY-MM-DD HH:MM`, local) from 0.5.0
+onward, so the gap between releases reads as project velocity.
+
+## [0.5.0] - 2026-06-13 01:44
+
+### Added
+- Betaflight FC features (default-off, "BF FEATURES" section in the T tuning
+  panel): TPA (throttle PID attenuation), anti-gravity, and D-min — tuned to
+  match Betaflight behaviour and parameter ranges
+- Wide shadow cascade: a second sun light renders a 600 m / 2048 px shadow map
+  at 50% intensity alongside the tight drone-following frustum, so distant
+  terrain and scenery cast shadows beyond ~70 m of the drone
+- Prop-damage feedback: visual bent/missing-blade state on damaged props plus a
+  HUD indicator; a regression test pins the no-damage baseline
+- World polish: container depot, road surface markings and improved road
+  visibility, village layout v3
+- Rust gap tests: multi-drone add/remove lifecycle and terrain edge cases
+  (17 tests)
+
+### Changed
+- Rebuilt WASM after the TPA/anti-gravity/D-min merge
+
 ## [0.4.0] - 2026-06-13
 
 ### Added

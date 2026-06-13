@@ -40,3 +40,6 @@ logs/
 .playwright-mcp/
 .claude/worktrees/
 __pycache__/
+
+# Debug/verification screenshots dropped in the repo root (e.g. shadow checks)
+/*.png
