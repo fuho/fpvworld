@@ -139,6 +139,18 @@ impl WasmSimulation {
         Ok(drone.engine.export_blackbox().unwrap_or_default())
     }
 
+    /// Raw recorded blackbox frames (engine-native units) for the autotune
+    /// analyzer — no .bbl encode/decode round-trip. Empty array if nothing is
+    /// recorded yet.
+    pub fn get_blackbox_frames(&self, drone_id: DroneId) -> Result<JsValue, JsError> {
+        let drone = self
+            .sim
+            .get_drone(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        serde_wasm_bindgen::to_value(drone.engine.blackbox_frames())
+            .map_err(|e| JsError::new(&format!("Failed to serialize frames: {}", e)))
+    }
+
     pub fn get_drone_state(&self, drone_id: DroneId) -> Result<JsValue, JsError> {
         let drone = self
             .sim

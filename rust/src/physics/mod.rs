@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use glam::DVec3;
 
+use crate::blackbox::BbFrame;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
 use crate::world::Terrain;
@@ -31,6 +32,11 @@ pub trait PhysicsEngine {
     /// None for engines without a recorder or when nothing was recorded.
     fn export_blackbox(&self) -> Option<Vec<u8>> {
         None
+    }
+    /// Raw recorded blackbox frames (engine-native units) for the autotune
+    /// analyzer. Default: no recorder, so no frames.
+    fn blackbox_frames(&self) -> &[BbFrame] {
+        &[]
     }
 }
 
@@ -116,5 +122,9 @@ impl EngineType {
 
     pub fn export_blackbox(&self) -> Option<Vec<u8>> {
         self.inner().export_blackbox()
+    }
+
+    pub fn blackbox_frames(&self) -> &[BbFrame] {
+        self.inner().blackbox_frames()
     }
 }

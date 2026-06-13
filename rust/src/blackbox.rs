@@ -28,7 +28,7 @@ use crate::drone::DroneConfig;
 use crate::rates::{RateConfig, RateCurve};
 
 /// One FC loop worth of data, in engine-native units (converted at export).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
 pub struct BbFrame {
     pub time_s: f64,
     /// roll, pitch, yaw in BF order/signs, deg/s.
@@ -153,6 +153,12 @@ impl Blackbox {
 
     pub fn frame_count(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Raw recorded frames, engine-native units — the autotune analyzer's input
+    /// (no .bbl encode/decode round-trip, so no quantization loss).
+    pub fn frames(&self) -> &[BbFrame] {
+        &self.frames
     }
 
     pub fn push(&mut self, mut frame: BbFrame, dt: f64) {
@@ -813,6 +819,22 @@ mod tests {
         assert_eq!(bb.frame_count(), 1);
         bb.start();
         assert_eq!(bb.frame_count(), 0);
+    }
+
+    #[test]
+    fn test_frames_accessor_returns_raw_buffer() {
+        let mut bb = Blackbox::new();
+        assert!(bb.frames().is_empty());
+        bb.start();
+        for i in 0..5 {
+            bb.push(test_frame(i), 0.001);
+        }
+        let frames = bb.frames();
+        assert_eq!(frames.len(), 5);
+        // Raw, un-quantized values come straight back (no .bbl round-trip).
+        assert_eq!(frames[0].gyro[0], 100.0);
+        assert_eq!(frames[4].gyro[0], 104.0);
+        assert_eq!(frames[2].setpoint[0], 120.0);
     }
 
     // ---- S frame tests -------------------------------------------------------

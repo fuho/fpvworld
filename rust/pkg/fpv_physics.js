@@ -94,6 +94,20 @@ export class WasmSimulation {
         return v1;
     }
     /**
+     * Raw recorded blackbox frames (engine-native units) for the autotune
+     * analyzer — no .bbl encode/decode round-trip. Empty array if nothing is
+     * recorded yet.
+     * @param {number} drone_id
+     * @returns {any}
+     */
+    get_blackbox_frames(drone_id) {
+        const ret = wasm.wasmsimulation_get_blackbox_frames(this.__wbg_ptr, drone_id);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @param {number} drone_id
      * @returns {any}
      */

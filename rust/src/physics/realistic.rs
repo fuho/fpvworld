@@ -1155,6 +1155,10 @@ impl PhysicsEngine for RealisticPhysics {
         }
         Some(self.blackbox.export(&self.config, self.bb_looptime_us))
     }
+
+    fn blackbox_frames(&self) -> &[crate::blackbox::BbFrame] {
+        self.blackbox.frames()
+    }
 }
 
 #[cfg(test)]
