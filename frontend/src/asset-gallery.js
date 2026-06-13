@@ -65,6 +65,13 @@ const REG = [
   ['createDock', 'island'],
   ['createSmallBoat', 'island'],
   ['createLighthouse', 'island'],
+  // bando / warehouse
+  ['createConcreteColumn', 'bando'],
+  ['createMetalGirder', 'bando'],
+  ['createWarehouseShell', 'bando',
+    (s) => assets.createWarehouseShell(s, { w: 20, d: 30, wallH: 7 })],
+  ['createRustedPipe', 'bando'],
+  ['createDebrisPile', 'bando'],
 ].filter(([fn]) => typeof assets[fn] === 'function')
  .map(([fn, category, make]) => ({
    fn, category, make,
@@ -72,7 +79,7 @@ const REG = [
  }));
 
 const CAT_ORDER = ['race', 'freestyle', 'verticality', 'nature', 'buildings',
-  'infrastructure', 'vehicles', 'dressing', 'island'];
+  'infrastructure', 'vehicles', 'dressing', 'island', 'bando'];
 
 // --- THREE setup -------------------------------------------------------------
 const canvas = document.getElementById('gl');

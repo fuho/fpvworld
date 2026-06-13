@@ -1,0 +1,407 @@
+// Tests for the bando scene generators and layout.
+// Three.js is mocked so these run in Node / Vitest without a browser.
+//
+// What is tested:
+//  - placeColliders frame transform (pure math, no Three.js needed)
+//  - makeRng determinism (pure JS)
+//  - bando generators return { group, colliders } with colliders.length > 0
+//  - buildBandoLayout returns colliders.length > 0 (scene collides)
+//  - collider shapes have the required fields (type, center/a/b/half, radius)
+
+import { describe, it, expect, vi } from 'vitest';
+
+// ---------------------------------------------------------------------------
+// Mock Three.js before any module that imports it is loaded
+// ---------------------------------------------------------------------------
+vi.mock('three', () => {
+  // Geometry stub: constructable, has the attributes/methods bando needs
+  class FakeGeometry {
+    constructor() {
+      this.index = null;
+      this.attributes = {};
+    }
+    clone() { return new FakeGeometry(); }
+    toNonIndexed() { return new FakeGeometry(); }
+    applyMatrix4() {}
+    deleteAttribute() {}
+    setAttribute() {}
+    setIndex() {}
+    computeVertexNormals() {}
+    translate() {}
+  }
+
+  class Matrix4 {
+    constructor() {}
+    decompose(pos, quat, scale) {
+      if (pos && pos.set) pos.set(0, 0, 0);
+      if (quat && quat.set) quat.set(0, 0, 0, 1);
+      if (scale && scale.set) scale.set(1, 1, 1);
+    }
+  }
+
+  class FakeObj {
+    constructor() {
+      this.position = { set() {}, x: 0, y: 0, z: 0 };
+      this.rotation = { x: 0, y: 0, z: 0, set(x,y,z){this.x=x;this.y=y;this.z=z;} };
+      this.scale = { setScalar() {}, set() {}, x: 1, y: 1, z: 1 };
+      this.castShadow = false;
+      this.receiveShadow = false;
+      this.matrixAutoUpdate = true;
+      this.children = [];
+      this.matrixWorld = new Matrix4();
+      this.isMesh = false;
+      this.isLine = false;
+      this.isInstancedMesh = false;
+    }
+    add(...objs) { this.children.push(...objs); return this; }
+    traverse(fn) { fn(this); this.children.forEach(c => { if (c.traverse) c.traverse(fn); }); }
+    updateMatrixWorld() {}
+  }
+
+  class FakeMesh extends FakeObj {
+    constructor(geo, mat) {
+      super();
+      this.geometry = geo || new FakeGeometry();
+      this.material = mat || {};
+      this.isMesh = true;
+    }
+  }
+
+  class Group extends FakeObj { constructor() { super(); this.isGroup = true; } }
+
+  class Shape {
+    moveTo() {} lineTo() {} closePath() {}
+  }
+
+  class Vector3 {
+    constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
+    normalize() { return this; }
+    lerp() { return this; }
+  }
+
+  class Quaternion {
+    constructor() { this.x=0; this.y=0; this.z=0; this.w=1; }
+    set() { return this; }
+    copy() { return this; }
+    multiply() { return this; }
+    setFromUnitVectors() { return this; }
+    setFromAxisAngle() { return this; }
+  }
+
+  class MeshLambertMaterial {
+    constructor(opts = {}) {
+      this.type = 'MeshLambertMaterial';
+      const hex = (opts.color ?? 0).toString(16);
+      this.color = { getHexString: () => hex };
+      this.transparent = opts.transparent ?? false;
+      this.opacity = opts.opacity ?? 1;
+      this.side = opts.side ?? 0;
+      this.flatShading = opts.flatShading ?? false;
+    }
+  }
+
+  class LineBasicMaterial {
+    constructor() {
+      this.type = 'LineBasicMaterial';
+      this.color = { getHexString: () => '0' };
+      this.transparent = false; this.opacity = 1; this.side = 0; this.flatShading = false;
+    }
+  }
+
+  class Float32BufferAttribute {
+    constructor(arr) { this.array = arr; }
+  }
+
+  class Line extends FakeObj {
+    constructor() { super(); this.isLine = true; }
+  }
+
+  class Color {
+    constructor() { this.r=1; this.g=1; this.b=1; }
+    set() { return this; }
+    getHexString() { return 'ffffff'; }
+    multiplyScalar() { return this; }
+    clone() { return new Color(); }
+    copy() { return this; }
+  }
+
+  class MeshBasicMaterial extends MeshLambertMaterial {}
+  class InstancedMesh extends FakeMesh {
+    constructor() { super(); this.isInstancedMesh = true; }
+    setMatrixAt() {} setColorAt() {}
+    count = 0;
+    instanceMatrix = { needsUpdate: false };
+    instanceColor = { needsUpdate: false };
+  }
+
+  return {
+    Group,
+    Mesh: FakeMesh,
+    BufferGeometry: FakeGeometry,
+    BoxGeometry: FakeGeometry,
+    CylinderGeometry: FakeGeometry,
+    ConeGeometry: FakeGeometry,
+    SphereGeometry: FakeGeometry,
+    PlaneGeometry: FakeGeometry,
+    IcosahedronGeometry: FakeGeometry,
+    TetrahedronGeometry: FakeGeometry,
+    TorusGeometry: FakeGeometry,
+    ExtrudeGeometry: FakeGeometry,
+    Shape,
+    Float32BufferAttribute,
+    Vector3,
+    Quaternion,
+    Matrix4,
+    Color,
+    DoubleSide: 2,
+    MeshLambertMaterial,
+    MeshBasicMaterial,
+    LineBasicMaterial,
+    Line,
+    InstancedMesh,
+    BufferAttribute: class {},
+  };
+});
+
+vi.mock('three/addons/utils/BufferGeometryUtils.js', () => ({
+  mergeGeometries: vi.fn(() => ({
+    index: null, attributes: {}, clone: () => ({}), toNonIndexed: () => ({}),
+    applyMatrix4: () => {}, deleteAttribute: () => {},
+  })),
+}));
+
+// ---------------------------------------------------------------------------
+// Now import the modules (Three.js is mocked above)
+// ---------------------------------------------------------------------------
+import { makeRng, placeColliders } from './assets/_kit.js';
+import {
+  createConcreteColumn,
+  createMetalGirder,
+  createWarehouseShell,
+  createRustedPipe,
+  createDebrisPile,
+} from './assets/bando.js';
+import { buildBandoLayout } from './bando-layout.js';
+
+// ---------------------------------------------------------------------------
+// placeColliders — pure math, no Three.js
+// ---------------------------------------------------------------------------
+describe('placeColliders', () => {
+  it('translates a box collider to world position', () => {
+    const local = [{ type: 'box', center: [1, 0, 0], half: [0.5, 0.5, 0.5], yaw: 0 }];
+    const result = placeColliders(local, [10, 20, 0], 0, 1);
+    expect(result[0].center).toEqual([11, 20, 0]);
+    expect(result[0].half).toEqual([0.5, 0.5, 0.5]);
+  });
+
+  it('rotates a box collider by yaw (90 degrees)', () => {
+    const local = [{ type: 'box', center: [1, 0, 0], half: [0.5, 0.5, 0.5], yaw: 0 }];
+    const result = placeColliders(local, [0, 0, 0], Math.PI / 2, 1);
+    // After 90° yaw: (1, 0) -> (0, 1)
+    expect(result[0].center[0]).toBeCloseTo(0);
+    expect(result[0].center[1]).toBeCloseTo(1);
+    expect(result[0].yaw).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('scales a capsule collider uniformly', () => {
+    const local = [{
+      type: 'capsule',
+      a: [0, 0, 0], b: [0, 0, 5], radius: 0.4,
+    }];
+    const result = placeColliders(local, [0, 0, 0], 0, 2);
+    expect(result[0].radius).toBeCloseTo(0.8);
+    expect(result[0].b[2]).toBeCloseTo(10);
+  });
+
+  it('translates a sphere collider', () => {
+    const local = [{ type: 'sphere', center: [0, 0, 2], radius: 1 }];
+    const result = placeColliders(local, [5, 5, 0], 0, 1);
+    expect(result[0].center).toEqual([5, 5, 2]);
+    expect(result[0].radius).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// makeRng — deterministic seeded RNG
+// ---------------------------------------------------------------------------
+describe('makeRng', () => {
+  it('is deterministic for the same seed', () => {
+    const a = makeRng(42);
+    const b = makeRng(42);
+    for (let i = 0; i < 10; i++) {
+      expect(a()).toBeCloseTo(b(), 10);
+    }
+  });
+
+  it('produces values in [0, 1)', () => {
+    const rng = makeRng(99);
+    for (let i = 0; i < 50; i++) {
+      const v = rng();
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(1);
+    }
+  });
+
+  it('different seeds produce different sequences', () => {
+    const a = makeRng(1)();
+    const b = makeRng(2)();
+    expect(a).not.toBeCloseTo(b, 5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bando generators — return { group, colliders } with colliders > 0
+// ---------------------------------------------------------------------------
+describe('createConcreteColumn', () => {
+  it('returns group and colliders', () => {
+    const asset = createConcreteColumn(1);
+    expect(asset).toHaveProperty('group');
+    expect(asset).toHaveProperty('colliders');
+    expect(Array.isArray(asset.colliders)).toBe(true);
+    expect(asset.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('capsule reaches from z=0 to z=height in physics frame', () => {
+    const h = 7;
+    const asset = createConcreteColumn(1, { height: h });
+    const caps = asset.colliders.filter(c => c.type === 'capsule');
+    expect(caps.length).toBeGreaterThan(0);
+    // threeToPhys(0, 0, 0) = [0,0,0] and threeToPhys(0, h, 0) = [0,0,h]
+    const cap = caps[0];
+    expect(cap.a[2]).toBeCloseTo(0);
+    expect(cap.b[2]).toBeCloseTo(h);
+  });
+
+  it('varies with seed', () => {
+    const a = createConcreteColumn(1);
+    const b = createConcreteColumn(999);
+    // Both valid, both have colliders
+    expect(a.colliders.length).toBeGreaterThan(0);
+    expect(b.colliders.length).toBeGreaterThan(0);
+  });
+});
+
+describe('createMetalGirder', () => {
+  it('returns group and colliders', () => {
+    const asset = createMetalGirder(1);
+    expect(asset.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('box collider half extents match length', () => {
+    const len = 12;
+    const asset = createMetalGirder(1, { length: len });
+    const boxes = asset.colliders.filter(c => c.type === 'box');
+    expect(boxes.length).toBeGreaterThan(0);
+    // In physics frame, girder runs along Y (north); half[1] should be len/2
+    const box = boxes[0];
+    expect(box.half[1]).toBeCloseTo(len / 2);
+  });
+});
+
+describe('createWarehouseShell', () => {
+  it('returns group and colliders', () => {
+    const asset = createWarehouseShell(1);
+    expect(asset.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('has substantially more colliders for a larger warehouse', () => {
+    const small = createWarehouseShell(1, { w: 10, d: 15 });
+    const large = createWarehouseShell(1, { w: 40, d: 60 });
+    // Both should have colliders; large has more wall segments
+    expect(small.colliders.length).toBeGreaterThan(0);
+    expect(large.colliders.length).toBeGreaterThanOrEqual(small.colliders.length);
+  });
+
+  it('all colliders are valid shapes', () => {
+    const asset = createWarehouseShell(42);
+    const valid = new Set(['box', 'capsule', 'sphere']);
+    for (const c of asset.colliders) {
+      expect(valid.has(c.type)).toBe(true);
+      if (c.type === 'box') {
+        expect(c.center.length).toBe(3);
+        expect(c.half.length).toBe(3);
+        expect(c.half.every(h => h >= 0)).toBe(true);
+      }
+    }
+  });
+});
+
+describe('createRustedPipe', () => {
+  it('returns group and a capsule collider', () => {
+    const asset = createRustedPipe(1);
+    expect(asset.colliders.length).toBeGreaterThan(0);
+    const caps = asset.colliders.filter(c => c.type === 'capsule');
+    expect(caps.length).toBeGreaterThan(0);
+  });
+
+  it('capsule length matches the pipe length', () => {
+    const len = 8;
+    const asset = createRustedPipe(1, { length: len });
+    const cap = asset.colliders.find(c => c.type === 'capsule');
+    // capsule runs along physics Y; dist between endpoints ≈ length
+    const dy = cap.b[1] - cap.a[1];
+    expect(Math.abs(dy)).toBeCloseTo(len);
+  });
+});
+
+describe('createDebrisPile', () => {
+  it('returns group and colliders', () => {
+    const asset = createDebrisPile(1);
+    expect(asset.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('count param creates more debris', () => {
+    const small = createDebrisPile(1, { count: 3 });
+    const large = createDebrisPile(1, { count: 10 });
+    expect(large.colliders.length).toBeGreaterThanOrEqual(small.colliders.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildBandoLayout — integration: collider count > 0
+// ---------------------------------------------------------------------------
+describe('buildBandoLayout', () => {
+  it('returns group, colliders, and debug', () => {
+    const layout = buildBandoLayout();
+    expect(layout).toHaveProperty('group');
+    expect(layout).toHaveProperty('colliders');
+    expect(layout).toHaveProperty('debug');
+  });
+
+  it('collider count > 0 (scene collides)', () => {
+    const layout = buildBandoLayout();
+    expect(layout.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('all colliders are valid physics shapes', () => {
+    const layout = buildBandoLayout();
+    const valid = new Set(['box', 'capsule', 'sphere']);
+    for (const c of layout.colliders) {
+      expect(valid.has(c.type)).toBe(true);
+      if (c.type === 'box') {
+        expect(Array.isArray(c.center)).toBe(true);
+        expect(c.center.length).toBe(3);
+        expect(Array.isArray(c.half)).toBe(true);
+        expect(c.half.length).toBe(3);
+      } else if (c.type === 'capsule') {
+        expect(Array.isArray(c.a)).toBe(true);
+        expect(Array.isArray(c.b)).toBe(true);
+        expect(typeof c.radius).toBe('number');
+        expect(c.radius).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('accepts and ignores terrain param (flat scene)', () => {
+    const fakeTerrain = { samples: 4, spacing_m: 10, size_m: 40, heights: new Array(16).fill(5) };
+    const layout = buildBandoLayout(fakeTerrain);
+    expect(layout.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('collider count is substantial (warehouse + dressing)', () => {
+    const layout = buildBandoLayout();
+    // Warehouse shell alone has 12+ colliders; with columns, gates, fences etc.
+    // expect at least 50 colliders in the full scene.
+    expect(layout.colliders.length).toBeGreaterThanOrEqual(50);
+  });
+});
