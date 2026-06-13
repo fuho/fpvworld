@@ -14,17 +14,33 @@ import { describe, it, expect, vi } from 'vitest';
 // Mock Three.js before any module that imports it is loaded
 // ---------------------------------------------------------------------------
 vi.mock('three', () => {
+  // Fake BufferAttribute supporting setXYZ/getX/getY/getZ (used by createRocks)
+  class FakeBufferAttribute {
+    constructor(count = 0) {
+      // store as flat array: [x0,y0,z0, x1,y1,z1, ...]
+      this._data = new Float32Array(count * 3);
+      this.count = count;
+    }
+    getX(i) { return this._data[i * 3] || 0; }
+    getY(i) { return this._data[i * 3 + 1] || 0; }
+    getZ(i) { return this._data[i * 3 + 2] || 0; }
+    setXYZ(i, x, y, z) { this._data[i*3]=x; this._data[i*3+1]=y; this._data[i*3+2]=z; }
+    needsUpdate = false;
+  }
+
   // Geometry stub: constructable, has the attributes/methods bando needs
   class FakeGeometry {
     constructor() {
       this.index = null;
-      this.attributes = {};
+      // Provide a position attribute with 24 vertices (enough for any geometry)
+      this.attributes = { position: new FakeBufferAttribute(24) };
     }
+    getAttribute(name) { return this.attributes[name] || new FakeBufferAttribute(0); }
     clone() { return new FakeGeometry(); }
     toNonIndexed() { return new FakeGeometry(); }
     applyMatrix4() {}
-    deleteAttribute() {}
-    setAttribute() {}
+    deleteAttribute(name) { delete this.attributes[name]; }
+    setAttribute(name, attr) { this.attributes[name] = attr; }
     setIndex() {}
     computeVertexNormals() {}
     translate() {}
@@ -182,6 +198,7 @@ import {
   createDebrisPile,
 } from './assets/bando.js';
 import { buildBandoLayout } from './bando-layout.js';
+import { buildCanyonLayout } from './canyon-layout.js';
 
 // ---------------------------------------------------------------------------
 // placeColliders — pure math, no Three.js
@@ -403,5 +420,42 @@ describe('buildBandoLayout', () => {
     // Warehouse shell alone has 12+ colliders; with columns, gates, fences etc.
     // expect at least 50 colliders in the full scene.
     expect(layout.colliders.length).toBeGreaterThanOrEqual(50);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildCanyonLayout — Forest Canyon scene
+// ---------------------------------------------------------------------------
+describe('buildCanyonLayout', () => {
+  it('returns group, colliders, and debug', () => {
+    const layout = buildCanyonLayout();
+    expect(layout).toHaveProperty('group');
+    expect(layout).toHaveProperty('colliders');
+    expect(layout).toHaveProperty('debug');
+  });
+
+  it('collider count > 0 (scene collides)', () => {
+    const layout = buildCanyonLayout();
+    expect(layout.colliders.length).toBeGreaterThan(0);
+  });
+
+  it('collider count is substantial (trees + rocks + gates + columns)', () => {
+    const layout = buildCanyonLayout();
+    // Tree trunks (many) + rocks + gates + columns + dive tube = well over 50
+    expect(layout.colliders.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it('all colliders have valid shapes', () => {
+    const layout = buildCanyonLayout();
+    const valid = new Set(['box', 'capsule', 'sphere']);
+    for (const c of layout.colliders) {
+      expect(valid.has(c.type)).toBe(true);
+    }
+  });
+
+  it('accepts and ignores terrain param (flat scene)', () => {
+    const fakeTerrain = { samples: 4, spacing_m: 10, size_m: 40, heights: new Array(16).fill(0) };
+    const layout = buildCanyonLayout(fakeTerrain);
+    expect(layout.colliders.length).toBeGreaterThan(0);
   });
 });

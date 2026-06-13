@@ -91,6 +91,9 @@ export const MENU = [
     { label: 'Scene: Warehouse Bando',
       onClick: () => { window.location.href = '?scene=bando'; },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'bando' },
+    { label: 'Scene: Forest Canyon',
+      onClick: () => { window.location.href = '?scene=canyon'; },
+      active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
   ] },
   { title: 'Audio', items: [
     { label: 'Motor sound', action: 'toggleAudio' },
