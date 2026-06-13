@@ -17,6 +17,18 @@ export default defineConfig({
       },
     },
     {
+      // Serve the filter lab at /filterlab (the file is filterlab.html).
+      name: 'filterlab-rewrite',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/filterlab' || req.url === '/filterlab/') {
+            req.url = '/filterlab.html';
+          }
+          next();
+        });
+      },
+    },
+    {
       // Serve the asset library at /assets or /library (the file is assets.html).
       name: 'asset-library-rewrite',
       configureServer(server) {
@@ -48,6 +60,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         audiolab: resolve(__dirname, 'audiolab.html'),
+        filterlab: resolve(__dirname, 'filterlab.html'),
         assets: resolve(__dirname, 'assets.html'),
       },
     },

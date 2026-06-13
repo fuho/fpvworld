@@ -132,6 +132,15 @@ async function main() {
   window.fpvShowcaseColliders = layout.colliders;
   window.fpvWorldDebug = layout.debug;
 
+  // Feed the FPV video-link signal model: the pilot/ground station sits on the
+  // launch pad at the world origin, and the world colliders occlude its
+  // line-of-sight, so the feed degrades by range + buildings + attitude.
+  const pad = sim.get_launch_pad();
+  renderer.setLinkWorld({
+    station: { x: 0, y: 0, z: pad.top_m },
+    colliders: layout.colliders,
+  });
+
   initDroneState(sim, renderer);
 
   // Every drone is a frontend/drones/*.json config; the whole library spawns

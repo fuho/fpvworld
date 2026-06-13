@@ -3,11 +3,11 @@
 // not params, so hardware knobs follow the active bank. Pad notes bind to
 // action ids. Mapping persists in localStorage.
 
-const STORAGE_KEY = 'fpvsim.audiolab.midi';
+const DEFAULT_STORAGE_KEY = 'fpvsim.audiolab.midi';
 
 // MPK Mini mk3 factory program: knobs K1-K8 = CC 70..77, pad bank A = notes
 // 36..43 (ch 10), keys elsewhere. Wrong out of the box? Use learn.
-const DEFAULT_MAP = {
+export const DEFAULT_MAP = {
   knobs: { 70: 0, 71: 1, 72: 2, 73: 3, 74: 4, 75: 5, 76: 6, 77: 7 },
   pads: {
     36: 'playpause', 37: 'restart', 38: 'recallA', 39: 'recallB',
@@ -34,8 +34,12 @@ export class MidiInput {
    * onNoteOff(note), onBend(-1..1), onActivity(text), onStatus(text, ok),
    * onMapChanged().
    */
-  constructor(handlers) {
+  constructor(handlers, { storageKey = DEFAULT_STORAGE_KEY, defaultMap = DEFAULT_MAP } = {}) {
     this.h = handlers;
+    // Separate localStorage key per lab (audio vs filter) so their MIDI maps
+    // don't collide; `defaultMap` lets a lab seed its own pad action ids.
+    this.storageKey = storageKey;
+    this.defaultMap = defaultMap;
     this.map = this.loadMap();
     this.learning = null; // {kind: 'knob'|'pad', slot|action}
     this.inputs = [];
@@ -43,14 +47,14 @@ export class MidiInput {
 
   loadMap() {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      const saved = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
       if (saved && saved.knobs && saved.pads) return saved;
     } catch { /* fall through to defaults */ }
-    return JSON.parse(JSON.stringify(DEFAULT_MAP));
+    return JSON.parse(JSON.stringify(this.defaultMap));
   }
 
   saveMap() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.map)); } catch { /* quota */ }
+    try { localStorage.setItem(this.storageKey, JSON.stringify(this.map)); } catch { /* quota */ }
     this.h.onMapChanged?.();
   }
 

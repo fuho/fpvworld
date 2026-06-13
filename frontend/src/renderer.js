@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sunPosition } from './sun-position.js';
 import { FpvFilter } from './fpv-filter.js';
+import { computeSignal, prepareColliders, SignalSmoother, DEFAULT_SIGNAL_PARAMS } from './fpv-signal.js';
 import { CineCam } from './cine-cam.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
@@ -79,6 +80,25 @@ export class Renderer {
 
     // Video-link look (digital/analog/none) for the FPV view; X key cycles.
     this.fpvFilter = new FpvFilter();
+    // Video-link signal model: a station point + world colliders (set once via
+    // setLinkWorld), the active drone's last state, and an asymmetric smoother
+    // so the link degrades by range/occlusion/attitude and recovers with lag.
+    this._linkStation = null;
+    this._linkColliders = [];
+    this._activeState = null;
+    this._signalSmoother = new SignalSmoother(1);
+    // Raw signal target is recomputed at ~20 Hz (the occlusion scan over
+    // thousands of colliders); the smoother still runs every frame.
+    this._signalTarget = null;
+    this._signalFrame = 0;
+    // Optional ctx overrides ({signal, time, seed}) for /filterlab — a manual
+    // signal slider and deterministic single-frame rendering for contact sheets.
+    this._linkOverride = {};
+    // Scratch for the screen-space velocity used by the digital motion smear.
+    this._tmpVel = new THREE.Vector3();
+    this._tmpRight = new THREE.Vector3();
+    this._tmpUp = new THREE.Vector3();
+    this._tmpQuat = new THREE.Quaternion();
 
     this._setupScene();
     this._setupCameras();
@@ -998,6 +1018,70 @@ export class Renderer {
     return this.fpvFilter.mode;
   }
 
+  // Tell the video-link signal model where the ground station is (physics
+  // {x,y,z}) and which world colliders can occlude line-of-sight. Called once
+  // from main.js after the world layout is built.
+  setLinkWorld({ station, colliders } = {}) {
+    this._linkStation = station ?? null;
+    this._linkColliders = prepareColliders(colliders ?? []);
+  }
+
+  // Override per-frame link ctx fields (pass {} to clear). `signal` pins the
+  // link quality (bypassing the range/occlusion model + smoother); `time` and
+  // `seed` pin the shader clock so contact-sheet frames are reproducible.
+  setLinkOverride(override = {}) {
+    this._linkOverride = override || {};
+  }
+
+  // Build the per-frame link context for the FPV filter from the active drone:
+  // a smoothed signal quality, body angular rate (rolling-shutter shear) and
+  // screen-space velocity (digital motion smear). Falls back to a perfect
+  // signal when the world/drone state isn't wired yet.
+  _buildLinkCtx(nowMs) {
+    const o = this._linkOverride;
+    const time = o.time != null ? o.time : nowMs / 1000;
+    const seed = o.seed ?? 0;
+    const st = this._activeState;
+    if (!st || !st.position) return { time, seed, signal: o.signal ?? 1 };
+
+    const dt = this._frameDt || 1 / 60;
+    let signal = 1;
+    if (o.signal != null) {
+      signal = o.signal; // manual / pinned link quality (no model, no smoothing)
+    } else if (this._linkStation) {
+      // Recompute the raw target at ~20 Hz; smooth toward it every frame.
+      if (this._signalFrame <= 0 || this._signalTarget === null) {
+        this._signalTarget = computeSignal(
+          st.position, this._linkStation, st.orientation, this._linkColliders, DEFAULT_SIGNAL_PARAMS,
+        );
+        this._signalFrame = 3;
+      }
+      this._signalFrame--;
+      signal = this._signalSmoother.update(this._signalTarget, dt);
+    }
+
+    // Body angular velocity: yaw (about up=z) shears rows horizontally, pitch
+    // (about right=x) vertically. Scaled into a sane shader range.
+    const av = st.angular_velocity || { x: 0, y: 0, z: 0 };
+    const cl = (v) => Math.max(-1, Math.min(1, v));
+    const angVel = [cl(av.z * 0.05), cl(av.x * 0.05)];
+
+    return { time, signal, angVel, vel2D: this._screenVel(st.linear_velocity), seed };
+  }
+
+  // World velocity (physics frame) projected onto the active camera's screen
+  // axes, normalized to roughly [-1, 1] for the digital macroblock smear.
+  _screenVel(vel) {
+    if (!vel) return [0, 0];
+    // physics (x east, y north, z up) -> three (x, z, -y)
+    this._tmpVel.set(vel.x, vel.z, -vel.y);
+    const q = this.activeCamera.getWorldQuaternion(this._tmpQuat);
+    this._tmpRight.set(1, 0, 0).applyQuaternion(q);
+    this._tmpUp.set(0, 1, 0).applyQuaternion(q);
+    const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
+    return [cl(this._tmpRight.dot(this._tmpVel)), cl(this._tmpUp.dot(this._tmpVel))];
+  }
+
   switchCamera() {
     this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
     this.cameraMode = this.cameraOrder[this.cameraIndex];
@@ -1376,6 +1460,9 @@ export class Renderer {
     const mesh = this.droneMeshes.get(id);
     if (!mesh) return;
 
+    // The active drone's raw physics state feeds the video-link signal model.
+    if (id === this.activeDroneId) this._activeState = state;
+
     const groundOffset = mesh.userData.groundOffset || 0;
     mesh.position.set(state.position.x, state.position.z + groundOffset, -state.position.y);
     physicsQuatToThree(state.orientation, mesh.quaternion);
@@ -1532,7 +1619,7 @@ export class Renderer {
     if (this.cameraMode === 'fpv' && this.fpvFilter.mode !== 'none') {
       this.fpvFilter.render(
         this.renderer, this.scene, this.activeCamera,
-        rect ?? { x: 0, y: 0, w, h }, w, h,
+        rect ?? { x: 0, y: 0, w, h }, w, h, this._buildLinkCtx(nowMs),
       );
       return;
     }

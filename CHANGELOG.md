@@ -11,6 +11,33 @@ onward, so the gap between releases reads as project velocity.
 ## [Unreleased]
 
 ### Added
+- Realistic, motion-driven FPV video-link filters (2026-06-14 00:52): the
+  analog/digital filters went from a single fullscreen pass of hardcoded GLSL
+  constants to a two-stage pipeline whose artifacts respond to flight, range and
+  line-of-sight — which is what makes a feed read as a real radio link.
+  - **Camera stage** (`CAMERA_FRAGMENT`, both modes): barrel/fisheye distortion,
+    edge chromatic aberration, rolling-shutter "jello" from yaw/pitch rate, AGC
+    auto-exposure that pumps when you fly into and out of the sun, optional bloom,
+    and vignette — all before the link downsample. The OSD overlay stays flat
+    (it's a separate canvas, post-link, as on real goggles).
+  - **Link stage**, driven by a per-frame signal scalar: *analog* gets snow,
+    comet streaks, sync-roll tear, dot-crawl and a **chroma-killer** (colour dies
+    before luma); *digital* stays pristine then **cliffs** into a frozen frame +
+    macroblock breakup + motion-vector smear.
+  - **Signal model** (`fpv-signal.js`): range falloff × line-of-sight occlusion
+    over the world colliders × antenna/attitude null, through an asymmetric
+    smoother (fast to drop, slow to recover) — so flying behind a building
+    degrades the feed and it claws back with lag. No Rust changes.
+  - Every value is a tunable in `FILTER_PARAMS` (seeded from the old constants, so
+    the look is unchanged until tuned) and persists to localStorage.
+  - **`/filterlab`** page (mirrors `/audiolab`): a live FPV feed on a looping
+    flythrough, MIDI-mappable knob/pad grid (MPK Mini), a manual signal slider
+    that sweeps the whole degradation arc, mode toggle, presets and **copy-as-code**
+    to bake a tuning back into the defaults.
+  - **`tools/filtersheet`** (`npm run filtersheet`): bakes an N×N param-sweep
+    contact sheet with an identical pinned pose/clock/seed per cell, so winning
+    tunings are reproducible. Self-contained Playwright harness like the e2e smoke
+    test (no new package.json deps).
 - Asset library page (2026-06-13 19:41) at `/library` (also `/assets`): an
   orbitable 3D browser for every procedural world-asset generator (46 of them).
   Sidebar grouped by category, a live bounding-box + collider-count readout, a
