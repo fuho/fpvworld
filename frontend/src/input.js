@@ -40,6 +40,7 @@ export const KEY_MAP = {
   'BracketLeft': 'toggleGhostRecord', // record a ghost run
   'BracketRight': 'toggleGhostPlay',  // race your ghost
   'Backslash': 'raceReset',           // restart the lap timer
+  'KeyT': 'toggleReplayPanel',       // session replay scrubber (sprint/replay)
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

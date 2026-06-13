@@ -34,6 +34,7 @@ import { captureScreenshot, toggleClipRecording } from './capture.js';
 import { toggleGateEditor } from './gate-editor.js';
 import { toggleBlackboxViewer } from './blackbox-viewer.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
+import { toggleReplayPanel } from './replay-panel.js';
 
 // Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
 export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
@@ -261,6 +262,11 @@ export function handleActions(mergedActions, ctx) {
   // switch mapped to the 'help' role.
   if (mergedActions.toggleHelp) {
     toggleHelp();
+  }
+
+  // Session replay panel (T key): toggle the timeline/scrubber window.
+  if (mergedActions.toggleReplayPanel) {
+    toggleReplayPanel();
   }
 
   // Ghost replay: record the live run / race the saved ghost (ctx.ghost).
