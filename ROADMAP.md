@@ -38,7 +38,8 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [x] Terrain: heightfield hills/valleys in the physics world, rendered from
       the same grid; slope-aware ground contact (2026-06-11)
 - [x] ~~Scatter Kenney Nature Kit assets~~ superseded by the procedural
-      asset library (world-assets.js, 15 generators) — see Track 6
+      asset library (now 46 generators in category modules under `src/assets/`,
+      barrelled through world-assets.js) — see Tracks 6–7
 
 ## Track 5 — Betaflight alignment (done 2026-06-11)
 - [x] Real BF rate curves: Actual Rates (default, center/max deg/s) + classic
@@ -131,3 +132,12 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       from ROLE_ACTIONS — one map to extend)
 - [x] FPV video-link filters (X, mappable): digital 720p and analog
       480-line CVBS looks, rendered at link-native resolution
+- [x] Top menu bar (7a2c077): a registry-driven panel/feature launcher, every
+      item also a TX-mappable action; a shared window-chrome gives panels and
+      HUD readouts draggable/resizable titlebars with persisted state, plus
+      fullscreen (c38fd78)
+- [x] Asset library expanded 16 → 46 procedural generators, split into category
+      modules under `src/assets/` behind a `world-assets.js` barrel; a `/library`
+      (also `/assets`) 3D browser to eyeball each generator — 1 m grid + axis
+      triad, size/collider readout, collider-wireframe overlay, seed re-roll;
+      reachable from the Help menu (c38fd78)
