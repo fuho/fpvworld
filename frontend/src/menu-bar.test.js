@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest';
+import { MENU, prettyKey } from './menu-bar.js';
+import { ROLE_ACTIONS } from './controller-mapping.js';
+import { KEY_MAP } from './input.js';
+
+// Every menu item must fire a real action — one that some role or key already
+// names. Guards against typos and against an action being renamed out from
+// under the menu.
+const KNOWN = new Set([...Object.values(ROLE_ACTIONS), ...Object.values(KEY_MAP)]);
+
+describe('menu bar', () => {
+  it('every menu action is a known role/key action', () => {
+    for (const group of MENU) {
+      for (const item of group.items) {
+        expect(KNOWN.has(item.action), `${group.title} → "${item.label}" (${item.action})`).toBe(true);
+      }
+    }
+  });
+
+  it('has no duplicate group titles', () => {
+    const titles = MENU.map((g) => g.title);
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
+  it('every item has a non-empty label', () => {
+    for (const group of MENU) {
+      for (const item of group.items) {
+        expect(item.label && item.label.length).toBeTruthy();
+      }
+    }
+  });
+
+  it('prettyKey renders codes as their key glyph', () => {
+    expect(prettyKey('KeyZ')).toBe('Z');
+    expect(prettyKey('Digit0')).toBe('0');
+    expect(prettyKey('Semicolon')).toBe(';');
+    expect(prettyKey('BracketLeft')).toBe('[');
+    expect(prettyKey('Backquote')).toBe('`');
+    expect(prettyKey(undefined)).toBe('');
+  });
+});

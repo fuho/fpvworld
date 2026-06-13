@@ -31,6 +31,7 @@ import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
 import { updateRaceHud, flashLap } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
+import { initMenuBar } from './menu-bar.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -95,6 +96,7 @@ async function main() {
   // '?' opens the controls/keybindings reference; the Radio column reads the
   // live mapping each render, so remaps show without a refresh.
   initHelpOverlay(getControllerMapping);
+  initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);

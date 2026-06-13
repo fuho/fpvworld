@@ -62,6 +62,12 @@ export const KEY_MAP = {
   'Digit9': 'selectDrone8',
 };
 
+// Actions injected by the menu bar / UI (not the keyboard). Merged into the
+// next consumeJustPressed() so they flow through the same handleActions path
+// with full ctx — no duplicate wiring.
+const pendingActions = {};
+export function triggerAction(action) { pendingActions[action] = true; }
+
 let controllerMapping = null;
 let gamepadIndex = -1;
 let keyboardThrottle = 0;
@@ -240,6 +246,11 @@ export function consumeJustPressed() {
   }
   for (const key of Object.keys(keyJustPressed)) {
     delete keyJustPressed[key];
+  }
+  // Menu/UI-injected actions flow through the same path as keys.
+  for (const action of Object.keys(pendingActions)) {
+    actions[action] = true;
+    delete pendingActions[action];
   }
   return actions;
 }

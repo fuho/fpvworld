@@ -31,7 +31,7 @@
     }
     #telemetry {
       position: absolute;
-      top: 10px;
+      top: 36px; /* clears the 26px top menu bar */
       left: 10px;
       color: #00ff88;
       font-size: 12px;
@@ -41,7 +41,7 @@
     /* All right-edge panels live in one column so they can never overlap. */
     #right-stack {
       position: fixed;
-      top: 10px;
+      top: 36px; /* clears the 26px top menu bar */
       right: 10px;
       display: flex;
       flex-direction: column;
@@ -212,6 +212,63 @@
       color: rgba(255, 255, 255, 0.45);
       font-size: 10px;
     }
+    /* Top menu bar — panel/feature launcher (menu-bar.js builds the items). */
+    #menu-bar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 26px;
+      display: flex;
+      align-items: stretch;
+      background: rgba(15, 15, 30, 0.92);
+      border-bottom: 1px solid rgba(0, 255, 136, 0.25);
+      z-index: 150;
+      font-size: 12px;
+      pointer-events: auto;
+      user-select: none;
+    }
+    .menu-group-wrap { position: relative; display: flex; }
+    .menu-group {
+      background: none;
+      border: none;
+      color: #cde;
+      cursor: pointer;
+      padding: 0 12px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .menu-group:hover, .menu-group.active { background: rgba(0, 255, 136, 0.16); color: #fff; }
+    .menu-dropdown {
+      display: none;
+      position: absolute;
+      top: 26px; left: 0;
+      min-width: 200px;
+      background: rgba(20, 20, 40, 0.98);
+      border: 1px solid rgba(0, 255, 136, 0.3);
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+      padding: 4px 0;
+    }
+    .menu-dropdown.open { display: block; }
+    .menu-item {
+      display: grid;
+      grid-template-columns: 16px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      background: none;
+      border: none;
+      color: #ddd;
+      cursor: pointer;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-family: inherit;
+      text-align: left;
+    }
+    .menu-item:hover { background: rgba(0, 255, 136, 0.16); color: #fff; }
+    .mi-check { color: #00ff88; text-align: center; }
+    .mi-key { color: #fc9; font-family: monospace; font-size: 11px; opacity: 0.85; }
+    body.hud-hidden #menu-bar { display: none; }
     #loading {
       position: fixed;
       top: 0;
@@ -536,7 +593,7 @@
     }
     #debug-info {
       position: fixed;
-      top: 10px;
+      top: 36px; /* clears the 26px top menu bar */
       left: 50%;
       transform: translateX(-50%);
       background: rgba(20, 20, 40, 0.92);
