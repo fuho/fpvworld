@@ -130,6 +130,88 @@
       padding: 3px 10px;
       z-index: 30;
     }
+    /* Controls & keybindings reference (? key). A centered modal that dims the
+       feed; the three columns are Action / Key / Radio (live TX mapping). */
+    #help-overlay {
+      position: fixed;
+      inset: 0;
+      display: none; /* toggled to flex by help-overlay.js */
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 200;
+    }
+    .help-box {
+      width: min(560px, 92vw);
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      background: rgba(20, 20, 40, 0.97);
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      border-radius: 8px;
+      padding: 14px 16px;
+      color: #ddd;
+      font-size: 12px;
+      box-shadow: 0 0 24px rgba(0, 0, 0, 0.6);
+    }
+    .help-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .help-title { color: #00ff88; font-size: 13px; letter-spacing: 1px; }
+    .help-close {
+      background: none;
+      border: none;
+      color: #888;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .help-close:hover { color: #fff; }
+    .help-search {
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 8px;
+      padding: 6px 8px;
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(0, 255, 136, 0.25);
+      border-radius: 4px;
+      color: #fff;
+      font-size: 12px;
+    }
+    .help-search:focus { outline: none; border-color: rgba(0, 255, 136, 0.6); }
+    .help-cols, .help-row {
+      display: grid;
+      grid-template-columns: 1fr 110px 130px;
+      gap: 6px;
+      padding: 2px 4px;
+    }
+    .help-cols {
+      color: #00ff88;
+      font-size: 10px;
+      letter-spacing: 0.5px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      padding-bottom: 4px;
+    }
+    .help-list { overflow-y: auto; margin-top: 4px; }
+    .help-group {
+      color: #ffaa00;
+      font-size: 10px;
+      letter-spacing: 1px;
+      margin: 8px 0 2px;
+      padding: 0 4px;
+    }
+    .help-row:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
+    .help-key, .help-tx { color: #9fd; font-family: monospace; }
+    .help-tx { color: #fc9; }
+    .help-empty { color: #888; padding: 12px 4px; }
+    .help-foot {
+      margin-top: 10px;
+      color: rgba(255, 255, 255, 0.45);
+      font-size: 10px;
+    }
     #loading {
       position: fixed;
       top: 0;
@@ -186,6 +268,41 @@
       box-shadow: 0 2px 12px rgba(0,0,0,0.5);
       display: none;
     }
+    #blackbox-viewer {
+      width: 380px;
+      max-height: 80vh;
+      overflow-y: auto;
+      background: rgba(20, 20, 40, 0.95);
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      border-radius: 6px;
+      padding: 10px;
+      color: #ccc;
+      font-size: 11px;
+      pointer-events: auto;
+      z-index: 30;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      display: none;
+    }
+    .bbv-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .bbv-zoom-label { color: #888; font-size: 10px; margin-right: 2px; }
+    .bbv-tab, .bbv-zoom {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #bbb;
+      font-size: 10px;
+      padding: 2px 8px;
+      border-radius: 3px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .bbv-tab:hover, .bbv-zoom:hover { border-color: rgba(0, 255, 136, 0.5); color: #fff; }
+    .bbv-tab-on {
+      background: rgba(0, 255, 136, 0.2);
+      border-color: rgba(0, 255, 136, 0.6);
+      color: #00ff88;
+    }
+    .bbv-scrub { width: 100%; accent-color: #00ff88; cursor: pointer; }
+    .bbv-scrub[disabled] { opacity: 0.35; cursor: default; }
     #config-panel, #drone-manager-panel {
       width: 250px;
       max-height: 60vh;
@@ -475,7 +592,7 @@
     }
     /* Clean-feed mode (H): only the camera view and the hint line remain.
        Transient status toasts stay too — they're feedback, not HUD. */
-    body.hud-hidden #ui-overlay > :not(#controls-help):not(#status-banner-stack) {
+    body.hud-hidden #ui-overlay > :not(#controls-help):not(#status-banner-stack):not(#help-overlay) {
       display: none !important;
     }
   </style>
@@ -501,7 +618,7 @@
       <div class="motor-rpm" id="rpm-br" style="bottom: 8px; right: 10px;">BR —</div>
     </div>
     <div id="controls-help">
-      WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | Space: Arm | R: Reset | V: Camera | 1-9: Drone | N: Drones | F: Mode | B: Airmode | T: Tuning | C: Config | M: Sound | L: Blackbox | U: Turtle | Y: Predict | K: Sun | H: HUD | X: Filter
+      <strong>?: All controls</strong> | WASD: Pitch/Roll | QE: Yaw | Shift/Ctrl: Throttle | Space: Arm | R: Reset | V: Camera | 1-9: Drone | N: Drones | F: Mode | B: Airmode | T: Tuning | C: Config | M: Sound | L: Blackbox | U: Turtle | Y: Predict | K: Sun | O: Autotune | J: Tune | H: HUD | X: Filter | Z: OSD | I: Radar | -: Weather | =: BB View | `: Settings | 0: Gates | ;: Ambient | ': Cine | ,: Shot | .: Clip | [: Ghost rec | ]: Ghost play | \: Race reset
     </div>
     <div id="sticks">
       <div class="stick-container">

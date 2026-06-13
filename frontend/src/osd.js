@@ -1,0 +1,261 @@
+// Goggles-style OSD overlay drawn on top of the FPV camera view. A single 2D
+// canvas sits over the WebGL canvas (never touching renderer.js) and is redrawn
+// each frame from the active drone's DroneState. The look is deliberately
+// analog-FPV: thin monospace glyphs, a translucent black stroke behind every
+// line so it stays legible over any scene, screen-edge anchoring, a centre
+// artificial horizon, and blinking warnings for low battery / crash.
+//
+// Live data comes from window.fpvSim.get_drone_state(id) via main.js, which
+// hands us the already-deserialized DroneStateRepr (vectors are plain {x,y,z}
+// objects, the orientation a {x,y,z,w} quaternion — the WASM Repr gotcha).
+//
+// Toggle: O-on-keyboard maps to 'toggleOsd' (input.js KEY_MAP) and the 'osd'
+// controller role (controller-mapping.js ROLE_ACTIONS). The canvas lives inside
+// #ui-overlay so clean-feed mode (H → body.hud-hidden) hides it like every
+// other HUD element, no special-casing required.
+
+// --- Pure formatting / geometry helpers (unit-tested in osd.test.js) ---------
+
+// Quaternion (body→world, z-up) to pitch/roll in degrees. Mirrors the euler
+// math ui.js uses for its debug panel so the numbers agree everywhere.
+export function quatToPitchRoll(q) {
+  const pitch = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+  const roll = Math.asin(Math.max(-1, Math.min(1, 2 * (q.w * q.y - q.z * q.x))));
+  const toDeg = 180 / Math.PI;
+  return { pitch: pitch * toDeg, roll: roll * toDeg };
+}
+
+// mAh drawn out of the pack so far (capacity − remaining), floored at 0 so a
+// rounding wobble never prints a negative.
+export function mahUsed(capacityMah, remainingMah) {
+  return Math.max(0, capacityMah - remainingMah);
+}
+
+// Pack charge as a 0..1 fraction; clamped and guards a zero/absent capacity.
+export function batteryFraction(remainingMah, capacityMah) {
+  if (!capacityMah || capacityMah <= 0) return 0;
+  return Math.max(0, Math.min(1, remainingMah / capacityMah));
+}
+
+// mm:ss flight timer; negative or NaN reads as 00:00.
+export function formatTimer(seconds) {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+// Throttle % from motor commands. DroneState carries no throttle channel, so we
+// proxy it with the mean motor target_rpm against a running peak — monotonic
+// with the stick and stable once the drone has spun up. peakRpm is threaded
+// back in by the caller so the proxy survives across frames.
+export function throttlePercent(motors, peakRpm) {
+  if (!motors || motors.length === 0) return { pct: 0, peakRpm: peakRpm || 0 };
+  let sum = 0;
+  for (const m of motors) sum += m.target_rpm;
+  const mean = sum / motors.length;
+  const peak = Math.max(peakRpm || 0, mean);
+  const pct = peak > 0 ? Math.round((mean / peak) * 100) : 0;
+  return { pct, peakRpm: peak };
+}
+
+// Per-cell voltage decides low/critical battery; a LiPo cell sits ~4.2 V full
+// and sags hard past 3.5 V/cell, so those are the warning gates.
+export function batteryWarning(voltage, cellCount) {
+  const cells = cellCount && cellCount > 0 ? cellCount : 1;
+  const perCell = voltage / cells;
+  if (perCell <= 3.3) return 'critical';
+  if (perCell <= 3.5) return 'low';
+  return 'ok';
+}
+
+// --- Live overlay ------------------------------------------------------------
+
+const COLOR_OK = '#00ff88';
+const COLOR_WARN = '#ffaa00';
+const COLOR_CRIT = '#ff3344';
+const COLOR_DIM = '#88ccff';
+
+let canvas = null;
+let ctx = null;
+let enabled = true;          // starts on; O / the osd role toggle it
+let armStartMs = null;       // performance.now() when the drone was last armed
+let heldTimerS = 0;          // last live timer value, held while disarmed
+let lastArmed = false;
+let peakRpm = 0;             // running throttle-proxy peak (see throttlePercent)
+let dpr = 1;
+
+function resize() {
+  if (!canvas) return;
+  dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  canvas.style.width = `${window.innerWidth}px`;
+  canvas.style.height = `${window.innerHeight}px`;
+}
+
+// Create the overlay canvas and park it inside #ui-overlay so the hud-hidden
+// rule scopes it for free. Idempotent: a second call (HMR) re-uses the element.
+export function initOsd() {
+  canvas = document.getElementById('osd-canvas');
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.id = 'osd-canvas';
+    Object.assign(canvas.style, {
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      width: '100%',
+      height: '100%',
+      pointerEvents: 'none', // read-only feed; never eats clicks
+      zIndex: '15',          // above telemetry text, below interactive panels
+    });
+    const overlay = document.getElementById('ui-overlay') || document.body;
+    overlay.appendChild(canvas);
+  }
+  ctx = canvas.getContext('2d');
+  resize();
+  window.addEventListener('resize', resize);
+}
+
+export function isOsdEnabled() { return enabled; }
+
+// Flip the overlay; clears the canvas on the way out so nothing lingers.
+export function toggleOsd() {
+  enabled = !enabled;
+  if (!enabled && ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  return enabled;
+}
+
+// Text with a translucent dark stroke behind it — the analog trick that keeps
+// thin glyphs readable over bright sky and dark ground alike.
+function label(text, x, y, color, align = 'left', size = 16) {
+  ctx.font = `bold ${size}px 'Courier New', monospace`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+// Pitch/roll ladder: a horizon line rolled and pitched like the real thing,
+// with a fixed centre reticle so the ground rotates around the aircraft.
+function drawHorizon(w, h, pitch, roll) {
+  const cx = w / 2;
+  const cy = h / 2;
+  // ~6 px per degree of pitch keeps a useful range on screen.
+  const pitchPx = Math.max(-h / 2, Math.min(h / 2, pitch * 6));
+  const half = Math.min(w, h) * 0.22;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((-roll * Math.PI) / 180);
+  ctx.translate(0, pitchPx);
+
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-half, 0); ctx.lineTo(-half * 0.3, 0);
+  ctx.moveTo(half * 0.3, 0); ctx.lineTo(half, 0);
+  ctx.stroke();
+
+  ctx.strokeStyle = COLOR_OK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-half, 0); ctx.lineTo(-half * 0.3, 0);
+  ctx.lineTo(-half * 0.3, 8); // small wingtip tick, betaflight-ladder style
+  ctx.moveTo(half * 0.3, 0); ctx.lineTo(half, 0);
+  ctx.moveTo(half * 0.3, 0); ctx.lineTo(half * 0.3, 8);
+  ctx.stroke();
+  ctx.restore();
+
+  // Fixed centre reticle (the aircraft).
+  ctx.strokeStyle = COLOR_WARN;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 18, cy); ctx.lineTo(cx - 6, cy);
+  ctx.moveTo(cx + 6, cy); ctx.lineTo(cx + 18, cy);
+  ctx.moveTo(cx, cy - 4); ctx.lineTo(cx, cy + 4);
+  ctx.stroke();
+}
+
+// Blink helper for warnings — ~2 Hz off wall-clock.
+function blinkOn() {
+  return Math.floor(performance.now() / 250) % 2 === 0;
+}
+
+// Draw a full OSD frame from the active drone's state. `config` supplies the
+// battery capacity / cell count the state object doesn't carry; `armed` is the
+// loop's arm flag (kept in sync with the FC, which self-disarms on a crash).
+export function updateOsd(state, config, armed) {
+  if (!ctx || !canvas) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!enabled || !state || !state.position) return;
+
+  // Logical (CSS-pixel) coordinate space regardless of DPR.
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  // Flight timer: runs from the arm transition, then holds its last value while
+  // disarmed so a landing reads as a lap time rather than snapping to zero.
+  const isArmed = !!(armed ?? state.armed);
+  if (isArmed && !lastArmed) armStartMs = performance.now();
+  lastArmed = isArmed;
+  if (isArmed && armStartMs !== null) {
+    heldTimerS = (performance.now() - armStartMs) / 1000;
+  }
+  const elapsedS = heldTimerS;
+
+  const battery = config?.battery || {};
+  const capacity = battery.capacity_mah || 0;
+  const cells = battery.cell_count || 1;
+  const used = mahUsed(capacity, state.battery_remaining_mah);
+  const warn = batteryWarning(state.battery_voltage, cells);
+  const thr = throttlePercent(state.motors, peakRpm);
+  peakRpm = thr.peakRpm;
+  const { pitch, roll } = quatToPitchRoll(state.orientation);
+
+  drawHorizon(w, h, pitch, roll);
+
+  // Bottom-left: pack + power. Voltage colour tracks the warning state and
+  // blinks once low/critical.
+  const vColor = warn === 'critical' ? COLOR_CRIT : warn === 'low' ? COLOR_WARN : COLOR_OK;
+  const vBlink = warn === 'ok' || blinkOn();
+  let by = h - 70;
+  if (vBlink) label(`${state.battery_voltage.toFixed(2)}V`, 16, by, vColor, 'left', 22);
+  by += 22;
+  label(`${(state.battery_current_a || 0).toFixed(1)}A  ${(state.battery_voltage * (state.battery_current_a || 0)).toFixed(0)}W`,
+    16, by, COLOR_DIM, 'left', 16);
+  by += 20;
+  label(`${used.toFixed(0)}/${capacity.toFixed(0)}mAh`, 16, by, COLOR_DIM, 'left', 16);
+
+  // Bottom-right: throttle.
+  label(`THR ${thr.pct}%`, w - 16, h - 24, COLOR_OK, 'right', 22);
+
+  // Top-left: flight mode + armed state.
+  const modeStr = (state.flight_mode || 'acro').toUpperCase() + (state.airmode ? '+AIR' : '');
+  label(modeStr, 16, 30, COLOR_DIM, 'left', 18);
+  label(isArmed ? 'ARMED' : 'DISARMED', 16, 54, isArmed ? COLOR_OK : COLOR_CRIT, 'left', 18);
+
+  // Top-centre: flight timer (the big readout pilots glance at).
+  label(formatTimer(elapsedS), w / 2, 32, COLOR_OK, 'center', 24);
+
+  // Top-right: pitch/roll attitude readout to pair with the ladder.
+  label(`P${pitch >= 0 ? '+' : ''}${pitch.toFixed(0)}  R${roll >= 0 ? '+' : ''}${roll.toFixed(0)}`,
+    w - 16, 30, COLOR_DIM, 'right', 16);
+
+  // Warnings — centred under the horizon, blinking, in priority order.
+  let wy = h / 2 + Math.min(w, h) * 0.22 + 40;
+  if (state.crashed) {
+    if (blinkOn()) label('*** CRASH ***', w / 2, wy, COLOR_CRIT, 'center', 26);
+    wy += 30;
+  }
+  if (warn === 'critical') {
+    if (blinkOn()) label('! BATTERY CRITICAL !', w / 2, wy, COLOR_CRIT, 'center', 22);
+  } else if (warn === 'low') {
+    if (blinkOn()) label('LOW BATTERY', w / 2, wy, COLOR_WARN, 'center', 20);
+  }
+}

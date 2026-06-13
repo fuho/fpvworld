@@ -19,6 +19,18 @@ import { showFatalError, isFatalErrorShown } from './error-overlay.js';
 import { buildWorldLayout } from './world-layout.js';
 import { showBanner, clearBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
+// --- Sprint features ---
+import { initOsd, updateOsd } from './osd.js';
+import { initMinimap, drawMinimap } from './minimap.js';
+import { GhostController } from './ghost.js';
+import { initHelpOverlay } from './help-overlay.js';
+import { maybeShowFirstRun } from './tutorial.js';
+import { initWeather, updateWeather } from './weather.js';
+import { initGateEditor } from './gate-editor.js';
+import { RaceTracker } from './race.js';
+import { loadBestLap, saveBestLap } from './course-store.js';
+import { updateRaceHud, flashLap } from './race-hud.js';
+import { updateAmbientAudio } from './ambient-audio.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -36,6 +48,11 @@ let renderer = null;
 let accumulator = 0;
 let lastTime = 0;
 let lastPredictionMs = 0;
+let ghost = null;          // race-your-ghost controller (set up in main())
+let race = null;           // lap-timing engine, built after the world loads
+let raceDroneName = null;  // re-seed best lap when the active drone changes
+let minimapGates = null;   // static world geometry cached for the radar overlay
+let minimapPad = null;
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
 // really adjusts it. null = not sampled yet (first frame must not push).
@@ -75,6 +92,9 @@ async function main() {
 
   sim = await initWasm();
   initInput();
+  // '?' opens the controls/keybindings reference; the Radio column reads the
+  // live mapping each render, so remaps show without a refresh.
+  initHelpOverlay(getControllerMapping);
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
@@ -82,7 +102,19 @@ async function main() {
   // its top face (the exact physics plateau) has nothing to z-fight.
   renderer.addLaunchPad(sim.get_launch_pad());
   renderer.addTerrain(sim.get_terrain());
-  renderer.addGates(sim.get_gates());
+  const gates = sim.get_gates();
+  renderer.addGates(gates);
+  // The gate editor (0 key) seeds its working course from this same track and
+  // drives the scene via renderer.setGates() once edited.
+  initGateEditor(sim, renderer);
+  // The gates double as a race course: the loop derives sequential passes from
+  // drone position vs gate planes each frame (no gate-pass event on the Rust
+  // side). Best lap is seeded per drone once the active drone is known.
+  race = new RaceTracker(gates, null);
+  // Corner radar/minimap: cache the immovable gates + pad; init from terrain.
+  minimapGates = gates;
+  minimapPad = sim.get_launch_pad();
+  initMinimap(sim.get_terrain());
   // The island lives in real time by default; the sun panel (K) changes it.
   renderer.setSunDate(new Date());
 
@@ -113,9 +145,24 @@ async function main() {
   setControllerId(sim.add_controller());
   sim.bind_controller(getControllerId(), 0);
 
+  // Weather & atmosphere layer (- panel / weather-cycle role): bolts onto the
+  // scene the sun already lit, so the base sky is correct from the first frame.
+  initWeather(renderer);
+
+  // Ghost replay ("race your ghost"): records the active drone's pose stream
+  // and replays the best/last run as a translucent clone.
+  ghost = new GhostController({
+    renderer,
+    getActiveDroneId,
+    getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
+  });
+
   // Console/debug handles (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
   window.fpvRenderer = renderer;
+  window.fpvGhost = ghost;
+  window.fpvRace = race;
+  window.fpvWeather = { initWeather, updateWeather };
 
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
@@ -136,8 +183,13 @@ async function main() {
   }, INPUT_POLL_MS);
 
   initTelemetryChart();
+  initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
 
   document.getElementById('loading').style.display = 'none';
+
+  // First-ever visit: pop the onboarding guide once (localStorage flag); later
+  // visits stay quiet (reopen via the 'tutorial' role / TX switch).
+  maybeShowFirstRun();
 
   lastTime = performance.now() / 1000;
   requestAnimationFrame(gameLoop);
@@ -182,7 +234,7 @@ function runFrame(now) {
   }
 
   const mergedActions = { ...gamepadActions, ...actions };
-  handleActions(mergedActions, { renderer, mapping, loopState });
+  handleActions(mergedActions, { renderer, mapping, loopState, ghost, race });
 
   const activeDroneId = getActiveDroneId();
 
@@ -249,6 +301,31 @@ function runFrame(now) {
     setWasCrashed(activeState.crashed);
   }
 
+  // Feed the ghost recorder + advance any active replay (cheap when idle).
+  if (ghost && activeState) {
+    ghost.onActiveState(activeState, now);
+  }
+
+  // Race / lap timing. Switching the active drone re-seeds the best lap from
+  // that drone's record and clears the live run (physics frame: x east, y
+  // north, z up).
+  if (race && activeState) {
+    const droneName = activeConfig?.name || null;
+    if (droneName !== raceDroneName) {
+      raceDroneName = droneName;
+      const best = loadBestLap(droneName);
+      race.bestLapMs = best ? best.bestLapMs : null;
+      race.reset();
+    }
+    const p = activeState.position;
+    const event = race.update([p.x, p.y, p.z], now);
+    if (event.lapCompleted) {
+      if (event.isBest) saveBestLap(droneName, event.lapMs);
+      flashLap(event.lapMs, event.isBest);
+    }
+    updateRaceHud(race.snapshot(now), now);
+  }
+
   updateUI(
     activeState,
     activeConfig?.name || 'Unknown',
@@ -262,9 +339,15 @@ function runFrame(now) {
   );
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);
+  updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
+  updateOsd(activeState, activeConfig, isArmed());
+  updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
 
   renderer.render();
   renderer.renderDebug();
+  // Corner radar overlay (no-op while toggled off): centers on the active
+  // drone and plots the other craft, gates, pad, and the island shore.
+  drawMinimap(sim, activeDroneId, minimapGates, minimapPad);
 }
 
 // Guard the loop body so a Rust panic (RuntimeError: unreachable) or any

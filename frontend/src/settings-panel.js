@@ -1,0 +1,342 @@
+// Unified Settings panel (I key, or a mapped TX switch via the `settings`
+// role): one place to view, reset, export and import every persisted
+// preference the app keeps in localStorage. Back up a setup to a single JSON
+// file, share it, or wipe back to defaults — without hunting through the
+// individual panels (audio, tunes, controller mapping, filter, sun).
+//
+// Design notes:
+//  - Storage is injected (defaults to the global localStorage) so the
+//    collection/export/import logic is pure and unit-testable in Node.
+//  - We never rename or reshape the underlying keys. Export captures the raw
+//    stored strings verbatim; import writes them back verbatim. A round-trip
+//    is therefore lossless and forward-compatible with future key additions.
+//  - Keys are described by a small SCHEMA of exact names and prefixes. Only
+//    keys that match the schema are surfaced/exported, so we never leak
+//    unrelated localStorage entries some other script on the page may have set.
+
+import { flashBanner } from './status-banner.js';
+
+// The app's persisted-preference keys. Mirrors the constants defined in their
+// owning modules (kept in sync deliberately — see each `owner` note). `prefix`
+// entries match any key starting with that string (per-controller / per-drone).
+//
+//   exact   — a single fixed key
+//   prefix  — a family of keys (one per controller id, one per drone name, …)
+//   safe    — surfaced for reset/export. All current keys are safe to wipe;
+//             the flag exists so a future "device token" style key could be
+//             excluded from the bulk reset without disappearing from view.
+export const SETTINGS_SCHEMA = [
+  { id: 'audioParams', kind: 'exact', key: 'fpvsim.audioParams', label: 'Audio engine parameters', owner: 'motor-audio.js', safe: true },
+  { id: 'fpvFilter', kind: 'exact', key: 'fpv_filter_mode', label: 'FPV camera filter mode', owner: 'fpv-filter.js', safe: true },
+  { id: 'controllerMapping', kind: 'prefix', key: 'controller_mapping_', label: 'Controller mappings', owner: 'controller-mapping.js', safe: true },
+  { id: 'tunes', kind: 'prefix', key: 'fpvsim_tunes_', label: 'Saved PID tunes (per drone)', owner: 'tune-store.js', safe: true },
+  { id: 'audiolabMidi', kind: 'exact', key: 'fpvsim.audiolab.midi', label: 'AudioLab MIDI mapping', owner: 'audiolab/midi.js', safe: true },
+  { id: 'audiolabSnapshots', kind: 'exact', key: 'fpvsim.audiolab.snapshots', label: 'AudioLab snapshots', owner: 'audiolab/main.js', safe: true },
+  { id: 'audiolabPresets', kind: 'exact', key: 'fpvsim.audiolab.presets', label: 'AudioLab presets', owner: 'audiolab/main.js', safe: true },
+  { id: 'audiolabTakeover', kind: 'exact', key: 'fpvsim.audiolab.takeover', label: 'AudioLab soft-takeover', owner: 'audiolab/main.js', safe: true },
+];
+
+// Marker embedded in exported files so import can sanity-check what it's eating.
+export const EXPORT_FORMAT = 'fpvsim.settings';
+export const EXPORT_VERSION = 1;
+
+// Resolve the storage to use. Only `undefined` (arg omitted) falls back to the
+// global localStorage; an explicit `null` means "no storage" so callers can
+// opt out, and SSR/Node without a localStorage degrades to null too.
+function getStorage(storage) {
+  if (storage !== undefined) return storage;
+  return typeof localStorage !== 'undefined' ? localStorage : null;
+}
+
+// Enumerate every key currently in storage. Works with the real Storage object
+// (enumerable own keys) and with the length/key(i) Storage API; returns [] if
+// neither is available so callers degrade gracefully.
+export function listStorageKeys(storage) {
+  const s = getStorage(storage);
+  if (!s) return [];
+  const seen = new Set();
+  // Own enumerable keys (real localStorage exposes its keys this way).
+  try {
+    for (const k of Object.keys(s)) seen.add(k);
+  } catch { /* not enumerable */ }
+  // length/key(i) fallback for stubs/proxies that don't enumerate.
+  try {
+    const n = typeof s.length === 'number' ? s.length : 0;
+    for (let i = 0; i < n; i++) {
+      const k = s.key(i);
+      if (k != null) seen.add(k);
+    }
+  } catch { /* no key()/length */ }
+  return Array.from(seen);
+}
+
+// Does `key` belong to schema entry `entry`?
+function keyMatchesEntry(key, entry) {
+  return entry.kind === 'prefix' ? key.startsWith(entry.key) : key === entry.key;
+}
+
+// The real keys present in storage, grouped by schema entry. Each group lists
+// the concrete keys it matched and their count (a prefix entry can match many).
+// Keys that match no schema entry are ignored — we only touch what we own.
+export function collectSettings(storage) {
+  const s = getStorage(storage);
+  const present = listStorageKeys(s);
+  const groups = [];
+  for (const entry of SETTINGS_SCHEMA) {
+    const keys = present.filter(k => keyMatchesEntry(k, entry)).sort();
+    groups.push({ ...entry, keys, count: keys.length });
+  }
+  return groups;
+}
+
+// Every concrete safe key currently present (flattened, deduped). Used by
+// "reset all" and as the export key set.
+export function collectSafeKeys(storage) {
+  const keys = new Set();
+  for (const g of collectSettings(storage)) {
+    if (!g.safe) continue;
+    for (const k of g.keys) keys.add(k);
+  }
+  return Array.from(keys).sort();
+}
+
+// Build the export payload: a portable JSON object with the raw stored values
+// keyed verbatim. Only safe, schema-matched keys are captured.
+export function buildExport(storage) {
+  const s = getStorage(storage);
+  const data = {};
+  for (const key of collectSafeKeys(s)) {
+    const v = s.getItem(key);
+    if (v != null) data[key] = v;
+  }
+  return {
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    data,
+  };
+}
+
+// Validate a parsed import payload. Returns { ok, error?, data? } where data is
+// the verbatim key/value map. Accepts either our wrapped format or a bare
+// key/value object (so a hand-written file still works), but always restricts
+// the keys written to schema-matched safe ones.
+export function validateImport(payload) {
+  if (payload == null || typeof payload !== 'object') {
+    return { ok: false, error: 'Not a JSON object' };
+  }
+  // Wrapped format: { format, version, data }. Bare format: a flat object.
+  let raw = payload;
+  if (payload.format !== undefined || payload.data !== undefined) {
+    if (payload.format !== EXPORT_FORMAT) {
+      return { ok: false, error: `Unrecognised format (${String(payload.format)})` };
+    }
+    if (payload.data == null || typeof payload.data !== 'object') {
+      return { ok: false, error: 'Missing "data" object' };
+    }
+    raw = payload.data;
+  }
+  const data = {};
+  let kept = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== 'string') continue; // stored values are always strings
+    const entry = SETTINGS_SCHEMA.find(e => e.safe && keyMatchesEntry(k, e));
+    if (!entry) continue; // ignore foreign keys
+    data[k] = v;
+    kept++;
+  }
+  if (kept === 0) return { ok: false, error: 'No recognised settings keys in file' };
+  return { ok: true, data, count: kept };
+}
+
+// Apply a validated import to storage. Returns the number of keys written.
+// Verbatim write — values keep the exact shape their owning module expects.
+export function applyImport(parsed, storage) {
+  const s = getStorage(storage);
+  if (!s) return 0;
+  let n = 0;
+  for (const [k, v] of Object.entries(parsed.data)) {
+    s.setItem(k, v);
+    n++;
+  }
+  return n;
+}
+
+// Remove every safe, schema-matched key. Returns the number removed.
+export function resetAllSettings(storage) {
+  const s = getStorage(storage);
+  if (!s) return 0;
+  const keys = collectSafeKeys(s);
+  for (const k of keys) s.removeItem(k);
+  return keys.length;
+}
+
+// Parse + validate + apply in one shot from a raw file string. Returns the
+// validateImport result, with `applied` set on success.
+export function importFromString(text, storage) {
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return { ok: false, error: 'File is not valid JSON' };
+  }
+  const result = validateImport(payload);
+  if (!result.ok) return result;
+  result.applied = applyImport(result, storage);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// DOM panel. Kept out of the pure logic above so tests never touch the DOM.
+// ---------------------------------------------------------------------------
+
+let panelEl = null;
+let visible = false;
+
+const PANEL_STYLE = {
+  position: 'absolute',
+  top: '70px',
+  right: '12px',
+  width: '320px',
+  maxHeight: 'calc(100vh - 120px)',
+  overflowY: 'auto',
+  padding: '12px 14px',
+  background: 'rgba(20, 20, 40, 0.94)',
+  border: '1px solid #2a2a4a',
+  borderRadius: '6px',
+  font: '12px monospace',
+  color: '#cfe3ff',
+  zIndex: 31,
+  pointerEvents: 'auto',
+};
+
+function styleButton(b) {
+  Object.assign(b.style, {
+    background: '#22224a',
+    color: '#cfe3ff',
+    border: '1px solid #3a3a6a',
+    borderRadius: '4px',
+    margin: '2px',
+    padding: '4px 10px',
+    cursor: 'pointer',
+    font: 'inherit',
+  });
+}
+
+function timestampedName() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  return `fpvsim-settings_${stamp}.json`;
+}
+
+function triggerDownload(filename, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function renderList(listEl) {
+  listEl.innerHTML = '';
+  const groups = collectSettings();
+  for (const g of groups) {
+    const row = document.createElement('div');
+    Object.assign(row.style, {
+      display: 'flex', justifyContent: 'space-between',
+      padding: '3px 0', borderBottom: '1px solid #1c1c38',
+    });
+    const left = document.createElement('span');
+    left.textContent = g.label;
+    const right = document.createElement('span');
+    right.style.color = g.count ? '#8fe39f' : '#667';
+    right.textContent = g.count ? (g.kind === 'prefix' ? `${g.count} saved` : 'set') : '—';
+    row.appendChild(left);
+    row.appendChild(right);
+    listEl.appendChild(row);
+  }
+}
+
+function buildPanel() {
+  panelEl = document.createElement('div');
+  panelEl.id = 'settings-panel';
+  panelEl.innerHTML = `
+    <div class="settings-title" style="font-weight:bold;margin-bottom:8px;">SETTINGS — saved preferences</div>
+    <div id="settings-list" style="margin-bottom:10px;"></div>
+    <div class="settings-row" style="display:flex;flex-wrap:wrap;">
+      <button id="settings-export">Export…</button>
+      <button id="settings-import">Import…</button>
+      <button id="settings-reset" style="margin-left:auto;">Reset all</button>
+    </div>
+    <input type="file" id="settings-file" accept="application/json,.json" style="display:none;">
+    <div id="settings-status" style="margin-top:8px;min-height:1.2em;color:#8fe39f;"></div>
+  `;
+  Object.assign(panelEl.style, PANEL_STYLE);
+  (document.getElementById('ui-overlay') || document.body).appendChild(panelEl);
+
+  for (const b of panelEl.querySelectorAll('button')) styleButton(b);
+  panelEl.querySelector('#settings-reset').style.borderColor = '#6a3a3a';
+
+  const listEl = panelEl.querySelector('#settings-list');
+  const statusEl = panelEl.querySelector('#settings-status');
+  const fileEl = panelEl.querySelector('#settings-file');
+  const setStatus = (msg, ok = true) => {
+    statusEl.textContent = msg;
+    statusEl.style.color = ok ? '#8fe39f' : '#ff8888';
+  };
+
+  panelEl.querySelector('#settings-export').addEventListener('click', () => {
+    const payload = buildExport();
+    const n = Object.keys(payload.data).length;
+    if (n === 0) { setStatus('Nothing saved yet to export', false); return; }
+    triggerDownload(timestampedName(), JSON.stringify(payload, null, 2));
+    setStatus(`Exported ${n} setting${n === 1 ? '' : 's'}`);
+  });
+
+  panelEl.querySelector('#settings-import').addEventListener('click', () => fileEl.click());
+  fileEl.addEventListener('change', () => {
+    const file = fileEl.files && fileEl.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = importFromString(String(reader.result));
+      if (result.ok) {
+        setStatus(`Imported ${result.applied} setting${result.applied === 1 ? '' : 's'} — reload to apply`);
+        renderList(listEl);
+        flashBanner('settings-import', 'Settings imported — reload the page to apply');
+      } else {
+        setStatus(`Import failed: ${result.error}`, false);
+      }
+    };
+    reader.onerror = () => setStatus('Could not read file', false);
+    reader.readAsText(file);
+    fileEl.value = ''; // allow re-importing the same file
+  });
+
+  panelEl.querySelector('#settings-reset').addEventListener('click', () => {
+    const keys = collectSafeKeys();
+    if (keys.length === 0) { setStatus('Nothing to reset', false); return; }
+    const ok = (typeof confirm === 'function')
+      ? confirm(`Reset all ${keys.length} saved preference key${keys.length === 1 ? '' : 's'} to defaults?\n\nThis clears audio, tunes, controller mappings and filter settings. Reload to take effect.`)
+      : true;
+    if (!ok) return;
+    const n = resetAllSettings();
+    renderList(listEl);
+    setStatus(`Reset ${n} key${n === 1 ? '' : 's'} — reload to apply`);
+    flashBanner('settings-reset', 'Settings reset — reload the page to apply');
+  });
+
+  return listEl;
+}
+
+// Toggle the panel (I key / mapped `settings` role). Mirrors the other panels'
+// toggle idiom in flight-actions.js.
+export function toggleSettingsPanel() {
+  visible = !visible;
+  if (!panelEl) {
+    const listEl = buildPanel();
+    renderList(listEl);
+  } else {
+    renderList(panelEl.querySelector('#settings-list'));
+  }
+  panelEl.style.display = visible ? 'block' : 'none';
+}

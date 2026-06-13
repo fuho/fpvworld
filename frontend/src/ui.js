@@ -75,8 +75,11 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     ${predictionHorizon ? `<div style="color: #00e5ff">PREDICT ${predictionHorizon}s (Y)</div>` : ''}
   `;
 
-  const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW' };
-  cameraModeEl.textContent = `${cameraLabels[cameraMode] || cameraMode.toUpperCase()} ${cameraAngle}°`;
+  const cameraLabels = { fpv: 'FIRST PERSON VIEW', spv: 'THIRD PERSON VIEW', global: 'GLOBAL VIEW', cine: 'CINEMATIC VIEW' };
+  // The cine cam is a spectator rig, not the gimbal feed — the angle readout
+  // (the radio's commanded tilt) doesn't apply, so drop it in cine mode.
+  const label = cameraLabels[cameraMode] || cameraMode.toUpperCase();
+  cameraModeEl.textContent = cameraMode === 'cine' ? label : `${label} ${cameraAngle}°`;
 
   if (debugInfoEl) {
     let totalThrust = 0;

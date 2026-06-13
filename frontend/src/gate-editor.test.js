@@ -1,0 +1,301 @@
+/**
+ * Tests for the pure course-data model in gate-editor.js. These cover only the
+ * DOM-free helpers (gate edits, yaw recompute, course (de)serialization, and
+ * storage against an injectable store) — the panel UI and key/role wiring are
+ * browser-only and exercised by hand.
+ */
+
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  GATE_SIZES, SCHEMA_VERSION, STORAGE_KEY,
+  makeGate, cloneGates, addGate, deleteGate, updateGate, moveGate,
+  reorderGate, recomputeYaws,
+  serializeCourse, deserializeCourse, loadCourses, saveCourse, deleteCourse,
+} from './gate-editor.js';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// A simple Map-backed store with the localStorage methods the module uses.
+function makeStore(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, v); },
+    removeItem: (k) => { map.delete(k); },
+    _map: map,
+  };
+}
+
+function g(center, yaw = 0, radius = 1.5, tube = 0.08) {
+  return { center, yaw_rad: yaw, radius_m: radius, tube_radius_m: tube };
+}
+
+// ---------------------------------------------------------------------------
+// makeGate / cloneGates
+// ---------------------------------------------------------------------------
+
+describe('makeGate', () => {
+  it('uses the medium preset by default', () => {
+    const gate = makeGate([1, 2, 3]);
+    expect(gate.center).toEqual([1, 2, 3]);
+    expect(gate.radius_m).toBe(GATE_SIZES.medium.radius_m);
+    expect(gate.tube_radius_m).toBe(GATE_SIZES.medium.tube_radius_m);
+    expect(gate.yaw_rad).toBe(0);
+  });
+
+  it('applies a named size preset', () => {
+    expect(makeGate([0, 0, 0], 'small').radius_m).toBe(GATE_SIZES.small.radius_m);
+    expect(makeGate([0, 0, 0], 'large').radius_m).toBe(GATE_SIZES.large.radius_m);
+  });
+
+  it('falls back to medium for an unknown size', () => {
+    expect(makeGate([0, 0, 0], 'huge').radius_m).toBe(GATE_SIZES.medium.radius_m);
+  });
+
+  it('copies the center array (no aliasing)', () => {
+    const c = [1, 2, 3];
+    const gate = makeGate(c);
+    c[0] = 99;
+    expect(gate.center[0]).toBe(1);
+  });
+});
+
+describe('cloneGates', () => {
+  it('deep-copies centers so edits do not leak back', () => {
+    const src = [g([1, 2, 3])];
+    const copy = cloneGates(src);
+    copy[0].center[0] = 99;
+    copy[0].yaw_rad = 5;
+    expect(src[0].center[0]).toBe(1);
+    expect(src[0].yaw_rad).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// add / delete / update / move (immutable)
+// ---------------------------------------------------------------------------
+
+describe('addGate', () => {
+  it('appends without mutating the input', () => {
+    const gates = [g([0, 0, 0])];
+    const next = addGate(gates, g([1, 1, 1]));
+    expect(next).toHaveLength(2);
+    expect(gates).toHaveLength(1);
+  });
+});
+
+describe('deleteGate', () => {
+  it('removes the gate at index', () => {
+    const gates = [g([0, 0, 0]), g([1, 1, 1]), g([2, 2, 2])];
+    const next = deleteGate(gates, 1);
+    expect(next.map((x) => x.center[0])).toEqual([0, 2]);
+  });
+
+  it('returns the list unchanged for an out-of-range index', () => {
+    const gates = [g([0, 0, 0])];
+    expect(deleteGate(gates, 5)).toBe(gates);
+    expect(deleteGate(gates, -1)).toBe(gates);
+  });
+});
+
+describe('updateGate', () => {
+  it('merges a patch into the gate at index', () => {
+    const gates = [g([0, 0, 0]), g([1, 1, 1])];
+    const next = updateGate(gates, 1, { yaw_rad: 2 });
+    expect(next[1].yaw_rad).toBe(2);
+    expect(next[1].center).toEqual([1, 1, 1]);
+    expect(gates[1].yaw_rad).toBe(0); // input untouched
+  });
+
+  it('ignores an out-of-range index', () => {
+    const gates = [g([0, 0, 0])];
+    expect(updateGate(gates, 9, { yaw_rad: 1 })).toBe(gates);
+  });
+});
+
+describe('moveGate', () => {
+  it('translates the center by the delta', () => {
+    const gates = [g([1, 2, 3])];
+    const next = moveGate(gates, 0, [10, -1, 0.5]);
+    expect(next[0].center).toEqual([11, 1, 3.5]);
+    expect(gates[0].center).toEqual([1, 2, 3]); // input untouched
+  });
+
+  it('ignores an out-of-range index', () => {
+    const gates = [g([0, 0, 0])];
+    expect(moveGate(gates, 3, [1, 1, 1])).toBe(gates);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// reorderGate
+// ---------------------------------------------------------------------------
+
+describe('reorderGate', () => {
+  const gates = [g([0, 0, 0]), g([1, 0, 0]), g([2, 0, 0]), g([3, 0, 0])];
+
+  it('moves a gate earlier', () => {
+    const next = reorderGate(gates, 2, 0);
+    expect(next.map((x) => x.center[0])).toEqual([2, 0, 1, 3]);
+  });
+
+  it('moves a gate later', () => {
+    const next = reorderGate(gates, 0, 2);
+    expect(next.map((x) => x.center[0])).toEqual([1, 2, 0, 3]);
+  });
+
+  it('clamps the target index to the ends', () => {
+    expect(reorderGate(gates, 3, 99).map((x) => x.center[0])).toEqual([0, 1, 2, 3]);
+    expect(reorderGate(gates, 0, -5).map((x) => x.center[0])).toEqual([0, 1, 2, 3]);
+  });
+
+  it('is a no-op when from === clamped to', () => {
+    expect(reorderGate(gates, 1, 1)).toBe(gates);
+  });
+
+  it('ignores an out-of-range from', () => {
+    expect(reorderGate(gates, 9, 0)).toBe(gates);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// recomputeYaws — atan2(east, north): +x faces +pi/2, +y faces 0
+// ---------------------------------------------------------------------------
+
+describe('recomputeYaws', () => {
+  it('points each gate at the next (east → +pi/2)', () => {
+    const gates = [g([0, 0, 0]), g([5, 0, 0])];
+    const next = recomputeYaws(gates);
+    expect(next[0].yaw_rad).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it('points north as yaw 0', () => {
+    const gates = [g([0, 0, 0]), g([0, 5, 0]), g([0, 10, 0])];
+    const next = recomputeYaws(gates);
+    expect(next[0].yaw_rad).toBeCloseTo(0, 6);
+    expect(next[1].yaw_rad).toBeCloseTo(0, 6);
+  });
+
+  it('gives the last gate the previous heading', () => {
+    const gates = [g([0, 0, 0]), g([5, 0, 0]), g([10, 0, 0])];
+    const next = recomputeYaws(gates);
+    expect(next[2].yaw_rad).toBeCloseTo(next[1].yaw_rad, 6);
+  });
+
+  it('leaves a single gate (or empty) untouched but cloned', () => {
+    const one = [g([1, 2, 3], 0.7)];
+    const next = recomputeYaws(one);
+    expect(next[0].yaw_rad).toBe(0.7);
+    expect(next).not.toBe(one);
+    expect(recomputeYaws([])).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// serialize / deserialize
+// ---------------------------------------------------------------------------
+
+describe('serializeCourse', () => {
+  it('wraps gates with schema + trimmed name', () => {
+    const env = serializeCourse('  My Track  ', [g([1, 2, 3])]);
+    expect(env.schema).toBe(SCHEMA_VERSION);
+    expect(env.name).toBe('My Track');
+    expect(env.gates).toHaveLength(1);
+  });
+
+  it('clones gates so later edits do not mutate the envelope', () => {
+    const gates = [g([1, 2, 3])];
+    const env = serializeCourse('t', gates);
+    gates[0].center[0] = 99;
+    expect(env.gates[0].center[0]).toBe(1);
+  });
+});
+
+describe('deserializeCourse', () => {
+  it('round-trips a serialized course', () => {
+    const env = serializeCourse('Loop', [g([1, 2, 3], 0.5, 2.5, 0.12)]);
+    const { name, gates } = deserializeCourse(env);
+    expect(name).toBe('Loop');
+    expect(gates[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12 });
+  });
+
+  it('fills sane defaults for missing optional fields', () => {
+    const { gates } = deserializeCourse({ schema: SCHEMA_VERSION, name: 'x', gates: [{ center: [0, 0, 0] }] });
+    expect(gates[0].yaw_rad).toBe(0);
+    expect(gates[0].radius_m).toBe(GATE_SIZES.medium.radius_m);
+    expect(gates[0].tube_radius_m).toBe(GATE_SIZES.medium.tube_radius_m);
+  });
+
+  it('throws on the wrong schema', () => {
+    expect(() => deserializeCourse({ schema: 999, gates: [] })).toThrow(/schema/);
+  });
+
+  it('throws when gates is not an array', () => {
+    expect(() => deserializeCourse({ schema: SCHEMA_VERSION, gates: 'nope' })).toThrow(/gates array/);
+  });
+
+  it('throws on a non-object', () => {
+    expect(() => deserializeCourse(null)).toThrow(/not an object/);
+  });
+
+  it('throws on an invalid center', () => {
+    const bad = { schema: SCHEMA_VERSION, gates: [{ center: [0, 0] }] };
+    expect(() => deserializeCourse(bad)).toThrow(/invalid center/);
+    const nan = { schema: SCHEMA_VERSION, gates: [{ center: [0, NaN, 0] }] };
+    expect(() => deserializeCourse(nan)).toThrow(/invalid center/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// storage: loadCourses / saveCourse / deleteCourse (injectable store)
+// ---------------------------------------------------------------------------
+
+describe('course storage', () => {
+  let store;
+  beforeEach(() => { store = makeStore(); });
+
+  it('returns an empty map when nothing is stored', () => {
+    expect(loadCourses(store)).toEqual({});
+  });
+
+  it('saves and reloads a named course', () => {
+    saveCourse(store, 'Track A', [g([1, 2, 3])]);
+    const courses = loadCourses(store);
+    expect(Object.keys(courses)).toEqual(['Track A']);
+    const { gates } = deserializeCourse(courses['Track A']);
+    expect(gates[0].center).toEqual([1, 2, 3]);
+  });
+
+  it('writes under the shared STORAGE_KEY', () => {
+    saveCourse(store, 'X', [g([0, 0, 0])]);
+    expect(store._map.has(STORAGE_KEY)).toBe(true);
+  });
+
+  it('trims the name and rejects an empty one', () => {
+    saveCourse(store, '  Spaced  ', [g([0, 0, 0])]);
+    expect(Object.keys(loadCourses(store))).toEqual(['Spaced']);
+    expect(() => saveCourse(store, '   ', [])).toThrow(/name is required/);
+  });
+
+  it('overwrites an existing course of the same name', () => {
+    saveCourse(store, 'Dup', [g([1, 1, 1])]);
+    saveCourse(store, 'Dup', [g([2, 2, 2]), g([3, 3, 3])]);
+    const { gates } = deserializeCourse(loadCourses(store)['Dup']);
+    expect(gates).toHaveLength(2);
+    expect(gates[0].center).toEqual([2, 2, 2]);
+  });
+
+  it('deletes a named course', () => {
+    saveCourse(store, 'A', [g([0, 0, 0])]);
+    saveCourse(store, 'B', [g([1, 1, 1])]);
+    deleteCourse(store, 'A');
+    expect(Object.keys(loadCourses(store))).toEqual(['B']);
+  });
+
+  it('tolerates corrupt stored JSON (returns empty map)', () => {
+    store.setItem(STORAGE_KEY, '{not valid json');
+    expect(loadCourses(store)).toEqual({});
+  });
+});

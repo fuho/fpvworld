@@ -22,6 +22,17 @@ import { toggleSunPanel } from './sun-panel.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio } from './motor-audio.js';
 import { flashBanner } from './status-banner.js';
+// --- Sprint feature modules (overlays, cameras, capture, replay, race) ---
+import { toggleOsd } from './osd.js';
+import { toggleMinimap } from './minimap.js';
+import { toggleHelp } from './help-overlay.js';
+import { toggleTutorial } from './tutorial.js';
+import { toggleWeatherPanel, cycleWeather } from './weather.js';
+import { toggleSettingsPanel } from './settings-panel.js';
+import { captureScreenshot, toggleClipRecording } from './capture.js';
+import { toggleGateEditor } from './gate-editor.js';
+import { toggleBlackboxViewer } from './blackbox-viewer.js';
+import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 
 // Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
 export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
@@ -56,7 +67,7 @@ function downloadBlackbox() {
 // renderer, the active mapping, and the mutable `loopState` { paused,
 // predictionHorizon }.
 export function handleActions(mergedActions, ctx) {
-  const { renderer, mapping, loopState } = ctx;
+  const { renderer, mapping, loopState, ghost, race } = ctx;
   const sim = getSimRef();
   const activeDroneId = getActiveDroneId();
 
@@ -65,6 +76,7 @@ export function handleActions(mergedActions, ctx) {
       setArmed(true);
       sim.arm_drone(activeDroneId);
       enableMotorAudio(); // the arm keypress is the user gesture audio needs
+      enableAmbientAudio(); // same gesture brings the island soundscape up
     } else {
       setArmed(false);
       sim.disarm_drone(activeDroneId);
@@ -73,6 +85,10 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleAudio) {
     toggleMotorAudio();
+  }
+
+  if (mergedActions.toggleAmbientAudio) {
+    flashBanner('ambient-audio', `Ambient: ${toggleAmbientAudio() ? 'ON' : 'off'}`);
   }
 
   if (mergedActions.cycleFlightMode) {
@@ -174,6 +190,84 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleSunPanel) {
     toggleSunPanel(renderer);
+  }
+
+  // --- Sprint features (overlays / cameras / capture / replay / race) -------
+  if (mergedActions.toggleOsd) {
+    flashBanner('osd', `OSD ${toggleOsd() ? 'ON' : 'OFF'}`);
+  }
+
+  if (mergedActions.toggleMinimap) {
+    flashBanner('minimap', `Radar: ${toggleMinimap() ? 'ON' : 'OFF'}`);
+  }
+
+  // Cinematic/spectator cameras: jump into cine mode if elsewhere, else cycle
+  // the beauty presets. The banner names the active shot.
+  if (mergedActions.cycleCinePreset) {
+    flashBanner('cine-cam', `Cine: ${renderer.cycleCinePreset()}`);
+  }
+
+  if (mergedActions.toggleWeatherPanel) {
+    toggleWeatherPanel();
+  }
+
+  if (mergedActions.cycleWeather) {
+    flashBanner('weather', `Weather: ${cycleWeather()}`);
+  }
+
+  // Inline blackbox chart viewer: snapshots the active drone's recorded
+  // session and plots it in-app — no .bbl export / Explorer round-trip.
+  if (mergedActions.toggleBlackboxViewer) {
+    toggleBlackboxViewer({ getFrames: () => sim.get_blackbox_frames(getActiveDroneId()) });
+  }
+
+  if (mergedActions.toggleSettings) {
+    toggleSettingsPanel();
+  }
+
+  if (mergedActions.toggleGateEditor) {
+    toggleGateEditor(sim, renderer);
+  }
+
+  if (mergedActions.toggleTutorial) {
+    toggleTutorial();
+  }
+
+  // '?' opens the help overlay via its own keydown listener; this serves a TX
+  // switch mapped to the 'help' role.
+  if (mergedActions.toggleHelp) {
+    toggleHelp();
+  }
+
+  // Ghost replay: record the live run / race the saved ghost (ctx.ghost).
+  if (mergedActions.toggleGhostRecord && ghost) {
+    ghost.toggleRecording();
+  }
+  if (mergedActions.toggleGhostPlay && ghost) {
+    ghost.togglePlayback();
+  }
+
+  // Restart the lap timer; keeps the standing best lap (ctx.race).
+  if (mergedActions.raceReset && race) {
+    race.reset();
+  }
+
+  // Screenshot / clip recorder. capture forces a fresh draw and reads the
+  // WebGL buffer in the same task (the renderer runs without preserveDrawingBuffer).
+  if (mergedActions.screenshot) {
+    const ok = captureScreenshot({
+      canvas: renderer.canvas,
+      render: () => renderer.render(),
+      getLabel: () => droneManagerCtx.getDroneName(activeDroneId),
+    });
+    if (ok) flashBanner('capture', 'Screenshot saved');
+  }
+  if (mergedActions.toggleClipRecording) {
+    const recording = toggleClipRecording({
+      canvas: renderer.canvas,
+      getLabel: () => droneManagerCtx.getDroneName(activeDroneId),
+    });
+    flashBanner('capture', recording ? 'Recording clip…' : 'Clip saved');
   }
 
   if (mergedActions.cameraAnglePresetUp && mapping) {

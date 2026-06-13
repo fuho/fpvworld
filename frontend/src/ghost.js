@@ -1,0 +1,342 @@
+// Ghost replay — "race your own best run".
+//
+// While you fly, recordSample() captures the active drone's pose (position +
+// orientation quaternion + a monotonic timestamp) into a buffer. On demand the
+// buffer is played back as a TRANSLUCENT clone drone (renderer.addGhostDrone)
+// flying the exact recorded path alongside your live craft, so you can chase a
+// previous attempt.
+//
+// The record/sample/interpolation core is pure and side-effect free (no DOM,
+// no localStorage, no three.js) so it unit-tests cleanly; the GhostController
+// class at the bottom is the thin stateful shell the game loop drives. Poses
+// are kept in the physics body frame exactly as the sim reports them, so the
+// renderer applies the same frame mapping it uses for the live drone — ghost
+// and live always agree.
+
+import { flashBanner } from './status-banner.js';
+
+const STORAGE_KEY = 'ghost_runs_v1';
+// Cap recording length so a forgotten recorder can't grow unbounded. At ~50 Hz
+// (see SAMPLE_MIN_DT) this is ~10 minutes of flight.
+const MAX_SAMPLES = 30000;
+// Don't store a sample more often than this — the loop runs far faster than we
+// need for smooth playback, and interpolation fills the gaps. 20 ms = 50 Hz.
+const SAMPLE_MIN_DT = 0.02;
+
+// ---------------------------------------------------------------------------
+// Pure core
+// ---------------------------------------------------------------------------
+
+// Pull a compact, plain-object pose out of a sim drone-state. Returns null if
+// the state lacks the fields we need (e.g. before the first physics step), so
+// callers can simply skip it. `time` is the caller's monotonic clock (seconds).
+export function poseFromState(state, time) {
+  if (!state || !state.position || !state.orientation) return null;
+  const p = state.position;
+  const o = state.orientation;
+  return {
+    t: time,
+    position: { x: p.x, y: p.y, z: p.z },
+    orientation: { x: o.x, y: o.y, z: o.z, w: o.w },
+  };
+}
+
+// Append `pose` to `samples` if enough time has elapsed since the last one.
+// Returns true if it was stored. Decoupling the rate-limit keeps the loop from
+// flooding the buffer regardless of frame rate. The buffer's timestamps are
+// rebased so the first sample sits at t = 0 (a run is relative time).
+export function appendSample(samples, pose, minDt = SAMPLE_MIN_DT, maxSamples = MAX_SAMPLES) {
+  if (!pose) return false;
+  if (samples.length >= maxSamples) return false;
+  if (samples.length === 0) {
+    samples.push({ ...pose, t: 0 });
+    return true;
+  }
+  // Rebase against the run start (sample 0 is always t = 0).
+  const base = pose.t - samples._t0;
+  const last = samples[samples.length - 1];
+  if (base - last.t < minDt) return false;
+  samples.push({ ...pose, t: base });
+  return true;
+}
+
+// Create a fresh recording buffer. We stash the wall-clock start on the array
+// itself (_t0) so appendSample can rebase without a separate state object.
+export function newBuffer(startTime) {
+  const buf = [];
+  buf._t0 = startTime;
+  return buf;
+}
+
+// Total duration of a run in seconds (0 for empty / single-sample runs).
+export function runDuration(samples) {
+  if (!samples || samples.length === 0) return 0;
+  return samples[samples.length - 1].t;
+}
+
+// Spherical-linear interpolation between two unit quaternions. Plain math so
+// the core stays free of three.js. Handles the double-cover (negates b if the
+// dot is negative) and falls back to NLERP for nearly-parallel quats.
+export function slerp(a, b, t) {
+  let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  let bx = b.x, by = b.y, bz = b.z, bw = b.w;
+  if (dot < 0) { dot = -dot; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  if (dot > 0.9995) {
+    // Near-parallel: linear blend + normalize avoids a divide-by-~0.
+    return normalizeQuat({
+      x: a.x + (bx - a.x) * t,
+      y: a.y + (by - a.y) * t,
+      z: a.z + (bz - a.z) * t,
+      w: a.w + (bw - a.w) * t,
+    });
+  }
+  const theta0 = Math.acos(dot);
+  const theta = theta0 * t;
+  const sinTheta0 = Math.sin(theta0);
+  const s0 = Math.sin(theta0 - theta) / sinTheta0;
+  const s1 = Math.sin(theta) / sinTheta0;
+  return {
+    x: a.x * s0 + bx * s1,
+    y: a.y * s0 + by * s1,
+    z: a.z * s0 + bz * s1,
+    w: a.w * s0 + bw * s1,
+  };
+}
+
+function normalizeQuat(q) {
+  const len = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len };
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+// Index of the last sample whose timestamp is <= `t` (binary search; samples
+// are sorted by construction). Returns -1 if `t` precedes the first sample.
+export function findSampleIndex(samples, t) {
+  let lo = 0, hi = samples.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= t) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return ans;
+}
+
+// Pose of a run at relative time `t` (seconds), interpolated by timestamp for
+// smooth playback regardless of the recorded sample spacing. Clamps to the
+// endpoints outside the recorded span; returns null for an empty run.
+export function sampleAt(samples, t) {
+  if (!samples || samples.length === 0) return null;
+  if (t <= samples[0].t) return clonePose(samples[0]);
+  const last = samples[samples.length - 1];
+  if (t >= last.t) return clonePose(last);
+
+  const i = findSampleIndex(samples, t);
+  const a = samples[i];
+  const b = samples[i + 1];
+  const span = b.t - a.t;
+  const f = span > 0 ? (t - a.t) / span : 0;
+  return {
+    t,
+    position: {
+      x: lerp(a.position.x, b.position.x, f),
+      y: lerp(a.position.y, b.position.y, f),
+      z: lerp(a.position.z, b.position.z, f),
+    },
+    orientation: slerp(a.orientation, b.orientation, f),
+  };
+}
+
+function clonePose(s) {
+  return {
+    t: s.t,
+    position: { x: s.position.x, y: s.position.y, z: s.position.z },
+    orientation: { x: s.orientation.x, y: s.orientation.y, z: s.orientation.z, w: s.orientation.w },
+  };
+}
+
+// A run "scores" by how long it lasted *and* how far it travelled — a longer,
+// further flight beats a short hop. We use path length as the headline metric
+// so a tighter, faster line over the same course wins. Pure: no I/O.
+export function runDistance(samples) {
+  if (!samples || samples.length < 2) return 0;
+  let d = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1].position;
+    const b = samples[i].position;
+    d += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  }
+  return d;
+}
+
+// Is `candidate` a better run than `best`? A run with no incumbent always wins.
+// "Better" = longer travelled distance (the pilot flew further/cleaner before
+// crashing or stopping). Ties break on duration.
+export function isBetterRun(candidate, best) {
+  if (!candidate || candidate.length < 2) return false;
+  if (!best || best.length < 2) return true;
+  const dc = runDistance(candidate);
+  const db = runDistance(best);
+  if (Math.abs(dc - db) > 1e-6) return dc > db;
+  return runDuration(candidate) > runDuration(best);
+}
+
+// ---------------------------------------------------------------------------
+// Persistence (last + best run) — separated so it stays trivially mockable.
+// ---------------------------------------------------------------------------
+
+// Serialize a run for storage. Stored as the raw sample array plus a tiny
+// header; small enough to keep in localStorage even for long flights.
+export function serializeRun(samples, droneName) {
+  return JSON.stringify({
+    v: 1,
+    droneName: droneName || '',
+    duration: runDuration(samples),
+    distance: runDistance(samples),
+    samples,
+  });
+}
+
+export function deserializeRun(raw) {
+  try {
+    const data = JSON.parse(raw);
+    if (!data || !Array.isArray(data.samples)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function loadRuns(storage = globalThis.localStorage) {
+  try {
+    const raw = storage && storage.getItem(STORAGE_KEY);
+    if (!raw) return { last: null, best: null };
+    const data = JSON.parse(raw);
+    return {
+      last: data.last && Array.isArray(data.last.samples) ? data.last : null,
+      best: data.best && Array.isArray(data.best.samples) ? data.best : null,
+    };
+  } catch {
+    return { last: null, best: null };
+  }
+}
+
+export function saveRuns(runs, storage = globalThis.localStorage) {
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(runs));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GhostController — stateful shell the game loop drives.
+// ---------------------------------------------------------------------------
+//
+// Lifecycle the loop calls:
+//   onActiveState(state, now)  every frame: feeds the recorder + advances
+//                              playback, driving the renderer ghost.
+//   toggleRecording()          start/stop capturing the live drone.
+//   togglePlayback()           show/hide + (re)start the ghost replay.
+//
+// `deps` injects the renderer-facing side effects so the controller itself is
+// thin: { renderer, getActiveDroneId, getDroneName }.
+
+export class GhostController {
+  constructor(deps) {
+    this.deps = deps;
+    this.recording = false;
+    this.playing = false;
+    this.buffer = null;          // active recording buffer
+    this.playStartMs = 0;        // wall-clock when playback began
+    this.lastSavedRuns = loadRuns(); // { last, best }
+  }
+
+  // Best-run samples, or null. Exposed for the HUD / debugging.
+  bestRun() {
+    return this.lastSavedRuns.best ? this.lastSavedRuns.best.samples : null;
+  }
+  lastRun() {
+    return this.lastSavedRuns.last ? this.lastSavedRuns.last.samples : null;
+  }
+
+  toggleRecording() {
+    if (this.recording) {
+      this._stopRecording();
+    } else {
+      this.buffer = newBuffer(performance.now() / 1000);
+      this.recording = true;
+      flashBanner('ghost', 'Ghost: recording run…');
+    }
+  }
+
+  _stopRecording() {
+    this.recording = false;
+    const samples = this.buffer || [];
+    this.buffer = null;
+    if (samples.length < 2) {
+      flashBanner('ghost', 'Ghost: run too short to save');
+      return;
+    }
+    const name = this.deps.getDroneName ? this.deps.getDroneName() : '';
+    const run = { droneName: name, duration: runDuration(samples), distance: runDistance(samples), samples };
+    const prevBest = this.bestRun();
+    this.lastSavedRuns.last = run;
+    if (isBetterRun(samples, prevBest)) {
+      this.lastSavedRuns.best = run;
+      flashBanner('ghost', `Ghost: new best! ${runDistance(samples).toFixed(0)} m`);
+    } else {
+      flashBanner('ghost', `Ghost: run saved (${runDuration(samples).toFixed(1)} s)`);
+    }
+    saveRuns(this.lastSavedRuns);
+  }
+
+  // Toggle the translucent replay. Plays the BEST run if there is one, else the
+  // last run. Restarting playback re-spawns the ghost from the current active
+  // drone so it always matches the craft you're flying now.
+  togglePlayback() {
+    if (this.playing) {
+      this._stopPlayback();
+      return;
+    }
+    const run = this.bestRun() || this.lastRun();
+    if (!run || run.length < 2) {
+      flashBanner('ghost', 'Ghost: no saved run yet (record one first)');
+      return;
+    }
+    this.playRun = run;
+    const srcId = this.deps.getActiveDroneId();
+    const ok = this.deps.renderer.addGhostDrone(srcId);
+    if (!ok) {
+      flashBanner('ghost', 'Ghost: could not spawn (no active drone)');
+      return;
+    }
+    this.playing = true;
+    this.playStartMs = performance.now();
+    flashBanner('ghost', `Ghost: racing your best (${runDuration(run).toFixed(1)} s)`);
+  }
+
+  _stopPlayback() {
+    this.playing = false;
+    this.playRun = null;
+    this.deps.renderer.removeGhostDrone();
+    flashBanner('ghost', 'Ghost: playback off');
+  }
+
+  // Driven every frame with the active drone's state. `now` is performance.now().
+  onActiveState(state, now) {
+    if (this.recording && this.buffer) {
+      const pose = poseFromState(state, now / 1000);
+      appendSample(this.buffer, pose);
+    }
+
+    if (this.playing && this.playRun) {
+      const dur = runDuration(this.playRun);
+      let t = (now - this.playStartMs) / 1000;
+      if (dur > 0) t %= dur; // loop the replay so the ghost laps the course
+      const pose = sampleAt(this.playRun, t);
+      this.deps.renderer.updateGhostPose(pose);
+    }
+  }
+}

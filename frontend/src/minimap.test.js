@@ -1,0 +1,125 @@
+import { describe, it, expect } from 'vitest';
+import {
+  worldToMinimap, headingFromQuat, isInsideMap,
+  DEFAULT_WORLD_SIZE_M, SHORE_RADIUS_M,
+} from './minimap.js';
+
+// A quaternion for a pure yaw (rotation about world up, physics +z) by `rad`.
+// Body forward is physics +y; yawing it tells us the heading the minimap
+// should report. glam stores DQuat as (x, y, z, w).
+function yawQuat(rad) {
+  return { x: 0, y: 0, z: Math.sin(rad / 2), w: Math.cos(rad / 2) };
+}
+
+const SIZE = 150;
+const HALF = 320;
+
+describe('worldToMinimap', () => {
+  it('places the centered point dead center', () => {
+    const p = worldToMinimap(42, -17, 42, -17, SIZE, HALF);
+    expect(p.x).toBeCloseTo(SIZE / 2);
+    expect(p.y).toBeCloseTo(SIZE / 2);
+  });
+
+  it('maps world north (+y) to screen up (smaller pixel y)', () => {
+    const center = worldToMinimap(0, 0, 0, 0, SIZE, HALF);
+    const north = worldToMinimap(0, 100, 0, 0, SIZE, HALF);
+    expect(north.y).toBeLessThan(center.y);
+    expect(north.x).toBeCloseTo(center.x); // due north: no east drift
+  });
+
+  it('maps world east (+x) to screen right (larger pixel x)', () => {
+    const center = worldToMinimap(0, 0, 0, 0, SIZE, HALF);
+    const east = worldToMinimap(100, 0, 0, 0, SIZE, HALF);
+    expect(east.x).toBeGreaterThan(center.x);
+    expect(east.y).toBeCloseTo(center.y); // due east: no north drift
+  });
+
+  it('uses the right metres-per-pixel scale', () => {
+    // A point at exactly halfExtentM east of center lands on the right edge.
+    const p = worldToMinimap(HALF, 0, 0, 0, SIZE, HALF);
+    expect(p.x).toBeCloseTo(SIZE); // right edge
+    expect(p.y).toBeCloseTo(SIZE / 2);
+    // Half that distance lands a quarter-map right of center.
+    const half = worldToMinimap(HALF / 2, 0, 0, 0, SIZE, HALF);
+    expect(half.x).toBeCloseTo(SIZE / 2 + SIZE / 4);
+  });
+
+  it('is drone-centered: moving the camera scrolls the world under it', () => {
+    // A fixed world point seen from two camera positions: the screen offset
+    // equals the (scaled) camera displacement, opposite sign on x.
+    const a = worldToMinimap(0, 0, 0, 0, SIZE, HALF);
+    const b = worldToMinimap(0, 0, 50, 0, SIZE, HALF);
+    const scale = SIZE / 2 / HALF;
+    expect(b.x - a.x).toBeCloseTo(-50 * scale);
+  });
+
+  it('symmetry: north and south are mirror images across center', () => {
+    const n = worldToMinimap(0, 80, 0, 0, SIZE, HALF);
+    const s = worldToMinimap(0, -80, 0, 0, SIZE, HALF);
+    expect(n.y - SIZE / 2).toBeCloseTo(-(s.y - SIZE / 2));
+  });
+});
+
+describe('headingFromQuat', () => {
+  it('identity orientation points north (0 rad)', () => {
+    expect(headingFromQuat({ x: 0, y: 0, z: 0, w: 1 })).toBeCloseTo(0);
+  });
+
+  it('yaw +90 deg (CCW about up, toward west) reads as -PI/2', () => {
+    // Physics yaw is CCW about +z, so +90 deg turns body +y toward +... we
+    // assert the compass value: forward rotates toward world -x (west),
+    // which atan2(east, north) reports as -PI/2.
+    const h = headingFromQuat(yawQuat(Math.PI / 2));
+    expect(h).toBeCloseTo(-Math.PI / 2);
+  });
+
+  it('yaw -90 deg points east (+PI/2)', () => {
+    const h = headingFromQuat(yawQuat(-Math.PI / 2));
+    expect(h).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('yaw 180 deg points south (+/-PI)', () => {
+    const h = headingFromQuat(yawQuat(Math.PI));
+    expect(Math.abs(h)).toBeCloseTo(Math.PI);
+  });
+
+  it('is consistent with the screen arrow direction (up at heading 0)', () => {
+    // The arrow uses dirX=sin(h), dirY=-cos(h). At heading 0 it must point
+    // straight up; at +PI/2 (east) it must point right.
+    const up = { dx: Math.sin(0), dy: -Math.cos(0) };
+    expect(up.dx).toBeCloseTo(0);
+    expect(up.dy).toBeCloseTo(-1); // up = negative screen y
+    const right = { dx: Math.sin(Math.PI / 2), dy: -Math.cos(Math.PI / 2) };
+    expect(right.dx).toBeCloseTo(1);
+    expect(right.dy).toBeCloseTo(0);
+  });
+});
+
+describe('isInsideMap', () => {
+  it('accepts interior points', () => {
+    expect(isInsideMap(75, 75, SIZE)).toBe(true);
+    expect(isInsideMap(0, 0, SIZE)).toBe(true);
+    expect(isInsideMap(SIZE, SIZE, SIZE)).toBe(true);
+  });
+
+  it('rejects points beyond the edge without margin', () => {
+    expect(isInsideMap(-1, 75, SIZE)).toBe(false);
+    expect(isInsideMap(75, SIZE + 1, SIZE)).toBe(false);
+  });
+
+  it('honors a margin so edge glyphs still count as visible', () => {
+    expect(isInsideMap(-3, 75, SIZE, 4)).toBe(true);
+    expect(isInsideMap(SIZE + 3, 75, SIZE, 4)).toBe(true);
+    expect(isInsideMap(-5, 75, SIZE, 4)).toBe(false);
+  });
+});
+
+describe('world constants', () => {
+  it('match the default island geometry', () => {
+    expect(DEFAULT_WORLD_SIZE_M).toBe(600);
+    // Shore ring fits inside the terrain square half-width (300 m).
+    expect(SHORE_RADIUS_M).toBeLessThan(DEFAULT_WORLD_SIZE_M / 2);
+    expect(SHORE_RADIUS_M).toBeGreaterThan(0);
+  });
+});

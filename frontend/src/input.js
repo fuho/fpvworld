@@ -3,7 +3,10 @@ import { ControllerMapping, createControllerPanel, showNoController } from './co
 const keyboardState = {};
 const keyJustPressed = {};
 
-const KEY_MAP = {
+// Exported so the help overlay can list every keybinding live (it inverts this
+// same map). The flight keys (WASD/QE/Shift/Ctrl) name continuous-axis actions
+// handled inline in readInput, not discrete actions in consumeJustPressed.
+export const KEY_MAP = {
   'KeyW': 'pitchForward',
   'KeyS': 'pitchBackward',
   'KeyA': 'rollLeft',
@@ -33,6 +36,21 @@ const KEY_MAP = {
   'KeyX': 'cycleFpvFilter',
   'KeyJ': 'cycleTune',
   'KeyO': 'toggleAutotune',
+  // --- Sprint features (deconflicted onto the free punctuation/bracket keys;
+  // all are also TX-mappable via ROLE_ACTIONS) ---
+  'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
+  'KeyI': 'toggleMinimap',            // corner radar / minimap
+  'Semicolon': 'toggleAmbientAudio',  // island soundscape
+  'Quote': 'cycleCinePreset',         // cinematic spectator cameras
+  'Comma': 'screenshot',              // PNG screenshot
+  'Period': 'toggleClipRecording',    // webm clip record
+  'BracketLeft': 'toggleGhostRecord', // record a ghost run
+  'BracketRight': 'toggleGhostPlay',  // race your ghost
+  'Backslash': 'raceReset',           // restart the lap timer
+  'Minus': 'toggleWeatherPanel',      // weather & atmosphere panel
+  'Equal': 'toggleBlackboxViewer',    // in-app blackbox charts
+  'Backquote': 'toggleSettings',      // settings export/import
+  'Digit0': 'toggleGateEditor',       // gate / course editor
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

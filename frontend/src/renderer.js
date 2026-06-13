@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sunPosition } from './sun-position.js';
 import { FpvFilter } from './fpv-filter.js';
+import { CineCam } from './cine-cam.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -51,6 +52,9 @@ export class Renderer {
     this.cameraMode = 'fpv';
 
     this.droneMeshes = new Map();
+    // Gate meshes in course order; owned by addGates/clearGates so the gate
+    // editor can swap the course or highlight a selection.
+    this._gateMeshes = [];
 
     // Set by addLaunchPad (before addTerrain) so the terrain mesh can dip
     // under the slab footprint.
@@ -482,7 +486,29 @@ export class Renderer {
       gate.rotation.y = g.yaw_rad;
       gate.castShadow = true;
       this.scene.add(gate);
+      this._gateMeshes.push(gate);
     }
+  }
+
+  // Drop every tracked gate mesh (editor course swaps).
+  clearGates() {
+    for (const gate of this._gateMeshes) {
+      this.scene.remove(gate);
+      gate.geometry.dispose();
+      gate.material.dispose();
+    }
+    this._gateMeshes.length = 0;
+  }
+
+  // Replace the whole gate set in one call (the editor pushes its full list).
+  setGates(gates) {
+    this.clearGates();
+    this.addGates(gates);
+  }
+
+  // The live gate meshes, in course order (highlighting / picking).
+  getGateMeshes() {
+    return this._gateMeshes;
   }
 
   // Concrete launch slab at the origin, serialized from the physics world as
@@ -515,8 +541,14 @@ export class Renderer {
     // Start close: true-size drones vanish from the old 14 m vantage point.
     this.cameras.global.position.set(-2.5, 2, -2.5);
     this.cameras.global.lookAt(0, 0, 0);
+
+    // Cinematic / spectator beauty cameras (fly-by, slow orbit, crane, ground
+    // track). Owns its own camera and damps it toward the active preset's shot.
+    this.cineCam = new CineCam(window.innerWidth / window.innerHeight);
+    this.cameras.cine = this.cineCam.camera;
+
     this.activeCamera = this.cameras.fpv;
-    this.cameraOrder = ['fpv', 'spv', 'global'];
+    this.cameraOrder = ['fpv', 'spv', 'global', 'cine'];
     this.cameraIndex = 0;
 
     // Global view: drag to orbit, wheel to zoom; the target tracks the
@@ -946,7 +978,23 @@ export class Renderer {
     this.cameraMode = this.cameraOrder[this.cameraIndex];
     this.activeCamera = this.cameras[this.cameraMode];
     this.orbitControls.enabled = this.cameraMode === 'global';
+    // Re-arm the cine cam so it snaps onto the drone instead of sailing in.
+    if (this.cameraMode === 'cine') this.cineCam.reset();
     return this.cameraMode;
+  }
+
+  // Cinematic-camera control: jump into cine mode if elsewhere, otherwise step
+  // to the next beauty preset. Returns the active preset name for the banner.
+  cycleCinePreset() {
+    if (this.cameraMode !== 'cine') {
+      this.cameraIndex = this.cameraOrder.indexOf('cine');
+      this.cameraMode = 'cine';
+      this.activeCamera = this.cameras.cine;
+      this.orbitControls.enabled = false;
+      this.cineCam.reset();
+      return this.cineCam.currentPreset().name;
+    }
+    return this.cineCam.cyclePreset();
   }
 
   getCameraMode() {
@@ -1238,6 +1286,67 @@ export class Renderer {
     }
   }
 
+  // --- Ghost replay support (race-your-ghost) -------------------------------
+  // A ghost is a translucent clone of an existing drone group, driven by a
+  // recorded pose stream instead of the live sim. Geometry is shared by
+  // reference (the clone never disposes it — see removeGhostDrone); materials
+  // are cloned per-mesh so dimming them never touches the source drone.
+  addGhostDrone(srcId, opacity = 0.28, tint = 0x44aaff) {
+    const src = this.droneMeshes.get(srcId);
+    if (!src) return false;
+    this.removeGhostDrone();
+
+    const ghost = src.clone(true);
+    ghost.traverse((child) => {
+      if (!child.material) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      child.material = mats.map((m) => {
+        const c = m.clone();
+        c.transparent = true;
+        c.opacity = opacity;
+        c.depthWrite = false; // translucent: don't occlude the live drone
+        if (c.color) c.color.setHex(tint);
+        if (c.emissive) c.emissive.setHex(tint);
+        return c;
+      });
+      if (!Array.isArray(child.material)) child.material = child.material[0];
+      child.castShadow = false; // a ghost throws no shadow
+    });
+    ghost.userData = { groundOffset: src.userData.groundOffset || 0 };
+    ghost.visible = false; // shown once playback feeds it a pose
+    this.scene.add(ghost);
+    this._ghostMesh = ghost;
+    return true;
+  }
+
+  // Drive the ghost to a physics-frame pose { position:{x,y,z}, orientation:
+  // {x,y,z,w} }. Same frame mapping as updateDrone so live + ghost agree.
+  updateGhostPose(pose) {
+    const ghost = this._ghostMesh;
+    if (!ghost || !pose) return;
+    const off = ghost.userData.groundOffset || 0;
+    ghost.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    physicsQuatToThree(pose.orientation, ghost.quaternion);
+    ghost.visible = true;
+  }
+
+  hasGhost() { return !!this._ghostMesh; }
+
+  removeGhostDrone() {
+    const ghost = this._ghostMesh;
+    if (!ghost) return;
+    this.scene.remove(ghost);
+    ghost.traverse((child) => {
+      // Geometry is shared with the source drone (clone reuses it): never
+      // dispose. Materials are this clone's own clones, so free them.
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) m.dispose();
+      }
+    });
+    this._ghostMesh = null;
+  }
+
   updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);
     if (!mesh) return;
@@ -1355,6 +1464,12 @@ export class Renderer {
 
     if (this.cameraMode === 'global') {
       this.orbitControls.target.lerp(mesh.position, 0.1);
+    }
+
+    // Cine cameras compose from the active drone's world pose and damp toward
+    // the preset's shot. _frameDt is the wall-clock delta render() measures.
+    if (this.cameraMode === 'cine') {
+      this.cineCam.update(mesh.position, mesh.quaternion, this._frameDt);
     }
   }
 
