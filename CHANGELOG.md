@@ -8,6 +8,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Release headers carry a date and time (`YYYY-MM-DD HH:MM`, local) from 0.5.0
 onward, so the gap between releases reads as project velocity.
 
+## [Unreleased]
+
+### Added
+- Cockpit feature batch (2026-06-13 15:03): 13 features from a parallel build
+  sprint, integrated onto dev in one pass with a deconflicted keymap. Every
+  action is also a TX-mappable role (controls help overlay documents the live
+  map).
+  - FPV goggles **OSD** overlay — voltage/current/throttle/timer/mode +
+    artificial horizon + low-batt/crash warnings (`Z`)
+  - Corner **radar / minimap** — drone heading, other craft, gates, pad, shore
+    (`I`)
+  - **Ghost replay** ("race your ghost") — record a run, race a translucent
+    clone of your best/last (`[` record, `]` play)
+  - **Cinematic cameras** — fly-by / slow orbit / crane / ground-track spectator
+    shots; also a 4th mode in the `V` camera cycle (`'`)
+  - **Weather & atmosphere** — fog/haze, cloud deck, light rain, tied to the sun
+    system (`-` panel; weather-cycle is a role)
+  - **Ambient soundscape** — procedural wind/sea/birds that ride airspeed &
+    altitude, mixed under the motor audio (`;`)
+  - **Race / lap timer** — sequential gate passes, per-gate splits, per-drone
+    best lap persisted (`\` reset)
+  - **Gate / course editor** — add/move/reorder gates, save/load named courses
+    (`0`; visual-only until wasm gate setters land)
+  - In-app **blackbox chart viewer** — gyro/PID/motors/power strips with zoom &
+    scrub, no .bbl round-trip (`=`)
+  - Unified **settings panel** — view/reset + export/import all persisted prefs
+    as one JSON (`` ` ``)
+  - Searchable **controls & keybindings help overlay** — every action with its
+    live key + radio mapping (`?`)
+  - First-run **onboarding tutorial** (role-only; auto-shows once)
+- Wind & turbulence physics module (2026-06-13 13:38): `rust/src/wind.rs` —
+  steady wind + 1-cosine gusts + Ornstein-Uhlenbeck/Dryden band-limited
+  turbulence, with statistical unit tests. NOT yet wired into flight; the
+  drag-term integration is documented (unapplied) in `WIND_INTEGRATION.md`.
+- Three new library drones (2026-06-13 13:42): 3" toothpick (XING2 1404),
+  iFlight Nazgul Evoque F6 (6"), iFlight Helion 10 cinelifter (10"), each from
+  sourced real-world specs.
+- Headless end-to-end smoke test (2026-06-13 13:57): `tools/e2e/smoke.mjs` boots
+  its own vite preview + Chromium, arms/flies/toggles panels, asserts no console
+  errors (`npm run e2e`; Playwright installed on demand).
+- Test coverage +166 (2026-06-13 13:40): world colliders & gate-collision math,
+  Betaflight rate curves, battery sag/cutoff, tune-store import/export
+  round-trip, drone-JSON schema for all library drones, controller-mapping edges.
+
+### Changed
+- Prop damage is now physically realistic — phase 1 (2026-06-13 14:20): damage
+  drives the motor's coefficients (thrust ∝ (1−d)³, drag-torque ∝ (1−d)⁴)
+  instead of a post-hoc thrust multiplier. The old 40% thrust floor is gone, so
+  a fully destroyed prop makes ~zero thrust; a damaged prop free-runs ~10–15%
+  faster while drawing less current, and one dead corner creates a real attitude
+  bias the PID must fight. wasm rebuilt. (Phases 2 — imbalance vibration — and 3
+  — audio signature — are not yet done.)
+
 ## [0.6.0] - 2026-06-13 13:17
 
 ### Added
