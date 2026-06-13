@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Release headers carry a date and time (`YYYY-MM-DD HH:MM`, local) from 0.5.0
 onward, so the gap between releases reads as project velocity.
 
-## [Unreleased]
+## [0.6.0] - 2026-06-13 13:17
 
 ### Added
 - In-sim autotune (2026-06-13 13:16): step-response analyzer that consumes the
