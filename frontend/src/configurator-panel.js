@@ -6,6 +6,7 @@
 
 import { exportTunes, importTunes } from './tune-store.js';
 import { refreshTuningPanel } from './tuning-panel.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // [path within config, label, step, unit, options?]. Motor fields apply to
 // all motors. Rows with an options array render as a <select> (string value)
@@ -61,16 +62,20 @@ export function toggleConfiguratorPanel(getConfig, applyConfig, getBaseline) {
   lastApplyConfig = applyConfig;
   lastGetBaseline = getBaseline;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('config-panel');
     return;
   }
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'config-panel';
     document.getElementById('right-stack').appendChild(panelEl);
+    registerWindow(panelEl, {
+      id: 'config-panel', title: 'Configurator', defaultSize: { width: 250 },
+      onClose: () => { visible = false; },
+    });
   }
   render(getConfig, applyConfig, getBaseline);
-  panelEl.style.display = 'block';
+  openWindow('config-panel');
 }
 
 /// Re-render with current values (e.g. after switching the active drone).
@@ -96,7 +101,7 @@ function fieldId(path) {
 function render(getConfig, applyConfig, getBaseline) {
   const config = getConfig();
 
-  let html = `<div class="panel-header">Configurator — ${escapeHtml(config.name)} <span class="tuning-hint">(C to close, edits apply live)</span></div>`;
+  let html = `<div class="panel-header">Configurator — ${escapeHtml(config.name)} <span class="tuning-hint">(edits apply live)</span></div>`;
 
   for (const [title, fields] of SECTIONS) {
     html += `<div class="panel-section"><div class="panel-section-title">${title}</div>`;

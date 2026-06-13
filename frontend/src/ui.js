@@ -1,4 +1,40 @@
 import { getStickPositions } from './input.js';
+import { registerWindow } from './window-chrome.js';
+
+// Promote the three always-on HUD readouts (top-left telemetry, top-centre
+// flight data, bottom-right 3D debug view) into draggable/resizable windows.
+// They keep being written by updateUI() (wrap-don't-inject), and remember their
+// open/closed + position/size/background across reloads. Call once at boot.
+export function initHudWindows(renderer) {
+  registerWindow(document.getElementById('telemetry'), {
+    id: 'telemetry', title: 'Telemetry', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { top: 40, left: 10 }, defaultSize: { width: 250 },
+  });
+  registerWindow(document.getElementById('debug-info'), {
+    id: 'debug-info', title: 'Flight data', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { top: 40, center: true }, defaultSize: { width: 260 },
+  });
+  registerWindow(document.getElementById('debug-view'), {
+    id: 'debug-view', title: 'Drone debug view', persistOpen: true,
+    defaultPos: { right: 10, bottom: 10 }, defaultSize: { width: 300, height: 320 },
+    onResize: (w, h) => renderer.resizeDebugView && renderer.resizeDebugView(w, h),
+  });
+  // The V/A/W power graph (telemetry-chart.js builds #telemetry-chart into
+  // #right-stack before this runs), the top-right status block, and the stick
+  // overlay all become windows too.
+  registerWindow(document.getElementById('telemetry-chart'), {
+    id: 'telemetry-chart', title: 'Power', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { right: 10, top: 230 }, defaultSize: { width: 320 },
+  });
+  registerWindow(document.getElementById('right-stack'), {
+    id: 'right-stack', title: 'Status', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { right: 10, top: 40 }, defaultSize: { width: 200 },
+  });
+  registerWindow(document.getElementById('sticks'), {
+    id: 'sticks', title: 'Sticks', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { bottom: 40, center: true }, defaultSize: { width: 332, height: 178 },
+  });
+}
 
 const stickLeft = document.getElementById('stick-left');
 const stickRight = document.getElementById('stick-right');
@@ -70,7 +106,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
     ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset or U for turtle</div>' : ''}
     ${state.god_mode ? '<div style="color: #ffd700; font-weight: bold">GOD (G)</div>' : ''}
     ${state.turtle_mode ? '<div style="color: #44ddaa; font-weight: bold">🐢 TURTLE (U) — arm + roll/pitch to flip</div>' : ''}
-    <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (F/B)</div>
+    <div style="color: #88ccff">${(state.flight_mode || 'acro').toUpperCase()}${state.airmode ? ' + AIR' : ''} (N/B)</div>
     <div style="color: ${audioOn ? '#00ff88' : '#666'}">SOUND ${audioOn ? 'ON' : 'OFF'} (M)</div>
     ${predictionHorizon ? `<div style="color: #00e5ff">PREDICT ${predictionHorizon}s (Y)</div>` : ''}
   `;

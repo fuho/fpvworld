@@ -50,7 +50,8 @@ describe('buildHelpRows', () => {
   it('lists the synthetic flight-axis rows first', () => {
     const rows = buildHelpRows(ROLE_ACTIONS, KEY_MAP, null);
     const axisRows = rows.slice(0, 4).map(r => r.action);
-    expect(axisRows).toEqual(['pitch', 'roll', 'yaw', 'throttle']);
+    // Grouped by hand: left (throttle/yaw on WASD), then right (pitch/roll on arrows).
+    expect(axisRows).toEqual(['throttle', 'yaw', 'pitch', 'roll']);
   });
 
   it('shows the keyboard key for an action even with no controller', () => {

@@ -84,14 +84,21 @@ let heldTimerS = 0;          // last live timer value, held while disarmed
 let lastArmed = false;
 let peakRpm = 0;             // running throttle-proxy peak (see throttlePercent)
 let dpr = 1;
+// The horizon ladder and the centre crosshair toggle independently and only
+// draw in FPV (first-person) view; the rest of the OSD stays on every mode.
+const MENU_H = 26;           // OSD canvas sits below the menu bar, like #canvas
+let showHorizon = true;
+let showCrosshair = true;
 
 function resize() {
   if (!canvas) return;
   dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(window.innerWidth * dpr);
-  canvas.height = Math.round(window.innerHeight * dpr);
-  canvas.style.width = `${window.innerWidth}px`;
-  canvas.style.height = `${window.innerHeight}px`;
+  const w = window.innerWidth;
+  const h = window.innerHeight - MENU_H;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
 }
 
 // Create the overlay canvas and park it inside #ui-overlay so the hud-hidden
@@ -103,7 +110,7 @@ export function initOsd() {
     canvas.id = 'osd-canvas';
     Object.assign(canvas.style, {
       position: 'absolute',
-      top: '0',
+      top: '26px', // align with #canvas — below the menu bar
       left: '0',
       width: '100%',
       height: '100%',
@@ -127,6 +134,12 @@ export function toggleOsd() {
   return enabled;
 }
 
+// Horizon ladder and centre crosshair are independent toggles (both FPV-only).
+export function toggleHorizon() { showHorizon = !showHorizon; return showHorizon; }
+export function toggleCrosshair() { showCrosshair = !showCrosshair; return showCrosshair; }
+export function isHorizonEnabled() { return showHorizon; }
+export function isCrosshairEnabled() { return showCrosshair; }
+
 // Text with a translucent dark stroke behind it — the analog trick that keeps
 // thin glyphs readable over bright sky and dark ground alike.
 function label(text, x, y, color, align = 'left', size = 16) {
@@ -141,8 +154,8 @@ function label(text, x, y, color, align = 'left', size = 16) {
 }
 
 // Pitch/roll ladder: a horizon line rolled and pitched like the real thing,
-// with a fixed centre reticle so the ground rotates around the aircraft.
-function drawHorizon(w, h, pitch, roll) {
+// so the ground rotates around the aircraft.
+function drawHorizonLine(w, h, pitch, roll) {
   const cx = w / 2;
   const cy = h / 2;
   // ~6 px per degree of pitch keeps a useful range on screen.
@@ -170,8 +183,12 @@ function drawHorizon(w, h, pitch, roll) {
   ctx.moveTo(half * 0.3, 0); ctx.lineTo(half * 0.3, 8);
   ctx.stroke();
   ctx.restore();
+}
 
-  // Fixed centre reticle (the aircraft).
+// Fixed centre reticle (the aircraft).
+function drawCrosshair(w, h) {
+  const cx = w / 2;
+  const cy = h / 2;
   ctx.strokeStyle = COLOR_WARN;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -189,7 +206,7 @@ function blinkOn() {
 // Draw a full OSD frame from the active drone's state. `config` supplies the
 // battery capacity / cell count the state object doesn't carry; `armed` is the
 // loop's arm flag (kept in sync with the FC, which self-disarms on a crash).
-export function updateOsd(state, config, armed) {
+export function updateOsd(state, config, armed, cameraMode) {
   if (!ctx || !canvas) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!enabled || !state || !state.position) return;
@@ -197,7 +214,7 @@ export function updateOsd(state, config, armed) {
   // Logical (CSS-pixel) coordinate space regardless of DPR.
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const w = window.innerWidth;
-  const h = window.innerHeight;
+  const h = window.innerHeight - MENU_H;
 
   // Flight timer: runs from the arm transition, then holds its last value while
   // disarmed so a landing reads as a lap time rather than snapping to zero.
@@ -218,7 +235,11 @@ export function updateOsd(state, config, armed) {
   peakRpm = thr.peakRpm;
   const { pitch, roll } = quatToPitchRoll(state.orientation);
 
-  drawHorizon(w, h, pitch, roll);
+  // Horizon ladder + crosshair are FPV-only and individually toggleable.
+  if (cameraMode === 'fpv') {
+    if (showHorizon) drawHorizonLine(w, h, pitch, roll);
+    if (showCrosshair) drawCrosshair(w, h);
+  }
 
   // Bottom-left: pack + power. Voltage colour tracks the warning state and
   // blinks once low/critical.

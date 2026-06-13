@@ -4,40 +4,33 @@ const keyboardState = {};
 const keyJustPressed = {};
 
 // Exported so the help overlay can list every keybinding live (it inverts this
-// same map). The flight keys (WASD/QE/Shift/Ctrl) name continuous-axis actions
-// handled inline in readInput, not discrete actions in consumeJustPressed.
+// same map). Two things are deliberately NOT here:
+//   - Flight axes. The continuous sticks are read inline in readInput from
+//     keyboardState — left hand on WASD (W/S throttle, A/D yaw), right hand on
+//     the arrow keys (↑/↓ pitch, ←/→ roll). They're not discrete actions, so
+//     they never flow through consumeJustPressed.
+//   - Panels. Tuning/Configurator/Autotune/Drone-manager/Sun/Weather/Blackbox-
+//     viewer/Settings/Gate-editor are menu-only (top menu bar). They keep their
+//     TX roles in ROLE_ACTIONS but no longer own a hotkey.
+// What's left is the small set of in-flight discrete toggles + drone select.
 export const KEY_MAP = {
-  'KeyW': 'pitchForward',
-  'KeyS': 'pitchBackward',
-  'KeyA': 'rollLeft',
-  'KeyD': 'rollRight',
-  'KeyQ': 'yawLeft',
-  'KeyE': 'yawRight',
-  'ShiftLeft': 'throttleUp',
-  'ControlLeft': 'throttleDown',
-  'ShiftRight': 'throttleUp',
-  'ControlRight': 'throttleDown',
   'Space': 'toggleArm',
   'KeyR': 'reset',
   'KeyV': 'switchCamera',
-  'KeyT': 'toggleTuning',
-  'KeyC': 'toggleConfigurator',
   'KeyM': 'toggleAudio',
-  'KeyF': 'cycleFlightMode',
+  'KeyF': 'toggleFullscreen',
+  'KeyN': 'cycleFlightMode',
   'KeyB': 'toggleAirmode',
   'KeyG': 'toggleGodMode',
   'KeyU': 'toggleTurtleMode',
   'KeyL': 'downloadBlackbox',
-  'KeyN': 'toggleDroneManager',
-  'KeyK': 'toggleSunPanel',
   'KeyP': 'togglePause',
   'KeyY': 'cyclePrediction',
   'KeyH': 'toggleHud',
   'KeyX': 'cycleFpvFilter',
   'KeyJ': 'cycleTune',
-  'KeyO': 'toggleAutotune',
-  // --- Sprint features (deconflicted onto the free punctuation/bracket keys;
-  // all are also TX-mappable via ROLE_ACTIONS) ---
+  // --- Sprint features. In-flight toggles stay on keys (panels went menu-only);
+  // all are also TX-mappable via ROLE_ACTIONS. ---
   'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
   'KeyI': 'toggleMinimap',            // corner radar / minimap
   'Semicolon': 'toggleAmbientAudio',  // island soundscape
@@ -47,10 +40,6 @@ export const KEY_MAP = {
   'BracketLeft': 'toggleGhostRecord', // record a ghost run
   'BracketRight': 'toggleGhostPlay',  // race your ghost
   'Backslash': 'raceReset',           // restart the lap timer
-  'Minus': 'toggleWeatherPanel',      // weather & atmosphere panel
-  'Equal': 'toggleBlackboxViewer',    // in-app blackbox charts
-  'Backquote': 'toggleSettings',      // settings export/import
-  'Digit0': 'toggleGateEditor',       // gate / course editor
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
@@ -219,20 +208,23 @@ export function readInput() {
   const nowMs = performance.now();
   const rampDt = lastReadMs ? Math.min((nowMs - lastReadMs) / 1000, 0.1) : 0;
   lastReadMs = nowMs;
-  if (keyboardState['ShiftLeft'] || keyboardState['ShiftRight']) {
+  // Left hand on WASD: W/S ramp the throttle (sticky, like a spring-less stick),
+  // A/D are yaw.
+  if (keyboardState['KeyW']) {
     keyboardThrottle = Math.min(1, keyboardThrottle + KEYBOARD_THROTTLE_RAMP * rampDt);
   }
-  if (keyboardState['ControlLeft'] || keyboardState['ControlRight']) {
+  if (keyboardState['KeyS']) {
     keyboardThrottle = Math.max(0, keyboardThrottle - KEYBOARD_THROTTLE_RAMP * rampDt);
   }
   // Keyboard throttle is a persistent ramp; the gamepad stick wins when present.
   input.throttle = Math.max(input.throttle, keyboardThrottle);
-  if (keyboardState['KeyQ']) input.yaw = -1;
-  if (keyboardState['KeyE']) input.yaw = 1;
-  if (keyboardState['KeyW']) input.pitch = 1;
-  if (keyboardState['KeyS']) input.pitch = -1;
-  if (keyboardState['KeyA']) input.roll = -1;
-  if (keyboardState['KeyD']) input.roll = 1;
+  if (keyboardState['KeyA']) input.yaw = -1;
+  if (keyboardState['KeyD']) input.yaw = 1;
+  // Right hand on the arrow keys: pitch (↑/↓), roll (←/→).
+  if (keyboardState['ArrowUp']) input.pitch = 1;
+  if (keyboardState['ArrowDown']) input.pitch = -1;
+  if (keyboardState['ArrowLeft']) input.roll = -1;
+  if (keyboardState['ArrowRight']) input.roll = 1;
 
   return input;
 }
@@ -263,14 +255,15 @@ export function getStickPositions() {
   }
 
   let lx = 0, ly = 0, rx = 0, ry = 0;
-  if (keyboardState['KeyQ']) lx = -1;
-  if (keyboardState['KeyE']) lx = 1;
-  if (keyboardState['ShiftLeft'] || keyboardState['ShiftRight']) ly = 1;
-  if (keyboardState['ControlLeft'] || keyboardState['ControlRight']) ly = -1;
-  if (keyboardState['KeyA']) rx = -1;
-  if (keyboardState['KeyD']) rx = 1;
-  if (keyboardState['KeyW']) ry = 1;
-  if (keyboardState['KeyS']) ry = -1;
+  // Left stick = left hand (WASD): x yaw, y throttle. Right stick = arrow keys.
+  if (keyboardState['KeyA']) lx = -1;
+  if (keyboardState['KeyD']) lx = 1;
+  if (keyboardState['KeyW']) ly = 1;
+  if (keyboardState['KeyS']) ly = -1;
+  if (keyboardState['ArrowLeft']) rx = -1;
+  if (keyboardState['ArrowRight']) rx = 1;
+  if (keyboardState['ArrowUp']) ry = 1;
+  if (keyboardState['ArrowDown']) ry = -1;
 
   return {
     left: { x: lx, y: ly },

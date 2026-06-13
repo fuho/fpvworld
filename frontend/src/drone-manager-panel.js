@@ -5,6 +5,7 @@
 // one code path with the number-row keys.
 
 import { listJsonDrones, getJsonDroneName } from './drone-library.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // One drone per number-row key; main.js enforces the same cap on add.
 export const MAX_DRONES = 9;
@@ -17,16 +18,20 @@ export function toggleDroneManagerPanel(ctx) {
   visible = !visible;
   lastCtx = ctx;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('drone-manager-panel');
     return;
   }
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'drone-manager-panel';
     document.getElementById('right-stack').appendChild(panelEl);
+    registerWindow(panelEl, {
+      id: 'drone-manager-panel', title: 'Drone manager', defaultSize: { width: 250 },
+      onClose: () => { visible = false; },
+    });
   }
   render(ctx);
-  panelEl.style.display = 'block';
+  openWindow('drone-manager-panel');
 }
 
 /// Re-render with current state (after selection changes and add/remove).
@@ -42,7 +47,7 @@ function render(ctx) {
   const lastDrone = ids.length <= 1;
   const full = ids.length >= MAX_DRONES;
 
-  let html = '<div class="panel-header">Drone Manager <span class="tuning-hint">(N to close)</span></div>';
+  let html = '<div class="panel-header">Drone Manager</div>';
 
   html += '<div class="panel-section"><div class="panel-section-title">DRONES (1-9 to select)</div>';
   ids.slice(0, MAX_DRONES).forEach((id, slot) => {

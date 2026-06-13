@@ -5,7 +5,7 @@ import {
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
-import { updateUI } from './ui.js';
+import { updateUI, initHudWindows } from './ui.js';
 import { initTelemetryChart, updateTelemetryChart } from './telemetry-chart.js';
 import { isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
 import {
@@ -29,9 +29,10 @@ import { initWeather, updateWeather } from './weather.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
-import { updateRaceHud, flashLap } from './race-hud.js';
+import { updateRaceHud, flashLap, initRaceHud } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { initMenuBar } from './menu-bar.js';
+import { initFullscreen } from './fullscreen.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -97,6 +98,7 @@ async function main() {
   // live mapping each render, so remaps show without a refresh.
   initHelpOverlay(getControllerMapping);
   initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
+  initFullscreen(); // F key → fullscreen, handled in-gesture (not via the action loop)
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
@@ -162,6 +164,7 @@ async function main() {
   // Console/debug handles (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
   window.fpvRenderer = renderer;
+  window.fpvLoopState = loopState; // menu reads predictionHorizon for its live readout
   window.fpvGhost = ghost;
   window.fpvRace = race;
   window.fpvWeather = { initWeather, updateWeather };
@@ -186,6 +189,9 @@ async function main() {
 
   initTelemetryChart();
   initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
+  // Promote the always-on HUD readouts into draggable/resizable windows.
+  initHudWindows(renderer);
+  initRaceHud(); // create + register the race window so the menu can toggle it
 
   document.getElementById('loading').style.display = 'none';
 
@@ -342,7 +348,7 @@ function runFrame(now) {
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
-  updateOsd(activeState, activeConfig, isArmed());
+  updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode());
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
 
   renderer.render();

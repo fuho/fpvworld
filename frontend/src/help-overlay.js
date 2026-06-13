@@ -63,10 +63,10 @@ const GROUP_ORDER = ['Flight', 'View', 'Panels', 'Drones', 'Misc', 'Other'];
 // in the reference, so list them explicitly with their (fixed) keys. Their TX
 // mapping is the corresponding flight axis role.
 const FLIGHT_AXES = [
-  { group: 'Flight', label: 'Pitch (forward / back)', key: 'W / S', axisRole: 'pitch' },
-  { group: 'Flight', label: 'Roll (left / right)', key: 'A / D', axisRole: 'roll' },
-  { group: 'Flight', label: 'Yaw (left / right)', key: 'Q / E', axisRole: 'yaw' },
-  { group: 'Flight', label: 'Throttle (up / down)', key: 'Shift / Ctrl', axisRole: 'throttle' },
+  { group: 'Flight', label: 'Throttle (up / down)', key: 'W / S', axisRole: 'throttle' },
+  { group: 'Flight', label: 'Yaw (left / right)', key: 'A / D', axisRole: 'yaw' },
+  { group: 'Flight', label: 'Pitch (forward / back)', key: '↑ / ↓', axisRole: 'pitch' },
+  { group: 'Flight', label: 'Roll (left / right)', key: '← / →', axisRole: 'roll' },
 ];
 
 // Pretty-print a KeyboardEvent.code the way a pilot reads it: 'KeyW' -> 'W',

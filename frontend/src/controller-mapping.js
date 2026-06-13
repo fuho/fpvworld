@@ -1,4 +1,13 @@
 import { flashBanner } from './status-banner.js';
+import { registerWindow } from './window-chrome.js';
+
+// Wrap #controller-panel in window chrome once it exists (idempotent).
+function chromeControllerPanel(panel) {
+  registerWindow(panel, {
+    id: 'controller-panel', title: 'Controller', persistOpen: true,
+    defaultPos: { left: 10, bottom: 10 }, defaultSize: { width: 320, height: 420 },
+  });
+}
 
 // Maps a button/axis role string to the action flag it sets in the actions
 // object. Every discrete action the keyboard can fire (input.js KEY_MAP) is
@@ -23,6 +32,17 @@ export const ROLE_ACTIONS = {
   configurator: 'toggleConfigurator',
   droneManager: 'toggleDroneManager',
   sunPanel: 'toggleSunPanel',
+  controllerPanel: 'toggleControllerPanel',
+  fullscreen: 'toggleFullscreen',
+  horizon: 'toggleHorizon',
+  crosshair: 'toggleCrosshair',
+  telemetryWindow: 'toggleTelemetry',
+  flightDataWindow: 'toggleFlightData',
+  debugViewWindow: 'toggleDebugView',
+  statusWindow: 'toggleStatusWindow',
+  powerGraph: 'togglePowerGraph',
+  raceHud: 'toggleRaceHud',
+  sticksWindow: 'toggleSticks',
   // --- Sprint features. Each is a mappable TX role; keyboard defaults live in
   // input.js KEY_MAP. weather (cycle), tutorial and help have no default key
   // (help opens on '?'); they're reachable via TX, the help overlay, or auto. ---
@@ -316,6 +336,7 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
     document.getElementById('ui-overlay').appendChild(panel);
   }
   panelEl = panel;
+  chromeControllerPanel(panel);
 
   let html = `<div class="panel-header">Controller: ${escapeHtml(controllerId)}</div>`;
 
@@ -452,6 +473,7 @@ export function showNoController() {
   }
   panel.innerHTML = '<div class="panel-header">No controller detected</div><div class="panel-section">Connect a gamepad and press any button.</div>';
   panelEl = panel;
+  chromeControllerPanel(panel);
 }
 
 function escapeHtml(str) {

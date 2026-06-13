@@ -19,6 +19,7 @@
 import {
   decimateMinMax, seriesRange, valueToY, scrubWindow,
 } from './blackbox-decimate.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // --- layout (matches the right-stack panel widths) ------------------------
 const WIDTH = 360;
@@ -145,14 +146,14 @@ export function toggleBlackboxViewer(ctxArg) {
   visible = !visible;
   context = ctxArg;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('blackbox-viewer');
     return;
   }
   ensurePanel();
   loadFrames();      // fresh snapshot each time it opens
   scrub = 0.5;       // re-centre on the latest session
   render();
-  panelEl.style.display = 'block';
+  openWindow('blackbox-viewer');
 }
 
 export function isBlackboxViewerVisible() { return visible; }
@@ -162,6 +163,10 @@ function ensurePanel() {
   panelEl = document.createElement('div');
   panelEl.id = 'blackbox-viewer';
   document.getElementById('right-stack').appendChild(panelEl);
+  registerWindow(panelEl, {
+    id: 'blackbox-viewer', title: 'Blackbox', defaultSize: { width: 380, height: 500 },
+    onClose: () => { visible = false; },
+  });
 }
 
 // Build the chart/zoom selectors + a status line + scrub slider, then a canvas.
@@ -171,7 +176,7 @@ function render() {
   if (!panelEl) return;
   const dur = frames.length ? frames[frames.length - 1].time_s - frames[0].time_s : 0;
 
-  let html = `<div class="panel-header">Blackbox <span class="tuning-hint">(Z to close)</span></div>`;
+  let html = `<div class="panel-header">Blackbox</div>`;
 
   html += '<div class="panel-section bbv-controls">';
   for (const k of CHART_KEYS) {

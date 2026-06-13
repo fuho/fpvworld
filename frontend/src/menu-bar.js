@@ -3,6 +3,9 @@
 // flows through the normal handleActions path (full ctx, no duplicate wiring).
 // This is the "dock" that frees the keyboard from needing a hotkey per panel.
 import { triggerAction, KEY_MAP } from './input.js';
+import { isWindowOpen } from './window-chrome.js';
+import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
+import { toggleFullscreen, isFullscreen } from './fullscreen.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -22,41 +25,62 @@ export function prettyKey(code) {
   return code.replace(/^Key/, '').replace(/^Digit/, '');
 }
 
-function visible(id) {
-  const el = document.getElementById(id);
-  if (!el) return false;
-  const disp = el.style.display || (typeof getComputedStyle === 'function' ? getComputedStyle(el).display : '');
-  return disp !== 'none';
-}
 const hudHidden = () => document.body.classList.contains('hud-hidden');
+
+// Live readouts shown on the right of a menu item (item.info). They read the
+// debug handles the loop publishes on window (fpvRenderer / fpvLoopState), so
+// the value reflects the current state each time the dropdown opens.
+const CAM_LABELS = { fpv: 'FPV', spv: 'Chase', global: 'Orbit', cine: 'Cine' };
+const cameraLabel = () => CAM_LABELS[window.fpvRenderer?.getCameraMode?.()] || '';
+const fpvFilterLabel = () => {
+  const m = window.fpvRenderer?.getFpvFilterMode?.();
+  return m ? m[0].toUpperCase() + m.slice(1) : '';
+};
+const predictionLabel = () => {
+  const h = window.fpvLoopState?.predictionHorizon;
+  return h ? `${h}s` : 'Off';
+};
 
 // Menu groups. `action` is the action flag (must exist in ROLE_ACTIONS or
 // KEY_MAP — pinned by menu-bar.test.js). `active` (optional) returns true when
-// the item's panel/state is on, drawing a ✓ when the dropdown opens.
+// the item's panel/window/state is on, drawing a ✓ when the dropdown opens.
+// Window items query the shared registry (isWindowOpen) so every panel + HUD
+// window reports its open state consistently.
 export const MENU = [
   { title: 'View', items: [
-    { label: 'OSD overlay', action: 'toggleOsd', active: () => visible('osd-canvas') },
-    { label: 'Radar / minimap', action: 'toggleMinimap' },
-    { label: 'FPV filter', action: 'cycleFpvFilter' },
-    { label: 'Trajectory predict', action: 'cyclePrediction' },
-    { label: 'Camera view', action: 'switchCamera' },
+    { label: 'OSD overlay', action: 'toggleOsd', active: isOsdEnabled },
+    { label: 'Artificial horizon', action: 'toggleHorizon', active: isHorizonEnabled },
+    { label: 'Crosshair', action: 'toggleCrosshair', active: isCrosshairEnabled },
+    { label: 'Radar / minimap', action: 'toggleMinimap', active: () => isWindowOpen('minimap') },
+    { label: 'FPV filter', action: 'cycleFpvFilter', info: fpvFilterLabel },
+    { label: 'Trajectory predict', action: 'cyclePrediction', info: predictionLabel },
+    { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
+    { label: 'Telemetry (left)', action: 'toggleTelemetry', active: () => isWindowOpen('telemetry') },
+    { label: 'Flight data (center)', action: 'toggleFlightData', active: () => isWindowOpen('debug-info') },
+    { label: 'Drone debug view', action: 'toggleDebugView', active: () => isWindowOpen('debug-view') },
+    { label: 'Status (top-right)', action: 'toggleStatusWindow', active: () => isWindowOpen('right-stack') },
+    { label: 'Power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
+    { label: 'Race info', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
+    { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
+    { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
   ] },
   { title: 'Tools', items: [
-    { label: 'Tuning', action: 'toggleTuning', active: () => visible('tuning-panel') },
-    { label: 'Configurator', action: 'toggleConfigurator', active: () => visible('config-panel') },
-    { label: 'Drone manager', action: 'toggleDroneManager', active: () => visible('drone-manager-panel') },
-    { label: 'Autotune', action: 'toggleAutotune' },
+    { label: 'Tuning', action: 'toggleTuning', active: () => isWindowOpen('tuning-panel') },
+    { label: 'Configurator', action: 'toggleConfigurator', active: () => isWindowOpen('config-panel') },
+    { label: 'Drone manager', action: 'toggleDroneManager', active: () => isWindowOpen('drone-manager-panel') },
+    { label: 'Autotune', action: 'toggleAutotune', active: () => isWindowOpen('autotune-panel') },
     { label: 'Tune: next', action: 'cycleTune' },
-    { label: 'Blackbox viewer', action: 'toggleBlackboxViewer', active: () => visible('blackbox-viewer') },
+    { label: 'Blackbox viewer', action: 'toggleBlackboxViewer', active: () => isWindowOpen('blackbox-viewer') },
     { label: 'Export blackbox (.bbl)', action: 'downloadBlackbox' },
-    { label: 'Gate / course editor', action: 'toggleGateEditor' },
-    { label: 'Settings', action: 'toggleSettings' },
+    { label: 'Gate / course editor', action: 'toggleGateEditor', active: () => isWindowOpen('gate-editor-panel') },
+    { label: 'Controller mapping', action: 'toggleControllerPanel', active: () => isWindowOpen('controller-panel') },
+    { label: 'Settings', action: 'toggleSettings', active: () => isWindowOpen('settings-panel') },
   ] },
   { title: 'World', items: [
-    { label: 'Sun & time', action: 'toggleSunPanel' },
-    { label: 'Weather', action: 'toggleWeatherPanel' },
+    { label: 'Sun & time', action: 'toggleSunPanel', active: () => isWindowOpen('sun-panel') },
+    { label: 'Weather', action: 'toggleWeatherPanel', active: () => isWindowOpen('weather-panel') },
     { label: 'Weather: next preset', action: 'cycleWeather' },
   ] },
   { title: 'Audio', items: [
@@ -81,15 +105,21 @@ export const MENU = [
   { title: 'Help', items: [
     { label: 'Controls (all keys)', action: 'toggleHelp' },
     { label: 'Tutorial', action: 'toggleTutorial' },
+    // Standalone tool pages — open in a new tab so the sim keeps running.
+    { label: 'Asset library', href: '/library' },
+    { label: 'Audio lab', href: '/audiolab' },
   ] },
 ];
 
 function safe(fn) { try { return !!fn(); } catch { return false; } }
+function safeStr(fn) { try { return String(fn() ?? ''); } catch { return ''; } }
 
 function refreshChecks(dropdown) {
   for (const row of dropdown.querySelectorAll('.menu-item')) {
     const item = row._item;
     row.querySelector('.mi-check').textContent = item.active && safe(item.active) ? '✓' : '';
+    const val = row.querySelector('.mi-value');
+    if (val) val.textContent = item.info ? safeStr(item.info) : '';
   }
 }
 
@@ -119,13 +149,20 @@ export function initMenuBar() {
       const row = document.createElement('button');
       row.className = 'menu-item';
       row._item = item;
-      row.innerHTML = '<span class="mi-check"></span><span class="mi-label"></span><span class="mi-key"></span>';
+      row.innerHTML = '<span class="mi-check"></span><span class="mi-label"></span><span class="mi-value"></span><span class="mi-key"></span>';
       row.querySelector('.mi-label').textContent = item.label;
-      row.querySelector('.mi-key').textContent = prettyKey(ACTION_KEY[item.action]);
+      // Link items show a ↗ glyph; action items show their first key.
+      row.querySelector('.mi-key').textContent =
+        item.href ? '↗' : prettyKey(ACTION_KEY[item.action]);
       row.addEventListener('click', (e) => {
         e.stopPropagation();
-        triggerAction(item.action);
-        // The action runs on the next frame; refresh the ✓ shortly after.
+        // href opens a standalone tool page in a new tab; onClick runs in-gesture
+        // (fullscreen needs the user activation); other items inject an action
+        // consumed on the next frame.
+        if (item.href) window.open(item.href, '_blank', 'noopener');
+        else if (item.onClick) item.onClick();
+        else triggerAction(item.action);
+        // The effect lands on the next frame; refresh the ✓ shortly after.
         setTimeout(() => refreshChecks(dropdown), 80);
       });
       dropdown.appendChild(row);

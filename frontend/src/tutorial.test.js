@@ -38,23 +38,23 @@ describe('buildTutorialSteps', () => {
     expect(text).toContain('Horizon');
   });
 
-  it('lists where the panels live with their real keys', () => {
+  it('points pilots at the menu bar for panels (they are menu-only now)', () => {
     const panels = buildTutorialSteps().find((s) => s.id === 'panels');
-    const labels = panels.keys.map((k) => k.label);
-    // Real bindings from input.js: T tuning, C config, O autotune, N drones, K sun.
-    expect(labels).toEqual(expect.arrayContaining(['T', 'C', 'O', 'N', 'K']));
+    const text = panels.body.join(' ').toLowerCase();
+    expect(text).toContain('menu');
+    // Names the panels it routes to the menu, not per-panel hotkeys.
+    expect(text).toContain('tuning');
   });
 
   it('uses the labels it is given (no invented keys)', () => {
     const steps = buildTutorialSteps({
-      arm: 'ZZ', reopen: 'YY', pitchRoll: 'PR', yaw: 'YA',
+      arm: 'ZZ', menu: 'YY', pitchRoll: 'PR', yaw: 'YA',
       throttleUp: 'TU', throttleDown: 'TD', flightMode: 'FM', airmode: 'AM',
-      reset: 'RS', camera: 'CM', drones: 'DR', tuning: 'TN', config: 'CF',
-      autotune: 'AT', droneManager: 'DM', sun: 'SU',
+      reset: 'RS', camera: 'CM', drones: 'DR',
     });
     const all = JSON.stringify(steps);
     expect(all).toContain('ZZ'); // arm label threaded through
-    expect(all).toContain('YY'); // reopen label threaded through
+    expect(all).toContain('YY'); // menu label threaded through
     expect(all).not.toContain('Space'); // default never leaks when overridden
   });
 });

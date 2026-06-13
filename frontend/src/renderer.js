@@ -38,7 +38,9 @@ export class Renderer {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Size to the canvas's own box (it sits below the menu bar — see #canvas
+    // CSS), not the full window, so the FPV view isn't squished or hidden.
+    this.renderer.setSize(this._vw(), this._vh(), false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -85,6 +87,12 @@ export class Renderer {
 
     window.addEventListener('resize', () => this._onResize());
   }
+
+  // The drawable viewport = the main canvas's CSS box (full width, window
+  // height minus the menu bar). Single source of truth for every camera aspect
+  // and the renderer size, so the 3D view always fills the space below the menu.
+  _vw() { return this.canvas.clientWidth || window.innerWidth; }
+  _vh() { return this.canvas.clientHeight || (window.innerHeight - 26); }
 
   _setupScene() {
     // Keep ambient low so the directional light sculpts the terrain;
@@ -535,16 +543,16 @@ export class Renderer {
     // placeholder covers the frames before the first drone registers.
     this._placeholderFpv = this._makeFpvCamera(undefined);
     this.cameras.fpv = this._placeholderFpv;
-    this.cameras.spv = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
+    this.cameras.spv = new THREE.PerspectiveCamera(60, this._vw() / this._vh(), 0.01, 1200);
     this.cameras.spv.position.set(-5, 5, -5);
-    this.cameras.global = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 1200);
+    this.cameras.global = new THREE.PerspectiveCamera(60, this._vw() / this._vh(), 0.01, 1200);
     // Start close: true-size drones vanish from the old 14 m vantage point.
     this.cameras.global.position.set(-2.5, 2, -2.5);
     this.cameras.global.lookAt(0, 0, 0);
 
     // Cinematic / spectator beauty cameras (fly-by, slow orbit, crane, ground
     // track). Owns its own camera and damps it toward the active preset's shot.
-    this.cineCam = new CineCam(window.innerWidth / window.innerHeight);
+    this.cineCam = new CineCam(this._vw() / this._vh());
     this.cameras.cine = this.cineCam.camera;
 
     this.activeCamera = this.cameras.fpv;
@@ -595,6 +603,23 @@ export class Renderer {
       new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0.01), 0.1, 0xff4400, 0.015, 0.008);
     this.debugThrustArrow.visible = false;
     this.debugScene.add(this.debugThrustArrow);
+  }
+
+  // Resize the bottom-right debug 3D view to its window's body (the debug-view
+  // window is now draggable/resizable). Keeps the ortho frustum square-true so
+  // the drone never stretches.
+  resizeDebugView(w, h) {
+    if (!this.debugRenderer || w < 1 || h < 1) return;
+    this.debugRenderer.setSize(w, h, false);
+    const cam = this.debugCamera;
+    const half = 0.3;
+    const aspect = w / h;
+    if (aspect >= 1) {
+      cam.left = -half * aspect; cam.right = half * aspect; cam.top = half; cam.bottom = -half;
+    } else {
+      cam.left = -half; cam.right = half; cam.top = half / aspect; cam.bottom = -half / aspect;
+    }
+    cam.updateProjectionMatrix();
   }
 
   _createDebugAxes() {
@@ -1044,7 +1069,7 @@ export class Renderer {
     const { fovDeg, format } = this._normalizeCameraConfig(camera);
     cam.userData.fovDeg = fovDeg;
     cam.userData.format = format;
-    this._applyFpvProjection(cam, window.innerWidth, window.innerHeight);
+    this._applyFpvProjection(cam, this._vw(), this._vh());
     return cam;
   }
 
@@ -1058,7 +1083,7 @@ export class Renderer {
     if (fovDeg === cam.userData.fovDeg && format === cam.userData.format) return;
     cam.userData.fovDeg = fovDeg;
     cam.userData.format = format;
-    this._applyFpvProjection(cam, window.innerWidth, window.innerHeight);
+    this._applyFpvProjection(cam, this._vw(), this._vh());
   }
 
   // config fov_deg is the DIAGONAL field of view, the way real FPV cameras
@@ -1484,8 +1509,8 @@ export class Renderer {
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
 
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = this._vw();
+    const h = this._vh();
     const formatAspect = this._fpvFormatAspect();
 
     // Fixed-format FPV feed: largest centered rect of that aspect inside
@@ -1533,9 +1558,9 @@ export class Renderer {
   }
 
   _onResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setSize(w, h);
+    const w = this._vw();
+    const h = this._vh();
+    this.renderer.setSize(w, h, false);
     for (const [name, cam] of Object.entries(this.cameras)) {
       if (name === 'fpv') continue; // handled with the per-drone cameras below
       cam.aspect = w / h;

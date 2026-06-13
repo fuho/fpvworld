@@ -13,6 +13,7 @@
 // with only tiny hooks in input/flight-actions/main.
 
 import * as THREE from 'three';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // localStorage key for the persisted weather state (preset + custom sliders).
 const STORAGE_KEY = 'fpv_weather_v1';
@@ -422,11 +423,15 @@ export function cycleWeather() {
 export function toggleWeatherPanel() {
   visible = !visible;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('weather-panel');
     return;
   }
   if (!panelEl) buildPanel();
-  panelEl.style.display = 'block';
+  registerWindow(panelEl, {
+    id: 'weather-panel', title: 'Weather', defaultSize: { width: 260 },
+    onClose: () => { visible = false; },
+  });
+  openWindow('weather-panel');
   syncPanel();
 }
 

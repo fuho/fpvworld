@@ -1,8 +1,8 @@
 // First-run onboarding overlay: a dismissible, stepped guide that covers
 // connecting a TX (or flying on the keyboard), arming, throttle, the flight
 // modes on aux1, the key map, and where each panel lives. Shows itself once on
-// the first visit (a localStorage flag), and is reopenable any time with the I
-// key or a mapped TX switch (role `tutorial`).
+// the first visit (a localStorage flag), and is reopenable any time from the
+// Help menu or a mapped TX switch (role `tutorial`).
 //
 // The step list and progress math are pure functions (no DOM, no globals) so
 // they're unit-testable; the overlay shell below is plain DOM in the idiom of
@@ -17,21 +17,16 @@ const SEEN_KEY = 'fpv_tutorial_seen';
 // ("Shift / Ctrl") while a test still pins them against the real action names.
 const KEYS = {
   arm: 'Space',
-  throttleUp: 'Shift',
-  throttleDown: 'Ctrl',
-  pitchRoll: 'WASD',
-  yaw: 'Q / E',
-  flightMode: 'F',
+  throttleUp: 'W',
+  throttleDown: 'S',
+  pitchRoll: 'Arrow keys',
+  yaw: 'A / D',
+  flightMode: 'N',
   airmode: 'B',
   reset: 'R',
   camera: 'V',
   drones: '1–9',
-  tuning: 'T',
-  config: 'C',
-  autotune: 'O',
-  droneManager: 'N',
-  sun: 'K',
-  reopen: 'I',
+  menu: 'top menu bar',
 };
 
 // The ordered guide. Each step is data only: a title, lines of body copy, and
@@ -45,7 +40,7 @@ export function buildTutorialSteps(keys = KEYS) {
       title: 'Welcome to the FPV Simulator',
       body: [
         'A quick tour of the controls. You can skip it any time and reopen '
-          + `it later with the ${keys.reopen} key.`,
+          + 'it later from the Help menu.',
         'Fly with a real radio (TX) over USB, or straight from the keyboard — '
           + 'both work out of the box.',
       ],
@@ -85,8 +80,8 @@ export function buildTutorialSteps(keys = KEYS) {
       body: [
         `On the keyboard, hold ${keys.throttleUp} to spool up and ${keys.throttleDown} `
           + 'to spool down — it ramps and holds, like a spring-less throttle stick.',
-        `${keys.pitchRoll} pitch and roll, ${keys.yaw} yaw. On a TX it is all on the `
-          + 'sticks, exactly where you mapped them.',
+        `The ${keys.pitchRoll} are pitch and roll, ${keys.yaw} is yaw. On a TX it is `
+          + 'all on the sticks, exactly where you mapped them.',
       ],
       keys: [
         { label: keys.throttleUp, desc: 'Throttle up (hold)' },
@@ -112,23 +107,21 @@ export function buildTutorialSteps(keys = KEYS) {
       id: 'panels',
       title: 'Where the panels live',
       body: [
-        'Every panel is one keypress away. Tuning and config are mid-screen; '
-          + 'the controller map sits bottom-left.',
+        'Every panel — Tuning, Configurator, Autotune, Drone manager, Sun & '
+          + `weather, Blackbox — opens from the ${keys.menu}. Click a heading `
+          + '(View · Tools · World · Audio · Race · Sim) and pick one.',
+        'The menu ✓s whatever is open and shows a key hint where one still '
+          + 'exists, so there is nothing to memorize.',
       ],
       keys: [
-        { label: keys.tuning, desc: 'Tuning (PIDF, rates)' },
-        { label: keys.config, desc: 'Configurator' },
-        { label: keys.autotune, desc: 'Autotune' },
-        { label: keys.droneManager, desc: 'Drone manager' },
-        { label: keys.sun, desc: 'Sun / time of day' },
-        { label: keys.drones, desc: 'Select drone' },
+        { label: keys.drones, desc: 'Select drone (1–9)' },
       ],
     },
     {
       id: 'go',
       title: 'You are ready',
       body: [
-        `That's the tour. ${keys.camera} switches camera, and ${keys.reopen} reopens this `
+        `That's the tour. ${keys.camera} switches camera, and the Help menu reopens this `
           + 'guide whenever you want it.',
         'Have fun — arm up and send it.',
       ],

@@ -3,6 +3,7 @@
 // the real solar geometry for the home location (see sun-position.js).
 
 import { HOME } from './sun-position.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 let panelEl = null;
 let visible = false;
@@ -38,7 +39,7 @@ function readout(renderer) {
 export function toggleSunPanel(renderer) {
   visible = !visible;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('sun-panel');
     return;
   }
   if (!panelEl) {
@@ -133,7 +134,11 @@ export function toggleSunPanel(renderer) {
       font: 'inherit',
     });
   }
-  panelEl.style.display = 'block';
+  registerWindow(panelEl, {
+    id: 'sun-panel', title: 'Sun & time', defaultSize: { width: 300 },
+    onClose: () => { visible = false; },
+  });
+  openWindow('sun-panel');
   const d = renderer.getSunDate() ?? new Date();
   // First open: the live date (set at boot) becomes the shift's reference.
   if (!baseDate) baseDate = new Date(d.getTime() - shiftHours * 3600 * 1000);

@@ -14,6 +14,8 @@
 // the DOM, the renderer or the clock, so they are unit-tested in isolation
 // (gate-editor.test.js). The panel + key/role wiring lives at the bottom.
 
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+
 // ---------------------------------------------------------------------------
 // Pure course-data model (unit-tested — no DOM, no renderer, no globals)
 // ---------------------------------------------------------------------------
@@ -245,13 +247,15 @@ export function toggleGateEditor(sim, renderer) {
   if (!ctx) initGateEditor(sim, renderer);
   visible = !visible;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
-    selected = -1;
-    highlightSelection();
+    closeWindow('gate-editor-panel');
     return;
   }
   if (!panelEl) buildPanel();
-  panelEl.style.display = 'block';
+  registerWindow(panelEl, {
+    id: 'gate-editor-panel', title: 'Gate editor', defaultSize: { width: 260 },
+    onClose: () => { visible = false; selected = -1; highlightSelection(); },
+  });
+  openWindow('gate-editor-panel');
   render();
 }
 

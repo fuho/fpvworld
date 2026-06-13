@@ -15,6 +15,7 @@
 //    unrelated localStorage entries some other script on the page may have set.
 
 import { flashBanner } from './status-banner.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // The app's persisted-preference keys. Mirrors the constants defined in their
 // owning modules (kept in sync deliberately — see each `owner` note). `prefix`
@@ -338,5 +339,9 @@ export function toggleSettingsPanel() {
   } else {
     renderList(panelEl.querySelector('#settings-list'));
   }
-  panelEl.style.display = visible ? 'block' : 'none';
+  registerWindow(panelEl, {
+    id: 'settings-panel', title: 'Settings', defaultSize: { width: 280 },
+    onClose: () => { visible = false; },
+  });
+  if (visible) openWindow('settings-panel'); else closeWindow('settings-panel');
 }

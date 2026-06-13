@@ -6,6 +6,7 @@
 
 import { formatLapTime } from './race.js';
 import { flashBanner } from './status-banner.js';
+import { registerWindow } from './window-chrome.js';
 
 let el = null;
 let lastUpdateMs = 0;
@@ -31,8 +32,16 @@ function ensureEl() {
   const overlay = document.getElementById('ui-overlay');
   if (overlay) overlay.appendChild(el);
   else document.body.appendChild(el);
+  registerWindow(el, {
+    id: 'race-hud', title: 'Race', persistOpen: true, defaultBg: 'dim',
+    defaultPos: { left: 10, top: 230 }, defaultSize: { width: 200 },
+  });
   return el;
 }
+
+// Create + register the race window at startup so the menu can toggle it even
+// before the first lap update populates it.
+export function initRaceHud() { ensureEl(); }
 
 /// Announce a completed lap once (called by main.js when update() reports one).
 export function flashLap(lapMs, isBest) {

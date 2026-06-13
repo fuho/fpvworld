@@ -6,6 +6,7 @@ import {
   setActiveIndex, applyTuneToConfig,
 } from './tune-store.js';
 import { flashBanner } from './status-banner.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 const AXES = ['roll', 'pitch', 'yaw'];
 const RATE_CURVES = ['actual', 'betaflight'];
@@ -61,16 +62,20 @@ export function toggleTuningPanel(getConfig, applyConfig) {
   lastGetConfig = getConfig;
   lastApplyConfig = applyConfig;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('tuning-panel');
     return;
   }
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'tuning-panel';
     document.getElementById('right-stack').appendChild(panelEl);
+    registerWindow(panelEl, {
+      id: 'tuning-panel', title: 'Tuning', defaultSize: { width: 340 },
+      onClose: () => { visible = false; },
+    });
   }
   render(getConfig, applyConfig);
-  panelEl.style.display = 'block';
+  openWindow('tuning-panel');
 }
 
 /// Re-render with current values (e.g. after switching the active drone).
@@ -92,7 +97,7 @@ function render(getConfig, applyConfig) {
   const config = getConfig();
   const fc = config.fc;
 
-  let html = `<div class="panel-header">FC Tuning — ${escapeHtml(config.name)} <span class="tuning-hint">(T to close)</span></div>`;
+  let html = `<div class="panel-header">FC Tuning — ${escapeHtml(config.name)}</div>`;
 
   // TUNES section: named PID+rates snapshots, swappable in flight. The store
   // is keyed by drone name; tunes persist and travel with the config export.

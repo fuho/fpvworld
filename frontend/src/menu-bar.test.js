@@ -3,16 +3,20 @@ import { MENU, prettyKey } from './menu-bar.js';
 import { ROLE_ACTIONS } from './controller-mapping.js';
 import { KEY_MAP } from './input.js';
 
-// Every menu item must fire a real action — one that some role or key already
-// names. Guards against typos and against an action being renamed out from
-// under the menu.
+// Every menu item must either fire a real action — one that some role or key
+// already names — or open a standalone page via a root-relative href. Guards
+// against typos and against an action being renamed out from under the menu.
 const KNOWN = new Set([...Object.values(ROLE_ACTIONS), ...Object.values(KEY_MAP)]);
 
 describe('menu bar', () => {
-  it('every menu action is a known role/key action', () => {
+  it('every item fires a known role/key action or opens a link', () => {
     for (const group of MENU) {
       for (const item of group.items) {
-        expect(KNOWN.has(item.action), `${group.title} → "${item.label}" (${item.action})`).toBe(true);
+        if (item.href) {
+          expect(item.href.startsWith('/'), `${group.title} → "${item.label}" (${item.href})`).toBe(true);
+        } else {
+          expect(KNOWN.has(item.action), `${group.title} → "${item.label}" (${item.action})`).toBe(true);
+        }
       }
     }
   });

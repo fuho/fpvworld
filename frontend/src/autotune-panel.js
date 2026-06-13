@@ -9,6 +9,7 @@
 import { analyzeFrames, AXES } from './autotune.js';
 import { saveNewTune } from './tune-store.js';
 import { flashBanner } from './status-banner.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 let panelEl = null;
 let visible = false;
@@ -21,16 +22,20 @@ export function toggleAutotunePanel(context) {
   visible = !visible;
   ctx = context;
   if (!visible) {
-    if (panelEl) panelEl.style.display = 'none';
+    closeWindow('autotune-panel');
     return;
   }
   if (!panelEl) {
     panelEl = document.createElement('div');
     panelEl.id = 'autotune-panel';
     document.getElementById('right-stack').appendChild(panelEl);
+    registerWindow(panelEl, {
+      id: 'autotune-panel', title: 'Autotune', defaultSize: { width: 340 },
+      onClose: () => { visible = false; },
+    });
   }
   render();
-  panelEl.style.display = 'block';
+  openWindow('autotune-panel');
 }
 
 export function isAutotunePanelVisible() { return visible; }
@@ -49,7 +54,7 @@ function arrow(cur, sug) {
 
 function render() {
   if (!panelEl) return;
-  let html = `<div class="panel-header">Autotune <span class="tuning-hint">(O to close)</span></div>`;
+  let html = `<div class="panel-header">Autotune</div>`;
 
   html += '<div class="panel-section">';
   html += `<button id="at-analyze" class="tuning-btn"${busy ? ' disabled' : ''}>Analyze last flight</button> `;

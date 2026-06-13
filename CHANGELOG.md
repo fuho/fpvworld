@@ -11,6 +11,39 @@ onward, so the gap between releases reads as project velocity.
 ## [Unreleased]
 
 ### Added
+- Asset library page (2026-06-13 19:41) at `/library` (also `/assets`): an
+  orbitable 3D browser for every procedural world-asset generator (46 of them).
+  Sidebar grouped by category, a live bounding-box + collider-count readout, a
+  1 m scale grid and axis triad, a seed re-roll, and a collider-wireframe
+  overlay that doubles as a physics-shape sanity check. The generators moved out
+  of the single `world-assets.js` into category modules under `src/assets/`
+  (nature, structures, infrastructure, race, freestyle, verticality, dressing,
+  island); `world-assets.js` is now a barrel that preserves the original import
+  surface, so nothing downstream changed. The asset library and the audio lab
+  are both reachable from the **Help** menu now (each opens in a new tab).
+- Window system + cockpit polish (2026-06-13 19:00): a shared `window-chrome.js`
+  gives every panel **and** three HUD readouts (top-left Telemetry, top-centre
+  Flight data, bottom-right Drone debug view) a uniform titlebar with a `✕` close
+  and a `◉/◐/○` background cycle (solid → dim → transparent). Windows are
+  **draggable + resizable**; position, size, background and (for the HUD windows)
+  open/closed state persist in localStorage. The top menu now reports every
+  window's open state consistently, and the closed HUD windows reopen from the
+  View menu.
+  - **Fullscreen** mode — `F` (also View menu); the keyboard flight-mode cycle
+    moved off `F` to **`N`** to make room.
+  - Artificial **horizon** and **crosshair** are now independent toggles (View
+    menu) and only draw in first-person view.
+  - The **radar / minimap** is a window now too, so the menu tracks its open
+    state like everything else.
+  - Menu items show their **live value** — Camera view, FPV filter and
+    Trajectory predict read out the current setting on the right.
+  - The verbose bottom hint strip is gone; a small "Shift+? for keymap" remains
+    and hides with the rest of the HUD in clean-feed mode.
+  - The remaining HUD readouts are windows too: the **V/A/W power graph**, the
+    **top-right status block** (drone / armed / mode / sound), the **race info**,
+    and the **stick overlay** — each closeable from the View menu.
+  - Window titlebars (title + controls) now **only appear on hover**, so windows
+    show just their content until you mouse over them.
 - Cockpit feature batch (2026-06-13 15:03): 13 features from a parallel build
   sprint, integrated onto dev in one pass with a deconflicted keymap. Every
   action is also a TX-mappable role (controls help overlay documents the live
@@ -51,8 +84,22 @@ onward, so the gap between releases reads as project velocity.
 - Test coverage +166 (2026-06-13 13:40): world colliders & gate-collision math,
   Betaflight rate curves, battery sag/cutoff, tune-store import/export
   round-trip, drone-JSON schema for all library drones, controller-mapping edges.
+- Top **menu bar** (2026-06-13 17:10): View / Tools / World / Audio / Race / Sim /
+  Help launcher across the top, driven by a registry. Each item fires the same
+  action the keyboard/TX does (routed through `triggerAction`, no duplicate
+  wiring), draws a ✓ on open panels, and shows a key hint where one still exists.
 
 ### Changed
+- Keyboard remap — Mode-2 split + menu-only panels (2026-06-13 17:35): flight
+  moved to two hands — **left hand on WASD** (W/S throttle ramp, A/D yaw),
+  **right hand on the arrow keys** (↑/↓ pitch, ←/→ roll). The old `Q/E` yaw and
+  `Shift/Ctrl` throttle bindings are gone. **Panels are now menu-only** — Tuning,
+  Configurator, Autotune, Drone manager, Sun, Weather, Blackbox viewer, Settings
+  and the Gate editor dropped their hotkeys (freeing T, C, N, K, O and the
+  punctuation/0 keys they had borrowed) and open from the top menu bar instead;
+  each keeps its TX-mappable role. The keyboard map is now just in-flight toggles + drone
+  select. Help overlay, onboarding tutorial, in-app hint strip and README updated
+  to match.
 - Prop damage is now physically realistic — phase 1 (2026-06-13 14:20): damage
   drives the motor's coefficients (thrust ∝ (1−d)³, drag-torque ∝ (1−d)⁴)
   instead of a post-hoc thrust multiplier. The old 40% thrust floor is gone, so
@@ -60,6 +107,21 @@ onward, so the gap between releases reads as project velocity.
   faster while drawing less current, and one dead corner creates a real attitude
   bias the PID must fight. wasm rebuilt. (Phases 2 — imbalance vibration — and 3
   — audio signature — are not yet done.)
+
+### Fixed
+- Fullscreen (`F`) works now: the request runs directly inside the keypress /
+  menu-click gesture (`fullscreen.js`) instead of being deferred through the
+  per-frame action loop, where the transient user activation was lost.
+- The Controller window stays closed across a refresh — it persists its
+  open/closed state like the other HUD windows instead of always reopening.
+- Game view no longer renders *under* the top menu bar (2026-06-13 19:00): the
+  canvas starts below the 26 px bar and fills the rest; the renderer sizes to the
+  canvas box (not the window), so the FPV feed is neither squished nor clipped.
+- Controls & keybindings overlay (`?`) is usable again: its list scrolls and the
+  `✕` closes it — it lived inside the `pointer-events:none` UI overlay and never
+  re-enabled events.
+- Removed stale "(key to close)" hints from panel titles — panels are menu-only
+  and now close with their window `✕`.
 
 ## [0.6.0] - 2026-06-13 13:17
 

@@ -45,6 +45,9 @@ Rust/WASM and Three.js.
 - Multiple drones at once (drone manager), turtle mode, god mode, pause
 - Audio lab at `/audiolab`: tune the motor-sound synth against blackbox
   replays and reference recordings, MIDI controller support
+- Asset library at `/library` (also `/assets`): an orbitable 3D browser for
+  every procedural world-asset generator — scale grid + axis triad, live
+  size/collider readout, collider-wireframe overlay, and a seed re-roll
 - Gamepad support with per-axis mapping UI (tested with a Radiomaster
   Pocket over USB); every discrete action is mappable to axes/switches
   or buttons (arm, pause, camera, HUD, filters, panels, drone select...);
@@ -57,26 +60,24 @@ Rust/WASM and Three.js.
 | Gamepad axes | Throttle / yaw / pitch / roll (map in the controller panel) |
 | aux1 (3-pos) | Flight mode: low Angle, mid Horizon, high Acro |
 | aux2 (toggle) | Air Mode on/off |
-| WASD / QE | Pitch+roll / yaw (keyboard) |
-| Shift / Ctrl | Throttle up / down (keyboard, sticky ramp) |
+| WASD (left hand) | Throttle (W/S, sticky ramp) + yaw (A/D) — keyboard |
+| Arrow keys (right hand) | Pitch (↑/↓) + roll (←/→) — keyboard |
 | Space | Arm / disarm |
 | R | Reset drone |
 | V | Camera (FPV / chase / global orbit) |
+| F | Toggle fullscreen |
 | 1–9 | Select drone |
-| F / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
-| T / C | FC tuning panel / drone configurator |
+| N / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
 | J | Cycle saved tunes (named PID+rates profiles, also TX-mappable) |
-| O | Autotune panel (step-response analysis → suggested PIDF) |
-| N | Drone manager (add / remove / select drones) |
 | P | Pause (also mappable to a TX switch in the controller panel) |
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
 | U | Turtle mode (flip over after crash) |
 | G | God mode (no crashes, battery frozen) |
-| K | Sun panel (date/time, quick times, ±12 h shift) |
 | H | Hide HUD (clean feed — camera view + hint line only) |
 | X | FPV video-link filter (none / digital / analog) |
 | M | Motor sound on/off |
 | L | Download blackbox log (.bbl) |
+| Top menu bar | All panels — Tuning, Configurator, Autotune, Drone manager, Sun & weather, Blackbox viewer, Settings, Gate editor (each also TX-mappable) |
 
 ## Documentation
 
@@ -135,12 +136,14 @@ Run the physics test suite with `cargo test` in `rust/`.
   - `renderer.js`, `fpv-filter.js`, `ui.js`, `telemetry-chart.js`,
     `motor-audio.js`
   - `world-layout.js`, `world-assets.js` — procedural settlement + colliders
+    (`world-assets.js` is a barrel over the category modules in `src/assets/`)
   - `sun-position.js`, `sun-panel.js` — solar geometry, K panel
   - `tuning-panel.js`, `configurator-panel.js`, `drone-manager-panel.js`,
     `drone-library.js`
   - `drones/*.json` — the drone library (all drones, incl. the former
     wasm presets), fitted from factory thrust data where published
   - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
+  - `src/asset-gallery.js` — the `/library` asset-browser entry (assets.html)
 
 ## License
 

@@ -23,8 +23,9 @@ import { resetTelemetryChart } from './telemetry-chart.js';
 import { enableMotorAudio, toggleMotorAudio } from './motor-audio.js';
 import { flashBanner } from './status-banner.js';
 // --- Sprint feature modules (overlays, cameras, capture, replay, race) ---
-import { toggleOsd } from './osd.js';
+import { toggleOsd, toggleHorizon, toggleCrosshair } from './osd.js';
 import { toggleMinimap } from './minimap.js';
+import { toggleWindow } from './window-chrome.js';
 import { toggleHelp } from './help-overlay.js';
 import { toggleTutorial } from './tutorial.js';
 import { toggleWeatherPanel, cycleWeather } from './weather.js';
@@ -121,6 +122,29 @@ export function handleActions(mergedActions, ctx) {
   // (index.html scopes the CSS to #ui-overlay children).
   if (mergedActions.toggleHud) {
     document.body.classList.toggle('hud-hidden');
+  }
+
+  // Fullscreen (F) is handled directly in fullscreen.js so the request runs
+  // inside the keypress gesture; routing it through here would lose activation.
+
+  // HUD windows (menu-only): show/hide the telemetry, flight-data and debug
+  // windows through the same window-chrome the panels use.
+  if (mergedActions.toggleTelemetry) toggleWindow('telemetry');
+  if (mergedActions.toggleFlightData) toggleWindow('debug-info');
+  if (mergedActions.toggleDebugView) toggleWindow('debug-view');
+  if (mergedActions.toggleControllerPanel) toggleWindow('controller-panel');
+  if (mergedActions.toggleStatusWindow) toggleWindow('right-stack');
+  if (mergedActions.togglePowerGraph) toggleWindow('telemetry-chart');
+  if (mergedActions.toggleRaceHud) toggleWindow('race-hud');
+  if (mergedActions.toggleSticks) toggleWindow('sticks');
+
+  // Goggles overlay: horizon and crosshair toggle independently and only draw
+  // in FPV view (osd.js gates on the camera mode).
+  if (mergedActions.toggleHorizon) {
+    flashBanner('osd-horizon', `Horizon ${toggleHorizon() ? 'ON' : 'OFF'}`);
+  }
+  if (mergedActions.toggleCrosshair) {
+    flashBanner('osd-crosshair', `Crosshair ${toggleCrosshair() ? 'ON' : 'OFF'}`);
   }
 
   if (mergedActions.cycleFpvFilter) {

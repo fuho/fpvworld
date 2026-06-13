@@ -16,6 +16,18 @@ export default defineConfig({
         });
       },
     },
+    {
+      // Serve the asset library at /assets or /library (the file is assets.html).
+      name: 'asset-library-rewrite',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (['/assets', '/assets/', '/library', '/library/'].includes(req.url)) {
+            req.url = '/assets.html';
+          }
+          next();
+        });
+      },
+    },
   ],
   resolve: {
     alias: {
@@ -36,6 +48,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         audiolab: resolve(__dirname, 'audiolab.html'),
+        assets: resolve(__dirname, 'assets.html'),
       },
     },
   },

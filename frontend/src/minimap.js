@@ -18,6 +18,8 @@
 // fallback/derived constants. The default island is a 600 m square with the
 // shore band ending near r = 290 m (SHORE_END_M in rust/src/world.rs) and
 // the sea surface at WATER_LEVEL_M = -1 m.
+import { registerWindow, toggleWindow, isWindowOpen } from './window-chrome.js';
+
 export const DEFAULT_WORLD_SIZE_M = 600;
 // Radius of the visible shore ring (where the island sinks under the sea).
 // Mirrors SHORE_END_M in rust/src/world.rs; that band is not serialized to
@@ -32,7 +34,6 @@ const VIEW_HALF_EXTENT_M = 320;
 
 // Palette — matches the green-on-dark OSD idiom used by the other HUD bits.
 const COLOR_BG = 'rgba(0, 10, 6, 0.55)';
-const COLOR_BORDER = 'rgba(0, 255, 136, 0.5)';
 const COLOR_SEA = 'rgba(0, 80, 140, 0.30)';
 const COLOR_SHORE = 'rgba(0, 200, 255, 0.55)';
 const COLOR_GATE = 'rgba(255, 170, 0, 0.9)';
@@ -125,38 +126,43 @@ export function initMinimap(terrain) {
   dpr = window.devicePixelRatio || 1;
 
   canvas = document.createElement('canvas');
-  canvas.id = 'minimap';
+  canvas.id = 'minimap-canvas';
   canvas.width = MAP_SIZE_PX * dpr;
   canvas.height = MAP_SIZE_PX * dpr;
   Object.assign(canvas.style, {
-    position: 'absolute',
-    bottom: '10px',
-    left: '10px',
-    width: `${MAP_SIZE_PX}px`,
-    height: `${MAP_SIZE_PX}px`,
-    border: `1px solid ${COLOR_BORDER}`,
-    borderRadius: '4px',
+    display: 'block',
+    width: '100%',
+    height: '100%',
     background: COLOR_BG,
-    display: 'none',
-    zIndex: '15',
-    pointerEvents: 'none',
   });
+
+  // Host the radar in a window-chrome window (id 'minimap') so the menu tracks
+  // its open state and it gets the same close / drag / resize / background
+  // chrome as every other window. The canvas fills the window body.
+  const host = document.createElement('div');
+  host.id = 'minimap';
+  host.appendChild(canvas);
   const overlay = document.getElementById('ui-overlay') || document.body;
-  overlay.appendChild(canvas);
+  overlay.appendChild(host);
 
   ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr); // draw in CSS pixels; the backing store is hi-dpi
+
+  registerWindow(host, {
+    id: 'minimap', title: 'Radar', onClose: () => { visible = false; },
+    defaultPos: { left: 340, bottom: 10 }, // clear of the bottom-left controller panel
+    defaultSize: { width: MAP_SIZE_PX + 18, height: MAP_SIZE_PX + 36 },
+  });
 }
 
-/** Toggle the minimap on/off (bound to the radar key / mappable role). */
+/** Toggle the radar window on/off (bound to the radar key / mappable role). */
 export function toggleMinimap() {
-  visible = !visible;
-  if (canvas) canvas.style.display = visible ? 'block' : 'none';
+  visible = toggleWindow('minimap');
   return visible;
 }
 
 export function isMinimapVisible() {
-  return visible;
+  return isWindowOpen('minimap');
 }
 
 // Read x/y out of a position that may be a glam DVec3 serialized as an array
