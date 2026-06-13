@@ -13,6 +13,7 @@ use crate::imu::{Imu, Rng};
 use crate::mixer::{apply_airmode, mix_motors};
 use crate::motor::ElectricalMotor;
 use crate::pid::PidController;
+use crate::wind::WindField;
 use crate::world::Terrain;
 
 /// Realistic engine: a Betaflight-style flight controller in the loop.
@@ -71,6 +72,9 @@ pub struct RealisticPhysics {
     propwash_torque: DVec3,
     /// Staged per-motor thrust multipliers (~1.0 +/- flutter).
     propwash_flutter: [f64; 4],
+    /// World-frame atmospheric wind, sampled into the relative-airspeed term of
+    /// drag. Calm + lightly turbulent by default; configured via `set_wind*`.
+    wind: WindField,
 
     // ── BF-parity FC features ───────────────────────────────────────────────
     /// Anti-gravity: smoothed throttle derivative used to compute the I boost.
@@ -188,6 +192,9 @@ const PROPWASH_CUTOFF_HZ: f64 = 15.0;
 const PROPWASH_REF_DISC_LOADING: f64 = 126.0;
 /// Per-engine noise seed; tests stay reproducible.
 const PROPWASH_SEED: u64 = 0x50524F50_57415348; // "PROPWASH"
+/// Per-engine wind/turbulence seed; independent of the gyro/propwash streams so
+/// turbulence is reproducible regardless of flight path.
+const WIND_SEED: u64 = 0x57494E44_47555354; // "WINDGUST"
 
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
@@ -257,6 +264,7 @@ impl RealisticPhysics {
             propwash_flutter_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 4],
             propwash_torque: DVec3::ZERO,
             propwash_flutter: [1.0; 4],
+            wind: WindField::new(WIND_SEED),
             ag_throttle_lpf: Pt1Filter::new(AG_THROTTLE_LPF_HZ),
             ag_throttle_prev: 0.0,
             ag_i_boost: 1.0,
@@ -299,12 +307,30 @@ impl RealisticPhysics {
             propwash_flutter_lp: self.propwash_flutter_lp,
             propwash_torque: self.propwash_torque,
             propwash_flutter: self.propwash_flutter,
+            wind: self.wind.clone(),
             ag_throttle_lpf: self.ag_throttle_lpf,
             ag_throttle_prev: self.ag_throttle_prev,
             ag_i_boost: self.ag_i_boost,
             dmin_gyro_lp: self.dmin_gyro_lp,
             dmin_setpoint_lp: self.dmin_setpoint_lp,
         }
+    }
+
+    /// Set the steady prevailing-wind vector (world frame, m/s).
+    pub fn set_wind(&mut self, steady: DVec3) {
+        self.wind.set_steady(steady);
+    }
+
+    /// Set per-axis turbulence stddev (m/s) and correlation time (s). Resets the
+    /// running turbulence state so the new statistics take effect cleanly.
+    pub fn set_wind_turbulence(&mut self, sigma: DVec3, tau: DVec3) {
+        self.wind.set_turbulence(sigma, tau);
+    }
+
+    /// Arm a one-cosine gust: ramp to `peak` (m/s) over `rise` s, hold `hold` s,
+    /// ramp back down over `rise` s.
+    pub fn trigger_wind_gust(&mut self, peak: DVec3, rise: f64, hold: f64) {
+        self.wind.trigger_gust(peak, rise, hold);
     }
 
     /// Betaflight-style "flip over after crash": stick deflection picks the
@@ -764,7 +790,13 @@ impl RealisticPhysics {
         // silhouette areas use them directly; otherwise the scalar preset
         // area is the disc-plane (frontal-when-falling) area and edge-on the
         // quad is much slimmer, so forward flight is cleaner than a flat fall.
-        let v_body = self.state.orientation.inverse() * self.state.linear_velocity;
+        // Drag acts on velocity *relative to the air*: subtract the sampled
+        // world-frame wind before rotating into the body frame, so steady wind,
+        // gusts and turbulence all push the craft through drag. `sample_now` is
+        // a pure read of the state last advanced by `wind.step` in the
+        // integrator, so it is valid under `&self`.
+        let v_air_world = self.state.linear_velocity - self.wind.sample_now(self.state.position);
+        let v_body = self.state.orientation.inverse() * v_air_world;
         let areas = match self.config.drag_areas_m2 {
             Some([ax, ay, az]) => DVec3::new(ax, ay, az),
             None => {
@@ -995,6 +1027,8 @@ impl PhysicsEngine for RealisticPhysics {
             self.blackbox.stop();
         }
 
+        // Advance atmospheric turbulence one tick before drag samples it.
+        self.wind.step(dt);
         let (force, torque) = self.calculate_forces();
         let mass = self.config.total_mass_kg();
         let moi = self.config.moment_of_inertia();
@@ -1039,6 +1073,9 @@ impl PhysicsEngine for RealisticPhysics {
         }
         self.propwash_torque = DVec3::ZERO;
         self.propwash_flutter = [1.0; 4];
+        // Clear accumulated turbulence and any in-flight gust; configured
+        // parameters and steady wind are preserved by WindField::reset.
+        self.wind.reset();
         self.state = DroneState {
             position: DVec3::ZERO,
             orientation: DQuat::IDENTITY,
@@ -2675,6 +2712,52 @@ mod tests {
             (av1 - av2).length() < 1e-12,
             "with all features disabled output must be bit-identical; diff = {}",
             (av1 - av2).length()
+        );
+    }
+
+    #[test]
+    fn test_steady_wind_pushes_quad_downwind() {
+        // A strong steady crosswind (no turbulence, so the effect is clean)
+        // should drag a hovering quad downwind through the relative-airspeed
+        // term, rather than letting it hold station.
+        let mut physics = airborne();
+        physics.set_wind_turbulence(DVec3::ZERO, DVec3::splat(1.0));
+        physics.set_wind(DVec3::new(10.0, 0.0, 0.0)); // 10 m/s along +x
+        let input = input_with(0.5, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let s = physics.get_state();
+        assert!(
+            s.position.x > 0.3,
+            "quad should drift downwind (+x), got x = {}",
+            s.position.x
+        );
+        assert!(
+            s.linear_velocity.x > 0.0,
+            "quad should be moving downwind, vx = {}",
+            s.linear_velocity.x
+        );
+    }
+
+    #[test]
+    fn test_no_wind_no_turbulence_holds_horizontally() {
+        // With zero steady wind and zero turbulence the wind coupling is inert:
+        // a quad with no horizontal stick input must not drift sideways, so the
+        // feature is neutral when unconfigured.
+        let mut physics = airborne();
+        physics.set_wind_turbulence(DVec3::ZERO, DVec3::splat(1.0));
+        physics.set_wind(DVec3::ZERO);
+        let input = input_with(0.5, 0.0, 0.0, 0.0);
+        for _ in 0..2000 {
+            physics.step(0.001, &input);
+        }
+        let s = physics.get_state();
+        assert!(
+            s.position.x.abs() < 0.05 && s.position.y.abs() < 0.05,
+            "no wind should mean no horizontal drift, got ({}, {})",
+            s.position.x,
+            s.position.y
         );
     }
 }
