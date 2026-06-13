@@ -1,0 +1,431 @@
+#!/usr/bin/env node
+// End-to-end smoke test for the FPV simulator.
+//
+// Self-contained: it boots its OWN Vite preview server and its OWN headless
+// Chromium via Playwright. It does NOT touch the shared MCP browser. Safe to
+// run alongside `npm run dev` on :3000 (it picks a free port) and in CI.
+//
+// Flow:
+//   1. build (or reuse) dist/, start `vite preview` on a free port
+//   2. open the app in headless Chromium, collect console + page errors
+//   3. wait for wasm init (window.fpvSim / window.fpvRenderer + loading gone)
+//   4. assert no console errors / no error overlay during boot
+//   5. arm via the real keyboard input path (Space) to prove the UI arm flow
+//   6. fly deterministically: arm drone 0, feed controller 0 full throttle and
+//      step the 1 kHz physics engine directly, then assert the drone gained
+//      altitude (position.z up) and the engine keeps advancing on step()
+//   7. screenshot artifact -> tools/e2e/artifacts/smoke.png
+//   8. exercise a couple of panel toggles (Config 'C', Tuning 'T')
+//   9. assert the console stayed clean throughout
+//
+// Why step() directly instead of waiting on the app's rAF loop: headless
+// Chromium throttles requestAnimationFrame to a few Hz, which would all but
+// freeze the rAF-driven physics loop. Driving the same wasm engine via
+// set_controller_input + step is deterministic, fast, and CI-stable while still
+// exercising the real controller -> PID -> motors -> rigid-body path.
+//
+// Up axis: gravity is (0,0,-g) in the Rust sim, so altitude == position.z.
+//
+// Usage:
+//   node tools/e2e/smoke.mjs                 # build + preview + test
+//   E2E_BASE_URL=http://localhost:3000 \
+//     node tools/e2e/smoke.mjs               # test an already-running server
+//   E2E_HEADED=1 node tools/e2e/smoke.mjs    # watch it in a real window
+//   E2E_SKIP_BUILD=1 node tools/e2e/smoke.mjs# reuse existing dist/
+//
+// Requires Playwright + a chromium build. If chromium is missing the script
+// prints the exact `npx playwright install chromium` command and exits non-zero
+// without a confusing stack trace. See tools/e2e/README.md.
+
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const FRONTEND_DIR = resolve(__dirname, '../../frontend');
+const ARTIFACT_DIR = resolve(__dirname, 'artifacts');
+
+const ENV = {
+  baseUrl: process.env.E2E_BASE_URL || '', // empty => we start our own server
+  headed: process.env.E2E_HEADED === '1',
+  skipBuild: process.env.E2E_SKIP_BUILD === '1',
+  flightMs: Number(process.env.E2E_FLIGHT_MS || 2500),
+  bootTimeoutMs: Number(process.env.E2E_BOOT_TIMEOUT_MS || 30000),
+};
+
+// ── tiny logging helpers ────────────────────────────────────────────────────
+const log = (...a) => console.log('[e2e]', ...a);
+const ok = (m) => console.log('[e2e]  PASS:', m);
+const fail = (m) => console.error('[e2e]  FAIL:', m);
+
+// ── load Playwright, with a friendly message if it is absent ─────────────────
+class MissingPlaywrightError extends Error {}
+
+// Resolve Playwright from the script's own dir AND from frontend/node_modules
+// (where it's installed), so it works no matter the cwd. Node's bare-specifier
+// ESM resolution only looks up from the importing file, hence the explicit
+// frontend lookup.
+async function importFrom(name) {
+  // 1) plain bare import (script dir + ancestors)
+  try {
+    return await import(name);
+  } catch {
+    /* try the frontend's node_modules next */
+  }
+  // 2) resolve against frontend/node_modules
+  const req = createRequire(resolve(FRONTEND_DIR, 'package.json'));
+  const resolved = req.resolve(name); // throws if absent
+  return import(pathToFileURL(resolved).href);
+}
+
+async function loadChromium() {
+  for (const name of ['playwright', 'playwright-core']) {
+    try {
+      const mod = await importFrom(name);
+      // Playwright's entry is CommonJS, so the named `chromium` export isn't
+      // always statically detected under ESM — fall back to the default export.
+      const chromium = mod.chromium ?? mod.default?.chromium;
+      if (chromium) return chromium;
+    } catch {
+      /* try the next package */
+    }
+  }
+  throw new MissingPlaywrightError(
+    'Playwright is not installed.\n' +
+      '  Install it (without bloating package.json) and the browser:\n' +
+      '    cd frontend && npm i -D playwright && npx playwright install chromium\n' +
+      '  Then re-run:  npm run e2e',
+  );
+}
+
+// ── find a free TCP port so we never collide with a dev server on :3000 ──────
+function freePort() {
+  return new Promise((res, rej) => {
+    const srv = createServer();
+    srv.on('error', rej);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => res(port));
+    });
+  });
+}
+
+function run(cmd, args, opts = {}) {
+  return new Promise((res, rej) => {
+    const p = spawn(cmd, args, { stdio: 'inherit', ...opts });
+    p.on('error', rej);
+    p.on('exit', (code) =>
+      code === 0 ? res() : rej(new Error(`${cmd} ${args.join(' ')} exited ${code}`)),
+    );
+  });
+}
+
+async function waitForHttp(url, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(url, { method: 'GET' });
+      if (r.ok || r.status === 304) return;
+    } catch {
+      /* not up yet */
+    }
+    await sleep(200);
+  }
+  throw new Error(`server at ${url} did not come up within ${timeoutMs}ms`);
+}
+
+// Start `vite preview` on a free port, return { url, stop() }.
+async function startPreviewServer() {
+  const port = await freePort();
+  const url = `http://localhost:${port}`;
+  log(`starting vite preview on ${url}`);
+  const child = spawn(
+    'npm',
+    ['run', 'preview', '--', '--port', String(port), '--strictPort'],
+    { cwd: FRONTEND_DIR, stdio: ['ignore', 'inherit', 'inherit'] },
+  );
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  };
+  process.on('exit', stop);
+  await waitForHttp(url, 20000);
+  return { url, stop };
+}
+
+// ── the actual test, parameterised by base URL ───────────────────────────────
+async function runSmoke(chromium, baseUrl) {
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  // The physics loop is driven by requestAnimationFrame; a headless/background
+  // tab gets its rAF throttled to ~1 Hz, which all but freezes the sim. These
+  // flags keep timers and rAF running at full rate so the drone actually flies.
+  const browser = await chromium.launch({
+    headless: !ENV.headed,
+    args: [
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--disable-features=CalculateNativeWinOcclusion',
+    ],
+  });
+  let failed = false;
+  const assert = (cond, msg) => {
+    if (cond) ok(msg);
+    else {
+      fail(msg);
+      failed = true;
+    }
+  };
+
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+
+    page.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(m.text());
+    });
+    page.on('pageerror', (e) => pageErrors.push(e.message || String(e)));
+
+    log(`navigating to ${baseUrl}`);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+
+    // 1) wasm init: the debug handles appear and the loading splash is hidden.
+    log('waiting for wasm init (window.fpvSim + loading hidden)...');
+    await page.waitForFunction(
+      () =>
+        !!window.fpvSim &&
+        !!window.fpvRenderer &&
+        typeof window.fpvSim.arm_drone === 'function' &&
+        document.getElementById('loading')?.style.display === 'none',
+      { timeout: ENV.bootTimeoutMs },
+    );
+    ok('wasm initialized and app booted');
+
+    // 2) the error overlay must not be visible.
+    const overlayShown = await page.evaluate(() => {
+      const o =
+        document.getElementById('fatal-error-overlay') ||
+        document.querySelector('[data-fatal-error]');
+      return !!o && getComputedStyle(o).display !== 'none';
+    });
+    assert(!overlayShown, 'no fatal-error overlay visible after boot');
+
+    // Give the boot a moment to flush any deferred console output, then assert
+    // the console stayed clean during init.
+    await sleep(400);
+    assert(
+      consoleErrors.length === 0,
+      `no console errors during boot${consoleErrors.length ? ' (' + consoleErrors.join(' | ') + ')' : ''}`,
+    );
+    assert(
+      pageErrors.length === 0,
+      `no uncaught page errors during boot${pageErrors.length ? ' (' + pageErrors.join(' | ') + ')' : ''}`,
+    );
+
+    // Focus the canvas so keyboard input reaches the input loop.
+    await page.locator('#canvas').click({ position: { x: 640, y: 400 } });
+
+    // 3a) UI arm path: pressing Space must arm a drone through the real input
+    // -> flight-actions -> sim.arm_drone flow. list_drones() isn't sorted and
+    // the active drone isn't always its first entry, so we identify the armed
+    // drone as the one that flips to armed after Space (returned as a
+    // one-element array so id 0 isn't treated as "not ready").
+    log('arming via Space (real input path)...');
+    await page.keyboard.press('Space');
+    const armedDroneId = await page
+      .waitForFunction(
+        () => {
+          const ids = Array.from(window.fpvSim.list_drones());
+          const armed = ids.find((id) => window.fpvSim.get_drone_state(id)?.armed === true);
+          return armed === undefined ? false : [armed];
+        },
+        { timeout: 4000 },
+      )
+      .then((h) => h.jsonValue())
+      .then(([id]) => id);
+    ok(`Space armed a drone via the UI input path (id=${armedDroneId})`);
+    // Reset to a known clean state for the deterministic flight below.
+    await page.keyboard.press('Space');
+    await sleep(100);
+
+    // 3b) Deterministic flight. Headless Chromium throttles requestAnimationFrame
+    // (and thus the app's rAF-driven physics loop) to a few Hz, so we don't rely
+    // on wall-clock + rAF to fly. Instead we drive the *same* wasm engine
+    // directly: controller 0 is bound to drone 0 by the app (main.js:
+    // add_controller() -> bind_controller(id, 0)), so we feed full throttle and
+    // step the 1 kHz physics loop ourselves. This still exercises the real
+    // controller -> PID -> motors -> rigid-body path end to end.
+    // Up axis is +Z (gravity is (0,0,-g) in the sim), so altitude == position.z.
+    const droneId = 0;
+    const controllerId = 0;
+    const totalSteps = Math.max(500, Math.round(ENV.flightMs)); // ~1 step/ms @1kHz
+    log(`flying: arm drone ${droneId}, full throttle, ${totalSteps} physics steps...`);
+
+    const flight = await page.evaluate(
+      ({ droneId, controllerId, totalSteps }) => {
+        const sim = window.fpvSim;
+        sim.arm_drone(droneId);
+        const z0 = sim.get_drone_state(droneId).position.z;
+        const DT = 1 / 1000;
+        // Step in batches so a single evaluate isn't pathologically long.
+        for (let i = 0; i < totalSteps; i++) {
+          sim.set_controller_input(controllerId, 1.0, 0, 0, 0, true, 1, 1);
+          sim.step(DT);
+        }
+        const s = sim.get_drone_state(droneId);
+        // one extra mini-step to confirm the engine still advances after the run
+        const zMid = s.position.z;
+        sim.set_controller_input(controllerId, 1.0, 0, 0, 0, true, 1, 1);
+        sim.step(DT);
+        const after = sim.get_drone_state(droneId);
+        return {
+          z0,
+          z1: zMid,
+          zAfter: after.position.z,
+          vz: s.linear_velocity.z,
+          armed: s.armed,
+        };
+      },
+      { droneId, controllerId, totalSteps },
+    );
+
+    const climb = flight.z1 - flight.z0;
+    log(
+      `altitude: start=${flight.z0.toFixed(3)} end=${flight.z1.toFixed(3)} ` +
+        `climb=${climb.toFixed(3)}m vz=${flight.vz.toFixed(2)}m/s`,
+    );
+    assert(flight.armed === true, 'drone stayed armed through the flight');
+    assert(climb > 0.25, `drone gained altitude under throttle (climb=${climb.toFixed(3)}m > 0.25m)`);
+
+    // the engine is live: one more step changed the position again.
+    const stepDelta = Math.abs(flight.zAfter - flight.z1);
+    assert(stepDelta > 1e-6, `sim engine advances on step() (Δz=${stepDelta.toExponential(2)}m)`);
+
+    // Settle: cut throttle and disarm so the screenshot is calm.
+    await page.evaluate(
+      ({ droneId, controllerId }) => {
+        window.fpvSim.set_controller_input(controllerId, 0, 0, 0, 0, false, 1, 1);
+        window.fpvSim.disarm_drone?.(droneId);
+      },
+      { droneId, controllerId },
+    );
+
+    // 6) screenshot artifact.
+    mkdirSync(ARTIFACT_DIR, { recursive: true });
+    const shot = resolve(ARTIFACT_DIR, 'smoke.png');
+    await page.screenshot({ path: shot, fullPage: false });
+    ok(`screenshot saved -> ${shot}`);
+
+    // 7) exercise a couple of panel toggles. These panels are created lazily on
+    // first toggle and appended to #right-stack, so we assert: pressing the key
+    // makes the panel visible (element present + display:block), pressing again
+    // hides it (display:none). C = config, T = tuning.
+    const displayOf = (sel) =>
+      page.evaluate((s) => {
+        const el = document.querySelector(s);
+        return el ? getComputedStyle(el).display : 'absent';
+      }, sel);
+
+    for (const [key, sel, name] of [
+      ['c', '#config-panel', 'config panel (C)'],
+      ['t', '#tuning-panel', 'tuning panel (T)'],
+    ]) {
+      // open
+      await page.keyboard.press(key);
+      await sleep(150);
+      const opened = await displayOf(sel);
+      assert(opened === 'block', `${name} opens (display=${opened})`);
+      // close (restore)
+      await page.keyboard.press(key);
+      await sleep(120);
+      const closed = await displayOf(sel);
+      assert(closed === 'none', `${name} closes (display=${closed})`);
+    }
+
+    // Final guard: still no errors after exercising the UI.
+    assert(
+      consoleErrors.length === 0 && pageErrors.length === 0,
+      `no errors after exercising the app${
+        consoleErrors.concat(pageErrors).length
+          ? ' (' + consoleErrors.concat(pageErrors).join(' | ') + ')'
+          : ''
+      }`,
+    );
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+  }
+
+  return !failed;
+}
+
+// ── main ─────────────────────────────────────────────────────────────────────
+async function main() {
+  let chromium;
+  try {
+    chromium = await loadChromium();
+  } catch (e) {
+    if (e instanceof MissingPlaywrightError) {
+      fail(e.message);
+      process.exit(2);
+    }
+    throw e;
+  }
+
+  let server = null;
+  let baseUrl = ENV.baseUrl;
+
+  try {
+    if (!baseUrl) {
+      if (!ENV.skipBuild) {
+        log('building frontend (vite build)...');
+        await run('npm', ['run', 'build'], { cwd: FRONTEND_DIR });
+      }
+      server = await startPreviewServer();
+      baseUrl = server.url;
+    } else {
+      log(`using existing server at ${baseUrl} (skipping build/preview)`);
+    }
+
+    const passed = await runSmoke(chromium, baseUrl);
+    if (passed) {
+      log('ALL CHECKS PASSED');
+      process.exitCode = 0;
+    } else {
+      fail('one or more checks failed');
+      process.exitCode = 1;
+    }
+  } catch (e) {
+    if (
+      e instanceof MissingPlaywrightError ||
+      /Executable doesn't exist|playwright install/i.test(String(e?.message))
+    ) {
+      fail(
+        'Chromium browser binary is missing.\n' +
+          '  Install it:  cd frontend && npx playwright install chromium\n' +
+          '  Then re-run: npm run e2e',
+      );
+      process.exitCode = 2;
+    } else {
+      fail(`unexpected error: ${e?.stack || e}`);
+      process.exitCode = 1;
+    }
+  } finally {
+    if (server) server.stop();
+  }
+}
+
+main();
