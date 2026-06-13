@@ -6,12 +6,15 @@
 
 use fpv_physics::drone::DroneConfig;
 
-const DRONE_JSONS: [(&str, &str); 5] = [
+const DRONE_JSONS: [(&str, &str); 8] = [
     ("air65", include_str!("../../frontend/drones/air65.json")),
     ("cinelog35_v2", include_str!("../../frontend/drones/cinelog35_v2.json")),
     ("ft5_mkii", include_str!("../../frontend/drones/ft5_mkii.json")),
     ("chimera7_pro", include_str!("../../frontend/drones/chimera7_pro.json")),
     ("nazgul5_v3", include_str!("../../frontend/drones/nazgul5_v3.json")),
+    ("toothpick_3in", include_str!("../../frontend/drones/toothpick_3in.json")),
+    ("evoque_f6", include_str!("../../frontend/drones/evoque_f6.json")),
+    ("helion10", include_str!("../../frontend/drones/helion10.json")),
 ];
 
 #[test]

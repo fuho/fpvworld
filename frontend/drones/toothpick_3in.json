@@ -1,0 +1,91 @@
+{
+  "name": "Toothpick 3\" (XING2 1404)",
+  "frame": {
+    "wheelbase_m": 0.136,
+    "arm_length_m": 0.068,
+    "weight_g": 110.0
+  },
+  "motors": [
+    {
+      "kv": 3000.0,
+      "position": [0.048083, 0.048083, 0.0],
+      "direction": 1,
+      "max_thrust": 4.709,
+      "weight_g": 8.5,
+      "resistance_ohm": 0.28,
+      "rotor_inertia_kg_m2": 1.2e-6,
+      "idle_current_a": 0.6
+    },
+    {
+      "kv": 3000.0,
+      "position": [-0.048083, 0.048083, 0.0],
+      "direction": -1,
+      "max_thrust": 4.709,
+      "weight_g": 8.5,
+      "resistance_ohm": 0.28,
+      "rotor_inertia_kg_m2": 1.2e-6,
+      "idle_current_a": 0.6
+    },
+    {
+      "kv": 3000.0,
+      "position": [-0.048083, -0.048083, 0.0],
+      "direction": 1,
+      "max_thrust": 4.709,
+      "weight_g": 8.5,
+      "resistance_ohm": 0.28,
+      "rotor_inertia_kg_m2": 1.2e-6,
+      "idle_current_a": 0.6
+    },
+    {
+      "kv": 3000.0,
+      "position": [0.048083, -0.048083, 0.0],
+      "direction": -1,
+      "max_thrust": 4.709,
+      "weight_g": 8.5,
+      "resistance_ohm": 0.28,
+      "rotor_inertia_kg_m2": 1.2e-6,
+      "idle_current_a": 0.6
+    }
+  ],
+  "props": {
+    "diameter_m": 0.0762,
+    "pitch": 1.6,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 4,
+    "capacity_mah": 650.0,
+    "c_rating": 75.0
+  },
+  "esc": {
+    "deadband": 0.03,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 1.5,
+    "response_time": 0.012
+  },
+  "total_mass_g": 190.0,
+  "drag_coefficient": 1.15,
+  "cross_sectional_area": 0.004,
+  "drag_areas_m2": [0.0026, 0.0026, 0.006],
+  "avionics_power_w": 4.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 80.0, "max_rate": 850.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 80.0, "max_rate": 850.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 70.0, "max_rate": 600.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 30.0, "i": 60.0, "d": 4.0, "ff": 320.0 },
+      "pitch": { "p": 32.0, "i": 63.0, "d": 4.2, "ff": 335.0 },
+      "yaw": { "p": 200.0, "i": 300.0, "d": 0.0, "ff": 700.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.06,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 160.0,
+    "format": "4:3"
+  }
+}

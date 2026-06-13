@@ -1,0 +1,91 @@
+{
+  "name": "iFlight Nazgul Evoque F6",
+  "frame": {
+    "wheelbase_m": 0.270,
+    "arm_length_m": 0.135,
+    "weight_g": 285.0
+  },
+  "motors": [
+    {
+      "kv": 1750.0,
+      "position": [0.095459, 0.095459, 0.0],
+      "direction": 1,
+      "max_thrust": 13.243,
+      "weight_g": 30.5,
+      "resistance_ohm": 0.0742,
+      "rotor_inertia_kg_m2": 7.5e-6,
+      "idle_current_a": 1.5
+    },
+    {
+      "kv": 1750.0,
+      "position": [-0.095459, 0.095459, 0.0],
+      "direction": -1,
+      "max_thrust": 13.243,
+      "weight_g": 30.5,
+      "resistance_ohm": 0.0742,
+      "rotor_inertia_kg_m2": 7.5e-6,
+      "idle_current_a": 1.5
+    },
+    {
+      "kv": 1750.0,
+      "position": [-0.095459, -0.095459, 0.0],
+      "direction": 1,
+      "max_thrust": 13.243,
+      "weight_g": 30.5,
+      "resistance_ohm": 0.0742,
+      "rotor_inertia_kg_m2": 7.5e-6,
+      "idle_current_a": 1.5
+    },
+    {
+      "kv": 1750.0,
+      "position": [0.095459, -0.095459, 0.0],
+      "direction": -1,
+      "max_thrust": 13.243,
+      "weight_g": 30.5,
+      "resistance_ohm": 0.0742,
+      "rotor_inertia_kg_m2": 7.5e-6,
+      "idle_current_a": 1.5
+    }
+  ],
+  "props": {
+    "diameter_m": 0.1524,
+    "pitch": 4.0,
+    "blade_count": 3
+  },
+  "battery": {
+    "cell_count": 6,
+    "capacity_mah": 1300.0,
+    "c_rating": 95.0
+  },
+  "esc": {
+    "deadband": 0.03,
+    "min_throttle": 0.05,
+    "max_throttle": 1.0,
+    "throttle_curve": 2.0,
+    "response_time": 0.015
+  },
+  "total_mass_g": 760.0,
+  "drag_coefficient": 1.2,
+  "cross_sectional_area": 0.013,
+  "drag_areas_m2": [0.0065, 0.0065, 0.017],
+  "avionics_power_w": 7.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 780.0, "expo": 0.3 },
+      "pitch": { "curve": "actual", "center_sensitivity": 75.0, "max_rate": 780.0, "expo": 0.3 },
+      "yaw": { "curve": "actual", "center_sensitivity": 65.0, "max_rate": 480.0, "expo": 0.25 }
+    },
+    "pid": {
+      "roll": { "p": 38.0, "i": 72.0, "d": 5.2, "ff": 400.0 },
+      "pitch": { "p": 40.0, "i": 75.0, "d": 5.6, "ff": 415.0 },
+      "yaw": { "p": 250.0, "i": 380.0, "d": 0.0, "ff": 950.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.05,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 168.0,
+    "format": "4:3"
+  }
+}
