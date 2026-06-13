@@ -1,0 +1,92 @@
+{
+  "name": "iFlight Helion 10",
+  "frame": {
+    "wheelbase_m": 0.418,
+    "arm_length_m": 0.209,
+    "weight_g": 1072.0
+  },
+  "motors": [
+    {
+      "kv": 900.0,
+      "position": [0.147785, 0.147785, 0.0],
+      "direction": 1,
+      "max_thrust": 14.715,
+      "weight_g": 62.0,
+      "resistance_ohm": 0.065,
+      "rotor_inertia_kg_m2": 4.5e-5,
+      "idle_current_a": 2.5
+    },
+    {
+      "kv": 900.0,
+      "position": [-0.147785, 0.147785, 0.0],
+      "direction": -1,
+      "max_thrust": 14.715,
+      "weight_g": 62.0,
+      "resistance_ohm": 0.065,
+      "rotor_inertia_kg_m2": 4.5e-5,
+      "idle_current_a": 2.5
+    },
+    {
+      "kv": 900.0,
+      "position": [-0.147785, -0.147785, 0.0],
+      "direction": 1,
+      "max_thrust": 14.715,
+      "weight_g": 62.0,
+      "resistance_ohm": 0.065,
+      "rotor_inertia_kg_m2": 4.5e-5,
+      "idle_current_a": 2.5
+    },
+    {
+      "kv": 900.0,
+      "position": [0.147785, -0.147785, 0.0],
+      "direction": -1,
+      "max_thrust": 14.715,
+      "weight_g": 62.0,
+      "resistance_ohm": 0.065,
+      "rotor_inertia_kg_m2": 4.5e-5,
+      "idle_current_a": 2.5
+    }
+  ],
+  "props": {
+    "diameter_m": 0.254,
+    "pitch": 5.0,
+    "blade_count": 2
+  },
+  "battery": {
+    "cell_count": 6,
+    "capacity_mah": 8000.0,
+    "c_rating": 10.0
+  },
+  "esc": {
+    "deadband": 0.02,
+    "min_throttle": 0.04,
+    "max_throttle": 1.0,
+    "throttle_curve": 1.0,
+    "response_time": 0.025
+  },
+  "total_mass_g": 1912.0,
+  "drag_coefficient": 1.25,
+  "cross_sectional_area": 0.04,
+  "drag_areas_m2": [0.02, 0.02, 0.06],
+  "avionics_power_w": 12.0,
+  "fc": {
+    "rates": {
+      "roll": { "curve": "actual", "center_sensitivity": 55.0, "max_rate": 500.0, "expo": 0.2 },
+      "pitch": { "curve": "actual", "center_sensitivity": 55.0, "max_rate": 500.0, "expo": 0.2 },
+      "yaw": { "curve": "actual", "center_sensitivity": 50.0, "max_rate": 350.0, "expo": 0.2 }
+    },
+    "pid": {
+      "roll": { "p": 48.0, "i": 85.0, "d": 7.0, "ff": 250.0 },
+      "pitch": { "p": 50.0, "i": 88.0, "d": 7.4, "ff": 260.0 },
+      "yaw": { "p": 280.0, "i": 420.0, "d": 0.0, "ff": 600.0 }
+    },
+    "airmode": true,
+    "motor_idle": 0.045,
+    "rc_link_hz": 150.0
+  },
+  "camera": {
+    "fov_deg": 155.0,
+    "format": "16:9",
+    "angle_deg": 15.0
+  }
+}
