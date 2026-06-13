@@ -29,6 +29,8 @@ export const KEY_MAP = {
   'KeyH': 'toggleHud',
   'KeyX': 'cycleFpvFilter',
   'KeyJ': 'cycleTune',
+  'KeyT': 'toggleStepResponseView',  // step-response / tracking analysis
+  'KeyK': 'toggleSpectralView',      // FFT / PSD spectral analysis
   // --- Sprint features. In-flight toggles stay on keys (panels went menu-only);
   // all are also TX-mappable via ROLE_ACTIONS. ---
   'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
