@@ -4,6 +4,9 @@
 // Edits auto-apply on change; each row's R button (and Reset All) returns to
 // the config the drone spawned with (its baseline in drone-state.js).
 
+import { exportTunes, importTunes } from './tune-store.js';
+import { refreshTuningPanel } from './tuning-panel.js';
+
 // [path within config, label, step, unit, options?]. Motor fields apply to
 // all motors. Rows with an options array render as a <select> (string value)
 // instead of a number input.
@@ -249,6 +252,10 @@ function render(getConfig, applyConfig, getBaseline) {
   // possibly-edited input fields) under a filename from the drone name.
   panelEl.querySelector('#config-export').addEventListener('click', () => {
     const cfg = getConfig();
+    // Bundle the drone's saved tunes so they travel with the file. The Rust
+    // parser ignores unknown fields, so re-importing this into the sim is safe.
+    const tunes = exportTunes(cfg.name);
+    if (tunes.tunes.length) cfg._tunes = tunes;
     const name = (cfg.name || 'drone').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(
@@ -279,6 +286,9 @@ function render(getConfig, applyConfig, getBaseline) {
         fileStatus(`${file.name}: ${shapeError}`, false);
         return;
       }
+      // Pull any bundled tunes out before applying (the sim ignores _tunes,
+      // but we want them in the tune store, keyed by the imported drone name).
+      const bundledTunes = cfg._tunes;
       try {
         // applyConfig round-trips through the Rust DroneConfig parser, the
         // authoritative validation; serde errors surface here.
@@ -286,6 +296,10 @@ function render(getConfig, applyConfig, getBaseline) {
       } catch (e) {
         fileStatus(`${file.name}: rejected by sim — ${e.message || e}`, false);
         return;
+      }
+      if (bundledTunes) {
+        importTunes(getConfig().name, bundledTunes);
+        refreshTuningPanel();
       }
       fileStatus(`imported ${file.name}`, true);
       render(getConfig, applyConfig, getBaseline); // reflect the new values in the fields

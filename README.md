@@ -30,6 +30,9 @@ Rust/WASM and Three.js.
   all spawn at startup on slots 1–8, and every parameter is
   live-editable (tuning panel + configurator with auto-apply, per-field
   reset to spawn config, JSON import/export)
+- Tune profiles: save named PID+rates snapshots per drone and swap between
+  them in flight (J to cycle, a TX switch, or the tuning panel); persisted
+  per drone and bundled into the config JSON export
 - FPV video-link filters (X): digital (720p, sharpening halos, banding,
   macroblock bursts) and analog (480-line CVBS — chroma bleed, snow,
   scanlines, tear bands); rendered at the link's native resolution
@@ -57,6 +60,7 @@ Rust/WASM and Three.js.
 | 1–9 | Select drone |
 | F / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
 | T / C | FC tuning panel / drone configurator |
+| J | Cycle saved tunes (named PID+rates profiles, also TX-mappable) |
 | N | Drone manager (add / remove / select drones) |
 | P | Pause (also mappable to a TX switch in the controller panel) |
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |

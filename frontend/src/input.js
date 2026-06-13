@@ -31,6 +31,7 @@ const KEY_MAP = {
   'KeyY': 'cyclePrediction',
   'KeyH': 'toggleHud',
   'KeyX': 'cycleFpvFilter',
+  'KeyJ': 'cycleTune',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',

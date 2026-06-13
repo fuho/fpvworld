@@ -12,7 +12,8 @@ import {
   selectDrone, spawnX, spawnZ, sortedDroneIds, applyActiveConfig, droneManagerCtx,
 } from './drone-state.js';
 import { cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
-import { toggleTuningPanel } from './tuning-panel.js';
+import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
+import { cycleActiveTune, applyTuneToConfig } from './tune-store.js';
 import { toggleConfiguratorPanel } from './configurator-panel.js';
 import { toggleDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { toggleSunPanel } from './sun-panel.js';
@@ -126,6 +127,25 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleTuning) {
     toggleTuningPanel(() => sim.get_drone_config(getActiveDroneId()), applyActiveConfig);
+  }
+
+  // Cycle the active drone's saved tunes (J key, or a mapped TX switch).
+  // Applies via the same config round-trip the panel uses, so in-flight state
+  // is preserved; the tuning panel, if open, re-renders to show the new tune.
+  if (mergedActions.cycleTune) {
+    const cfg = sim.get_drone_config(activeDroneId);
+    const result = cycleActiveTune(cfg.name);
+    if (result) {
+      try {
+        applyActiveConfig(applyTuneToConfig(cfg, result.tune));
+        flashBanner('tune', `Tune: ${result.tune.name}`);
+        refreshTuningPanel();
+      } catch (e) {
+        console.error('Failed to cycle tune:', e);
+      }
+    } else {
+      flashBanner('tune', 'No saved tunes (T → Save as…)');
+    }
   }
 
   if (mergedActions.toggleConfigurator) {

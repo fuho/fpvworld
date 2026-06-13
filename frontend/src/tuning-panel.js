@@ -1,6 +1,12 @@
 // Live FC tuning panel (T key): edit the active drone's rates and PID gains
 // mid-flight. Applies via set_drone_config, which preserves the drone state.
 
+import {
+  getTunes, getActiveIndex, saveNewTune, updateTune, renameTune, deleteTune,
+  setActiveIndex, applyTuneToConfig,
+} from './tune-store.js';
+import { flashBanner } from './status-banner.js';
+
 const AXES = ['roll', 'pitch', 'yaw'];
 const RATE_CURVES = ['actual', 'betaflight'];
 const RATE_FIELDS_BY_CURVE = {
@@ -88,6 +94,26 @@ function render(getConfig, applyConfig) {
 
   let html = `<div class="panel-header">FC Tuning — ${escapeHtml(config.name)} <span class="tuning-hint">(T to close)</span></div>`;
 
+  // TUNES section: named PID+rates snapshots, swappable in flight. The store
+  // is keyed by drone name; tunes persist and travel with the config export.
+  const droneName = config.name;
+  const tunes = getTunes(droneName);
+  const activeIdx = getActiveIndex(droneName);
+  html += '<div class="panel-section"><div class="panel-section-title">TUNES <span class="tuning-hint">(J to cycle)</span></div>';
+  html += '<div class="config-row">';
+  html += '<select id="tune-select" class="tuning-input" style="flex:1">';
+  html += `<option value="-1"${activeIdx === -1 ? ' selected' : ''}>— unsaved / live —</option>`;
+  tunes.forEach((t, i) => {
+    html += `<option value="${i}"${i === activeIdx ? ' selected' : ''}>${escapeHtml(t.name)}</option>`;
+  });
+  html += '</select></div>';
+  html += '<div class="config-row">';
+  html += '<button id="tune-saveas" class="tuning-btn">Save as…</button> ';
+  html += '<button id="tune-update" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Update</button> ';
+  html += '<button id="tune-rename" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Rename</button> ';
+  html += '<button id="tune-delete" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Delete</button>';
+  html += '</div></div>';
+
   // BF rates_type applies to all axes; read it off roll.
   const curve = RATE_CURVES.includes(fc.rates.roll.curve) ? fc.rates.roll.curve : 'actual';
 
@@ -149,6 +175,56 @@ function render(getConfig, applyConfig) {
   html += '</div>';
 
   panelEl.innerHTML = html;
+
+  // --- TUNES handlers ---
+  // Selecting a saved tune applies its rates+pid to the live config (the wasm
+  // round-trip preserves in-flight state), then re-renders so the grids match.
+  panelEl.querySelector('#tune-select').addEventListener('change', (e) => {
+    const idx = parseInt(e.target.value, 10);
+    if (idx === -1) { setActiveIndex(droneName, -1); render(getConfig, applyConfig); return; }
+    const tune = getTunes(droneName)[idx];
+    if (!tune) { render(getConfig, applyConfig); return; }
+    try {
+      applyConfig(applyTuneToConfig(getConfig(), tune));
+      setActiveIndex(droneName, idx);
+      flashBanner('tune', `Tune: ${tune.name}`);
+    } catch (err) {
+      console.error('Failed to apply tune:', err);
+    }
+    render(getConfig, applyConfig);
+  });
+
+  panelEl.querySelector('#tune-saveas').addEventListener('click', () => {
+    const name = window.prompt('Name this tune:', `Tune ${getTunes(droneName).length + 1}`);
+    if (name === null) return; // cancelled
+    saveNewTune(droneName, name, getConfig().fc);
+    render(getConfig, applyConfig);
+  });
+
+  panelEl.querySelector('#tune-update').addEventListener('click', () => {
+    const idx = getActiveIndex(droneName);
+    if (idx === -1) return;
+    if (updateTune(droneName, idx, getConfig().fc)) {
+      flashBanner('tune', `Updated: ${getTunes(droneName)[idx].name}`);
+    }
+    render(getConfig, applyConfig);
+  });
+
+  panelEl.querySelector('#tune-rename').addEventListener('click', () => {
+    const idx = getActiveIndex(droneName);
+    if (idx === -1) return;
+    const name = window.prompt('Rename tune:', getTunes(droneName)[idx].name);
+    if (name === null) return;
+    renameTune(droneName, idx, name);
+    render(getConfig, applyConfig);
+  });
+
+  panelEl.querySelector('#tune-delete').addEventListener('click', () => {
+    const idx = getActiveIndex(droneName);
+    if (idx === -1) return;
+    deleteTune(droneName, idx);
+    render(getConfig, applyConfig);
+  });
 
   // Switching the curve applies immediately so the field set re-renders.
   panelEl.querySelector('#tuning-rate-curve').addEventListener('change', (e) => {

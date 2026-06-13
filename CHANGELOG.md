@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Release headers carry a date and time (`YYYY-MM-DD HH:MM`, local) from 0.5.0
 onward, so the gap between releases reads as project velocity.
 
+## [Unreleased]
+
+### Added
+- Tune profiles (2026-06-13 12:52): named PID+rates snapshots per drone,
+  swappable in flight. Save/update/rename/delete from a TUNES section in the
+  T panel; cycle with the J key or a TX-mappable `tune` switch; a status toast
+  names the active tune on swap. Tunes persist per drone (localStorage, keyed
+  by drone name) and travel with the configurator's JSON export/import under a
+  `_tunes` key. Swaps round-trip through the same config path the tuning panel
+  uses, so in-flight state is preserved. 19 unit tests.
+
 ## [0.5.0] - 2026-06-13 01:44
 
 ### Added
