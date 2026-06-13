@@ -171,7 +171,7 @@
     #telemetry-chart canvas {
       display: block;
     }
-    #tuning-panel {
+    #tuning-panel, #autotune-panel {
       width: 340px;
       max-height: 60vh;
       overflow-y: auto;
@@ -280,6 +280,14 @@
       color: #00ff88;
     }
     .tuning-status { margin-left: 10px; font-size: 10px; }
+    .at-status { color: #aaa; font-size: 10px; margin-top: 6px; line-height: 1.4; }
+    .at-axis { margin: 6px 0; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); }
+    .at-axis-name { text-transform: capitalize; color: #ffcc00; font-size: 11px; }
+    .at-metrics { color: #999; font-size: 10px; margin: 2px 0; }
+    .at-notes { color: #88aaff; font-size: 10px; margin-top: 2px; }
+    .at-up { color: #00ff88; }
+    .at-down { color: #ff8866; }
+    .at-same { color: #888; }
     #controller-panel::-webkit-scrollbar {
       width: 6px;
     }

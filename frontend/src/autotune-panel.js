@@ -1,0 +1,159 @@
+// Autotune panel (O key): step-response analysis -> suggested PIDF gains.
+//
+// Two data sources, one analyzer: "Analyze last flight" reads the recorder's
+// raw buffer from normal flying; "Run active test" scripts a clean stick
+// program (autotune-runner) and analyzes that. Output is a per-axis report with
+// before/after gains and a fit-quality readout; nothing is applied until the
+// user clicks Apply (or saves the suggestion as a tune).
+
+import { analyzeFrames, AXES } from './autotune.js';
+import { saveNewTune } from './tune-store.js';
+import { flashBanner } from './status-banner.js';
+
+let panelEl = null;
+let visible = false;
+let ctx = null;
+let report = null;
+let busy = false;
+let statusMsg = '';
+
+export function toggleAutotunePanel(context) {
+  visible = !visible;
+  ctx = context;
+  if (!visible) {
+    if (panelEl) panelEl.style.display = 'none';
+    return;
+  }
+  if (!panelEl) {
+    panelEl = document.createElement('div');
+    panelEl.id = 'autotune-panel';
+    document.getElementById('right-stack').appendChild(panelEl);
+  }
+  render();
+  panelEl.style.display = 'block';
+}
+
+export function isAutotunePanelVisible() { return visible; }
+
+function setStatus(msg) { statusMsg = msg; render(); }
+
+function fmt(x, d = 0, suffix = '') {
+  return Number.isFinite(x) ? `${x.toFixed(d)}${suffix}` : '—';
+}
+
+function arrow(cur, sug) {
+  if (sug > cur) return `<span class="at-up">${cur}→${sug}</span>`;
+  if (sug < cur) return `<span class="at-down">${cur}→${sug}</span>`;
+  return `<span class="at-same">${cur}</span>`;
+}
+
+function render() {
+  if (!panelEl) return;
+  let html = `<div class="panel-header">Autotune <span class="tuning-hint">(O to close)</span></div>`;
+
+  html += '<div class="panel-section">';
+  html += `<button id="at-analyze" class="tuning-btn"${busy ? ' disabled' : ''}>Analyze last flight</button> `;
+  html += `<button id="at-active" class="tuning-btn"${busy ? ' disabled' : ''}>Run active test</button>`;
+  html += `<div class="at-status">${statusMsg ? escapeHtml(statusMsg) : 'Fly sharp stick moves then Analyze, or run the active test (hover first; god mode is forced on during it).'}</div>`;
+  html += '</div>';
+
+  if (report) {
+    const q = Math.round(report.fitQuality * 100);
+    html += '<div class="panel-section">';
+    html += `<div class="panel-section-title">RESULT — fit ${q}%</div>`;
+    html += `<div class="at-status">${report.frameCount} frames · ${fmt(report.durationS, 1, ' s')} · ${q < 40 ? 'low confidence, treat as a hint' : 'usable'}</div>`;
+
+    for (const name of AXES) {
+      const a = report.axes[name];
+      const m = a.metrics;
+      const c = a.current, s = a.suggestion;
+      html += `<div class="at-axis"><div class="at-axis-name">${name}${m.stepCount ? '' : ' (no steps)'}</div>`;
+      if (m.stepCount) {
+        html += `<div class="at-metrics">steps ${m.stepCount} · rise ${fmt(m.riseMs, 0, ' ms')} · OS ${fmt(m.overshootPct, 0, '%')} · settle ${fmt(m.settleMs, 0, ' ms')} · ssErr ${fmt(m.ssErrPct, 0, '%')}</div>`;
+      }
+      html += `<table class="tuning-table"><tr><th>P</th><th>I</th><th>D</th><th>FF</th></tr><tr>`;
+      html += `<td>${arrow(c.p, s.p)}</td><td>${arrow(c.i, s.i)}</td><td>${arrow(c.d, s.d)}</td><td>${arrow(c.ff, s.ff)}</td>`;
+      html += '</tr></table>';
+      if (s.notes && s.notes.length) {
+        html += `<div class="at-notes">${s.notes.map(escapeHtml).join('<br>')}</div>`;
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="panel-section">';
+    html += `<button id="at-apply" class="tuning-btn"${busy ? ' disabled' : ''}>Apply suggestion</button> `;
+    html += `<button id="at-save" class="tuning-btn"${busy ? ' disabled' : ''}>Save as tune</button>`;
+    html += '</div>';
+  }
+
+  panelEl.innerHTML = html;
+  wire();
+}
+
+function analyze(frames) {
+  if (!frames || frames.length < 50) {
+    report = null;
+    setStatus('Not enough recorded data — arm and fly (or run the active test).');
+    return;
+  }
+  const fc = ctx.getConfig().fc;
+  report = analyzeFrames(frames, fc);
+  const total = AXES.reduce((n, a) => n + report.axes[a].metrics.stepCount, 0);
+  statusMsg = total === 0
+    ? 'No clean step transitions found — fly sharper flicks or run the active test.'
+    : `Analyzed ${report.frameCount} frames, ${total} steps.`;
+  render();
+}
+
+function wire() {
+  const analyzeBtn = panelEl.querySelector('#at-analyze');
+  if (analyzeBtn) analyzeBtn.addEventListener('click', () => {
+    try { analyze(ctx.getFrames()); }
+    catch (e) { console.error('Analyze failed:', e); setStatus('Analyze failed (see console).'); }
+  });
+
+  const activeBtn = panelEl.querySelector('#at-active');
+  if (activeBtn) activeBtn.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    setStatus('Running active test… holding throttle, stepping roll/pitch/yaw.');
+    try {
+      const frames = await ctx.runActiveTest();
+      busy = false;
+      analyze(frames);
+    } catch (e) {
+      console.error('Active test failed:', e);
+      busy = false;
+      setStatus('Active test failed (see console).');
+    }
+  });
+
+  const applyBtn = panelEl.querySelector('#at-apply');
+  if (applyBtn) applyBtn.addEventListener('click', () => {
+    if (!report) return;
+    const cfg = ctx.getConfig();
+    cfg.fc = report.suggestedFc;
+    try {
+      ctx.applyConfig(cfg);
+      flashBanner('autotune', 'Applied autotune suggestion');
+    } catch (e) {
+      console.error('Apply failed:', e);
+      setStatus('Apply rejected by sim (see console).');
+    }
+  });
+
+  const saveBtn = panelEl.querySelector('#at-save');
+  if (saveBtn) saveBtn.addEventListener('click', () => {
+    if (!report) return;
+    const name = window.prompt('Save suggestion as tune named:', 'Autotune');
+    if (name === null) return;
+    saveNewTune(ctx.getDroneName(), name, report.suggestedFc);
+    flashBanner('autotune', `Saved tune: ${name || 'Autotune'}`);
+  });
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = String(str);
+  return div.innerHTML;
+}

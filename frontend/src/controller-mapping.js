@@ -19,6 +19,7 @@ export const ROLE_ACTIONS = {
   fpvFilter: 'cycleFpvFilter',
   tune: 'cycleTune',
   tuningPanel: 'toggleTuning',
+  autotune: 'toggleAutotune',
   configurator: 'toggleConfigurator',
   droneManager: 'toggleDroneManager',
   sunPanel: 'toggleSunPanel',

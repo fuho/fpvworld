@@ -82,15 +82,18 @@ export function findSteps(trace, opts = {}) {
     const before = meanRange(sp, preStart, jStart);
     const gyroBefore = meanRange(gyro, preStart, jStart);
 
-    // Target = mean setpoint held over the analysis window after the edge.
+    // Target = mean setpoint over the hold, measured AFTER the rc-smoothing
+    // ramp completes (skip the first edgeWindow so a still-rising setpoint
+    // doesn't drag the mean or trip the flatness check below).
+    const settleStart = indexAtTime(t, t[i] + o.edgeWindowS, i);
     const winEnd = indexAtTime(t, t[i] + o.analysisWindowS, i);
-    if (winEnd <= i + 2) continue; // not enough post-edge samples
-    const target = meanRange(sp, i, winEnd);
+    if (winEnd <= settleStart + 2) continue; // not enough post-ramp samples
+    const target = meanRange(sp, settleStart, winEnd);
 
-    // Require the post-edge setpoint to actually hold near `target` (so we are
-    // analyzing a step-and-hold, not the middle of a continuous sweep).
+    // Require the setpoint to actually hold near `target` once it has settled
+    // (so we analyze a step-and-hold, not the middle of a continuous sweep).
     let held = true;
-    for (let k = i; k <= winEnd; k++) {
+    for (let k = settleStart; k <= winEnd; k++) {
       if (Math.abs(sp[k] - target) > o.flatToleranceDegS) { held = false; break; }
     }
     if (!held) continue;

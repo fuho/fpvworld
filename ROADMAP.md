@@ -68,10 +68,14 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
 - [x] Tune profiles (2026-06-13): named PID+rates snapshots per drone,
       swappable in flight (J key / TX `tune` switch / T-panel selector),
       persisted per drone and bundled into the config JSON export
-- [ ] In-sim autotune prototype consuming the recorder's raw buffer:
-      step-response analysis (all axes, full PIDF), runs on a passive flight
-      buffer or an active scripted test maneuver, output is analyze→suggest
-      (writes a tune; no closed loop / no auto-apply)
+- [x] In-sim autotune prototype consuming the recorder's raw buffer
+      (2026-06-13): step-response analyzer (all axes, full PIDF) over
+      get_blackbox_frames; rise/overshoot/settle/ringing/ssErr → suggested
+      gains via transparent heuristics. Runs on a passive flight buffer or an
+      active scripted acro test maneuver; analyze→suggest only (apply or save
+      as a tune), no closed loop. O-panel with per-axis report + fit quality.
+      Active test on later axes is best-effort (acro attitude accumulates);
+      passive analysis of real flight is the reliable path
 - [x] rc_link_hz / level strength / angle limit knobs in the tuning panel
       (2026-06-12)
 

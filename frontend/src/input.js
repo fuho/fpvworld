@@ -32,6 +32,7 @@ const KEY_MAP = {
   'KeyH': 'toggleHud',
   'KeyX': 'cycleFpvFilter',
   'KeyJ': 'cycleTune',
+  'KeyO': 'toggleAutotune',
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
@@ -153,7 +154,14 @@ export function initInput() {
   }
 }
 
+// When set, readInput() returns this function's output verbatim instead of
+// reading the gamepad/keyboard. The autotune active-test runner uses it to
+// script stick steps; cleared (null) the moment the test ends.
+let inputOverride = null;
+export function setInputOverride(fn) { inputOverride = fn; }
+
 export function readInput() {
+  if (inputOverride) return inputOverride();
   const input = {
     throttle: 0,
     yaw: 0,
