@@ -65,7 +65,13 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       sessions through motor-audio.js with live knobs (2026-06-11), plus
       scripted synthetic profiles — hover/punch/flips/propwash/sweep — so no
       log is needed (2026-06-12)
-- [ ] In-sim autotune prototype consuming the recorder's raw buffer
+- [x] Tune profiles (2026-06-13): named PID+rates snapshots per drone,
+      swappable in flight (J key / TX `tune` switch / T-panel selector),
+      persisted per drone and bundled into the config JSON export
+- [ ] In-sim autotune prototype consuming the recorder's raw buffer:
+      step-response analysis (all axes, full PIDF), runs on a passive flight
+      buffer or an active scripted test maneuver, output is analyze→suggest
+      (writes a tune; no closed loop / no auto-apply)
 - [x] rc_link_hz / level strength / angle limit knobs in the tuning panel
       (2026-06-12)
 
