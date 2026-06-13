@@ -1,8 +1,10 @@
 # Betaflight alignment
 
 How the sim's flight controller maps to real Betaflight (aligned
-2026-06-11). The goal: tunes, rates, and blackbox logs transfer 1:1
-between the sim and BF tooling, and BF tuning lore applies.
+2026-06-11; refreshed 2026-06-13 after the Track A physics sprint landed
+real yaw torque, TPA, anti-gravity, D-min and propwash). The goal: tunes,
+rates, and blackbox logs transfer 1:1 between the sim and BF tooling, and
+BF tuning lore applies.
 
 ## What matches BF exactly
 
@@ -40,11 +42,15 @@ FF semantics match BF: gain × d(setpoint)/dt, where BF's
 `pidSetpointDelta · pidFrequency` is exactly our per-second setpoint
 velocity.
 
-**Why preset numbers look huge** (freestyle yaw P=937 vs a real quad's
-~30): preset thrust/inertia are toy-scale (TWR ≈ 2 instead of 6–10) and
-yaw torque is still the fake `thrust·0.01`, so the plant has far less
-authority and honest BF units come out proportionally bigger. If the
-plant ever gets realistic, the tunes will drop into normal ranges.
+**Why legacy preset numbers look huge** (freestyle yaw P=937 vs a real
+quad's ~30): the hand-authored presets are toy-scale (TWR ≈ 2 instead of
+6–10), so the plant has far less authority and honest BF units come out
+proportionally bigger. Yaw was additionally inflated by the old fake
+`thrust·0.01` torque; that is now the real prop-reaction torque (see
+below), so a yaw retune was applied with A1 and new yaw gains sit lower.
+The real-drone JSONs in `frontend/drones/` (Track B) are bench-fitted and
+their tunes already sit in normal BF ranges — the toy presets are the
+outliers, not the data-backed drones.
 
 ### I-term relax — `rust/src/pid.rs`
 
@@ -83,6 +89,33 @@ stick to read the true device report rate).
 - **Horizon**: acro rates plus leveling-toward-flat whose strength fades
   linearly to zero at `horizon_transition` (0.75) stick deflection — full
   stick still flips.
+
+### Throttle/activity-dependent terms — `rust/src/physics/realistic.rs`
+
+Landed in the Track A sprint (2026-06-13); BF units, so real tunes carry
+over. These make step response throttle-dependent, which autotune
+analysis expects.
+
+- **TPA** (`tpa_d_scale`): above `tpa_breakpoint` throttle, D is scaled by
+  `1 − tpa_rate · (thr−bp)/(1−bp)`, matching BF `TD_VBAT`-free PD attenuation.
+  Disabled at `tpa_rate = 0` → scale 1.0.
+- **Anti-gravity** (`update_anti_gravity`): the throttle derivative is
+  PT1-smoothed at `AG_THROTTLE_LPF_HZ` 2.5 Hz (BF continuous mode) and boosts
+  I by `1 + (agGain·AG_GAIN_SCALE)·|d(throttle)/dt|`; `AG_GAIN_SCALE = 0.01`
+  maps BF gain 80 → 0.8.
+- **D-min** (`update_dmin_scale`): D rides between `d_min_*` and full D on the
+  larger of a gyro-activity signal (PT1 at 22 Hz / `DMIN_GYRO_REF_DEG_S` 200) and
+  a setpoint-advance signal (PT1 at 7 Hz / `DMIN_SETPOINT_REF_DEG_S` 300). The
+  final D multiplier per axis is `tpa · dmin`.
+
+### Real yaw torque — `rust/src/physics/realistic.rs`, `motor.rs`
+
+Yaw authority is the motors' EM reaction torque, not a thrust hack.
+`motor.rs` returns `reaction_torque_nm = kt·(I − I0)` (steady state equals
+the prop drag torque `k_q·ω²`; spin-up transients add the rotor-accel kick;
+braking goes negative). `calculate_forces` sums it into `torque.z` per motor
+with the spin direction (and turtle sign). The braking-transient yaw kick on
+throttle chop is real and kept.
 
 ## Two control-theory lessons baked into the code (don't undo them)
 
@@ -124,21 +157,23 @@ axis.
   deliberate project, not a constant tweak: IMU delay is in samples,
   noise power is per-sample, and the preset tunes are test-pinned at
   1 kHz.
-- **Yaw torque** is still `thrust·0.01·direction`, not prop drag torque
-  `k_q·ω²`; switching needs a yaw retune.
 - D-term lowpass is a single fixed 100 Hz PT1 (BF: dual + dynamic).
+- **No ESC layer**: FC-mixer duty feeds `motor.rs` directly. Spin-up/down lag
+  comes from rotor inertia (`motor.rs`), not modeled ESC ramping/active
+  braking — see Track C3 in `PLAN_PHYSICS_DATA.md`.
 
 ## Not yet implemented (tiered)
-
-On the roadmap (Track 3 — these make step response throttle-dependent,
-which autotune analysis expects): **TPA**, **anti-gravity**,
-**D-min/D-max**, damped light, propwash.
 
 Future track shared with sound realism: structured gyro noise (motor
 harmonics into the IMU) + the BF filter pipeline (dual gyro LPF, dynamic
 notch, RPM filter — sim has perfect RPM knowledge, no bidir-dshot model
 needed) + possibly 8 kHz sampling, which only pays off once there is
-noise content above 500 Hz.
+noise content above 500 Hz. (Pole count would be needed here, for eRPM
+harmonic frequencies — it is irrelevant to the torque/thrust model.)
+
+Landed since the original alignment (no longer "not yet"): **TPA**,
+**anti-gravity**, **D-min**, **propwash** (VRS torque burble + thrust
+flutter), and **real prop-reaction yaw torque** — all documented above.
 
 Probably never (no autotune/sound payoff): angle/horizon attitude
 *estimator* (FC currently levels off true orientation behind an

@@ -142,6 +142,72 @@ rust/src/physics/, rust/src/motor.rs, or rust/pkg).
 - Red warnings: TWR < 1.5, hover > 60%, flight < 2 min or > 30 min,
   C·capacity < 3× hover current.
 
+## Track C — VelociDrone catch-up (easy wins, in this order)
+
+Added 2026-06-13 after the VelociDrone physics research
+(`docs/research/velocidrone-physics/`). These are the gaps where we are behind
+and can catch up cheaply. Same discipline as Track A: commit per step,
+`cd rust && cargo test` after each, BF-facing surfaces stay verbatim per
+`BETAFLIGHT_ALIGNMENT.md`. Net finding: we are at parity or ahead on motor /
+battery / per-axis drag / propwash; the real distance is the items below plus
+the BF C# port (out of scope here) and empirical validation.
+
+### C1. Wind → drag (FINISH the built-but-unwired module)
+- `rust/src/wind.rs` `WindField` is complete + tested + registered but nothing in
+  `realistic.rs` consumes it. VelociDrone doesn't even document wind, so finishing
+  this puts us ahead. The full line-anchored patch is `WIND_INTEGRATION.md`.
+- Minimal coupling: drag must act on air-relative velocity. In
+  `calculate_forces` (drag block ~line 767) compute
+  `v_air = linear_velocity − wind.sample_now(position)` before rotating to the
+  body frame; everything else (thrust/gravity/torque) unchanged. Advance
+  `self.wind.step(dt)` once per tick before `calculate_forces()` (~line 998);
+  `self.wind.reset()` in `reset` (~line 1041). Add `wind: WindField` field +
+  `WindField::new(WIND_SEED)` in `new`/`clone_for_prediction`, plus
+  `WIND_SEED` const near `PROPWASH_SEED`.
+- Engine setters `set_wind` / `set_wind_turbulence` / `trigger_wind_gust`
+  (inherent on `RealisticPhysics`). WASM/JS exposure on `WasmSimulation` is a
+  follow-up (C1b), not required for the physics coupling.
+- Test: strong steady crosswind → hovering armed quad drifts downwind; zero
+  wind + zero turbulence → bit-identical to pre-patch (default field is lightly
+  turbulent, so the bit-identical test must zero turbulence explicitly).
+
+### C2. KISS / QuickRates / FL1 rate curves
+- Gap: VelociDrone ships QuickRates, Actual, KISS, FL1; we have Actual +
+  Betaflight-classic (`rust/src/rates.rs`, clean `RateCurve` enum dispatch). The
+  `RateConfig` struct already carries every field these need
+  (`rc_rate`, `super_rate`, `expo`, `center_sensitivity`, `max_rate`). Pure math
+  — no physics-loop integration, since rates only feed the PID setpoint.
+- Add `RateCurve::{Kiss, Quick, Raceflight}` and a formula branch each in
+  `target_rate_deg_s()` and `max_rate_deg_s()`. **Formulas verbatim from
+  `betaflight/src/main/fc/rc.c`** (`applyKissRates`, `applyQuickRates`,
+  `applyRaceflightRates`) so tunes transfer 1:1 — this is the
+  `BETAFLIGHT_ALIGNMENT.md` rule. NOTE: VelociDrone's "FL1" = FlightOne ≈
+  Raceflight (`RATES_TYPE_RACEFLIGHT`); confirm the mapping when implementing.
+- Per-curve unit tests mirroring the existing Actual/BF tests (zero-stick→0,
+  full-stick→max, expo softens center, odd symmetry). Wire the new variants into
+  the `T` tuning-panel curve selector (`rates_type`-style, all axes).
+- Follow-on (C2b, not "easy"): three rate profiles per model like VelociDrone —
+  needs state plumbing + an aux-channel switch, deferred.
+
+### C3. ESC layer (duty slew + active braking) between mixer and motor
+- Gap: VelociDrone models an ESC ("throttle ramping, braking, mark-space"); we
+  go FC-mixer-duty → `motor.rs` directly. Cheap on sim time (4 scalar updates /
+  tick). NOTE: "mark-space ratio" is just the duty we already pass — no new
+  physics there.
+- CRITICAL: `motor.rs` already models spin-up/down lag via rotor inertia
+  (~150 ms to 90%) + `k_q·ω²` coast-down. An ESC layer must AUGMENT, not
+  double-count. At steady state the ESC is transparent; only transients change.
+- Two parts worth modeling: (a) a per-motor duty slew/ramp limit (`esc_ramp_hz`,
+  PT1 or rate clamp on the demanded duty); (b) active braking — modern ESCs
+  brake on throttle chop instead of free-coasting, so spin-down is faster than
+  the bare `k_q·ω²` coast. (b) is the bigger FEEL win (snappier throttle, changes
+  dive/propwash behavior). Config-driven (`esc_ramp_hz`, `esc_braking`) so cheap
+  vs. modern ESCs differ per drone JSON.
+- New `rust/src/esc.rs` holding per-motor state; called between
+  `mix_motors`/`apply_airmode` and `update_power_train`. Defaults must reproduce
+  current behavior (fast ramp, modest braking) so presets don't need a retune;
+  flight-test the feel. Likely small/no retune since steady-state is unchanged.
+
 ## Verification
 - cargo test green after every A step (retunes included).
 - Flight test list for the user: yaw feel per preset (A1), punch-out
@@ -149,3 +215,6 @@ rust/src/physics/, rust/src/motor.rs, or rust/pkg).
   fast-descent wobble (A3), each new drone JSON hover + flip.
 - /audiolab: blackbox replay of an A2/A3 flight should sound right
   (RPM flutter under propwash).
+- Track C flight feel: downwind drift + gust shove (C1), each new rate curve
+  feels right end-to-end against a real-quad profile (C2), snappier throttle /
+  faster spin-down without desync weirdness (C3).
