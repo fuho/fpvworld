@@ -69,6 +69,18 @@ export class WasmSimulation {
      */
     set_turtle_mode(drone_id: number, enabled: boolean): void;
     /**
+     * Steady prevailing wind for the whole world (m/s, physics frame:
+     * x = right/east, y = forward/north, z = up). Pushed to every drone and
+     * inherited by drones spawned later. Couples through aerodynamic drag, so
+     * a hovering quad drifts downwind.
+     */
+    set_wind(x: number, y: number, z: number): void;
+    /**
+     * World turbulence: per-axis gust stddev (m/s) and correlation time (s).
+     * Larger sigma = bumpier air; larger tau = slower, longer gust-eddies.
+     */
+    set_wind_turbulence(sx: number, sy: number, sz: number, tx: number, ty: number, tz: number): void;
+    /**
      * Install the procedural world's collision primitives (JSON array of
      * capsule/sphere/box shapes in the physics frame, as produced by the
      * frontend world layout). Every drone's contact hull then resolves
@@ -76,6 +88,10 @@ export class WasmSimulation {
      */
     set_world_colliders(json: string): number;
     step(dt: number): void;
+    /**
+     * Arm a one-cosine gust (peak m/s vector, rise s, hold s) on every drone.
+     */
+    trigger_wind_gust(x: number, y: number, z: number, rise: number, hold: number): void;
     unbind_controller(controller_id: number): void;
 }
 
@@ -120,8 +136,11 @@ export interface InitOutput {
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
+    readonly wasmsimulation_set_wind: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_wind_turbulence: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmsimulation_set_world_colliders: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_step: (a: number, b: number) => void;
+    readonly wasmsimulation_trigger_wind_gust: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

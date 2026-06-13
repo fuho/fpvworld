@@ -96,6 +96,28 @@ impl EngineType {
         self.inner_mut().set_static_colliders(colliders)
     }
 
+    /// Steady prevailing wind (world frame, m/s). Wind is realistic-engine
+    /// specific, so dispatch directly on the variant rather than via the trait.
+    pub fn set_wind(&mut self, steady: DVec3) {
+        match self {
+            EngineType::Realistic(e) => e.set_wind(steady),
+        }
+    }
+
+    /// Per-axis turbulence stddev (m/s) and correlation time (s).
+    pub fn set_wind_turbulence(&mut self, sigma: DVec3, tau: DVec3) {
+        match self {
+            EngineType::Realistic(e) => e.set_wind_turbulence(sigma, tau),
+        }
+    }
+
+    /// Arm a one-cosine gust (peak m/s, rise s, hold s).
+    pub fn trigger_wind_gust(&mut self, peak: DVec3, rise: f64, hold: f64) {
+        match self {
+            EngineType::Realistic(e) => e.trigger_wind_gust(peak, rise, hold),
+        }
+    }
+
     pub fn get_config(&self) -> &DroneConfig {
         self.inner().get_config()
     }

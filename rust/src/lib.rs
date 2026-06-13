@@ -261,6 +261,29 @@ impl WasmSimulation {
         Ok(count)
     }
 
+    /// Steady prevailing wind for the whole world (m/s, physics frame:
+    /// x = right/east, y = forward/north, z = up). Pushed to every drone and
+    /// inherited by drones spawned later. Couples through aerodynamic drag, so
+    /// a hovering quad drifts downwind.
+    pub fn set_wind(&mut self, x: f64, y: f64, z: f64) {
+        self.sim.set_wind(glam::DVec3::new(x, y, z));
+    }
+
+    /// World turbulence: per-axis gust stddev (m/s) and correlation time (s).
+    /// Larger sigma = bumpier air; larger tau = slower, longer gust-eddies.
+    pub fn set_wind_turbulence(&mut self, sx: f64, sy: f64, sz: f64, tx: f64, ty: f64, tz: f64) {
+        self.sim.set_wind_turbulence(
+            glam::DVec3::new(sx, sy, sz),
+            glam::DVec3::new(tx, ty, tz),
+        );
+    }
+
+    /// Arm a one-cosine gust (peak m/s vector, rise s, hold s) on every drone.
+    pub fn trigger_wind_gust(&mut self, x: f64, y: f64, z: f64, rise: f64, hold: f64) {
+        self.sim
+            .trigger_wind_gust(glam::DVec3::new(x, y, z), rise, hold);
+    }
+
     /// Static world geometry (gates) so the renderer draws exactly what the
     /// physics collides with.
     pub fn get_gates(&self) -> Result<JsValue, JsError> {

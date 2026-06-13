@@ -99,6 +99,11 @@ pub struct Simulation {
     next_drone_id: DroneId,
     next_controller_id: ControllerId,
     world: World,
+    /// World weather, stored so drones spawned after the wind was set inherit
+    /// it. Steady defaults to calm; turbulence None means "use the engine's
+    /// default light turbulence".
+    wind_steady: glam::DVec3,
+    wind_turbulence: Option<(glam::DVec3, glam::DVec3)>,
 }
 
 impl Simulation {
@@ -110,6 +115,8 @@ impl Simulation {
             next_drone_id: 0,
             next_controller_id: 0,
             world: World::default_track(),
+            wind_steady: glam::DVec3::ZERO,
+            wind_turbulence: None,
         }
     }
 
@@ -122,9 +129,40 @@ impl Simulation {
         let mut drone = Drone::new(id, config);
         drone.engine.set_terrain(self.world.terrain.clone());
         drone.engine.set_static_colliders(self.world.colliders.clone());
+        // Inherit the world's wind so a drone spawned after the weather was set
+        // feels it immediately.
+        drone.engine.set_wind(self.wind_steady);
+        if let Some((sigma, tau)) = self.wind_turbulence {
+            drone.engine.set_wind_turbulence(sigma, tau);
+        }
         self.drones.insert(id, drone);
         self.next_drone_id += 1;
         id
+    }
+
+    /// Set the steady prevailing wind (world frame, m/s) for the whole world:
+    /// stored for future spawns and pushed to every live drone.
+    pub fn set_wind(&mut self, steady: glam::DVec3) {
+        self.wind_steady = steady;
+        for drone in self.drones.values_mut() {
+            drone.engine.set_wind(steady);
+        }
+    }
+
+    /// Set per-axis turbulence stddev (m/s) and correlation time (s) world-wide.
+    pub fn set_wind_turbulence(&mut self, sigma: glam::DVec3, tau: glam::DVec3) {
+        self.wind_turbulence = Some((sigma, tau));
+        for drone in self.drones.values_mut() {
+            drone.engine.set_wind_turbulence(sigma, tau);
+        }
+    }
+
+    /// Arm a one-cosine gust on every live drone (peak m/s, rise s, hold s).
+    /// Transient, so it is not stored for future spawns.
+    pub fn trigger_wind_gust(&mut self, peak: glam::DVec3, rise: f64, hold: f64) {
+        for drone in self.drones.values_mut() {
+            drone.engine.trigger_wind_gust(peak, rise, hold);
+        }
     }
 
     /// Install the static world colliders (procedural assets from the
@@ -495,6 +533,49 @@ mod tests {
             state.position.x
         );
         assert!(state.crashed, "an 8 m/s wall strike is a crash");
+    }
+
+    #[test]
+    fn test_world_wind_drifts_a_drone_spawned_after_it() {
+        let mut sim = Simulation::new();
+        // Set the weather BEFORE any drone exists: a drone spawned afterwards
+        // must inherit it (add_drone applies the stored wind), and the steady
+        // wind must drift it downwind through drag. Kill turbulence so the
+        // drift is clean.
+        sim.set_wind(glam::DVec3::new(10.0, 0.0, 0.0)); // 10 m/s along +x
+        sim.set_wind_turbulence(glam::DVec3::ZERO, glam::DVec3::splat(1.0));
+        let id = sim.add_drone(create_micro_whoop_config());
+        let ctrl = sim.add_controller();
+        sim.bind_controller(ctrl, id);
+        {
+            let drone = sim.get_drone_mut(id).unwrap();
+            drone.set_position(glam::DVec3::new(0.0, 0.0, 5.0));
+            drone.arm();
+            let mut st = drone.get_state().clone();
+            st.on_ground = false;
+            drone.engine.set_state(st);
+        }
+        sim.set_controller_input(
+            ctrl,
+            ControllerInput {
+                throttle: 0.5,
+                yaw: 0.0,
+                pitch: 0.0,
+                roll: 0.0,
+                armed: true,
+                aux1: 1.0,
+                aux2: 1.0,
+            },
+        );
+        for _ in 0..2000 {
+            sim.step(0.001);
+        }
+        let state = sim.get_drone(id).unwrap().get_state();
+        assert!(
+            state.position.x > 0.3,
+            "a drone spawned after set_wind should drift downwind (+x), x = {}",
+            state.position.x
+        );
     }
 
     #[test]

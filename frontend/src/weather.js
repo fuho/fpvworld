@@ -30,14 +30,49 @@ const BASE_FOG_FAR = 800;
 //   cloud  0..1  opacity of the overhead deck (0 = clear sky)
 //   rain   0..1  rain intensity (0 = dry); also darkens fog/cloud toward grey
 //   tint   hex   color the fog/cloud lean toward as haze/rain climb
+//   wind   m/s   steady prevailing wind speed pushed into the physics
+//   turb   0..1  turbulence intensity (gustiness) pushed into the physics
 const PRESETS = [
-  { name: 'Clear',     haze: 0.0,  cloud: 0.0,  rain: 0.0,  tint: 0xbfd0e0 },
-  { name: 'Hazy',      haze: 0.35, cloud: 0.15, rain: 0.0,  tint: 0xcdd6dd },
-  { name: 'Overcast',  haze: 0.45, cloud: 0.75, rain: 0.0,  tint: 0x9aa3ab },
-  { name: 'Light Rain',haze: 0.55, cloud: 0.85, rain: 0.45, tint: 0x7c858c },
-  { name: 'Storm',     haze: 0.75, cloud: 1.0,  rain: 0.95, tint: 0x565d63 },
-  { name: 'Sea Fog',   haze: 0.92, cloud: 0.25, rain: 0.0,  tint: 0xd8dde0 },
+  { name: 'Clear',     haze: 0.0,  cloud: 0.0,  rain: 0.0,  tint: 0xbfd0e0, wind: 0.0, turb: 0.15 },
+  { name: 'Hazy',      haze: 0.35, cloud: 0.15, rain: 0.0,  tint: 0xcdd6dd, wind: 2.0, turb: 0.30 },
+  { name: 'Overcast',  haze: 0.45, cloud: 0.75, rain: 0.0,  tint: 0x9aa3ab, wind: 3.5, turb: 0.35 },
+  { name: 'Light Rain',haze: 0.55, cloud: 0.85, rain: 0.45, tint: 0x7c858c, wind: 4.5, turb: 0.45 },
+  { name: 'Storm',     haze: 0.75, cloud: 1.0,  rain: 0.95, tint: 0x565d63, wind: 9.0, turb: 0.80 },
+  { name: 'Sea Fog',   haze: 0.92, cloud: 0.25, rain: 0.0,  tint: 0xd8dde0, wind: 1.5, turb: 0.25 },
 ];
+
+// Wind physics mapping. The turbulence knob (0..1) scales the per-axis
+// Ornstein-Uhlenbeck stddev; horizontal eddies are stronger and slower than
+// vertical ones (matches the engine's WindField defaults). Direction is a
+// heading in degrees: 0 = blowing toward +y (forward/north), 90 = toward +x.
+const MAX_SIGMA_H = 3.0;  // m/s horizontal stddev at turbulence = 1
+const MAX_SIGMA_V = 1.8;  // m/s vertical stddev at turbulence = 1
+const TURB_TAU_H = 1.0;   // s horizontal correlation time
+const TURB_TAU_V = 0.4;   // s vertical correlation time
+
+// Push the current wind/turbulence into the physics sim (all drones). Safe to
+// call before the sim exists (no-op until window.fpvSim is set at boot).
+let _windPushed = false;
+function pushWind() {
+  const sim = typeof window !== 'undefined' ? window.fpvSim : null;
+  if (!sim) return;
+  const rad = (state.windDir * Math.PI) / 180;
+  // Physics frame: x = right/east, y = forward/north, z = up.
+  sim.set_wind(Math.sin(rad) * state.windSpeed, Math.cos(rad) * state.windSpeed, 0);
+  const t = state.turbulence;
+  sim.set_wind_turbulence(t * MAX_SIGMA_H, t * MAX_SIGMA_H, t * MAX_SIGMA_V, TURB_TAU_H, TURB_TAU_H, TURB_TAU_V);
+  _windPushed = true;
+}
+
+// Fire a one-cosine gust in the current wind direction (~1.5× the steady speed,
+// floor 4 m/s so it's felt even in calm air).
+function triggerGust() {
+  const sim = typeof window !== 'undefined' ? window.fpvSim : null;
+  if (!sim) return;
+  const rad = (state.windDir * Math.PI) / 180;
+  const peak = Math.max(state.windSpeed * 1.5, 4.0);
+  sim.trigger_wind_gust(Math.sin(rad) * peak, Math.cos(rad) * peak, 0, 0.4, 0.3);
+}
 
 // Cloud deck sits well above pilot/gate height (drones top out ~80 m) so you
 // fly under it; a single big plane is one draw call and reads as a ceiling.
@@ -64,6 +99,9 @@ let state = {
   cloud: 0.0,
   rain: 0.0,
   tint: 0xbfd0e0,
+  windSpeed: 0.0,   // m/s steady
+  windDir: 0.0,     // degrees, heading the wind blows toward
+  turbulence: 0.15, // 0..1 gustiness (≈ engine default light turbulence)
 };
 
 // THREE objects, created lazily on first attach so importing this module is
@@ -107,6 +145,9 @@ function load() {
         cloud: clamp01(s.cloud),
         rain: clamp01(s.rain),
         tint: typeof s.tint === 'number' ? s.tint : 0xbfd0e0,
+        windSpeed: Number.isFinite(s.windSpeed) ? Math.max(0, Math.min(15, s.windSpeed)) : 0,
+        windDir: Number.isFinite(s.windDir) ? ((s.windDir % 360) + 360) % 360 : 0,
+        turbulence: clamp01(s.turbulence),
       };
     }
   } catch (_) { /* corrupt entry — fall back to the Clear default */ }
@@ -295,6 +336,7 @@ export function initWeather(renderer) {
 export function applyWeather() {
   snapshotBaseSky();
   retint();
+  pushWind();
   save();
 }
 
@@ -367,6 +409,11 @@ export function updateWeather(dt) {
   const r = attachedRenderer;
   if (!r) return;
 
+  // window.fpvSim is set after initWeather() at boot, so push the persisted
+  // wind once it becomes available (independent of the visual weather state —
+  // wind can be active while the sky is clear).
+  if (!_windPushed) pushWind();
+
   const active = state.haze > 0.01 || state.cloud > 0.01 || state.rain > 0.01;
   if (active) {
     snapshotBaseSky(); // catch a sun-panel date change without an event bus
@@ -404,6 +451,8 @@ export function setPreset(i) {
   state.cloud = p.cloud;
   state.rain = p.rain;
   state.tint = p.tint;
+  state.windSpeed = p.wind;
+  state.turbulence = p.turb;
   applyWeather();
   if (visible) syncPanel();
 }
@@ -444,6 +493,11 @@ function buildPanel() {
     <div class="wx-slider"><label>Haze</label><input type="range" id="wx-haze" min="0" max="1" step="0.01"><span id="wx-haze-v"></span></div>
     <div class="wx-slider"><label>Cloud</label><input type="range" id="wx-cloud" min="0" max="1" step="0.01"><span id="wx-cloud-v"></span></div>
     <div class="wx-slider"><label>Rain</label><input type="range" id="wx-rain" min="0" max="1" step="0.01"><span id="wx-rain-v"></span></div>
+    <div class="wx-title" style="margin-top:8px">WIND</div>
+    <div class="wx-slider"><label>Speed</label><input type="range" id="wx-wind" min="0" max="15" step="0.5"><span id="wx-wind-v"></span></div>
+    <div class="wx-slider"><label>Dir</label><input type="range" id="wx-winddir" min="0" max="360" step="5"><span id="wx-winddir-v"></span></div>
+    <div class="wx-slider"><label>Turb</label><input type="range" id="wx-turb" min="0" max="1" step="0.01"><span id="wx-turb-v"></span></div>
+    <div class="wx-row" style="margin-top:4px"><button id="wx-gust">Gust</button></div>
     <div class="wx-readout" id="wx-readout"></div>
   `;
   Object.assign(panelEl.style, {
@@ -485,6 +539,12 @@ function buildPanel() {
   bind('#wx-haze', 'haze');
   bind('#wx-cloud', 'cloud');
   bind('#wx-rain', 'rain');
+  // Wind sliders share the same "editing drops the preset" behavior; they push
+  // into the physics via applyWeather() → pushWind().
+  bind('#wx-wind', 'windSpeed');
+  bind('#wx-winddir', 'windDir');
+  bind('#wx-turb', 'turbulence');
+  panelEl.querySelector('#wx-gust').addEventListener('click', triggerGust);
 
   // Style buttons/sliders to match the sun panel idiom.
   for (const b of panelEl.querySelectorAll('button')) {
@@ -516,6 +576,12 @@ function syncPanel() {
   panelEl.querySelector('#wx-haze-v').textContent = state.haze.toFixed(2);
   panelEl.querySelector('#wx-cloud-v').textContent = state.cloud.toFixed(2);
   panelEl.querySelector('#wx-rain-v').textContent = state.rain.toFixed(2);
+  panelEl.querySelector('#wx-wind').value = state.windSpeed;
+  panelEl.querySelector('#wx-winddir').value = state.windDir;
+  panelEl.querySelector('#wx-turb').value = state.turbulence;
+  panelEl.querySelector('#wx-wind-v').textContent = `${state.windSpeed.toFixed(1)}m/s`;
+  panelEl.querySelector('#wx-winddir-v').textContent = `${Math.round(state.windDir)}°`;
+  panelEl.querySelector('#wx-turb-v').textContent = state.turbulence.toFixed(2);
   // Highlight the active preset button (none when Custom).
   for (const b of panelEl.querySelectorAll('#wx-presets button')) {
     const on = Number(b.dataset.idx) === state.presetIndex;

@@ -299,6 +299,31 @@ export class WasmSimulation {
         }
     }
     /**
+     * Steady prevailing wind for the whole world (m/s, physics frame:
+     * x = right/east, y = forward/north, z = up). Pushed to every drone and
+     * inherited by drones spawned later. Couples through aerodynamic drag, so
+     * a hovering quad drifts downwind.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    set_wind(x, y, z) {
+        wasm.wasmsimulation_set_wind(this.__wbg_ptr, x, y, z);
+    }
+    /**
+     * World turbulence: per-axis gust stddev (m/s) and correlation time (s).
+     * Larger sigma = bumpier air; larger tau = slower, longer gust-eddies.
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} sz
+     * @param {number} tx
+     * @param {number} ty
+     * @param {number} tz
+     */
+    set_wind_turbulence(sx, sy, sz, tx, ty, tz) {
+        wasm.wasmsimulation_set_wind_turbulence(this.__wbg_ptr, sx, sy, sz, tx, ty, tz);
+    }
+    /**
      * Install the procedural world's collision primitives (JSON array of
      * capsule/sphere/box shapes in the physics frame, as produced by the
      * frontend world layout). Every drone's contact hull then resolves
@@ -320,6 +345,17 @@ export class WasmSimulation {
      */
     step(dt) {
         wasm.wasmsimulation_step(this.__wbg_ptr, dt);
+    }
+    /**
+     * Arm a one-cosine gust (peak m/s vector, rise s, hold s) on every drone.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     * @param {number} rise
+     * @param {number} hold
+     */
+    trigger_wind_gust(x, y, z, rise, hold) {
+        wasm.wasmsimulation_trigger_wind_gust(this.__wbg_ptr, x, y, z, rise, hold);
     }
     /**
      * @param {number} controller_id
