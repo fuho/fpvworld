@@ -14,6 +14,7 @@ pub mod pid;
 pub mod presets;
 pub mod rates;
 pub mod simulation;
+pub mod wind;
 pub mod world;
 
 use wasm_bindgen::prelude::*;
