@@ -107,22 +107,36 @@ impl ElectricalMotor {
         self.omega = 0.0;
     }
 
-    pub fn step(&mut self, duty: f64, pack_voltage: f64, dt: f64) -> MotorStepOutput {
+    pub fn step(&mut self, duty: f64, pack_voltage: f64, damage: f64, dt: f64) -> MotorStepOutput {
         let duty = duty.clamp(0.0, 1.0);
+        let damage = damage.clamp(0.0, 1.0);
+        let survival = 1.0 - damage;
+        // Damage drops the prop's effective coefficients: thrust scales with the
+        // surviving blade radius cubed, drag-torque with the fourth power (it dies
+        // faster), so a chipped prop makes less thrust yet free-runs.
+        let k_thrust_eff = self.k_thrust * survival * survival * survival;
+        let k_q_eff = self.k_q * survival * survival * survival * survival;
         let applied_voltage = duty * pack_voltage.max(0.0);
         let phase_current = (applied_voltage - self.back_emf()) / self.resistance;
 
         let drive_torque = self.kt * phase_current;
         let friction_torque = self.kt * self.idle_current;
-        let prop_torque = self.k_q * self.omega * self.omega;
+        let prop_torque = k_q_eff * self.omega * self.omega;
         let net_torque = drive_torque - prop_torque - friction_torque;
 
         self.omega = (self.omega + net_torque / self.inertia * dt).max(0.0);
+        // A near-destroyed prop carries almost no aero drag, so guard the rotor at
+        // the pack's back-EMF-limited no-load speed (it cannot physically exceed it)
+        // — prevents a near-zero-drag stub from integrating to infinity / NaN.
+        let ceiling = self.kv_rad * pack_voltage.max(0.0);
+        if self.omega > ceiling {
+            self.omega = ceiling;
+        }
 
         MotorStepOutput {
             phase_current_a: phase_current,
             battery_current_a: duty * phase_current,
-            thrust_n: self.k_thrust * self.omega * self.omega,
+            thrust_n: k_thrust_eff * self.omega * self.omega,
             rpm: self.rpm(),
             reaction_torque_nm: drive_torque - friction_torque,
         }
@@ -152,9 +166,9 @@ mod tests {
     fn test_full_throttle_settles_at_loaded_speed() {
         let v_nom = 4.0 * 3.7;
         let mut motor = ElectricalMotor::new(&freestyle_motor(), v_nom);
-        let mut out = motor.step(1.0, v_nom, 0.001);
+        let mut out = motor.step(1.0, v_nom, 0.0, 0.001);
         for _ in 0..2000 {
-            out = motor.step(1.0, v_nom, 0.001);
+            out = motor.step(1.0, v_nom, 0.0, 0.001);
         }
         let expected_rpm = LOADED_SPEED_FRACTION * 2450.0 * v_nom;
         assert!(
@@ -179,13 +193,13 @@ mod tests {
         // with tau=20ms would already be at ~10%; a real rotor is slower from
         // standstill is fine, the point is it isn't instant)...
         for _ in 0..2 {
-            motor.step(1.0, v_nom, 0.001);
+            motor.step(1.0, v_nom, 0.0, 0.001);
         }
         assert!(motor.rpm() < steady_rpm * 0.5, "spin-up must not be instant");
 
         // ...but it must reach 90% within 150 ms.
         for _ in 0..148 {
-            motor.step(1.0, v_nom, 0.001);
+            motor.step(1.0, v_nom, 0.0, 0.001);
         }
         assert!(
             motor.rpm() > steady_rpm * 0.9,
@@ -198,9 +212,9 @@ mod tests {
     fn test_full_throttle_current_matches_resistance() {
         let v_nom = 4.0 * 3.7;
         let mut motor = ElectricalMotor::new(&freestyle_motor(), v_nom);
-        let mut out = motor.step(1.0, v_nom, 0.001);
+        let mut out = motor.step(1.0, v_nom, 0.0, 0.001);
         for _ in 0..3000 {
-            out = motor.step(1.0, v_nom, 0.001);
+            out = motor.step(1.0, v_nom, 0.0, 0.001);
         }
         let expected = v_nom * (1.0 - LOADED_SPEED_FRACTION) / 0.10;
         assert!(
@@ -215,11 +229,11 @@ mod tests {
         let v_nom = 4.0 * 3.7;
         let mut motor = ElectricalMotor::new(&freestyle_motor(), v_nom);
         for _ in 0..2000 {
-            motor.step(1.0, v_nom, 0.001);
+            motor.step(1.0, v_nom, 0.0, 0.001);
         }
         let spinning = motor.rpm();
         for _ in 0..500 {
-            motor.step(0.0, v_nom, 0.001);
+            motor.step(0.0, v_nom, 0.0, 0.001);
         }
         assert!(motor.rpm() < spinning * 0.2, "motor should spin down quickly");
         assert!(motor.rpm() >= 0.0);
@@ -229,10 +243,62 @@ mod tests {
     fn test_dead_pack_no_nan() {
         let mut motor = ElectricalMotor::new(&freestyle_motor(), 0.0);
         for _ in 0..100 {
-            let out = motor.step(1.0, 0.0, 0.001);
+            let out = motor.step(1.0, 0.0, 0.0, 0.001);
             assert!(out.rpm.is_finite() && out.thrust_n.is_finite());
             assert!(out.phase_current_a.is_finite());
         }
         assert_eq!(motor.rpm(), 0.0);
+    }
+
+    #[test]
+    fn test_destroyed_prop_makes_no_thrust() {
+        let v_nom = 4.0 * 3.7;
+        let mut motor = ElectricalMotor::new(&freestyle_motor(), v_nom);
+        let mut out = motor.step(1.0, v_nom, 1.0, 0.001);
+        for _ in 0..3000 {
+            out = motor.step(1.0, v_nom, 1.0, 0.001);
+        }
+        assert!(
+            out.thrust_n < 0.01,
+            "a destroyed prop must make essentially no thrust, got {}",
+            out.thrust_n
+        );
+        // The rotor still spins (and finitely so — the free-run ceiling holds).
+        assert!(out.rpm.is_finite(), "rpm must stay finite, got {}", out.rpm);
+        assert!(out.rpm > 0.0, "a powered destroyed prop still spins, got {}", out.rpm);
+    }
+
+    #[test]
+    fn test_damage_frees_rotor_and_cuts_current() {
+        let v_nom = 4.0 * 3.7;
+        let mut healthy = ElectricalMotor::new(&freestyle_motor(), v_nom);
+        let mut damaged = ElectricalMotor::new(&freestyle_motor(), v_nom);
+        let mut out_healthy = healthy.step(1.0, v_nom, 0.0, 0.001);
+        let mut out_damaged = damaged.step(1.0, v_nom, 0.5, 0.001);
+        for _ in 0..3000 {
+            out_healthy = healthy.step(1.0, v_nom, 0.0, 0.001);
+            out_damaged = damaged.step(1.0, v_nom, 0.5, 0.001);
+        }
+        // Less drag torque ⇒ the damaged rotor free-runs faster...
+        assert!(
+            out_damaged.rpm > out_healthy.rpm,
+            "a damaged prop should free-run faster: damaged {} vs healthy {}",
+            out_damaged.rpm,
+            out_healthy.rpm
+        );
+        // ...drawing less battery current (higher back-EMF, lower torque load)...
+        assert!(
+            out_damaged.battery_current_a < out_healthy.battery_current_a,
+            "a damaged prop should pull less current: damaged {} vs healthy {}",
+            out_damaged.battery_current_a,
+            out_healthy.battery_current_a
+        );
+        // ...and still making less thrust than a healthy prop.
+        assert!(
+            out_damaged.thrust_n < out_healthy.thrust_n,
+            "a damaged prop should make less thrust: damaged {} vs healthy {}",
+            out_damaged.thrust_n,
+            out_healthy.thrust_n
+        );
     }
 }
