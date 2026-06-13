@@ -14,6 +14,8 @@ import {
 import { cycleKeyboardFlightMode, toggleKeyboardAirmode } from './input.js';
 import { toggleTuningPanel, refreshTuningPanel } from './tuning-panel.js';
 import { cycleActiveTune, applyTuneToConfig } from './tune-store.js';
+import { toggleAutotunePanel } from './autotune-panel.js';
+import { runActiveTest } from './autotune-runner.js';
 import { toggleConfiguratorPanel } from './configurator-panel.js';
 import { toggleDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { toggleSunPanel } from './sun-panel.js';
@@ -146,6 +148,16 @@ export function handleActions(mergedActions, ctx) {
     } else {
       flashBanner('tune', 'No saved tunes (T → Save as…)');
     }
+  }
+
+  if (mergedActions.toggleAutotune) {
+    toggleAutotunePanel({
+      getConfig: () => sim.get_drone_config(getActiveDroneId()),
+      applyConfig: applyActiveConfig,
+      getFrames: () => sim.get_blackbox_frames(getActiveDroneId()),
+      runActiveTest: () => runActiveTest({ sim, droneId: getActiveDroneId(), setArmed }),
+      getDroneName: () => droneManagerCtx.getDroneName(getActiveDroneId()),
+    });
   }
 
   if (mergedActions.toggleConfigurator) {

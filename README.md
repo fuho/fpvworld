@@ -33,6 +33,11 @@ Rust/WASM and Three.js.
 - Tune profiles: save named PID+rates snapshots per drone and swap between
   them in flight (J to cycle, a TX switch, or the tuning panel); persisted
   per drone and bundled into the config JSON export
+- Autotune (O): step-response analysis of the recorder's raw buffer —
+  measures rise/overshoot/settling/ringing per axis and suggests PIDF gains
+  (analyze → suggest, never a closed loop). Runs on normal flying ("Analyze
+  last flight") or on a scripted active test maneuver; the suggestion can be
+  applied or saved as a tune. A fit-quality readout flags low-confidence runs
 - FPV video-link filters (X): digital (720p, sharpening halos, banding,
   macroblock bursts) and analog (480-line CVBS — chroma bleed, snow,
   scanlines, tear bands); rendered at the link's native resolution
@@ -61,6 +66,7 @@ Rust/WASM and Three.js.
 | F / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
 | T / C | FC tuning panel / drone configurator |
 | J | Cycle saved tunes (named PID+rates profiles, also TX-mappable) |
+| O | Autotune panel (step-response analysis → suggested PIDF) |
 | N | Drone manager (add / remove / select drones) |
 | P | Pause (also mappable to a TX switch in the controller panel) |
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |

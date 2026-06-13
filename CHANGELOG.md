@@ -11,6 +11,18 @@ onward, so the gap between releases reads as project velocity.
 ## [Unreleased]
 
 ### Added
+- In-sim autotune (2026-06-13 13:16): step-response analyzer that consumes the
+  recorder's raw buffer via a new `get_blackbox_frames` wasm export (raw
+  `Vec<BbFrame>`, no .bbl round-trip). Finds step-and-hold setpoint
+  transitions, measures rise / overshoot / settling / ringing / steady-state
+  error per axis, and suggests PIDF gains through transparent heuristics
+  (ringing/overshoot → P↓ D↑; sluggish → P↑ FF↑; offset → I↑), clamped to
+  ±25%/run and BF ranges; rates are never touched. Two data sources, one
+  analyzer: "Analyze last flight" (normal flying) and "Run active test" (a
+  scripted acro stick program, god mode forced on for safety). Output is
+  analyze→suggest in the O panel (per-axis before/after + a fit-quality
+  readout); the suggestion can be applied or saved as a tune. No closed loop,
+  no auto-apply. 25 unit tests (analyzer + schedule) over synthetic responses.
 - Tune profiles (2026-06-13 12:52): named PID+rates snapshots per drone,
   swappable in flight. Save/update/rename/delete from a TUNES section in the
   T panel; cycle with the J key or a TX-mappable `tune` switch; a status toast

@@ -16,6 +16,12 @@ export class WasmSimulation {
      * session; empty array when nothing has been recorded.
      */
     export_blackbox(drone_id: number): Uint8Array;
+    /**
+     * Raw recorded blackbox frames (engine-native units) for the autotune
+     * analyzer — no .bbl encode/decode round-trip. Empty array if nothing is
+     * recorded yet.
+     */
+    get_blackbox_frames(drone_id: number): any;
     get_drone_config(drone_id: number): any;
     get_drone_state(drone_id: number): any;
     /**
@@ -96,6 +102,7 @@ export interface InitOutput {
     readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_drone_count: (a: number) => number;
     readonly wasmsimulation_export_blackbox: (a: number, b: number) => [number, number, number, number];
+    readonly wasmsimulation_get_blackbox_frames: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
     readonly wasmsimulation_get_gates: (a: number) => [number, number, number];

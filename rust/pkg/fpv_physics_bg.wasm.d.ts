@@ -12,6 +12,7 @@ export const wasmsimulation_bind_controller: (a: number, b: number, c: number) =
 export const wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
 export const wasmsimulation_drone_count: (a: number) => number;
 export const wasmsimulation_export_blackbox: (a: number, b: number) => [number, number, number, number];
+export const wasmsimulation_get_blackbox_frames: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_get_gates: (a: number) => [number, number, number];
