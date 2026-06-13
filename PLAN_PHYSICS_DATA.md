@@ -152,6 +152,24 @@ and can catch up cheaply. Same discipline as Track A: commit per step,
 battery / per-axis drag / propwash; the real distance is the items below plus
 the BF C# port (out of scope here) and empirical validation.
 
+Status:
+- [x] C1 wind → drag (dbcf0ed): air-relative velocity in `calculate_forces`,
+      stepped per tick, reset, engine setters, 2 smoke tests. WASM/JS exposure
+      (C1b) still pending.
+- [x] C2 KISS/QuickRates/FL1 rates: stored as **raw BF u8** (rc_rate/rc_expo/
+      super_rate) with per-axis `curve`; all 5 `apply*` verbatim from rc.c; FL1 =
+      Raceflight. Blackbox export now emits raw integers directly (true 1:1).
+      Decisions/deviations: (a) per-axis `curve` kept to avoid call-site churn;
+      (b) preset center-sensitivities snapped to the BF rcRates×10 grid
+      (round-half-up: whoop/freestyle yaw 65→70, freestyle roll 75→80, cinelog
+      roll 45→50) — full-stick max unchanged so rate-tracking tests stay green;
+      (c) tuning panel edits raw integers — per-type display scaling (show 1.20
+      for rcRates 120) is a follow-up (C2b); (d) `quick_rates_rc_expo` defaults
+      true, not yet exposed in the panel. 11 drone JSONs migrated. Verified:
+      233 rust tests + 490 JS tests green, prod build clean, wasm rebuilt.
+- [ ] C3 ESC layer (note: drone JSONs already carry an `esc` block — investigate
+      what's wired before adding duty-slew/braking).
+
 ### C1. Wind → drag (FINISH the built-but-unwired module)
 - `rust/src/wind.rs` `WindField` is complete + tested + registered but nothing in
   `realistic.rs` consumes it. VelociDrone doesn't even document wind, so finishing

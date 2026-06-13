@@ -1,116 +1,174 @@
 use serde::{Deserialize, Serialize};
 
-/// Which rate curve maps stick position to target angular rate.
+/// Which rate curve maps stick position to target angular rate. Mirrors
+/// Betaflight's `rates_type` (BETAFLIGHT, RACEFLIGHT, KISS, ACTUAL, QUICK).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RateCurve {
-    /// Betaflight "Actual" rates: center sensitivity and max rate in deg/s.
-    #[default]
-    Actual,
     /// Classic Betaflight rates: rc_rate base with hyperbolic super rate.
     Betaflight,
+    /// Raceflight / FlightOne-style rates.
+    Raceflight,
+    /// KISS rates.
+    Kiss,
+    /// Betaflight "Actual" rates: center sensitivity and max rate.
+    #[default]
+    Actual,
+    /// Betaflight "QuickRates".
+    Quick,
 }
 
-/// Betaflight-compatible rate curve for one axis: maps stick position [-1, 1]
-/// to a target angular rate in deg/s. Formulas match betaflight/src/main/fc/rc.c
-/// (applyActualRates / applyBetaflightRates) so real-quad rate profiles
-/// transfer 1:1.
+impl RateCurve {
+    /// Betaflight `rates_type` id used in blackbox headers / CLI dumps.
+    pub fn bf_id(self) -> u8 {
+        match self {
+            RateCurve::Betaflight => 0,
+            RateCurve::Raceflight => 1,
+            RateCurve::Kiss => 2,
+            RateCurve::Actual => 3,
+            RateCurve::Quick => 4,
+        }
+    }
+}
+
+/// Betaflight-compatible rate curve for one axis. Stores the **raw** Betaflight
+/// rate-profile integers exactly as the FC and blackbox/CLI do:
+///
+/// * `rc_rate`  — BF `rcRates[axis]` (0-255). Meaning depends on the curve.
+/// * `rc_expo`  — BF `rcExpo[axis]`  (0-100), the expo percentage.
+/// * `super_rate` — BF `rates[axis]` (0-255), the super/max rate term.
+///
+/// Storing the raw integers (not a normalized re-encoding) makes the values
+/// transfer 1:1 with a CLI `diff`/`dump` and the blackbox header. The five
+/// `apply*` formulas are verbatim from `betaflight/src/main/fc/rc.c` so a real
+/// quad's rate profile produces the same deg/s curve here.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RateConfig {
     #[serde(default)]
     pub curve: RateCurve,
-    /// Actual: deg/s per unit of stick around center (BF "Center Sensitivity").
-    #[serde(default = "default_center_sensitivity")]
-    pub center_sensitivity: f64,
-    /// Actual: rate at full deflection, deg/s (BF "Max Rate").
-    #[serde(default = "default_max_rate")]
-    pub max_rate: f64,
-    /// Betaflight classic: base rate; 1.0 = 200 deg/s before super rate.
+    /// BF `rcRates[axis]` (0-255).
     #[serde(default = "default_rc_rate")]
-    pub rc_rate: f64,
-    /// Betaflight classic: hyperbolic boost toward full stick, 0..<1.
-    #[serde(default)]
-    pub super_rate: f64,
-    /// Expo for finer control around center, 0-1 (shape differs per curve,
-    /// matching the respective BF formula).
-    #[serde(default)]
-    pub expo: f64,
+    pub rc_rate: u8,
+    /// BF `rcExpo[axis]` (0-100).
+    #[serde(default = "default_rc_expo")]
+    pub rc_expo: u8,
+    /// BF `rates[axis]` (0-255) — the super/max rate term.
+    #[serde(default = "default_super_rate")]
+    pub super_rate: u8,
+    /// QUICK only: whether expo is applied to the signed stick (BF
+    /// `quickRatesRcExpo`). Ignored by the other curves.
+    #[serde(default = "default_quick_rates_rc_expo")]
+    pub quick_rates_rc_expo: bool,
 }
 
-fn default_center_sensitivity() -> f64 {
-    70.0
+// Defaults reproduce the historical Actual default (center 70 / max 670 /
+// expo 0.3) in raw units: rcRates 7 (×10 = 70), rates 67 (×10 = 670),
+// rcExpo 30 (= 0.30).
+fn default_rc_rate() -> u8 {
+    7
+}
+fn default_rc_expo() -> u8 {
+    30
+}
+fn default_super_rate() -> u8 {
+    67
+}
+fn default_quick_rates_rc_expo() -> bool {
+    true
 }
 
-fn default_max_rate() -> f64 {
-    670.0
-}
-
-fn default_rc_rate() -> f64 {
-    1.0
-}
-
-/// BF applies extra gain to classic rc_rate above 2.0.
+/// BF applies extra gain to classic rc_rate above 2.0 (`RC_RATE_INCREMENTAL`).
 const RC_RATE_INCREMENTAL: f64 = 14.54;
+/// BF setpoint-rate clamp (`SETPOINT_RATE_LIMIT`), deg/s. KISS/QUICK clamp here.
+const SETPOINT_RATE_LIMIT: f64 = 1998.0;
+
+fn power3(x: f64) -> f64 {
+    x * x * x
+}
+fn power5(x: f64) -> f64 {
+    x * x * x * x * x
+}
 
 impl Default for RateConfig {
     fn default() -> Self {
         Self {
             curve: RateCurve::Actual,
-            center_sensitivity: default_center_sensitivity(),
-            max_rate: default_max_rate(),
             rc_rate: default_rc_rate(),
-            super_rate: 0.7,
-            expo: 0.3,
+            rc_expo: default_rc_expo(),
+            super_rate: default_super_rate(),
+            quick_rates_rc_expo: default_quick_rates_rc_expo(),
         }
     }
 }
 
 impl RateConfig {
-    /// Maximum commanded rate in deg/s (at full stick).
+    /// Maximum commanded rate in deg/s (at full stick). All curves are
+    /// monotone and odd, so the peak is the value at |stick| = 1.
     pub fn max_rate_deg_s(&self) -> f64 {
-        match self.curve {
-            RateCurve::Actual => self.max_rate.max(self.center_sensitivity),
-            RateCurve::Betaflight => {
-                let rc_rate = self.adjusted_rc_rate();
-                let super_factor = 1.0 / (1.0 - self.super_rate).clamp(0.01, 1.0);
-                200.0 * rc_rate * super_factor
-            }
-        }
+        self.target_rate_deg_s(1.0).abs()
     }
 
-    /// Map stick position [-1, 1] to target rate in deg/s.
+    /// Map stick position [-1, 1] to target rate in deg/s, per the selected
+    /// curve. Formulas verbatim from `betaflight/src/main/fc/rc.c`.
     pub fn target_rate_deg_s(&self, stick: f64) -> f64 {
-        let stick = stick.clamp(-1.0, 1.0);
+        let x = stick.clamp(-1.0, 1.0);
+        let xa = x.abs();
+        let rc_rate = self.rc_rate as f64;
+        let expo = self.rc_expo as f64; // 0..100
+        let rates = self.super_rate as f64; // raw 0..255
         match self.curve {
-            RateCurve::Actual => self.actual_rate(stick),
-            RateCurve::Betaflight => self.betaflight_rate(stick),
-        }
-    }
-
-    fn actual_rate(&self, stick: f64) -> f64 {
-        let stick_abs = stick.abs();
-        // BF: expof = |x| * (x^5 * expo + x * (1 - expo))
-        let expo_shaped = stick_abs * (stick.powi(5) * self.expo + stick * (1.0 - self.expo));
-        let stick_movement = (self.max_rate - self.center_sensitivity).max(0.0);
-        self.center_sensitivity * stick + stick_movement * expo_shaped
-    }
-
-    fn betaflight_rate(&self, stick: f64) -> f64 {
-        let stick_abs = stick.abs();
-        // BF: x = x * |x|^3 * expo + x * (1 - expo)
-        let shaped = stick * stick_abs.powi(3) * self.expo + stick * (1.0 - self.expo);
-        let mut rate = 200.0 * self.adjusted_rc_rate() * shaped;
-        if self.super_rate > 0.0 {
-            rate /= (1.0 - stick_abs * self.super_rate).clamp(0.01, 1.0);
-        }
-        rate
-    }
-
-    fn adjusted_rc_rate(&self) -> f64 {
-        if self.rc_rate > 2.0 {
-            self.rc_rate + RC_RATE_INCREMENTAL * (self.rc_rate - 2.0)
-        } else {
-            self.rc_rate
+            RateCurve::Betaflight => {
+                let e = expo / 100.0;
+                let f = x * power3(xa) * e + x * (1.0 - e);
+                let mut rc = rc_rate / 100.0;
+                if rc > 2.0 {
+                    rc += RC_RATE_INCREMENTAL * (rc - 2.0);
+                }
+                let mut angle = 200.0 * rc * f;
+                let super_factor = 1.0 / (1.0 - xa * (rates / 100.0)).clamp(0.01, 1.0);
+                angle *= super_factor;
+                angle
+            }
+            RateCurve::Raceflight => {
+                // -1..1 curved, then scaled to deg/s with the acro+ modifier.
+                let curved = (1.0 + 0.01 * expo * (x * x - 1.0)) * x;
+                let mut angle = 10.0 * rc_rate * curved;
+                angle *= 1.0 + xa * rates * 0.01;
+                angle
+            }
+            RateCurve::Kiss => {
+                let curvef = expo / 100.0;
+                let use_rates = 1.0 / (1.0 - xa * (rates / 100.0)).clamp(0.01, 1.0);
+                let cmd = (power3(x) * curvef + x * (1.0 - curvef)) * (rc_rate / 1000.0);
+                (2000.0 * use_rates * cmd).clamp(-SETPOINT_RATE_LIMIT, SETPOINT_RATE_LIMIT)
+            }
+            RateCurve::Actual => {
+                let e = expo / 100.0;
+                let ex = xa * (power5(x) * e + x * (1.0 - e));
+                let center_sensitivity = rc_rate * 10.0;
+                let stick_movement = (rates * 10.0 - center_sensitivity).max(0.0);
+                x * center_sensitivity + stick_movement * ex
+            }
+            RateCurve::Quick => {
+                let rc = rc_rate * 2.0;
+                if rc < 1e-9 {
+                    return 0.0;
+                }
+                let max_dps = (rates * 10.0).max(rc);
+                let e = expo / 100.0;
+                let super_factor_config = (max_dps / rc - 1.0) / (max_dps / rc);
+                if self.quick_rates_rc_expo {
+                    let curve = power3(x) * e + x * (1.0 - e);
+                    let super_factor =
+                        1.0 / (1.0 - xa * super_factor_config).clamp(0.01, 1.0);
+                    (curve * rc * super_factor).clamp(-SETPOINT_RATE_LIMIT, SETPOINT_RATE_LIMIT)
+                } else {
+                    let curve = power3(xa) * e + xa * (1.0 - e);
+                    let super_factor =
+                        1.0 / (1.0 - curve * super_factor_config).clamp(0.01, 1.0);
+                    (x * rc * super_factor).clamp(-SETPOINT_RATE_LIMIT, SETPOINT_RATE_LIMIT)
+                }
+            }
         }
     }
 }
@@ -127,93 +185,214 @@ pub struct AxisRates {
 mod tests {
     use super::*;
 
-    fn actual(center: f64, max: f64, expo: f64) -> RateConfig {
+    fn cfg(curve: RateCurve, rc_rate: u8, rc_expo: u8, super_rate: u8) -> RateConfig {
         RateConfig {
-            curve: RateCurve::Actual,
-            center_sensitivity: center,
-            max_rate: max,
-            expo,
-            ..RateConfig::default()
-        }
-    }
-
-    fn betaflight(rc_rate: f64, super_rate: f64, expo: f64) -> RateConfig {
-        RateConfig {
-            curve: RateCurve::Betaflight,
+            curve,
             rc_rate,
+            rc_expo,
             super_rate,
-            expo,
-            ..RateConfig::default()
+            quick_rates_rc_expo: true,
+        }
+    }
+
+    // ── Structural properties shared by every curve ────────────────────────
+
+    #[test]
+    fn test_zero_stick_is_zero_rate_all_curves() {
+        for curve in [
+            RateCurve::Betaflight,
+            RateCurve::Raceflight,
+            RateCurve::Kiss,
+            RateCurve::Actual,
+            RateCurve::Quick,
+        ] {
+            let r = cfg(curve, 100, 30, 70);
+            assert_eq!(r.target_rate_deg_s(0.0), 0.0, "{curve:?} nonzero at center");
         }
     }
 
     #[test]
-    fn test_zero_stick_zero_rate() {
-        assert_eq!(actual(70.0, 670.0, 0.3).target_rate_deg_s(0.0), 0.0);
-        assert_eq!(betaflight(1.0, 0.7, 0.3).target_rate_deg_s(0.0), 0.0);
-    }
-
-    #[test]
-    fn test_actual_full_stick_hits_max_rate() {
-        for expo in [0.0, 0.3, 1.0] {
-            let rates = actual(70.0, 670.0, expo);
-            assert!((rates.target_rate_deg_s(1.0) - 670.0).abs() < 1e-9);
-            assert!((rates.target_rate_deg_s(-1.0) + 670.0).abs() < 1e-9);
-            assert!((rates.max_rate_deg_s() - 670.0).abs() < 1e-9);
-        }
-    }
-
-    #[test]
-    fn test_actual_center_slope_is_center_sensitivity() {
-        // Near center the quadratic/expo terms vanish; slope = center sensitivity.
-        let rates = actual(70.0, 670.0, 0.0);
-        let rate = rates.target_rate_deg_s(0.01);
-        assert!((rate - 0.7).abs() < 0.07, "center slope ~70 deg/s, got {rate} at 1% stick");
-    }
-
-    #[test]
-    fn test_betaflight_full_stick_super_rate() {
-        // rc_rate 1.0, super 0.7: 200 / (1 - 0.7) = 666.67 deg/s, expo-independent.
-        for expo in [0.0, 0.3] {
-            let rates = betaflight(1.0, 0.7, expo);
-            assert!((rates.target_rate_deg_s(1.0) - 200.0 / 0.3).abs() < 1e-6);
-            assert!((rates.max_rate_deg_s() - 200.0 / 0.3).abs() < 1e-6);
-        }
-    }
-
-    #[test]
-    fn test_betaflight_no_super_is_linear_200() {
-        let rates = betaflight(1.0, 0.0, 0.0);
-        assert!((rates.target_rate_deg_s(1.0) - 200.0).abs() < 1e-9);
-        assert!((rates.target_rate_deg_s(0.5) - 100.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn test_expo_softens_center_both_curves() {
-        let a0 = actual(70.0, 670.0, 0.0).target_rate_deg_s(0.5);
-        let a1 = actual(70.0, 670.0, 0.8).target_rate_deg_s(0.5);
-        assert!(a1 < a0 && a1 > 0.0, "actual expo should soften mid-stick: {a1} < {a0}");
-
-        let b0 = betaflight(1.0, 0.7, 0.0).target_rate_deg_s(0.5);
-        let b1 = betaflight(1.0, 0.7, 0.8).target_rate_deg_s(0.5);
-        assert!(b1 < b0 && b1 > 0.0, "bf expo should soften mid-stick: {b1} < {b0}");
-    }
-
-    #[test]
-    fn test_curve_is_odd_symmetric() {
-        for cfg in [actual(70.0, 670.0, 0.4), betaflight(1.2, 0.7, 0.3)] {
-            for s in [0.1, 0.3, 0.6, 0.9] {
-                let pos = cfg.target_rate_deg_s(s);
-                let neg = cfg.target_rate_deg_s(-s);
-                assert!((pos + neg).abs() < 1e-9, "curve must be symmetric at {s}");
+    fn test_curves_are_odd_symmetric() {
+        for curve in [
+            RateCurve::Betaflight,
+            RateCurve::Raceflight,
+            RateCurve::Kiss,
+            RateCurve::Actual,
+            RateCurve::Quick,
+        ] {
+            let r = cfg(curve, 120, 35, 70);
+            for s in [0.1, 0.3, 0.6, 0.9, 1.0] {
+                let pos = r.target_rate_deg_s(s);
+                let neg = r.target_rate_deg_s(-s);
+                assert!(
+                    (pos + neg).abs() < 1e-9,
+                    "{curve:?} not odd-symmetric at {s}: {pos} vs {neg}"
+                );
             }
         }
     }
 
     #[test]
-    fn test_rc_rate_incremental_above_two() {
-        // BF boosts rc_rate above 2.0; 2.5 -> 2.5 + 14.54*0.5 = 9.77 -> 1954 deg/s.
-        let rates = betaflight(2.5, 0.0, 0.0);
-        assert!((rates.max_rate_deg_s() - 200.0 * 9.77).abs() < 1e-6);
+    fn test_curves_monotone_increasing() {
+        for curve in [
+            RateCurve::Betaflight,
+            RateCurve::Raceflight,
+            RateCurve::Kiss,
+            RateCurve::Actual,
+            RateCurve::Quick,
+        ] {
+            let r = cfg(curve, 110, 30, 70);
+            let mut prev = f64::NEG_INFINITY;
+            let mut s = 0.0;
+            while s <= 1.0 + 1e-9 {
+                let v = r.target_rate_deg_s(s);
+                assert!(v + 1e-9 >= prev, "{curve:?} not monotone at {s}: {v} < {prev}");
+                prev = v;
+                s += 0.05;
+            }
+        }
+    }
+
+    #[test]
+    fn test_max_rate_equals_full_stick() {
+        for curve in [
+            RateCurve::Betaflight,
+            RateCurve::Raceflight,
+            RateCurve::Kiss,
+            RateCurve::Actual,
+            RateCurve::Quick,
+        ] {
+            let r = cfg(curve, 120, 30, 70);
+            assert!((r.max_rate_deg_s() - r.target_rate_deg_s(1.0)).abs() < 1e-9);
+        }
+    }
+
+    // ── Reference values computed by hand from rc.c ────────────────────────
+
+    #[test]
+    fn test_actual_reference() {
+        // center = rcRates*10 = 70, max = rates*10 = 670, expo 0.3.
+        let r = cfg(RateCurve::Actual, 7, 30, 67);
+        assert!((r.target_rate_deg_s(1.0) - 670.0).abs() < 1e-9);
+        // Near center the slope is the center sensitivity (70 deg/s/unit).
+        assert!((r.target_rate_deg_s(0.001) - 0.07).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_betaflight_reference() {
+        // rc_rate 1.00, super 0.70, expo 0: 200 / (1 - 0.7) = 666.67 deg/s.
+        let r = cfg(RateCurve::Betaflight, 100, 0, 70);
+        assert!((r.target_rate_deg_s(1.0) - 200.0 / 0.3).abs() < 1e-6);
+        // No super, no expo → linear 200 at full, 100 at half.
+        let lin = cfg(RateCurve::Betaflight, 100, 0, 0);
+        assert!((lin.target_rate_deg_s(1.0) - 200.0).abs() < 1e-9);
+        assert!((lin.target_rate_deg_s(0.5) - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_betaflight_rc_rate_incremental_above_two() {
+        // rc_rate 2.5, no super/expo: 2.5 + 14.54*0.5 = 9.77 → 200*9.77 = 1954.
+        let r = cfg(RateCurve::Betaflight, 250, 0, 0);
+        assert!((r.target_rate_deg_s(1.0) - 200.0 * 9.77).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_kiss_reference() {
+        // rc_rate 100, rates 70, expo 0:
+        // use_rates = 1/(1-0.7) = 3.3333; cmd = 1 * 100/1000 = 0.1;
+        // angle = 2000 * 3.3333 * 0.1 = 666.67.
+        let r = cfg(RateCurve::Kiss, 100, 0, 70);
+        assert!((r.target_rate_deg_s(1.0) - 2000.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_kiss_clamps_to_limit() {
+        // Extreme params blow past the 1998 limit and must clamp.
+        let r = cfg(RateCurve::Kiss, 255, 0, 99);
+        assert!((r.target_rate_deg_s(1.0) - SETPOINT_RATE_LIMIT).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_quick_reference() {
+        // rc_rate 100 → rcRate 200; rates 70 → maxDPS = max(700,200) = 700;
+        // expo 0 → curve = 1; superCfg = 1 - 200/700 = 0.7143;
+        // superFactor = 1/(1-0.7143) = 3.5; angle = 1*200*3.5 = 700 (=maxDPS).
+        let r = cfg(RateCurve::Quick, 100, 0, 70);
+        assert!((r.target_rate_deg_s(1.0) - 700.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_quick_expo_flag_changes_midstick_only() {
+        let on = cfg(RateCurve::Quick, 100, 40, 70);
+        let mut off = on;
+        off.quick_rates_rc_expo = false;
+        // Endpoints match; the expo placement only reshapes the middle.
+        assert!((on.target_rate_deg_s(1.0) - off.target_rate_deg_s(1.0)).abs() < 1e-6);
+        assert!((on.target_rate_deg_s(0.5) - off.target_rate_deg_s(0.5)).abs() > 1.0);
+    }
+
+    #[test]
+    fn test_raceflight_reference() {
+        // rc_rate 37 → base 370; super 0, expo 0: angle = 10*37*1 = 370.
+        let r = cfg(RateCurve::Raceflight, 37, 0, 0);
+        assert!((r.target_rate_deg_s(1.0) - 370.0).abs() < 1e-9);
+        // Acro+ super adds |x|*rates*0.01: rates 50 → ×1.5 at full stick.
+        let s = cfg(RateCurve::Raceflight, 37, 0, 50);
+        assert!((s.target_rate_deg_s(1.0) - 370.0 * 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_expo_softens_midstick() {
+        // For every curve, more expo lowers the mid-stick rate (softer center)
+        // while keeping it positive. Each curve interprets rc_rate/super_rate
+        // differently, so use a non-degenerate (rc_rate, super_rate) per curve —
+        // Actual in particular needs max (super*10) > center (rc*10) for the
+        // expo-shaped movement term to be non-zero.
+        let params = [
+            (RateCurve::Betaflight, 120u8, 70u8),
+            (RateCurve::Raceflight, 50, 50),
+            (RateCurve::Kiss, 100, 70),
+            (RateCurve::Actual, 7, 67),
+            (RateCurve::Quick, 100, 70),
+        ];
+        for (curve, rc_rate, super_rate) in params {
+            let lo = cfg(curve, rc_rate, 0, super_rate).target_rate_deg_s(0.5);
+            let hi = cfg(curve, rc_rate, 80, super_rate).target_rate_deg_s(0.5);
+            assert!(hi < lo && hi > 0.0, "{curve:?} expo should soften: {hi} !< {lo}");
+        }
+    }
+
+    #[test]
+    fn test_stick_clamped_beyond_unit() {
+        let r = cfg(RateCurve::Actual, 7, 30, 67);
+        assert_eq!(r.target_rate_deg_s(2.0), r.target_rate_deg_s(1.0));
+        assert_eq!(r.target_rate_deg_s(-2.0), r.target_rate_deg_s(-1.0));
+    }
+
+    #[test]
+    fn test_default_is_actual_670() {
+        let r = RateConfig::default();
+        assert_eq!(r.curve, RateCurve::Actual);
+        assert!((r.max_rate_deg_s() - 670.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_serde_round_trip_raw_fields() {
+        let r = cfg(RateCurve::Quick, 110, 25, 80);
+        let json = serde_json::to_string(&r).unwrap();
+        let back: RateConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.curve, r.curve);
+        assert_eq!(back.rc_rate, r.rc_rate);
+        assert_eq!(back.rc_expo, r.rc_expo);
+        assert_eq!(back.super_rate, r.super_rate);
+    }
+
+    #[test]
+    fn test_serde_defaults_fill_missing() {
+        // A minimal object (just the curve) fills the rest from defaults.
+        let r: RateConfig = serde_json::from_str(r#"{"curve":"actual"}"#).unwrap();
+        assert_eq!(r.rc_rate, 7);
+        assert_eq!(r.super_rate, 67);
+        assert_eq!(r.rc_expo, 30);
     }
 }

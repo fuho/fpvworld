@@ -103,10 +103,12 @@ pub fn create_cinelog35_config() -> DroneConfig {
         // Yaw reaction torque grows only ~2.3× (lower resistance, same kv),
         // giving new yaw P ≈ 80.  Cinewhoop tune: smooth rates, cinematic expo.
         fc: FcConfig {
+            // Raw BF Actual rates (rcRates*10 = center deg/s, rates*10 = max).
+            // Center snapped to the BF grid: roll/pitch 45->50 deg/s (rcRates 5).
             rates: AxisRates {
-                roll: RateConfig { center_sensitivity: 45.0, max_rate: 420.0, expo: 0.45, ..RateConfig::default() },
-                pitch: RateConfig { center_sensitivity: 45.0, max_rate: 420.0, expo: 0.45, ..RateConfig::default() },
-                yaw: RateConfig { center_sensitivity: 40.0, max_rate: 320.0, expo: 0.4, ..RateConfig::default() },
+                roll: RateConfig { rc_rate: 5, super_rate: 42, rc_expo: 45, ..RateConfig::default() },
+                pitch: RateConfig { rc_rate: 5, super_rate: 42, rc_expo: 45, ..RateConfig::default() },
+                yaw: RateConfig { rc_rate: 4, super_rate: 32, rc_expo: 40, ..RateConfig::default() },
             },
             pid: PidProfile {
                 roll: PidConfig { p: 21.0, i: 42.0, d: 4.0, ff: 247.0 },

@@ -9,19 +9,20 @@ import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 const AXES = ['roll', 'pitch', 'yaw'];
-const RATE_CURVES = ['actual', 'betaflight'];
-const RATE_FIELDS_BY_CURVE = {
-  actual: [
-    ['center_sensitivity', 'Center', 5],
-    ['max_rate', 'Max', 10],
-    ['expo', 'Expo', 0.05],
-  ],
-  betaflight: [
-    ['rc_rate', 'RC', 0.05],
-    ['super_rate', 'Super', 0.05],
-    ['expo', 'Expo', 0.05],
-  ],
+const RATE_CURVES = ['betaflight', 'raceflight', 'kiss', 'actual', 'quick'];
+const CURVE_LABELS = {
+  betaflight: 'Betaflight', raceflight: 'Raceflight', kiss: 'KISS',
+  actual: 'Actual', quick: 'QuickRates',
 };
+// Rates are the raw Betaflight integers (rcRates/rcExpo/rates, 0-255), same
+// three fields for every curve type — the curve only changes how they're
+// interpreted. Edited as integers (step 1) so values transfer 1:1 with a BF
+// CLI diff / blackbox header. (Per-type display scaling is a future nicety.)
+const RATE_FIELDS = [
+  ['rc_rate', 'RC Rate', 1],
+  ['rc_expo', 'Expo', 1],
+  ['super_rate', 'Rate', 1],
+];
 // Betaflight-configurator units (P=45-style numbers).
 const PID_FIELDS = [
   ['p', 'P', 1],
@@ -123,13 +124,13 @@ function render(getConfig, applyConfig) {
   const curve = RATE_CURVES.includes(fc.rates.roll.curve) ? fc.rates.roll.curve : 'actual';
 
   for (const [group, fields, source] of [
-    ['rates', RATE_FIELDS_BY_CURVE[curve], fc.rates],
+    ['rates', RATE_FIELDS, fc.rates],
     ['pid', PID_FIELDS, fc.pid],
   ]) {
     html += `<div class="panel-section"><div class="panel-section-title">${group.toUpperCase()}`;
     if (group === 'rates') {
       const options = RATE_CURVES.map(c =>
-        `<option value="${c}"${c === curve ? ' selected' : ''}>${c === 'actual' ? 'Actual' : 'Betaflight'}</option>`).join('');
+        `<option value="${c}"${c === curve ? ' selected' : ''}>${CURVE_LABELS[c]}</option>`).join('');
       html += ` <select id="tuning-rate-curve" class="tuning-input">${options}</select>`;
     }
     html += '</div>';
@@ -245,13 +246,17 @@ function render(getConfig, applyConfig) {
 
   panelEl.querySelector('#tuning-apply').addEventListener('click', () => {
     const fresh = getConfig();
-    for (const [group, fields] of [['rates', RATE_FIELDS_BY_CURVE[curve]], ['pid', PID_FIELDS]]) {
+    for (const [group, fields] of [['rates', RATE_FIELDS], ['pid', PID_FIELDS]]) {
       const target = group === 'rates' ? fresh.fc.rates : fresh.fc.pid;
       for (const axis of AXES) {
         for (const [key] of fields) {
           const el = panelEl.querySelector(`#${CSS.escape(fieldId(group, axis, key))}`);
-          const v = parseFloat(el.value);
-          if (Number.isFinite(v)) target[axis][key] = v;
+          let v = parseFloat(el.value);
+          if (!Number.isFinite(v)) continue;
+          // Rates are raw BF integers (u8); round + clamp so the wasm
+          // deserialize can't reject a fractional or out-of-range value.
+          if (group === 'rates') v = Math.max(0, Math.min(255, Math.round(v)));
+          target[axis][key] = v;
         }
       }
     }

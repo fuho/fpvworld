@@ -124,11 +124,22 @@ describe.each(files)('%s', (file) => {
   it('fc tune (rates + pid) is present and well-formed when given', () => {
     // fc has a serde default, but every shipped drone carries an explicit tune.
     expect(d.fc).toBeDefined();
+    const CURVES = ['betaflight', 'raceflight', 'kiss', 'actual', 'quick'];
     for (const axis of ['roll', 'pitch', 'yaw']) {
       expect(d.fc.pid[axis], `${file} fc.pid.${axis}`).toBeDefined();
       expect(typeof d.fc.pid[axis].p).toBe('number');
       expect(typeof d.fc.pid[axis].ff).toBe('number');
-      expect(d.fc.rates[axis], `${file} fc.rates.${axis}`).toBeDefined();
+      const r = d.fc.rates[axis];
+      expect(r, `${file} fc.rates.${axis}`).toBeDefined();
+      // Rates are the raw Betaflight integers (0-255); a fractional or
+      // out-of-range value would be rejected by the wasm u8 deserialize.
+      expect(CURVES, `${file} ${axis} curve`).toContain(r.curve);
+      for (const key of ['rc_rate', 'rc_expo', 'super_rate']) {
+        const v = r[key];
+        expect(Number.isInteger(v), `${file} ${axis}.${key} integer`).toBe(true);
+        expect(v >= 0 && v <= 255, `${file} ${axis}.${key} in 0..255`).toBe(true);
+      }
+      expect(r.rc_expo <= 100, `${file} ${axis}.rc_expo <= 100`).toBe(true);
     }
   });
 });

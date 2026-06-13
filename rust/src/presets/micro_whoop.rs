@@ -86,10 +86,12 @@ pub fn create_micro_whoop_config() -> DroneConfig {
         avionics_power_w: 2.0,
         // Loop gain ~165k deg/s^2 per mix unit on pitch/roll, ~36k on yaw.
         fc: FcConfig {
+            // Raw BF Actual rates (rcRates*10 = center deg/s, rates*10 = max).
+            // Center snapped to the BF grid: yaw 65->70 deg/s (rcRates 7).
             rates: AxisRates {
-                roll: RateConfig { center_sensitivity: 70.0, max_rate: 670.0, expo: 0.3, ..RateConfig::default() },
-                pitch: RateConfig { center_sensitivity: 70.0, max_rate: 670.0, expo: 0.3, ..RateConfig::default() },
-                yaw: RateConfig { center_sensitivity: 65.0, max_rate: 560.0, expo: 0.25, ..RateConfig::default() },
+                roll: RateConfig { rc_rate: 7, super_rate: 67, rc_expo: 30, ..RateConfig::default() },
+                pitch: RateConfig { rc_rate: 7, super_rate: 67, rc_expo: 30, ..RateConfig::default() },
+                yaw: RateConfig { rc_rate: 7, super_rate: 56, rc_expo: 25, ..RateConfig::default() },
             },
             pid: PidProfile {
                 roll: PidConfig { p: 62.0, i: 123.0, d: 9.0, ff: 727.0 },

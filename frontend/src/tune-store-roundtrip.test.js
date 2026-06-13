@@ -15,9 +15,10 @@ import {
 function fc(p, ff = 727) {
   return {
     rates: {
-      roll: { curve: 'actual', center_sensitivity: 70, max_rate: 670, expo: 0.3 },
-      pitch: { curve: 'actual', center_sensitivity: 70, max_rate: 670, expo: 0.3 },
-      yaw: { curve: 'betaflight', rc_rate: 1.0, super_rate: 0.7, expo: 0.25 },
+      roll: { curve: 'actual', rc_rate: 7, rc_expo: 30, super_rate: 67 },
+      pitch: { curve: 'actual', rc_rate: 7, rc_expo: 30, super_rate: 67 },
+      // Mixed per-axis curve exercises that the round-trip is curve-agnostic.
+      yaw: { curve: 'betaflight', rc_rate: 100, rc_expo: 25, super_rate: 70 },
     },
     pid: {
       roll: { p, i: 123, d: 9, ff },

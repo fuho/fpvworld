@@ -25,7 +25,7 @@
 //! sticks x500 (throttle 1000..2000). Motor RPM rides in debug[0..3].
 
 use crate::drone::DroneConfig;
-use crate::rates::{RateConfig, RateCurve};
+use crate::rates::RateConfig;
 
 /// One FC loop worth of data, in engine-native units (converted at export).
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
@@ -229,30 +229,16 @@ impl Blackbox {
         p_encoding[0] = "9";
 
         let fc = &config.fc;
-        // BF header units: rc_rates and rates are value/10 for Actual rates
-        // (center 70 -> 7), value*100 for the classic curve; expo always *100.
-        let rate_triple = |f: fn(&RateConfig) -> f64| {
-            format!(
-                "{:.0},{:.0},{:.0}",
-                f(&fc.rates.roll),
-                f(&fc.rates.pitch),
-                f(&fc.rates.yaw)
-            )
+        // We store the raw Betaflight rate-profile integers, so the header is a
+        // direct emit — no conversion. rates_type comes from the (per-axis)
+        // curve; BF profiles use one type for all axes, so read it off roll.
+        let rate_triple = |f: fn(&RateConfig) -> u8| {
+            format!("{},{},{}", f(&fc.rates.roll), f(&fc.rates.pitch), f(&fc.rates.yaw))
         };
-        let (rates_type, rc_rates, rates, rc_expo) = match fc.rates.roll.curve {
-            RateCurve::Actual => (
-                3,
-                rate_triple(|r| r.center_sensitivity / 10.0),
-                rate_triple(|r| r.max_rate / 10.0),
-                rate_triple(|r| r.expo * 100.0),
-            ),
-            RateCurve::Betaflight => (
-                0,
-                rate_triple(|r| r.rc_rate * 100.0),
-                rate_triple(|r| r.super_rate * 100.0),
-                rate_triple(|r| r.expo * 100.0),
-            ),
-        };
+        let rates_type = fc.rates.roll.curve.bf_id();
+        let rc_rates = rate_triple(|r| r.rc_rate);
+        let rates = rate_triple(|r| r.super_rate);
+        let rc_expo = rate_triple(|r| r.rc_expo);
         let pid_triple = |p: &crate::pid::PidConfig| {
             format!("{:.0},{:.0},{:.0}", p.p, p.i, p.d)
         };

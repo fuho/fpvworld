@@ -9,9 +9,9 @@ import {
 function fc(p) {
   return {
     rates: {
-      roll: { curve: 'actual', center_sensitivity: 70, max_rate: 670, expo: 0.3 },
-      pitch: { curve: 'actual', center_sensitivity: 70, max_rate: 670, expo: 0.3 },
-      yaw: { curve: 'actual', center_sensitivity: 65, max_rate: 560, expo: 0.25 },
+      roll: { curve: 'actual', rc_rate: 7, rc_expo: 30, super_rate: 67 },
+      pitch: { curve: 'actual', rc_rate: 7, rc_expo: 30, super_rate: 67 },
+      yaw: { curve: 'actual', rc_rate: 7, rc_expo: 25, super_rate: 56 },
     },
     pid: {
       roll: { p, i: 123, d: 9, ff: 727 },

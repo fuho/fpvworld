@@ -7,12 +7,16 @@
 
 use fpv_physics::rates::{RateConfig, RateCurve};
 
+// Rates are stored as the raw Betaflight integers. These helpers take the
+// human-facing semantic values used throughout the tests and convert to raw:
+// Actual center/max are deg/s (rcRates/rates = value/10); classic rc_rate /
+// super_rate are the configurator floats (raw = value*100); expo is 0..1.
 fn actual(center: f64, max: f64, expo: f64) -> RateConfig {
     RateConfig {
         curve: RateCurve::Actual,
-        center_sensitivity: center,
-        max_rate: max,
-        expo,
+        rc_rate: (center / 10.0).round() as u8,
+        super_rate: (max / 10.0).round() as u8,
+        rc_expo: (expo * 100.0).round() as u8,
         ..RateConfig::default()
     }
 }
@@ -20,9 +24,9 @@ fn actual(center: f64, max: f64, expo: f64) -> RateConfig {
 fn betaflight(rc_rate: f64, super_rate: f64, expo: f64) -> RateConfig {
     RateConfig {
         curve: RateCurve::Betaflight,
-        rc_rate,
-        super_rate,
-        expo,
+        rc_rate: (rc_rate * 100.0).round() as u8,
+        super_rate: (super_rate * 100.0).round() as u8,
+        rc_expo: (expo * 100.0).round() as u8,
         ..RateConfig::default()
     }
 }
@@ -194,6 +198,6 @@ fn test_stick_clamps_beyond_unit() {
 fn test_default_rate_config_is_actual() {
     let d = RateConfig::default();
     assert_eq!(d.curve, RateCurve::Actual);
-    // Default Actual reaches its max_rate at full stick.
-    assert!((d.target_rate_deg_s(1.0) - d.max_rate).abs() < 1e-9);
+    // Default Actual reaches its max rate at full stick.
+    assert!((d.target_rate_deg_s(1.0) - d.max_rate_deg_s()).abs() < 1e-9);
 }
