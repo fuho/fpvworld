@@ -8,6 +8,9 @@ import {
   resetAudioParams, enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled,
   updateMotorAudio, createAnalyser, getAudioContext, setSynthMonitorGain,
 } from '../motor-audio.js';
+import {
+  WIND_PARAMS, setWindParam, getWindParamValues, resetWindParams,
+} from '../wind-audio.js';
 import { initWasm, getSim, listPresets } from '../wasm-bridge.js';
 import { parse_blackbox } from '@wasm/fpv_physics.js';
 import { Transport, blackboxToLog, retargetLog, makeDemoLog, sampleLog } from './player.js';
@@ -48,7 +51,21 @@ const craft = () => crafts[craftName];
 const cells = () => craft().battery.cell_count;
 const kv = () => craft().motors[0].kv;
 const nominalV = () => cells() * 3.9;
-const bankParams = () => AUDIO_PARAMS.filter((p) => p.bank === bank);
+// Banks A/B (0/1) are motor-audio params; Bank C (2) is wind-audio params.
+const ALL_PARAMS = [...AUDIO_PARAMS, ...WIND_PARAMS];
+const bankParams = () => ALL_PARAMS.filter((p) => p.bank === bank);
+// Unified get/set that routes to the right module by bank.
+function getBankParamValues() {
+  return bank === 2 ? getWindParamValues() : getAudioParamValues();
+}
+function setBankParam(id, value) {
+  if (bank === 2) setWindParam(id, value);
+  else setAudioParam(id, value);
+}
+function resetBankParams() {
+  if (bank === 2) resetWindParams();
+  else resetAudioParams();
+}
 
 // ---------------------------------------------------------------- knobs UI
 
@@ -77,7 +94,7 @@ function renderKnobs() {
 }
 
 function refreshKnobValues() {
-  const values = getAudioParamValues();
+  const values = getBankParamValues();
   bankParams().forEach((p, slot) => {
     const cell = $(`knob-${slot}`);
     if (!cell) return;
@@ -94,9 +111,11 @@ function setBank(b) {
   bank = b;
   pickup = pickup.map(() => false);
   lastKnob = lastKnob.map(() => null);
-  $('bank-label').textContent = bank === 0 ? 'Bank A' : 'Bank B';
+  $('bank-label').textContent = ['Bank A', 'Bank B', 'Bank C — Wind'][bank] ?? `Bank ${bank}`;
   $('btn-bank-a').classList.toggle('active', bank === 0);
   $('btn-bank-b').classList.toggle('active', bank === 1);
+  const btnC = $('btn-bank-c');
+  if (btnC) btnC.classList.toggle('active', bank === 2);
   renderKnobs();
 }
 
@@ -104,14 +123,14 @@ function onKnob(slot, v01) {
   const p = bankParams()[slot];
   if (!p) return;
   if (softTakeover && !pickup[slot]) {
-    const values = getAudioParamValues();
+    const values = getBankParamValues();
     const cur01 = (values[p.id] - p.min) / (p.max - p.min);
     const last = lastKnob[slot];
     const crossed = last !== null && (last - cur01) * (v01 - cur01) <= 0;
     if (crossed || Math.abs(v01 - cur01) < 0.04) pickup[slot] = true;
   }
   lastKnob[slot] = v01;
-  if (!softTakeover || pickup[slot]) setAudioParam(p.id, p.min + v01 * (p.max - p.min));
+  if (!softTakeover || pickup[slot]) setBankParam(p.id, p.min + v01 * (p.max - p.min));
   refreshKnobValues();
 }
 
@@ -173,8 +192,8 @@ function onPad(actionId) {
       try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snaps)); } catch { /* quota */ }
       break;
     }
-    case 'bank': setBank(bank === 0 ? 1 : 0); break;
-    case 'reset': resetAudioParams(); paramsJumped(); break;
+    case 'bank': setBank((bank + 1) % 3); break;
+    case 'reset': resetBankParams(); paramsJumped(); break;
   }
 }
 
@@ -532,6 +551,7 @@ function wireUi() {
   $('speed').addEventListener('input', (e) => { transport.speed = Number(e.target.value); });
   $('btn-bank-a').addEventListener('click', () => setBank(0));
   $('btn-bank-b').addEventListener('click', () => setBank(1));
+  $('btn-bank-c')?.addEventListener('click', () => setBank(2));
   const takeoverLabel = () => {
     $('btn-takeover').textContent = `Takeover: ${softTakeover ? 'ON' : 'OFF'}`;
     $('btn-takeover').classList.toggle('active', softTakeover);
