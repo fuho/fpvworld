@@ -26,10 +26,11 @@ const REQUIRED_TOP = [
 ];
 
 describe('drone JSON library', () => {
-  it('ships exactly the 8 expected drones', () => {
+  it('ships exactly the 11 expected drones', () => {
     expect(files).toEqual([
       'air65.json', 'chimera7_pro.json', 'cinelog35.json', 'cinelog35_v2.json',
-      'ft5_mkii.json', 'micro_whoop.json', 'mini_freestyle.json', 'nazgul5_v3.json',
+      'evoque_f6.json', 'ft5_mkii.json', 'helion10.json', 'micro_whoop.json',
+      'mini_freestyle.json', 'nazgul5_v3.json', 'toothpick_3in.json',
     ]);
   });
 
