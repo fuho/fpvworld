@@ -26,6 +26,7 @@ import { GhostController } from './ghost.js';
 import { initHelpOverlay } from './help-overlay.js';
 import { maybeShowFirstRun } from './tutorial.js';
 import { initWeather, updateWeather } from './weather.js';
+import { SkyDome, buildRenderQualityPanel } from './sky.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
@@ -55,6 +56,7 @@ let race = null;           // lap-timing engine, built after the world loads
 let raceDroneName = null;  // re-seed best lap when the active drone changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
+let skyDome = null;        // procedural sky dome (vis epic)
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
 // really adjusts it. null = not sampled yet (first frame must not push).
@@ -161,6 +163,26 @@ async function main() {
   // Weather & atmosphere layer (- panel / weather-cycle role): bolts onto the
   // scene the sun already lit, so the base sky is correct from the first frame.
   initWeather(renderer);
+
+  // Procedural sky dome + render-quality panel (vis epic).
+  skyDome = new SkyDome(renderer);
+  const rqPanel = buildRenderQualityPanel();
+  rqPanel.setOnChange((settings) => renderer.setRenderQuality(settings));
+  // Place the panel in a floating draggable window registered with window-chrome.
+  const rqEl = document.createElement('div');
+  rqEl.id = 'render-quality-panel';
+  rqEl.appendChild(rqPanel.el);
+  document.body.appendChild(rqEl);
+  // Default style: top-right corner, hidden until opened via menu/shortcut.
+  rqEl.style.cssText = [
+    'position:fixed', 'top:32px', 'right:8px', 'z-index:900',
+    'display:none', 'pointer-events:auto',
+  ].join(';');
+  // Expose on window so menu-bar / keybindings can open it (window.fpvRqPanel).
+  window.fpvRqPanel = {
+    toggle() { rqEl.style.display = rqEl.style.display === 'none' ? 'block' : 'none'; },
+    el: rqEl,
+  };
 
   // Ghost replay ("race your ghost"): records the active drone's pose stream
   // and replays the best/last run as a translucent clone.
@@ -359,6 +381,10 @@ function runFrame(now) {
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
   updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode());
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
+  // Sky dome: update uniforms from scene state (fog/background) + renderer sun.
+  // Weather state is read from window.fpvWeatherState if available (set by
+  // weather.js's per-frame tick above via the shared module state snapshot).
+  if (skyDome) skyDome.update(window.fpvWeatherState ?? null, frameDt);
 
   renderer.render();
   renderer.renderDebug();

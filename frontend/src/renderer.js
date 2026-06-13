@@ -5,6 +5,7 @@ import { sunPosition } from './sun-position.js';
 import { FpvFilter } from './fpv-filter.js';
 import { computeSignal, prepareColliders, SignalSmoother, DEFAULT_SIGNAL_PARAMS } from './fpv-signal.js';
 import { CineCam } from './cine-cam.js';
+import { PostFx } from './post-fx.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -104,6 +105,13 @@ export class Renderer {
     this._setupCameras();
     this._setupDebugView();
     this._setupTrajectoryRibbon();
+
+    // Post-processing pipeline for the cine-cam view. All effects are off by
+    // default; the render-quality panel (sky.js) drives setPostOptions().
+    this.postFx = new PostFx(this.renderer);
+    // Renderer exposure (applied via renderer.toneMappingExposure). Public so
+    // the quality panel can adjust it live.
+    this.exposure = 1.0;
 
     window.addEventListener('resize', () => this._onResize());
   }
@@ -1110,6 +1118,43 @@ export class Renderer {
     return this.cameraMode;
   }
 
+  // Apply render-quality settings from the quality panel. Safe to call each
+  // time a control changes — each setter is idempotent.
+  // opts: { pixelRatio, shadows, exposure, cineDoF, cineBlur, cineBloom }
+  setRenderQuality(opts = {}) {
+    if (opts.pixelRatio != null) {
+      this.renderer.setPixelRatio(opts.pixelRatio);
+    }
+    if (opts.shadows != null) {
+      const sz = opts.shadows;
+      this.renderer.shadowMap.enabled = sz > 0;
+      if (sz > 0) {
+        this.sunLight.shadow.mapSize.width = sz;
+        this.sunLight.shadow.mapSize.height = sz;
+        // Wide cascade half the near resolution.
+        const wide = Math.max(512, sz >> 1);
+        this.wideSunLight.shadow.mapSize.width = wide;
+        this.wideSunLight.shadow.mapSize.height = wide;
+        // Force shadow map rebuild.
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.wideSunLight.shadow.map?.dispose();
+        this.wideSunLight.shadow.map = null;
+      }
+    }
+    if (opts.exposure != null) {
+      this.exposure = opts.exposure;
+      this.renderer.toneMappingExposure = opts.exposure;
+    }
+    // Cine post-FX: DoF, motion blur, bloom — active only while in cine mode.
+    this.postFx.setOptions({
+      dof:        !!opts.cineDoF,
+      motionBlur: !!opts.cineBlur,
+      bloom:      !!opts.cineBloom,
+      toneMap:    !!(opts.cineDoF || opts.cineBlur || opts.cineBloom),
+    });
+  }
+
   // Commanded camera tilt for the ACTIVE drone (the radio's live adjustment);
   // each drone keeps its own angle, seeded from its config's angle_deg.
   setCameraAngle(degrees) {
@@ -1641,6 +1686,17 @@ export class Renderer {
       return;
     }
 
+    // Cine-cam path: run post-FX chain (DoF, motion blur, bloom, tone map).
+    // The FPV path never uses post-FX — zero overhead on the default view.
+    if (this.cameraMode === 'cine' && this.postFx.active) {
+      // Update DoF focus distance: lock onto the active drone's position.
+      const droneMesh = this.droneMeshes.get(this.activeDroneId);
+      if (droneMesh) {
+        const focusDist = this.activeCamera.position.distanceTo(droneMesh.position);
+        this.postFx.setFocusDistance(focusDist);
+      }
+      if (this.postFx.render(this.scene, this.activeCamera, w, h)) return;
+    }
     this.renderer.render(this.scene, this.activeCamera);
   }
 
@@ -1648,6 +1704,7 @@ export class Renderer {
     const w = this._vw();
     const h = this._vh();
     this.renderer.setSize(w, h, false);
+    this.postFx.resize(w, h);
     for (const [name, cam] of Object.entries(this.cameras)) {
       if (name === 'fpv') continue; // handled with the per-drone cameras below
       cam.aspect = w / h;
