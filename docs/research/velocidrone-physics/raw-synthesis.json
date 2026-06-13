@@ -1,0 +1,298 @@
+{
+  "summary": "Deep research harness — fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report.",
+  "agentCount": 97,
+  "logs": [
+    "Q: How does the VelociDrone FPV simulator model its flight physics, and what makes …",
+    "Decomposed into 5 angles: broad/primary — engine & physics model, technical — Betaflight FC emulation, practitioner — motor/RPM & battery voltage sag, comparison — sim head-to-head, contrarian/community — realistic vs arcade feel",
+    "broad/primary — engine & physics model: 6 results",
+    "technical — Betaflight FC emulation: 6 results",
+    "technical — Betaflight FC emulation: 3 novel (3 filtered)",
+    "comparison — sim head-to-head: 6 results",
+    "comparison — sim head-to-head: 2 novel (4 filtered)",
+    "practitioner — motor/RPM & battery voltage sag: 6 results",
+    "practitioner — motor/RPM & battery voltage sag: 3 novel (3 filtered)",
+    "contrarian/community — realistic vs arcade feel: 6 results",
+    "contrarian/community — realistic vs arcade feel: 1 novel (5 filtered)",
+    "Fetched 15 sources → 64 claims → verifying top 25",
+    "\"VelociDrone supports multiple real-world rates mod…\": 3-0 ✓",
+    "\"VelociDrone models the motors with current, voltag…\": 3-0 ✓",
+    "\"VelociDrone provides full Betaflight 4.2 flight-co…\": 1-2 ✗",
+    "\"VelociDrone simulates the full quad signal chain e…\": 3-0 ✓",
+    "\"VelociDrone uses a proprietary in-house physics an…\": 2-1 ✓",
+    "\"The most widely used aerodynamics assumption is th…\": 3-0 ✓",
+    "\"VelociDrone's flight physics are presented as more…\": 3-0 ✓",
+    "\"Motors are driven by a throttle/PWM duty-cycle com…\": 3-0 ✓",
+    "\"VelociDrone exposes Betaflight-style PID and rates…\": 3-0 ✓",
+    "\"Propeller-model accuracy is improved with blade-el…\": 3-0 ✓",
+    "\"For racing LiPo batteries, Peukert models are inap…\": 3-0 ✓",
+    "\"VelociDrone has the highest physics accuracy among…\": 0-3 ✗",
+    "\"VelociDrone offers two flight-controller models: a…\": 3-0 ✓",
+    "\"With Betaflight default settings, VelociDrone's th…\": 0-3 ✗",
+    "\"VelociDrone's default gravity setting is 85%, whic…\": 0-3 ✗",
+    "\"VelociDrone explicitly models prop wash as a drag-…\": 1-2 ✗",
+    "\"VelociDrone models aerodynamic drag as separate, i…\": 3-0 ✓",
+    "\"VelociDrone has the highest physics realism of the…\": 1-2 ✗",
+    "\"VelociDrone's physics engine explicitly models pro…\": 0-3 ✗",
+    "\"VelociDrone integrates Betaflight firmware emulati…\": 0-3 ✗",
+    "\"VelociDrone models propwash more punishingly than …\": 1-2 ✗",
+    "\"The author rates VelociDrone as having the most re…\": 1-2 ✗",
+    "\"Setting PIDs and rates in VelociDrone works exactl…\": 2-1 ✓",
+    "\"VelociDrone runs the actual Betaflight firmware in…\": 0-3 ✗",
+    "\"VelociDrone's flight physics are based on/use Beta…\": 3-0 ✓",
+    "Verify done: 25 claims → 14 confirmed, 11 killed"
+  ],
+  "result": {
+    "question": "How does the VelociDrone FPV simulator model its flight physics, and what makes its physics regarded as realistic by FPV pilots? Cover: the underlying physics engine, how it models motor/propeller thrust and RPM dynamics, aerodynamic drag and prop wash, Betaflight flight-controller emulation (PID, rates, filters, airmode), batteries/voltage sag, inertia, and collisions. Also cover how VelociDrone compares to other FPV sims (Liftoff, DRL, Uncrashed, TRYP) in physics realism, and what specific physics details FPV pilots cite as making VelociDrone feel realistic vs arcade-y.",
+    "summary": "VelociDrone models flight using its own proprietary in-house physics and aerodynamics engine (running atop Unity's rendering shell, not Unity PhysX for flight dynamics), simulating the complete quad signal chain end-to-end: a battery with voltage and current, an ESC running \"real ESC code\" for throttle ramping/braking/mark-space ratios, and motors modeled with current, voltage, KV ratings, coil resistance and torque, with propeller thrust computed from \"real aerodynamics calculations\" using NACA airfoil curves. Crucially, its flight controller is a genuine C# port of Betaflight (confirmed by VelociDrone's own GPL-obligated EULA pointing to github.com/batcavegames/csharp_betaflight_port and by Betaflight's own GitHub acknowledgment), so PID tuning, rates (QuickRates/Actual/KISS/FL1, three profiles per model) and other settings mirror real Betaflight and let pilots enter the exact values from their real aircraft — though the aerodynamics/thrust model itself is VelociDrone's own, not Betaflight. FPV pilots cite this end-to-end fidelity — real Betaflight tuning transfer, per-axis aerodynamic drag tuning (Drag Front/Top/Side), and the full battery/ESC/motor chain — as what makes it feel realistic, and community/reviewer consensus rates its physics above older sims like FPV Freerider and the DCL simulator. The general drone-racing-physics literature (UZH/ETH survey, arXiv:2301.01755) explains the underlying modeling concepts (thrust ∝ rotor-speed², BEM as a rotating-wing improvement, open-loop PWM throttle control, OTC graybox battery models for voltage sag) but does not specifically document VelociDrone's internal implementation. Several stronger or more specific community claims (e.g., a definitive realism ranking vs Liftoff/TRYP/Uncrashed, explicit prop-wash modeling, the \"85% gravity\" default, that it runs unmodified Betaflight firmware) were refuted or unsupported.",
+    "findings": [
+      {
+        "claim": "VelociDrone uses a proprietary in-house physics and aerodynamics engine for flight dynamics (Unity provides only rendering/runtime, not the quad flight model), employing real aerodynamics calculations for prop thrust and NACA airfoil curves for propeller profiles.",
+        "confidence": "medium",
+        "sources": [
+          "https://www.velocidrone.com/features"
+        ],
+        "evidence": "Verbatim on the official features page: 'VelociDrone comes with our own proprietary physics and aerodynamics system. Using real aerodynamics calculations for prop thrusts, naca curves for prop profiles.' VelociDrone runs on Unity, but Unity is the rendering shell; the flight model is in-house and uninvolved with Unity PhysX. Caveat: this is vendor self-description with no independent technical audit of the NACA-curve implementation, but it is unrefuted. Vote 2-1.",
+        "vote": "2-1"
+      },
+      {
+        "claim": "VelociDrone simulates the full quad signal chain end-to-end — battery (voltage and current), ESC with 'real ESC code' for throttle ramping/braking/mark-space ratios, and motors modeled with current, voltage, KV ratings, coil resistance and torque, with full flight-controller code controlling motor power.",
+        "confidence": "medium",
+        "sources": [
+          "https://www.velocidrone.com/features",
+          "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/"
+        ],
+        "evidence": "Features page (verbatim): 'We simulate the whole quad as per real life from end to end, from battery with voltage and current, to ESC with real ESC code for throttle ramping, braking and mark space ratios.' And: 'We also use full flight controller code to control the power to the motors and the motors are fully simulated with current, voltage and kv ratings as well as coil resistance and torque simulation.' GetFPV independently restates the same architecture (ESC mark-space output, motor sim by KV/winding resistance, Betaflight port, blackbox-log comparison). Caveat: 'real ESC code' is ambiguous and unaudited; primarily vendor marketing copy. Merged from two unanimous (3-0) claims plus one 2-1 NACA/proprietary claim.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "VelociDrone's flight controller is a genuine C# port of Betaflight code (not mere imitation), so PID tuning and rates match the real Betaflight controller and pilots can enter the exact same values as their real aircraft.",
+        "confidence": "high",
+        "sources": [
+          "https://fpvdroneguide.com/blog/best-fpv-simulators-2026",
+          "https://blog.unmanned.tech/the-best-fpv-simulator-to-practice-flying/",
+          "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm",
+          "https://velocidrone.co.uk/desktop_manual",
+          "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/"
+        ],
+        "evidence": "Dispositive primary evidence: VelociDrone's EULA states the BetaFlight Linkable Module is GPLv3 with source at github.com/batcavegames/csharp_betaflight_port (a 100% C# Betaflight port), and Betaflight's own GitHub issue #3750 flags VelociDrone 'using betaflight code.' The desktop manual offers two FCs and says 'The performance of the BetaFlight Controller is identical to the popular controller of the same name... controls all the same settings found on the real device.' Community/blog sources confirm copying real-drone Betaflight settings makes it fly the same and that setting PIDs/rates 'are exactly the same in Velocidrone as it is in betaflight.' CAVEAT: only the flight-CONTROLLER is ported (a C# port, not unmodified C firmware); the aerodynamics/thrust engine is VelociDrone's own — so 'flight physics uses Betaflight code' conflates FC emulation with the broader physics model. Merged from four unanimous (3-0) claims and one 2-1.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "VelociDrone offers two flight-controller models — a 'Legacy' simple in-house controller and a 'BetaFlight' (Betaflight 4.2) option — and exposes Betaflight-style PID and rates tuning via a setup page that visually mimics the Betaflight Configurator.",
+        "confidence": "high",
+        "sources": [
+          "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm",
+          "https://velocidrone.co.uk/desktop_manual",
+          "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/"
+        ],
+        "evidence": "Official manual lists a 'Legacy' controller ('VelociDrone's own fairly simplistic flight controller') and a 'Betaflight' controller (Betaflight 4.2) 'identical to the popular controller of the same name.' Advanced Drone Setup exposes PID profiles, Rate profiles, PID Controller settings, Feed Forward Transition, TPA/TPA Breakpoint, Anti-Gravity Gain, Throttle Mid/Expo. Apollomaniacs tutorial: the screen is 'similar to the PID profile and Rate profile setting of Betaflight Configurator,' and you 'can enter exactly the same values as the actual machine.' Two unanimous (3-0) claims merged.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "VelociDrone supports multiple real-world rates models (QuickRates, Actual, KISS, FL1), allows three rates profiles per model, and exposes editable PID values.",
+        "confidence": "high",
+        "sources": [
+          "https://velocidrone.co.uk/desktop_manual"
+        ],
+        "evidence": "Primary manual: 'another 4 different rates types that Velocidrone supports... QuickRates, Actual, KISS and FL1'; 'Velocidrone allows you to set up three different rates profiles'; dedicated PID settings dialog with adjustable parameters (with a 'do not recommend' caution). Corroborated by a second velocidrone.com manual page. Vote 3-0.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "VelociDrone models aerodynamic drag as three separate, independently adjustable per-axis coefficients: front-back (Drag Front), vertical (Drag Top), and lateral (Drag Side).",
+        "confidence": "high",
+        "sources": [
+          "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm",
+          "https://batcavegames.freshdesk.com/support/solutions/articles/16000062372"
+        ],
+        "evidence": "Apollomaniacs: Drag Front = front-back axis, Drag Top = vertical axis, Drag Side = lateral axis. Confirmed by developer Bat Cave Games' own support article 'What are Drag Top, Drag Front and Drag Side' describing them as sliders affecting frame aerodynamic drag. Nuance (not a refutation): the dev doc says these sliders are GLOBAL (affect all quads), so they are per-axis but not per-model. Vote 3-0.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "Reviewer and community consensus holds VelociDrone's physics to be more realistic than older sims FPV Freerider and the DCL (Drone Champions League) simulator.",
+        "confidence": "medium",
+        "sources": [
+          "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/"
+        ],
+        "evidence": "GetFPV: 'The physics are way better than FPV Freerider, and the DCL simulator.' Independently echoed by neutral reviewers (Oscar Liang, MyRacingDrone, RisingSunFPV 2025 round-up, DroneNodes) who describe DCL as more arcade-like and FPV Freerider as only 'decent.' Caveat: cited source is a vendor blog and the comparison is against older/less-developed sims; broader head-to-head realism rankings vs Liftoff/TRYP/Uncrashed were REFUTED. Vote 3-0 on this modest comparative claim.",
+        "vote": "3-0"
+      },
+      {
+        "claim": "Underlying quadrotor-physics modeling context (general literature, not VelociDrone-specific): basic models assume prop thrust and drag torque ∝ rotor-speed² and neglect body drag — an assumption that breaks down at racing speeds (ignoring linear rotor drag, dynamic lift, rotor-rotor/rotor-body interactions, body drag); blade-element-momentum (BEM) theory, modeling the prop as a rotating wing, improves accuracy and can run in real time; motors are open-loop PWM/throttle (duty-cycle) controlled so RPM = f(throttle, battery voltage, rotor drag torque), requiring a battery model; for racing LiPos (discharge >100 A, 50-100 C) Peukert models are inapplicable and one-time-constant (OTC) graybox equivalent-circuit models better capture voltage sag, mapping throttle+voltage to steady-state rotor speed.",
+        "confidence": "high",
+        "sources": [
+          "https://arxiv.org/pdf/2301.01755"
+        ],
+        "evidence": "All four sub-points verified verbatim/near-verbatim against arXiv:2301.01755 ('Autonomous Drone Racing: A Survey,' Hanover/Loquercio/Bauersfeld/Scaramuzza et al., UZH RPG; IEEE Transactions on Robotics 2024). Quotes confirmed by direct PDF text extraction (pdftotext). IMPORTANT CAVEAT: this is general drone-racing-physics theory and says NOTHING about VelociDrone's actual internal implementation — it is background context for the aerodynamics/battery/motor sections, not evidence of VelociDrone's specific model. Four unanimous (3-0) claims merged.",
+        "vote": "3-0"
+      }
+    ],
+    "caveats": "Source-quality and verification caveats: (1) The core architectural claims (proprietary engine, NACA curves, end-to-end battery/ESC/motor sim, 'real ESC code') rest almost entirely on VelociDrone's own marketing/features page — vendor self-description with no independent technical audit; these are unrefuted but unverifiable from outside. (2) The Betaflight-port claim is the strongest finding because it is backed by hard primary evidence (GPL-obligated EULA + the public C# port repo + Betaflight's own GitHub acknowledgment), not just marketing. (3) A recurring imprecision in community/blog sources is conflating 'Betaflight code' (only the flight controller is ported) with 'flight physics' (VelociDrone's own aerodynamics/thrust engine) — these are distinct subsystems. (4) The arXiv:2301.01755 physics-modeling claims are high-confidence as general drone-racing theory but do NOT document VelociDrone's specific implementation; treat them as background, not as proof of how VelociDrone internally models thrust/RPM/battery. (5) Several stronger claims were refuted by adversarial verification and should NOT be reported as fact: definitive realism rankings vs Liftoff/TRYP/Uncrashed/DCL ('race-tuned' vs 'balanced' etc.), the '85% default gravity' floaty claim, '100% gravity matches real,' explicit prop-wash/aerodynamic-flutter modeling, that copying Betaflight settings reproduces identical flight behavior, and that VelociDrone runs unmodified Betaflight firmware (it runs a C# port). (6) Time-sensitivity: the Betaflight port reflects Betaflight ~4.2; current shipping versions and exact feature lists (filters, airmode behavior) may have evolved beyond what these 2024-2026 sources document.",
+    "openQuestions": [
+      "Does VelociDrone's proprietary aerodynamics engine actually implement blade-element-momentum (BEM) theory, or a simpler thrust ∝ rotor-speed² model? No source confirms its internal propeller-model fidelity, and the NACA-curve claim is unaudited.",
+      "How does VelociDrone model voltage sag specifically (e.g., OTC equivalent-circuit vs a simpler curve), and how faithfully does battery sag affect thrust/RPM during agile flight? The general literature describes OTC models but VelociDrone's actual battery model is undocumented.",
+      "Does VelociDrone explicitly model prop wash, turbulence, or aerodynamic flutter as distinct forces? The explicit-prop-wash claims were refuted/unsupported, leaving this an open question.",
+      "What is the current state-of-the-art comparative physics realism ranking among VelociDrone, Liftoff, DRL, Uncrashed, and TRYP from neutral/empirical sources? Multiple ranking claims were refuted as unsupported, so a reliable head-to-head remains unestablished."
+    ],
+    "refuted": [
+      {
+        "claim": "VelociDrone provides full Betaflight 4.2 flight-controller emulation whose behavior is intended to be identical to the real Betaflight controller, exposing the same settings as the real device.",
+        "vote": "1-2",
+        "source": "https://velocidrone.co.uk/desktop_manual"
+      },
+      {
+        "claim": "VelociDrone has the highest physics accuracy among the compared sims, characterized as near 1:1 gravity and momentum, which is why pilots regard it as the most realistic for transfer to real flight.",
+        "vote": "0-3",
+        "source": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/"
+      },
+      {
+        "claim": "VelociDrone's default gravity setting is 85%, which makes the sim feel floaty; setting gravity to 100% makes it match real quad behavior.",
+        "vote": "0-3",
+        "source": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/"
+      },
+      {
+        "claim": "With Betaflight default settings, VelociDrone's throttle hover point and momentum feel nearly identical to a real 5-inch quad.",
+        "vote": "0-3",
+        "source": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/"
+      },
+      {
+        "claim": "VelociDrone explicitly models prop wash as a drag-like force generated behind the propeller that acts on the craft during landing/descent or sharp maneuvers.",
+        "vote": "1-2",
+        "source": "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm"
+      },
+      {
+        "claim": "VelociDrone has the highest physics realism of the major FPV sims, characterized as 'race-tuned,' ahead of TRYP ('balanced') and Liftoff ('freestyle-tuned').",
+        "vote": "1-2",
+        "source": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/"
+      },
+      {
+        "claim": "VelociDrone models propwash more punishingly than Liftoff or TRYP, with the quad dropping when throttle is chopped mid-corner, forcing pilots to learn throttle management.",
+        "vote": "1-2",
+        "source": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/"
+      },
+      {
+        "claim": "VelociDrone's physics engine explicitly models prop-wash and aerodynamic flutter (in addition to general aerodynamics), having been refined over roughly two years of development.",
+        "vote": "0-3",
+        "source": "https://www.team-blacksheep.com/simulator"
+      },
+      {
+        "claim": "VelociDrone integrates Betaflight firmware emulation such that copying a real drone's Betaflight settings into the sim reproduces the same flight behavior.",
+        "vote": "0-3",
+        "source": "https://www.team-blacksheep.com/simulator"
+      },
+      {
+        "claim": "VelociDrone runs the actual Betaflight firmware inside the simulator, which the author credits as the reason it feels close to real flying.",
+        "vote": "0-3",
+        "source": "https://blog.unmanned.tech/the-best-fpv-simulator-to-practice-flying/"
+      },
+      {
+        "claim": "The author rates VelociDrone as having the most realistic physics and best flight feel of all the simulators reviewed.",
+        "vote": "1-2",
+        "source": "https://blog.unmanned.tech/the-best-fpv-simulator-to-practice-flying/"
+      }
+    ],
+    "sources": [
+      {
+        "url": "https://www.velocidrone.com/features",
+        "quality": "primary",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 5
+      },
+      {
+        "url": "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/",
+        "quality": "blog",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 5
+      },
+      {
+        "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+        "quality": "blog",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 5
+      },
+      {
+        "url": "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm",
+        "quality": "blog",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 5
+      },
+      {
+        "url": "https://oscarliang.com/fpv-simulator/",
+        "quality": "blog",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 5
+      },
+      {
+        "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/",
+        "quality": "blog",
+        "angle": "broad/primary — engine & physics model",
+        "claimCount": 3
+      },
+      {
+        "url": "https://velocidrone.co.uk/desktop_manual",
+        "quality": "primary",
+        "angle": "technical — Betaflight FC emulation",
+        "claimCount": 5
+      },
+      {
+        "url": "https://dronenestle.com/what-is-the-best-fpv-drone-simulator/",
+        "quality": "unreliable",
+        "angle": "technical — Betaflight FC emulation",
+        "claimCount": 0
+      },
+      {
+        "url": "https://intofpv.com/t-drl-vs-liftoff-vs-uncrashed",
+        "quality": "forum",
+        "angle": "technical — Betaflight FC emulation",
+        "claimCount": 5
+      },
+      {
+        "url": "https://www.team-blacksheep.com/simulator",
+        "quality": "blog",
+        "angle": "practitioner — motor/RPM & battery voltage sag",
+        "claimCount": 3
+      },
+      {
+        "url": "https://blog.uavmodel.com/fpv-drone-motor-kv-and-cell-count-matching-voltage-prop-load-and-thrust-optimization-2026-guide/",
+        "quality": "blog",
+        "angle": "practitioner — motor/RPM & battery voltage sag",
+        "claimCount": 4
+      },
+      {
+        "url": "https://arxiv.org/pdf/2301.01755",
+        "quality": "primary",
+        "angle": "practitioner — motor/RPM & battery voltage sag",
+        "claimCount": 5
+      },
+      {
+        "url": "https://blog.unmanned.tech/the-best-fpv-simulator-to-practice-flying/",
+        "quality": "blog",
+        "angle": "comparison — sim head-to-head",
+        "claimCount": 4
+      },
+      {
+        "url": "https://fpvdroneguide.com/blog/best-fpv-simulators-2026",
+        "quality": "blog",
+        "angle": "comparison — sim head-to-head",
+        "claimCount": 5
+      },
+      {
+        "url": "https://steamcommunity.com/app/410340/discussions/0/1729827777357636882",
+        "quality": "forum",
+        "angle": "contrarian/community — realistic vs arcade feel",
+        "claimCount": 5
+      }
+    ],
+    "stats": {
+      "angles": 5,
+      "sourcesFetched": 15,
+      "claimsExtracted": 64,
+      "claimsVerified": 25,
+      "confirmed": 14,
+      "killed": 11,
+      "afterSynthesis": 8,
+      "urlDupes": 13,
+      "budgetDropped": 2,
+      "agentCalls": 97
+    }
+  }
+}

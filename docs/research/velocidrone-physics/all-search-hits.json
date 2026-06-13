@@ -1,0 +1,212 @@
+[
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs VelociDrone vs Uncrashed \u2014 Which Actually Translates to Real Flying (2026 Guide)",
+    "relevance": "high",
+    "snippet": "Directly on the comparison angle. Ranks VelociDrone as having the most realistic racing physics with an unforgiving (slightly heavy) gravity curve and the most punishing propwash of the three; Liftoff is floatier/more forgiving and best for freestyle (cited as teaching bad habits for 5-inch racing); Uncrashed has the heaviest grounded inertia model, closer to Liftoff than VelociDrone out of the box. Maps each sim's physics to real-world muscle-memory transfer.",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs VelociDrone vs Tryp \u2014 Stick Time to Real Flight Translation (2026 Guide)",
+    "relevance": "high",
+    "snippet": "Adds the TRYP FPV comparison the original question asks for: TRYP is the newest, built on Unreal Engine 5 for visuals, with physics forgiveness sitting between VelociDrone and Liftoff. Reinforces VelociDrone as the racing-realism benchmark and frames the forgiveness spectrum across the named competitors.",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/",
+    "title": "Velocidrone: The Most Realistic FPV Simulator? \u2014 GetFPV Learn",
+    "relevance": "high",
+    "snippet": "Best source on VelociDrone's physics internals. Explains the dev team integrated Betaflight so copying real-drone Betaflight settings makes the sim fly identically; the setup page mirrors Betaflight's (PIDs, rates that match Betaflight output); physics engine models prop-wash and aerodynamic flutter; and motor output limit is matched to cell count (4S=16.8V peak, 6S=25.2V) \u2014 covers the FC-emulation, PID/rates, and voltage/motor questions.",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://blog.unmanned.tech/the-best-fpv-simulator-to-practice-flying/",
+    "title": "The Best FPV Simulator to Practice Flying \u2014 Unmanned Tech",
+    "relevance": "high",
+    "snippet": "States VelociDrone runs the actual Betaflight firmware within the simulator itself, which is why it feels so close to the real thing, and that the physics engine incorporates everything from prop-wash to aerodynamic flutter. Key evidence for the 'real Betaflight emulation = realism' claim and why pilots regard it as non-arcade-y.",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://fpvdroneguide.com/blog/best-fpv-simulators-2026",
+    "title": "Best FPV Simulators 2026 \u2014 Liftoff vs Velocidrone (FPV Drone Guide)",
+    "relevance": "medium",
+    "snippet": "Roundup comparing the leading sims with pricing and realism positioning (VelociDrone ~$20 for racing realism, Uncrashed/TRYP for visuals/cinematic, DRL ~$10 with real DRL tracks and a training program). Useful for the head-to-head ranking and value tradeoffs across the named competitors including DRL.",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://intofpv.com/t-drl-vs-liftoff-vs-uncrashed",
+    "title": "DRL vs LiftOff vs Uncrashed \u2014 IntoFPV Forum",
+    "relevance": "medium",
+    "snippet": "Pilot-community discussion thread covering the DRL/Liftoff/Uncrashed trio specifically, surfacing first-hand opinions on flight feel and physics differences. Useful primary-voice color for what pilots actually cite as realistic vs arcade-y, complementing the editorial roundups (note: forum, so anecdotal).",
+    "_agent": "a4c2c9f40cd6f4442"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs Velocidrone vs Uncrashed \u2014 Which Actually Translates to Real Flying (2026 Guide)",
+    "relevance": "high",
+    "snippet": "Directly on-angle: argues VelociDrone's physics 'translates directly to real-world flying' and that its 'unforgiving gravity curve builds muscle memory that transfers,' while flagging the key skeptic's point \u2014 the #1 reason pilots say the sim 'didn't help' is flying default settings that feel nothing like their actual quad. Captures the realistic-vs-arcade and real-quad-transfer debate head-on.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs Velocidrone vs Tryp \u2014 Stick Time to Real Flight Translation (2026 Guide)",
+    "relevance": "high",
+    "snippet": "Companion comparison covering VelociDrone vs Liftoff vs TRYP on how stick-time actually translates to real flight. Useful for the cross-sim realism ranking (momentum, throttle response, gravity feel) and the community's caveat that calibration to your real Betaflight setup is what makes transfer work versus an arcade feel on defaults.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://steamcommunity.com/app/410340/discussions/0/1729827777357636882",
+    "title": "Liftoff Steam Community \u2014 physics realism discussion (VelociDrone comparison)",
+    "relevance": "high",
+    "snippet": "Raw community/pilot voices: complaints that Liftoff 'accelerates like on/off mode' and 'feels like flight in a vacuum,' losing inertia when throttle drops to zero, while a quad in VelociDrone behaves more realistically on throttle blips and gate drops. Concrete arcade-vs-realistic physics cues (inertia, drag, hang-time) cited by pilots.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/",
+    "title": "Velocidrone: The Most Realistic FPV Simulator? \u2014 GetFPV Learn",
+    "relevance": "high",
+    "snippet": "Explains why pilots regard it as realistic: Betaflight integration so copying your real quad's BF settings makes it 'fly exactly the same,' a physics engine modeling prop-wash and aerodynamic flutter, plus the calibration steps (gravity to 100%, motor output to cell count, manual custom rates) needed to avoid the arcade-feeling defaults.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://intofpv.com/t-velocidrone-settings",
+    "title": "Velocidrone settings \u2014 IntoFPV Forum",
+    "relevance": "medium",
+    "snippet": "Forum thread where pilots trade the specific tweaks behind a realistic feel: gravity, prop power, prop-wash around 28% (raise for more realism), and a noted skeptic take that VelociDrone's rates aren't perfectly accurate to Betaflight and some pilots set them higher. Good community-skeptic texture on what actually makes it feel real.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://www.maionhigh.com/blog/my-velocidrone-game-and-quad-settings",
+    "title": "Best VelociDrone FPV Simulator Setup + Tutorials \u2014 MAIONHIGH",
+    "relevance": "medium",
+    "snippet": "Pilot's hands-on setup guide reinforcing the community consensus that default physics feel off (hang-time slightly wrong) and that matching real-quad Betaflight rates, voltage/cell count, and prop-wash is what produces realistic transfer rather than an arcade feel.",
+    "_agent": "a79f4395785dd26a9"
+  },
+  {
+    "url": "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/",
+    "title": "Velocidrone: The Most Realistic FPV Simulator? \u2013 GetFPV Learn",
+    "relevance": "high",
+    "snippet": "Directly addresses the Betaflight FC emulation layer: VelociDrone simulates both PID profiles and Rate profiles, letting pilots enter the same values as their real Betaflight quads (with a Betaflight-like setup page). Covers actual/Betaflight/KISS rate types, three storable profiles like real aircraft, race-ready default PIDs, and the caveat that the sim's rates aren't perfectly accurate to Betaflight and that PIDs shouldn't be touched without understanding PID controllers. The single most on-target source for the FC-emulation angle.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs VelociDrone vs Uncrashed \u2014 Which Actually Translates to Real Flying (2026) \u2013 UAVMODEL",
+    "relevance": "high",
+    "snippet": "Best cross-sim comparison source. Explains why pilots regard VelociDrone as most realistic: mass/inertia relationship so a chopped throttle carries weight like a real 5-inch, motor output limit matched to cell count (4S 16.8V / 6S 25.2V) to match hover point and momentum to Betaflight defaults, and the most punishing propwash of the bunch. Contrasts Liftoff's floaty physics and forgiving gravity that builds bad habits. Directly answers inertia, voltage, propwash, and arcade-vs-realistic feel.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://velocidrone.co.uk/desktop_manual",
+    "title": "VelociDrone FPV Simulator \u2013 Desktop Manual",
+    "relevance": "high",
+    "snippet": "Primary-source documentation for the FC-emulation layer: official manual covering Betaflight as the selectable flight-controller option, the PID/Rate profile system, switching rate types, and per-model tuning. Authoritative for confirming exactly which Betaflight parameters (PIDs, rates, profiles) the sim exposes and emulates.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs VelociDrone vs Tryp \u2014 Stick Time to Real Flight Translation (2026) \u2013 UAVMODEL",
+    "relevance": "medium",
+    "snippet": "Extends the cross-sim comparison to include TRYP, one of the named competitors in the original question. Useful for the realism-ranking dimension (which sim best translates to real flight) and for situating VelociDrone's physics fidelity against TRYP specifically rather than only Liftoff/Uncrashed.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://dronenestle.com/what-is-the-best-fpv-drone-simulator/",
+    "title": "Best FPV Drone Simulators 2024: Top Picks for Realism \u2013 Drone Nestle",
+    "relevance": "medium",
+    "snippet": "Roundup ranking the major FPV sims (VelociDrone, Liftoff, DRL, Uncrashed) by realism, giving a broad comparison frame for where VelociDrone's physics sit among competitors. Useful for the comparative-realism portion of the question, though lighter on FC-emulation specifics.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://intofpv.com/t-drl-vs-liftoff-vs-uncrashed",
+    "title": "DRL vs LiftOff vs Uncrashed | IntoFPV Forum",
+    "relevance": "low",
+    "snippet": "Pilot-community forum thread comparing DRL, Liftoff, and Uncrashed. Adds firsthand pilot perspective on which sims feel realistic vs arcade-y and covers DRL specifically (named in the question), but does not center on VelociDrone or its Betaflight emulation, so it's supplementary context rather than a core source.",
+    "_agent": "a9ae53de779b32f92"
+  },
+  {
+    "url": "https://www.velocidrone.com/features",
+    "title": "VelociDrone FPV Simulator \u2014 Features (official)",
+    "relevance": "high",
+    "snippet": "Primary source for the motor/RPM and voltage-sag angle. States VelociDrone simulates end-to-end: battery with voltage and current, ESC with real ESC code for throttle ramping, braking and mark-space ratios, and motors fully simulated with current, voltage, KV ratings, coil resistance and torque. Also cites real aerodynamics for prop thrust, NACA prop profiles, prop-wash and aerodynamic flutter, and a mass/inertia focus (cutting throttle carries weight like a real 5-inch quad). Directly substantiates how RPM spool-up emerges from ESC ramp + motor electrical model rather than an instant throttle-to-thrust map.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://www.team-blacksheep.com/simulator",
+    "title": "VelociDrone FPV Racing Simulator \u2014 Team BlackSheep",
+    "relevance": "high",
+    "snippet": "Vendor/distributor page echoing the technical claims independently: per-component simulation of battery voltage/current, real ESC throttle ramping and braking, and motors with KV, coil resistance and torque. Useful corroboration that the spool dynamics and voltage behavior are presented as a physically-derived chain (battery -> ESC -> motor -> prop), the core of the practitioner angle.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+    "title": "FPV Simulator Training: Liftoff vs VelociDrone vs Uncrashed \u2014 Which Actually Translates (2026)",
+    "relevance": "high",
+    "snippet": "Pilot-facing comparison that names the subtle realism markers the query asks about. Calls out VelociDrone as the tightest, most unforgiving racing physics; notes Liftoff feels floaty/forgiving gravity causing altitude overshoot in real flight; and explicitly says Liftoff has an opt-in sag model that drops voltage under punch-outs like real LiPos. Directly supports the cross-sim physics-realism comparison and the voltage-sag emphasis.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://oscarliang.com/fpv-simulator/",
+    "title": "The Best FPV Drone Simulators: Complete Round-Up \u2014 Oscar Liang",
+    "relevance": "high",
+    "snippet": "Well-regarded FPV-community reference covering VelociDrone, Liftoff, DRL, Uncrashed and TRYP. Useful for grounding the arcade-vs-realistic distinction and which sim pilots consider closest to real Betaflight feel; good neutral cross-sim baseline for the realism comparison portion of the original question.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-drone-motor-kv-and-cell-count-matching-voltage-prop-load-and-thrust-optimization-2026-guide/",
+    "title": "FPV Drone Motor KV and Cell Count Matching: Voltage, Prop Load, and Thrust (2026)",
+    "relevance": "medium",
+    "snippet": "Domain background for the practitioner angle: explains how KV, cell count/voltage and prop load determine RPM and thrust on a real quad. Helps interpret what VelociDrone's KV/coil-resistance/voltage parameters actually model and why pilots feel voltage sag affect punch-out RPM \u2014 context for evaluating the sim's fidelity claims.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://arxiv.org/pdf/2301.01755",
+    "title": "Autonomous Drone Racing: A Survey (arXiv 2301.01755)",
+    "relevance": "medium",
+    "snippet": "Academic grounding for the underlying models: motor RPM as a function of throttle command, battery voltage and rotor drag torque; quadratic thrust ~ thrust_coeff * RPM^2; and graybox one-time-constant LiPo equivalent-circuit models capturing voltage sag under the high-current transients seen in racing. Validates that VelociDrone's stated approach mirrors accepted physics for RPM dynamics and battery sag.",
+    "_agent": "ad06c00e8820a0d26"
+  },
+  {
+    "url": "https://www.velocidrone.com/features",
+    "title": "VelociDrone FPV Simulator \u2014 Features (official)",
+    "relevance": "high",
+    "snippet": "Primary source for the physics backbone. States VelociDrone simulates the whole quad end-to-end: battery (voltage/current), ESC running real ESC code for throttle ramping/braking/mark-space ratio, fully simulated motors (current, voltage, kV, coil resistance, torque), thrust/torque/frame inertia, full aerodynamic frame drag, NACA curves for prop profiles, and integrated BetaFlight flight-controller code so real BF settings fly identically.",
+    "_agent": "ad3de7eefa04e8c95"
+  },
+  {
+    "url": "https://www.getfpv.com/learn/fpv-flight-academy/velocidrone-the-most-realistic-fpv-simulator/",
+    "title": "VelociDrone: The Most Realistic FPV Simulator? \u2014 GetFPV Learn",
+    "relevance": "high",
+    "snippet": "Explains why pilots regard the physics as realistic: PID profile + Rate profile settings drive flight characteristics and stick response, and you can paste exact Betaflight PID/rate values from a real quad. Good coverage of the FC-emulation angle (PIDs, rates) central to the question.",
+    "_agent": "ad3de7eefa04e8c95"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-uncrashed-which-actually-translates-to-real-flying-2026-guide/",
+    "title": "Liftoff vs VelociDrone vs Uncrashed \u2014 Which Actually Translates to Real Flying (2026)",
+    "relevance": "high",
+    "snippet": "Direct cross-sim physics-realism comparison. VelociDrone = tightest racing physics (gate timing, corner grip, momentum closest to a real 5-inch at speed); Uncrashed = heaviest/most-grounded inertia model favored by freestyle; Liftoff = 'floaty' physics that teach bad racing habits. Squarely answers the arcade-vs-realistic and competitor-comparison parts.",
+    "_agent": "ad3de7eefa04e8c95"
+  },
+  {
+    "url": "https://www.apollomaniacs.com/ipod/howto_ar_drone_velocidrone_tuning_en.htm",
+    "title": "How to change VelociDrone settings \u2014 Tuning (apollomaniacs)",
+    "relevance": "medium",
+    "snippet": "Practical detail on the tuning/realism knobs: set gravity to 100% (default 85% feels floaty), match motor output limit to real cell count, run Betaflight rates and import via Custom Rates panel. Also notes the caveat that VelociDrone rates don't map 1:1 to Betaflight \u2014 useful for the rates/filters/airmode emulation discussion.",
+    "_agent": "ad3de7eefa04e8c95"
+  },
+  {
+    "url": "https://oscarliang.com/fpv-simulator/",
+    "title": "The Best FPV Drone Simulators: Complete Round-Up \u2014 Oscar Liang",
+    "relevance": "medium",
+    "snippet": "Respected community reference ranking sims on realism. Useful corroboration for where VelociDrone sits vs Liftoff, DRL, Uncrashed and TRYP on physics fidelity, and which features pilots cite (battery sag, propwash, inertia) as making a sim feel realistic vs arcade-y.",
+    "_agent": "ad3de7eefa04e8c95"
+  },
+  {
+    "url": "https://blog.uavmodel.com/fpv-simulator-training-liftoff-vs-velocidrone-vs-tryp-stick-time-to-real-flight-translation-2026-guide/",
+    "title": "Liftoff vs VelociDrone vs Tryp \u2014 Stick Time to Real Flight Translation (2026)",
+    "relevance": "medium",
+    "snippet": "Extends the comparison to TRYP, covering how each sim's flight model translates to muscle memory and real-flight transfer \u2014 fills the TRYP gap in the competitor-physics comparison requested by the question.",
+    "_agent": "ad3de7eefa04e8c95"
+  }
+]
