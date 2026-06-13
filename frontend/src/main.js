@@ -1,7 +1,7 @@
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
-  getActiveGamepad, sampleRcTimestamp,
+  getActiveGamepad, sampleRcTimestamp, KEY_MAP,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
@@ -33,6 +33,9 @@ import { updateRaceHud, flashLap, initRaceHud } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { initMenuBar } from './menu-bar.js';
 import { initFullscreen } from './fullscreen.js';
+// --- EPIC-UX sprint ---
+import { initTips, triggerTipsEvent } from './tips.js';
+import { initKeymapView } from './keymap-view.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -99,6 +102,9 @@ async function main() {
   initHelpOverlay(getControllerMapping);
   initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
   initFullscreen(); // F key → fullscreen, handled in-gesture (not via the action loop)
+  // UX epic: contextual tips + rebindable keymap view
+  initTips();
+  initKeymapView(KEY_MAP, getControllerMapping);
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
@@ -313,8 +319,17 @@ function runFrame(now) {
 
   // The FC disarms itself on a crash; keep the UI flag in sync and flash.
   if (activeState) {
-    if (isArmed() && !activeState.armed) setArmed(false);
-    if (activeState.crashed && !getWasCrashed()) flashCrash();
+    if (isArmed() && !activeState.armed) {
+      setArmed(false);
+    }
+    if (!isArmed() && activeState.armed) {
+      // Just became armed: first-arm tip
+      triggerTipsEvent('first_arm');
+    }
+    if (activeState.crashed && !getWasCrashed()) {
+      flashCrash();
+      triggerTipsEvent('first_crash');
+    }
     setWasCrashed(activeState.crashed);
   }
 
