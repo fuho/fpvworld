@@ -429,8 +429,10 @@ pub struct DroneState {
     #[serde(default)]
     pub turtle_mode: bool,
     /// Per-prop damage, 0 (pristine) to 1 (destroyed). A spinning prop that
-    /// strikes the ground or world geometry chips; damage scales its thrust
-    /// down. reset() fits fresh props; re-arming after a crash does not.
+    /// strikes the ground or world geometry chips; damage drops the prop's
+    /// thrust AND drag-torque coefficients inside the motor model
+    /// (thrust ∝ (1-d)^3), so RPM/current/yaw all respond. reset() fits fresh
+    /// props; re-arming after a crash does not.
     #[serde(default)]
     pub prop_damage: [f64; 4],
 }

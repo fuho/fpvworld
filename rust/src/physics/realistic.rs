@@ -148,13 +148,12 @@ const CRASH_TILT_MIN_SPEED: f64 = 1.0;
 const CONTACT_SOLVER_ITERATIONS: usize = 4;
 /// A spinning prop rim striking faster than this starts chipping.
 const PROP_STRIKE_MIN_SPEED: f64 = 2.0;
-/// Damage fraction per m/s of strike speed beyond the threshold: a 5 m/s
-/// prop-first hit wrecks the prop, a 2.5 m/s graze costs ~12% thrust.
+/// Damage fraction accumulated per m/s of strike speed beyond the threshold:
+/// a 5 m/s prop-first hit wrecks the prop, a slow graze only chips it. The
+/// damage fraction then feeds the motor model's thrust and drag-torque
+/// coefficients (thrust ∝ (1-d)^3), so RPM/current/yaw all follow — it is no
+/// longer a linear post-hoc thrust multiplier.
 const PROP_STRIKE_DAMAGE_PER_M_S: f64 = 0.25;
-/// Thrust lost on a fully destroyed prop. Not 100%: a chipped/shattered
-/// blade set still moves some air, and a controllable limp-home is more
-/// fun than a brick.
-const PROP_DAMAGE_THRUST_LOSS: f64 = 0.6;
 
 /// Edge-on (body x/y) drag area as a fraction of the disc-plane area.
 /// A starting guess pending flight tests; ducted whoops are draggier
@@ -624,7 +623,8 @@ impl RealisticPhysics {
         let mut total_current = avionics_current;
         for (i, motor) in self.state.motors.iter_mut().enumerate() {
             let duty = mix[i].clamp(0.0, 1.0);
-            let out = self.motors_elec[i].step(duty, voltage, dt);
+            let damage = self.state.prop_damage.get(i).copied().unwrap_or(0.0);
+            let out = self.motors_elec[i].step(duty, voltage, damage, dt);
             motor.current_rpm = out.rpm;
             motor.target_rpm = duty * voltage * self.config.motors[i].kv;
             let pitch_speed = out.rpm / 60.0 * pitch_m;
@@ -634,12 +634,7 @@ impl RealisticPhysics {
             // clamp keeps the reversed-thrust math sane.
             let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
-            let damage = self.state.prop_damage.get(i).copied().unwrap_or(0.0);
-            motor.thrust = out.thrust_n
-                * inflow_factor
-                * ground_boost
-                * flutter
-                * (1.0 - PROP_DAMAGE_THRUST_LOSS * damage);
+            motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -2231,17 +2226,31 @@ mod tests {
             p.step(0.001, &input);
         }
         let healthy = p.state.motors[0].thrust;
+        assert!(healthy > 0.0, "baseline thrust must be positive, got {healthy}");
+        // A destroyed prop (d=1) now zeroes the motor's thrust coefficient —
+        // no 40% floor — so thrust collapses to essentially nothing.
         p.state.prop_damage = [1.0; 4];
         for _ in 0..500 {
             p.step(0.001, &input);
         }
         let damaged = p.state.motors[0].thrust;
         assert!(
-            damaged < healthy * 0.55,
-            "a destroyed prop must lose most of its thrust: {damaged} vs {healthy}"
+            damaged < healthy * 0.02,
+            "a destroyed prop must make essentially no thrust: {damaged} vs {healthy}"
         );
+        // reset() fits fresh props: prop_damage zeroed and full thrust restored.
         p.reset();
         assert_eq!(p.state.prop_damage, [0.0; 4], "reset fits fresh props");
+        p.arm();
+        p.state.position = DVec3::new(0.0, 0.0, 5.0);
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        let repaired = p.state.motors[0].thrust;
+        assert!(
+            (repaired - healthy).abs() < healthy * 0.05,
+            "post-reset thrust must match pristine: {repaired} vs {healthy}"
+        );
     }
 
     /// Regression: zero damage must leave thrust identical to the default
