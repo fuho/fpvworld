@@ -81,10 +81,13 @@ pub fn create_cinelog35_config() -> DroneConfig {
         },
         esc: EscConfig {
             deadband: 0.01,
-            min_throttle: 0.05,
+            // Re-pinned after C3 ESC layer: min_throttle must be <= motor_idle (0.045)
+            // to avoid ESC floor clamping motor idle UP and breaking airmode behavior.
+            min_throttle: 0.045,
             max_throttle: 1.0,
             throttle_curve: 1.5,
-            response_time: 0.025,
+            response_time: 0.004,
+            braking: 0.0,
         },
         // Analog variant AUW: 263.8 g dry (DRONES.md §1) + 226 g Tattu
         // R-Line 6S 1300 mAh 95C (DRONES.md §1 battery table) ≈ 490 g.

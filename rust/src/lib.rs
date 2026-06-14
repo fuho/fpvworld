@@ -4,6 +4,7 @@ pub mod colliders;
 pub mod config;
 pub mod controller;
 pub mod drone;
+pub mod esc;
 pub mod filters;
 pub mod imu;
 pub mod mixer;

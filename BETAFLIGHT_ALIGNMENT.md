@@ -158,9 +158,28 @@ axis.
   noise power is per-sample, and the preset tunes are test-pinned at
   1 kHz.
 - D-term lowpass is a single fixed 100 Hz PT1 (BF: dual + dynamic).
-- **No ESC layer**: FC-mixer duty feeds `motor.rs` directly. Spin-up/down lag
-  comes from rotor inertia (`motor.rs`), not modeled ESC ramping/active
-  braking — see Track C3 in `PLAN_PHYSICS_DATA.md`.
+- **ESC layer** (Track C3, landed 2026-06-14): `rust/src/esc.rs` holds per-motor
+  slew state between the FC mixer and `motor.rs`. Pipeline per motor:
+  1. Deadband kill (duty < `esc.deadband` → 0).
+  2. PT1 slew (tau = `esc.response_time`, default 3 ms for modern DShot ESCs —
+     this is *additional* to rotor inertia; it models ESC signal latency, not
+     the mechanical time constant which `motor.rs` already integrates).
+  3. Active braking: when commanded duty < slewed duty, `esc.braking` (0–1)
+     pulls effective duty below the slewed trajectory, shortening spin-down.
+  4. Final duty clamp to `[esc.min_throttle, esc.max_throttle]`. Zero duty
+     (deadband kill) bypasses `min_throttle` so the motor can fully stop.
+
+  **`throttle_curve` — divergence from BF `thr_mid/thr_expo`**: BF's
+  `thr_mid` and `thr_expo` are FC-side features that remap `rcCommand[THROTTLE]`
+  before the mixer, adjusting the pilot's stick-to-throttle feel. Our
+  `esc.throttle_curve` is an ESC-side expo applied to the collective throttle
+  *after* the RC link and smoothing but *before* the motor mixer (in
+  `run_flight_controller`, just before `mix_motors`). The exponent form
+  `f(x) = x^curve` (curve > 1 = softer low-end; 1.0 = linear) is simpler
+  than BF's cubic mid/expo formula; it shifts the physical throttle response,
+  not the pilot's perceived stick curve. This makes it more comparable to
+  the ESC's own thrust-linearisation feature (DJI/AM32 "auto advance") than
+  to the BF FC-side feature.
 
 ## Not yet implemented (tiered)
 
@@ -173,7 +192,8 @@ harmonic frequencies — it is irrelevant to the torque/thrust model.)
 
 Landed since the original alignment (no longer "not yet"): **TPA**,
 **anti-gravity**, **D-min**, **propwash** (VRS torque burble + thrust
-flutter), and **real prop-reaction yaw torque** — all documented above.
+flutter), **real prop-reaction yaw torque**, and **ESC layer** (Track C3:
+deadband + PT1 slew + active braking + duty clamp + throttle_curve) — all documented above.
 
 Probably never (no autotune/sound payoff): angle/horizon attitude
 *estimator* (FC currently levels off true orientation behind an

@@ -62,7 +62,8 @@
     "min_throttle": 0.05,
     "max_throttle": 1.0,
     "throttle_curve": 1.5,
-    "response_time": 0.025
+    "response_time": 0.004,
+    "braking": 0.0
   },
   "total_mass_g": 512.0,
   "drag_coefficient": 1.0,

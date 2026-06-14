@@ -71,10 +71,13 @@ pub fn create_micro_whoop_config() -> DroneConfig {
         },
         esc: EscConfig {
             deadband: 0.02,
-            min_throttle: 0.05,
+            // Re-pinned after C3 ESC layer: min_throttle must be <= motor_idle (0.04)
+            // to avoid ESC floor clamping motor idle UP and breaking airmode behavior.
+            min_throttle: 0.04,
             max_throttle: 1.0,
             throttle_curve: 1.0,
-            response_time: 0.02,
+            response_time: 0.003,
+            braking: 0.0,
         },
         total_mass_g: 28.0,
         // Ducted whoop frames are draggy: terminal speed ~15 m/s.
