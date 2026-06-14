@@ -39,6 +39,11 @@ onward, so the gap between releases reads as project velocity.
     click-through via `pointer-events` while titlebars stay draggable; tutorial
     overlay suppressed in headless). Hotkeys deconflicted: spectral `/`,
     replay `` ` ``, course-picker `E`, photo-mode `O`, render-quality `Q`.
+  - **Accessibility**: UI scale (0.75–1.5, via `--ui-scale`), colorblind-safe HUD
+    palette (off / deuteranopia / protanopia, Wong/IBM colors), grouped settings.
+  - **Build/perf**: scene layouts code-split via dynamic import, three.js isolated
+    into a shared `vendor-three` chunk — the 604 kB chunk warning is gone, main
+    entry smaller, behavior identical.
 - Realistic, motion-driven FPV video-link filters (2026-06-14 00:52): the
   analog/digital filters went from a single fullscreen pass of hardcoded GLSL
   constants to a two-stage pipeline whose artifacts respond to flight, range and
