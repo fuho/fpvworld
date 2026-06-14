@@ -760,7 +760,9 @@ export class Renderer {
       const disc = this.debugPropDiscs[i];
 
       if (cylinder) {
-        const maxRpm = config.battery.cell_count * config.motors[i].kv * 3.7;
+        // Floor at 1 so a config with kv:0 / cell_count:0 can't divide to
+        // NaN/Infinity and blank the prop visuals.
+        const maxRpm = Math.max(1, config.battery.cell_count * config.motors[i].kv * 3.7);
         const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
         
         const color = new THREE.Color();
@@ -1315,7 +1317,8 @@ export class Renderer {
         disc: prop,
         bladeMesh: null, // filled by _attachPropBlades once the glb lands
         direction: Math.sign(motor.direction) || 1,
-        maxRpm: config.battery.cell_count * motor.kv * 3.7,
+        // Floor at 1 to guard the rpm-ratio divide against kv:0 / cell_count:0.
+        maxRpm: Math.max(1, config.battery.cell_count * motor.kv * 3.7),
         spinAngle: 0,
         baseColor: propColors[i], // pristine colour for damage lerp
         propScale: config.props.diameter_m * RENDER_SCALE, // full blade scale
