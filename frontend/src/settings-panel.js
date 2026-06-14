@@ -16,6 +16,13 @@
 
 import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import {
+  LS_KEY_SCALE, LS_KEY_PALETTE,
+  SCALE_MIN, SCALE_MAX, SCALE_DEFAULT,
+  PALETTE_OPTIONS,
+  loadScale, loadPalette,
+  setScale, setPalette,
+} from './a11y.js';
 
 // The app's persisted-preference keys. Mirrors the constants defined in their
 // owning modules (kept in sync deliberately — see each `owner` note). `prefix`
@@ -27,10 +34,17 @@ import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 //             the flag exists so a future "device token" style key could be
 //             excluded from the bulk reset without disappearing from view.
 export const SETTINGS_SCHEMA = [
-  { id: 'audioParams', kind: 'exact', key: 'fpvsim.audioParams', label: 'Audio engine parameters', owner: 'motor-audio.js', safe: true },
+  // --- Accessibility ----------------------------------------------------------
+  { id: 'a11yUiScale',   kind: 'exact', key: LS_KEY_SCALE,   label: 'UI scale', owner: 'a11y.js', safe: true },
+  { id: 'a11yPalette',   kind: 'exact', key: LS_KEY_PALETTE, label: 'Colorblind palette', owner: 'a11y.js', safe: true },
+  // --- FPV camera -------------------------------------------------------------
   { id: 'fpvFilter', kind: 'exact', key: 'fpv_filter_mode', label: 'FPV camera filter mode', owner: 'fpv-filter.js', safe: true },
+  // --- Controller -------------------------------------------------------------
   { id: 'controllerMapping', kind: 'prefix', key: 'controller_mapping_', label: 'Controller mappings', owner: 'controller-mapping.js', safe: true },
+  // --- Tuning -----------------------------------------------------------------
   { id: 'tunes', kind: 'prefix', key: 'fpvsim_tunes_', label: 'Saved PID tunes (per drone)', owner: 'tune-store.js', safe: true },
+  // --- Audio ------------------------------------------------------------------
+  { id: 'audioParams', kind: 'exact', key: 'fpvsim.audioParams', label: 'Audio engine parameters', owner: 'motor-audio.js', safe: true },
   { id: 'audiolabMidi', kind: 'exact', key: 'fpvsim.audiolab.midi', label: 'AudioLab MIDI mapping', owner: 'audiolab/midi.js', safe: true },
   { id: 'audiolabSnapshots', kind: 'exact', key: 'fpvsim.audiolab.snapshots', label: 'AudioLab snapshots', owner: 'audiolab/main.js', safe: true },
   { id: 'audiolabPresets', kind: 'exact', key: 'fpvsim.audiolab.presets', label: 'AudioLab presets', owner: 'audiolab/main.js', safe: true },
@@ -257,11 +271,97 @@ function renderList(listEl) {
   }
 }
 
+// Shared heading style for panel sections.
+function sectionHeading(text) {
+  const h = document.createElement('div');
+  Object.assign(h.style, {
+    color: '#ffaa00',
+    fontSize: '10px',
+    fontWeight: 'bold',
+    letterSpacing: '1px',
+    marginTop: '10px',
+    marginBottom: '4px',
+    paddingBottom: '2px',
+    borderBottom: '1px solid #2a2a5a',
+  });
+  h.textContent = text;
+  return h;
+}
+
+// Build the accessibility controls section (UI scale + colorblind palette).
+// Returns the container element; controls are live — no page reload needed.
+function buildA11ySection() {
+  const wrap = document.createElement('div');
+
+  // --- UI Scale slider ---
+  const scaleRow = document.createElement('div');
+  Object.assign(scaleRow.style, { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0' });
+
+  const scaleLabel = document.createElement('label');
+  scaleLabel.style.flex = '1';
+  scaleLabel.textContent = 'UI scale';
+  scaleLabel.htmlFor = 'settings-a11y-scale';
+
+  const scaleVal = document.createElement('span');
+  scaleVal.style.cssText = 'width:32px;text-align:right;color:#8fbcff;font-size:11px;';
+
+  const scaleSlider = document.createElement('input');
+  scaleSlider.type = 'range';
+  scaleSlider.id = 'settings-a11y-scale';
+  scaleSlider.min = String(SCALE_MIN);
+  scaleSlider.max = String(SCALE_MAX);
+  scaleSlider.step = '0.05';
+  scaleSlider.value = String(loadScale());
+  scaleSlider.style.cssText = 'flex:1;accent-color:#00ff88;cursor:pointer;';
+  scaleVal.textContent = parseFloat(scaleSlider.value).toFixed(2);
+
+  scaleSlider.addEventListener('input', () => {
+    const v = setScale(parseFloat(scaleSlider.value));
+    scaleVal.textContent = v.toFixed(2);
+  });
+
+  scaleRow.appendChild(scaleLabel);
+  scaleRow.appendChild(scaleSlider);
+  scaleRow.appendChild(scaleVal);
+
+  // --- Colorblind palette select ---
+  const paletteRow = document.createElement('div');
+  Object.assign(paletteRow.style, { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0' });
+
+  const paletteLabel = document.createElement('label');
+  paletteLabel.style.flex = '1';
+  paletteLabel.textContent = 'HUD palette';
+  paletteLabel.htmlFor = 'settings-a11y-palette';
+
+  const paletteSelect = document.createElement('select');
+  paletteSelect.id = 'settings-a11y-palette';
+  paletteSelect.style.cssText = 'background:#1a1a30;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:3px;padding:2px 4px;font:inherit;cursor:pointer;';
+  for (const opt of PALETTE_OPTIONS) {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    if (opt.value === loadPalette()) o.selected = true;
+    paletteSelect.appendChild(o);
+  }
+  paletteSelect.addEventListener('change', () => {
+    setPalette(paletteSelect.value);
+  });
+
+  paletteRow.appendChild(paletteLabel);
+  paletteRow.appendChild(paletteSelect);
+
+  wrap.appendChild(scaleRow);
+  wrap.appendChild(paletteRow);
+  return wrap;
+}
+
 function buildPanel() {
   panelEl = document.createElement('div');
   panelEl.id = 'settings-panel';
   panelEl.innerHTML = `
-    <div class="settings-title" style="font-weight:bold;margin-bottom:8px;">SETTINGS — saved preferences</div>
+    <div class="settings-title" style="font-weight:bold;margin-bottom:8px;">SETTINGS</div>
+    <div id="settings-a11y-section"></div>
+    <div id="settings-saved-section"></div>
     <div id="settings-list" style="margin-bottom:10px;"></div>
     <div class="settings-row" style="display:flex;flex-wrap:wrap;">
       <button id="settings-export">Export…</button>
@@ -276,6 +376,15 @@ function buildPanel() {
 
   for (const b of panelEl.querySelectorAll('button')) styleButton(b);
   panelEl.querySelector('#settings-reset').style.borderColor = '#6a3a3a';
+
+  // Accessibility section
+  const a11ySection = panelEl.querySelector('#settings-a11y-section');
+  a11ySection.appendChild(sectionHeading('ACCESSIBILITY'));
+  a11ySection.appendChild(buildA11ySection());
+
+  // Saved preferences section (the existing schema list)
+  const savedSection = panelEl.querySelector('#settings-saved-section');
+  savedSection.appendChild(sectionHeading('SAVED PREFERENCES'));
 
   const listEl = panelEl.querySelector('#settings-list');
   const statusEl = panelEl.querySelector('#settings-status');
@@ -317,7 +426,7 @@ function buildPanel() {
     const keys = collectSafeKeys();
     if (keys.length === 0) { setStatus('Nothing to reset', false); return; }
     const ok = (typeof confirm === 'function')
-      ? confirm(`Reset all ${keys.length} saved preference key${keys.length === 1 ? '' : 's'} to defaults?\n\nThis clears audio, tunes, controller mappings and filter settings. Reload to take effect.`)
+      ? confirm(`Reset all ${keys.length} saved preference key${keys.length === 1 ? '' : 's'} to defaults?\n\nThis clears accessibility, audio, tunes, controller mappings and filter settings. Reload to take effect.`)
       : true;
     if (!ok) return;
     const n = resetAllSettings();

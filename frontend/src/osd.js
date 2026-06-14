@@ -71,10 +71,7 @@ export function batteryWarning(voltage, cellCount) {
 
 // --- Live overlay ------------------------------------------------------------
 
-const COLOR_OK = '#00ff88';
-const COLOR_WARN = '#ffaa00';
-const COLOR_CRIT = '#ff3344';
-const COLOR_DIM = '#88ccff';
+import { getHudColors } from './hud-colors.js';
 
 let canvas = null;
 let ctx = null;
@@ -174,7 +171,7 @@ function drawHorizonLine(w, h, pitch, roll) {
   ctx.moveTo(half * 0.3, 0); ctx.lineTo(half, 0);
   ctx.stroke();
 
-  ctx.strokeStyle = COLOR_OK;
+  ctx.strokeStyle = getHudColors().COLOR_OK;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(-half, 0); ctx.lineTo(-half * 0.3, 0);
@@ -189,7 +186,7 @@ function drawHorizonLine(w, h, pitch, roll) {
 function drawCrosshair(w, h) {
   const cx = w / 2;
   const cy = h / 2;
-  ctx.strokeStyle = COLOR_WARN;
+  ctx.strokeStyle = getHudColors().COLOR_WARN;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(cx - 18, cy); ctx.lineTo(cx - 6, cy);
@@ -243,6 +240,7 @@ export function updateOsd(state, config, armed, cameraMode) {
 
   // Bottom-left: pack + power. Voltage colour tracks the warning state and
   // blinks once low/critical.
+  const { COLOR_OK, COLOR_WARN, COLOR_CRIT, COLOR_DIM } = getHudColors();
   const vColor = warn === 'critical' ? COLOR_CRIT : warn === 'low' ? COLOR_WARN : COLOR_OK;
   const vBlink = warn === 'ok' || blinkOn();
   let by = h - 70;
