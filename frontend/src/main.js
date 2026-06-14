@@ -34,6 +34,9 @@ import {
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
+import { enableWindAudio, updateWindAudio } from './wind-audio.js';
+import { computeDopplerFactors, setDopplerFactor } from './doppler.js';
+import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
 import { initFullscreen } from './fullscreen.js';
 // --- Race loop epic ---
@@ -485,6 +488,23 @@ function runFrame(now) {
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
+  // Wind-rush audio: close-mic airflow on the active drone + weather howl.
+  if (activeState) {
+    const airspeedMs = (() => {
+      const v = activeState.linear_velocity;
+      return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
+    })();
+    updateWindAudio(airspeedMs, getWeatherWindSpeed());
+  }
+  // Doppler: compute pitch factors for all non-active drones each frame.
+  if (activeState) {
+    const otherStates = droneIds
+      .filter((id) => id !== activeDroneId)
+      .map((id) => ({ id, state: sim.get_drone_state(id) }));
+    computeDopplerFactors(activeState, otherStates).forEach((factor, id) => {
+      setDopplerFactor(id, factor);
+    });
+  }
   updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode());
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
 

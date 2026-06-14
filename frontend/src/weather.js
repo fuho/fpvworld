@@ -457,6 +457,12 @@ export function setPreset(i) {
   if (visible) syncPanel();
 }
 
+/// Current steady wind speed (m/s) from the live weather state.  Used by the
+/// wind-audio howl layer to scale the environmental wind cue.
+export function getWeatherWindSpeed() {
+  return state.windSpeed;
+}
+
 // Step to the next preset (I key or a mapped TX switch).  Returns its name so
 // the caller can flash a banner.
 export function cycleWeather() {
