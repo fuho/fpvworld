@@ -169,6 +169,12 @@ impl PidController {
         // I-term relax (BF setpoint mode): fade I accumulation by how far the
         // setpoint sits above its own 15 Hz lowpass, i.e. during fast stick
         // moves, to avoid windup-driven bounce-back. Always let I unwind.
+        // Driven by `target` (the rate setpoint fed to this PID), matching BF
+        // applyItermRelax, which runs on currentPidSetpoint — in Angle/Horizon
+        // that is the angle controller's output, and relaxing off it actually
+        // damps the angle-mode limit cycle. (Feedforward, separately, uses the
+        // raw stick via `ff_setpoint` — that is the signal that must NOT carry
+        // attitude feedback.)
         let mut iterm_error = error;
         let setpoint_lpf = self.relax_lowpass.apply(target, dt);
         if self.iterm_relax {

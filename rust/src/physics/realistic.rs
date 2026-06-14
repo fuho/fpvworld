@@ -79,11 +79,9 @@ pub struct RealisticPhysics {
     esc: crate::esc::EscState,
 
     // ── BF-parity FC features ───────────────────────────────────────────────
-    /// Anti-gravity: smoothed throttle derivative used to compute the I boost.
-    /// PT1 at AG_THROTTLE_LPF_HZ, matching BF's continuous-mode filter.
+    /// Anti-gravity: PT1 low-pass of throttle (BF continuous mode). The boost
+    /// uses the high-pass throttle−lpf at AG_THROTTLE_LPF_HZ.
     ag_throttle_lpf: Pt1Filter,
-    /// Throttle value from the previous FC step for derivative computation.
-    ag_throttle_prev: f64,
     /// Smoothed (boosted) I multiplier applied this step; exposed for blackbox.
     ag_i_boost: f64,
     /// D-min: PT1-filtered gyro-activity signals for roll (body y) and pitch
@@ -269,7 +267,6 @@ impl RealisticPhysics {
             wind: WindField::new(WIND_SEED),
             esc: crate::esc::EscState::new(),
             ag_throttle_lpf: Pt1Filter::new(AG_THROTTLE_LPF_HZ),
-            ag_throttle_prev: 0.0,
             ag_i_boost: 1.0,
             dmin_gyro_lp: [Pt1Filter::new(DMIN_GYRO_LPF_HZ); 2],
             dmin_setpoint_lp: [Pt1Filter::new(DMIN_SETPOINT_LPF_HZ); 2],
@@ -311,9 +308,8 @@ impl RealisticPhysics {
             propwash_torque: self.propwash_torque,
             propwash_flutter: self.propwash_flutter,
             wind: self.wind.clone(),
-            esc: crate::esc::EscState::new(), // fresh slew state on reset
+            esc: self.esc.clone(), // carry live ESC slew so prediction starts from the real duty
             ag_throttle_lpf: self.ag_throttle_lpf,
-            ag_throttle_prev: self.ag_throttle_prev,
             ag_i_boost: self.ag_i_boost,
             dmin_gyro_lp: self.dmin_gyro_lp,
             dmin_setpoint_lp: self.dmin_setpoint_lp,
@@ -376,7 +372,6 @@ impl RealisticPhysics {
             f.reset();
         }
         self.ag_throttle_lpf.reset();
-        self.ag_throttle_prev = 0.0;
         self.ag_i_boost = 1.0;
         for f in &mut self.dmin_gyro_lp {
             f.reset();
@@ -439,21 +434,21 @@ impl RealisticPhysics {
         (1.0 - fc.tpa_rate * frac).max(0.0)
     }
 
-    /// Compute anti-gravity I boost factor. Throttle derivative is PT1-
-    /// smoothed; the boost is 1 + gain * |smoothed_delta|. With gain=0 → 1.0.
+    /// Compute anti-gravity I boost factor, matching BF continuous mode: the
+    /// throttle high-pass (throttle minus its own PT1 low-pass) is a
+    /// *dimensionless* 0..1 fraction — NOT a per-second derivative — so the
+    /// boost is frame-rate independent and `agGain` transfers 1:1 to BF.
+    /// boost = 1 + (agGain·AG_GAIN_SCALE)·|throttleHpf|. With gain=0 → 1.0.
     fn update_anti_gravity(&mut self, throttle: f64, dt: f64) -> f64 {
         let gain = self.config.fc.anti_gravity_gain;
+        // Keep the LPF tracking throttle even when disabled, so enabling it
+        // mid-flight doesn't see a spurious step on the first active frame.
+        let lpf = self.ag_throttle_lpf.apply(throttle, dt);
         if gain <= 0.0 {
-            self.ag_throttle_prev = throttle;
             return 1.0;
         }
-        // Throttle derivative (normalized 1/s).
-        let delta = (throttle - self.ag_throttle_prev) / dt.max(1e-9);
-        self.ag_throttle_prev = throttle;
-        // PT1-smoothed absolute delta.
-        let smoothed = self.ag_throttle_lpf.apply(delta.abs(), dt);
-        // BF: boost = 1 + (agGain / 100) * smoothed.  Our AG_GAIN_SCALE = 0.01.
-        (1.0 + gain * AG_GAIN_SCALE * smoothed).max(1.0)
+        let throttle_hpf = (throttle - lpf).abs();
+        (1.0 + gain * AG_GAIN_SCALE * throttle_hpf).max(1.0)
     }
 
     /// Compute D-min scale for an axis (0=roll/body-y, 1=pitch/body-x).
@@ -2697,10 +2692,16 @@ mod tests {
         for _ in 0..100 {
             phys_base.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
         }
+        // Track the PEAK |I| across the spike window: a single end-of-window
+        // snapshot is unreliable on a near-balanced axis (the boosted I can
+        // overshoot and swing back through zero), but BF continuous AG holds a
+        // sustained boost while throttle sits above its low-pass, so the peak
+        // is the robust signal.
+        let mut i_base = 0.0_f64;
         for _ in 0..50 {
             phys_base.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+            i_base = i_base.max(phys_base.pid_roll.last_terms().i.abs());
         }
-        let i_base = phys_base.pid_roll.last_terms().i.abs();
 
         // With AG.
         let mut ag_cfg = create_micro_whoop_config();
@@ -2711,14 +2712,15 @@ mod tests {
         for _ in 0..100 {
             phys_ag.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
         }
+        let mut i_ag = 0.0_f64;
         for _ in 0..50 {
             phys_ag.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+            i_ag = i_ag.max(phys_ag.pid_roll.last_terms().i.abs());
         }
-        let i_ag = phys_ag.pid_roll.last_terms().i.abs();
 
         assert!(
             i_ag > i_base,
-            "AG should accumulate more I during spike: base={i_base}, ag={i_ag}"
+            "AG should accumulate more peak I during spike: base={i_base}, ag={i_ag}"
         );
     }
 

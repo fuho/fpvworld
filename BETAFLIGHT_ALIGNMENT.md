@@ -99,10 +99,13 @@ analysis expects.
 - **TPA** (`tpa_d_scale`): above `tpa_breakpoint` throttle, D is scaled by
   `1 − tpa_rate · (thr−bp)/(1−bp)`, matching BF `TD_VBAT`-free PD attenuation.
   Disabled at `tpa_rate = 0` → scale 1.0.
-- **Anti-gravity** (`update_anti_gravity`): the throttle derivative is
-  PT1-smoothed at `AG_THROTTLE_LPF_HZ` 2.5 Hz (BF continuous mode) and boosts
-  I by `1 + (agGain·AG_GAIN_SCALE)·|d(throttle)/dt|`; `AG_GAIN_SCALE = 0.01`
-  maps BF gain 80 → 0.8.
+- **Anti-gravity** (`update_anti_gravity`): BF continuous mode — the throttle
+  high-pass `throttleHpf = throttle − pt1(throttle)` (PT1 at `AG_THROTTLE_LPF_HZ`
+  2.5 Hz) is a *dimensionless* 0..1 fraction, so the boost
+  `1 + (agGain·AG_GAIN_SCALE)·|throttleHpf|` is frame-rate independent and
+  `agGain` transfers 1:1 to BF; `AG_GAIN_SCALE = 0.01` maps BF gain 80 → 0.8.
+  (Was previously a per-second throttle derivative `|d(throttle)/dt|`, whose
+  magnitude was loop-rate coupled and didn't match BF's units.)
 - **D-min** (`update_dmin_scale`): D rides between `d_min_*` and full D on the
   larger of a gyro-activity signal (PT1 at 22 Hz / `DMIN_GYRO_REF_DEG_S` 200) and
   a setpoint-advance signal (PT1 at 7 Hz / `DMIN_SETPOINT_REF_DEG_S` 300). The

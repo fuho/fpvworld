@@ -133,7 +133,10 @@ impl RateConfig {
                 // -1..1 curved, then scaled to deg/s with the acro+ modifier.
                 let curved = (1.0 + 0.01 * expo * (x * x - 1.0)) * x;
                 let mut angle = 10.0 * rc_rate * curved;
-                angle *= 1.0 + xa * rates * 0.01;
+                // BF applyRaceflightRates clamps the super factor: 1 +
+                // constrainf(|x|·rates, 0, 0.99). Without it, a high super_rate
+                // overshoots BF's curve at full stick.
+                angle *= 1.0 + (xa * rates * 0.01).clamp(0.0, 0.99);
                 angle
             }
             RateCurve::Kiss => {
