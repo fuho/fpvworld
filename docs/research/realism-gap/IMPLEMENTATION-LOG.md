@@ -7,17 +7,22 @@
 > `BLOCKED` / `NEEDS-USER`.
 
 ## Run header
-- Run started (UTC): _<fill at Wave 0>_
-- BASE_SHA (after docs commit): _<fill at Wave 0>_
-- Integration branch: `feat/realism-epics`
+- Run started (UTC): 2026-06-15 (coordinator autonomous run)
+- BASE_SHA (after docs commit): `8c0d0bd7398e5a8cac421a4d8caac4f12d29a68a` (HEAD of `dev`; doc's expected `0398238` superseded by commit `8c0d0bd` "pin base to HEAD")
+- Integration branch: `feat/realism-epics` (created from BASE_SHA; main checkout stays on it for whole run)
 - Build notes (exact commands if they differ from §3): _<fill if discovered>_
+
+### Wave 0 — DONE
+- Confirmed on `dev`, `git status docs/research/realism-gap` clean (only untracked `.claude/`, unrelated).
+- Pinned BASE_SHA=`8c0d0bd`. Created + switched to `feat/realism-epics`.
+- Wave schedule: W1 = Epic 1 + Epic 2 (parallel impl, merge 1→2). W2 = Epic 3 then Epic 6. W3 = Epic 5 (after 1). Epic 4 scaffold after 1 merged.
 
 ## Status board
 
 | Epic | Branch | Status | Last SHA | Native tests | WASM | Reviewer | Notes |
 |------|--------|--------|----------|--------------|------|----------|-------|
-| 1 gyro-noise | epic/1-gyro-noise | PENDING | — | — | — | — | Wave 1; read doc 10 |
-| 2 ang-damping | epic/2-ang-damping | PENDING | — | — | — | — | Wave 1; merge after 1 |
+| 1 gyro-noise | epic/1-gyro-noise | IN-REVIEW→MERGING | bd71666 | 281 pass | ok | PASS | Wave 1; merging now |
+| 2 ang-damping | epic/2-ang-damping | IN-REVIEW | 9c63928 | 276 pass | ok | PASS | Wave 1; rebase+merge after 1; fingerprint conflict expected |
 | 3 trans-lift | epic/3-trans-lift | PENDING | — | — | — | — | Wave 2 |
 | 5 estimator | epic/5-estimator | PENDING | — | — | — | — | Wave 3; MERGE AFTER 1 |
 | 6 vrs | epic/6-vrs | PENDING | — | — | — | — | Wave 2; MERGE AFTER 3 |
