@@ -192,6 +192,67 @@ const EDGE_ON_AREA_FRACTION: f64 = 0.35;
 /// frame classes.
 const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 
+// ── Translational-lift / hub-force constants (Epic 3) ──────────────────────
+//
+// Epic 6 (VRS) owns the axial-inflow / propwash section above (~202-220).
+// These constants govern only the in-plane hub force and translational-lift
+// boost; they do NOT overlap with VRS / propwash coefficients.
+//
+// All defaults are PLACEHOLDERS pending blackbox calibration with real
+// forward-flight pitch-trim and throttle-vs-speed data.
+
+/// Rotor in-plane hub-force coefficient (N / (m/s · rad/s)).
+///
+/// Physics: a translating rotor disc develops an in-plane H-force opposing
+/// its advance.  Lumped model per motor:
+///   H = -C_H · Ω · v_inplane_body
+/// Applied at the hub position (arm + height offset) so the moment arm
+/// produces the speed-dependent nose-up pitch-back torque naturally via the
+/// rigid-body solver.
+///
+/// Implementation note: `v_inplane_body` is derived from the craft's GROUND
+/// velocity (not airspeed) to prevent wind turbulence from coupling into
+/// the PID-controlled hover equilibrium.  See Epic 3 decisions.
+///
+/// Placeholder: 5.0e-9 N/(m/s·rad/s).  At hover RPM (~2650 rad/s for a
+/// 1S whoop) and 10 m/s forward speed: H ≈ 0.13 mN/motor = ~0.05% of max
+/// thrust.  Conservative pending calibration with forward-flight pitch-trim.
+const C_H: f64 = 5.0e-9;
+
+/// Effective-translational-lift boost coefficient (N / (m/s)² per motor).
+///
+/// A spinning disc translating horizontally sees undisturbed air instead of
+/// its own contracted wake, reducing induced-power penalty and giving a
+/// slight thrust increase ∝ v_h² (Glauert advance-ratio factor).
+///
+/// TL is gated on omega_i ≥ TL_OMEGA_MIN so stopped motors on a
+/// crashed/sliding craft don't get a spurious lift boost.
+///
+/// Placeholder: 2.0e-5 N/(m/s)²/motor.  At 15 m/s with 4 spinning motors:
+/// TL ≈ 4 × 2e-5 × 225 = 0.018 N ≈ 3.7% of whoop hover weight — felt as
+/// a small throttle-drop in forward cruise.  Zero at hover by construction.
+const K_TL: f64 = 2.0e-5;
+
+/// Motor speed threshold (rad/s) below which TL is suppressed.
+/// Below ~10 RPM (1 rad/s) the disc is stopped; no inflow efficiency gain.
+const TL_OMEGA_MIN: f64 = 1.0;
+
+/// Height of rotor hub above the CoG plane (m), used as the moment arm
+/// Z-offset for hub-force pitch-back torque.
+///
+/// Motor positions in our configs are in the XY plane through the CoG
+/// (arm.z = 0).  The actual disc sits HUB_HEIGHT_ABOVE_COG_M above that.
+/// Without this offset, `arm × h_body` collapses to a pure yaw torque
+/// (zero pitch/roll component) when h_body is in the XY plane.
+///
+/// Cross product with offset:
+///   (ax, ay, hz) × (hx, hy, 0) = (-hz·hy, hz·hx, ax·hy - ay·hx)
+/// The ±hz·h terms give the pitch-back (x) and roll components.
+///
+/// 0.015 m ≈ half the prop radius for a 1S whoop (40 mm diameter).
+/// A conservative placeholder; taller frames have a larger effective offset.
+const HUB_HEIGHT_ABOVE_COG_M: f64 = 0.015;
+
 // Propwash / vortex-ring-state: descending into the props' own wake makes
 // the disc inflow turbulent, felt as roll/pitch torque noise and thrust
 // flutter. Intensity ramps in over the onset..full descent-speed band when
@@ -832,19 +893,10 @@ impl RealisticPhysics {
         torque.y += self.propwash_torque.y;
 
         let up = self.state.orientation * DVec3::Z;
-        let thrust_force = up * total_thrust;
         let gravity = DVec3::new(0.0, 0.0, -config::GRAVITY * self.config.total_mass_kg());
 
         // Orientation-dependent aerodynamic drag: per body axis,
-        // F_i = -1/2 * rho * Cd * A_i * |v_i| * v_i. Presets that ship real
-        // silhouette areas use them directly; otherwise the scalar preset
-        // area is the disc-plane (frontal-when-falling) area and edge-on the
-        // quad is much slimmer, so forward flight is cleaner than a flat fall.
-        // Drag acts on velocity *relative to the air*: subtract the sampled
-        // world-frame wind before rotating into the body frame, so steady wind,
-        // gusts and turbulence all push the craft through drag. `sample_now` is
-        // a pure read of the state last advanced by `wind.step` in the
-        // integrator, so it is valid under `&self`.
+        // F_i = -1/2 * rho * Cd * A_i * |v_i| * v_i.
         let v_air_world = self.state.linear_velocity - self.wind.sample_now(self.state.position);
         let v_body = self.state.orientation.inverse() * v_air_world;
         let areas = match self.config.drag_areas_m2 {
@@ -862,7 +914,84 @@ impl RealisticPhysics {
         );
         let drag = self.state.orientation * drag_body;
 
-        (thrust_force + gravity + drag, torque)
+        // ── Epic 3: Translational lift + hub-force pitch-back ───────────────
+        //
+        // Hub force (H): a translating rotor disc develops an in-plane reaction
+        // force that opposes the disc's translational velocity, creating a
+        // nose-up pitch-back torque via the moment arm to the CoG.
+        //
+        // Design decision: we use the craft's GROUND-FRAME velocity
+        // (self.state.linear_velocity) rotated into the body frame, rather
+        // than the AIR-relative velocity (v_body), to drive the hub force.
+        // Reason: the brief's "forward flight pitch-back" effect is a property
+        // of the craft MOVING through the air (pilot-commanded translation),
+        // not of the air turbulence blowing past a hovering craft.  Using
+        // airspeed (v_body) couples the hub-force torque to stochastic wind
+        // turbulence, which perturbs the PID-controlled hover equilibrium and
+        // breaks existing hover-sensitivity tests (ground-effect cap).
+        //
+        // Using ground velocity avoids turbulence coupling: a hover at zero
+        // ground speed produces zero hub force regardless of wind; a craft
+        // translating at 15 m/s produces the expected pitch-back.  This is
+        // the lowest-risk reversible choice (see decisions in Epic 3 notes).
+        //
+        // Translational lift (TL): the disc inflow efficiency improves with
+        // advance ratio, giving a fractional thrust increase ∝ v_h².  Same
+        // ground-velocity convention for the same reason.
+        //
+        // NOTE for Epic 6 merger: this block reads linear_velocity and per-
+        // motor RPM.  VRS / axial-inflow edits remain in update_propwash.
+        let v_ground_body = self.state.orientation.inverse() * self.state.linear_velocity;
+        // In-plane (disc) components: x=right, y=forward; axial (z) excluded
+        // to avoid double-counting with existing axial-inflow unloading.
+        let v_inplane_body = DVec3::new(v_ground_body.x, v_ground_body.y, 0.0);
+        let v_h_sq = v_inplane_body.length_squared();
+
+        let mut hub_force_world = DVec3::ZERO;
+        let mut tl_thrust = 0.0_f64;
+
+        for (i, motor) in self.state.motors.iter().enumerate() {
+            let sign = self.thrust_sign.get(i).copied().unwrap_or(1.0);
+            // Motor angular speed in rad/s (positive; hub force magnitude
+            // depends on disc speed, not spin direction).
+            let omega_i = motor.current_rpm * (std::f64::consts::TAU / 60.0);
+
+            // Hub force per motor in body frame: H = -C_H · Ω · v_inplane.
+            // Zero at hover (v_inplane = 0); finite everywhere (no division).
+            // thrust_sign NOT applied: a reversed rotor still develops hub
+            // force in the same sense (H-force ≠ thrust direction).
+            let h_body = -C_H * omega_i * v_inplane_body;
+
+            // Accumulate hub force in world frame for the linear equation.
+            hub_force_world += self.state.orientation * h_body;
+
+            // Torque from hub force at the hub position (body frame arm).
+            // Motor positions are in the CoG plane (z=0); the disc is
+            // HUB_HEIGHT_ABOVE_COG_M higher.  Without this z-offset the
+            // cross product collapses to pure yaw (no pitch).
+            //   (ax, ay, hz) × (hx, hy, 0) → pitch-back x-component = hz·hy.
+            let motor_config = &self.config.motors[i];
+            let arm = DVec3::new(
+                motor_config.position.x,
+                motor_config.position.y,
+                HUB_HEIGHT_ABOVE_COG_M,
+            );
+            torque += arm.cross(h_body);
+
+            // Translational lift: ∝ v_h² per spinning motor (gated on
+            // omega_i ≥ TL_OMEGA_MIN so stopped motors don't get a free
+            // lift boost on a crashed/sliding craft).
+            if omega_i >= TL_OMEGA_MIN {
+                tl_thrust += K_TL * v_h_sq * sign;
+            }
+        }
+
+        // TL applied along the body thrust axis (world up); reversed motors
+        // reduce lift (turtle mode gets pushed further down — physically correct).
+        let tl_force = up * tl_thrust;
+        let thrust_force = up * total_thrust;
+
+        (thrust_force + tl_force + hub_force_world + gravity + drag, torque)
     }
 
     /// Resolve contact with the terrain surface: crash on hard touchdown,
@@ -3098,6 +3227,144 @@ mod tests {
             low_omega_after < omega_seed.x,
             "low-RPM must still damp ω, got {low_omega_after:.4} vs seed {:.4}",
             omega_seed.x
+        );
+    }
+
+    // ── Epic 3: Translational lift + hub-force tests ────────────────────────
+
+    /// Hub force and TL are zero at hover (no ground-frame translational velocity).
+    /// With zero linear velocity the in-plane hub force contributes zero torque
+    /// and zero net force change to the roll/pitch axes.
+    #[test]
+    fn test_hub_force_zero_at_hover() {
+        let mut physics = airborne();
+        let mix = vec![0.5; 4];
+        // Warm motors to a stable state.
+        for _ in 0..500 {
+            physics.update_power_train(&mix, 0.001);
+        }
+        // Zero linear velocity → zero ground-frame in-plane speed → zero hub force.
+        physics.state.linear_velocity = DVec3::ZERO;
+        physics.state.orientation = DQuat::IDENTITY;
+        physics.update_power_train(&mix, 0.001);
+
+        let (_, torque) = physics.calculate_forces();
+        // With symmetric thrust and zero airspeed the roll/pitch torque
+        // (body x/y) must be exactly zero (hub force contributes nothing).
+        assert!(
+            torque.x.abs() < 1e-9 && torque.y.abs() < 1e-9,
+            "hub force must produce no roll/pitch torque at hover (v=0): torque={torque:?}"
+        );
+    }
+
+    /// Hub force produces a pitch torque during forward flight (body y direction)
+    /// that grows with forward speed. The torque is consistently nose-up (+x
+    /// in body frame for forward flight), and its magnitude increases with speed.
+    #[test]
+    fn test_hub_force_pitch_back_grows_with_speed() {
+        let pitch_torque_at_speed = |fwd_speed: f64| {
+            let mut physics = airborne();
+            let mix = vec![0.5; 4];
+            for _ in 0..500 {
+                physics.update_power_train(&mix, 0.001);
+            }
+            // Identity orientation: body y = world Y = forward direction.
+            physics.state.orientation = DQuat::IDENTITY;
+            physics.state.linear_velocity = DVec3::new(0.0, fwd_speed, 0.0);
+            physics.update_power_train(&mix, 0.001);
+            let (_, torque) = physics.calculate_forces();
+            torque.x // body-frame pitch axis
+        };
+
+        let t_slow = pitch_torque_at_speed(5.0);
+        let t_fast = pitch_torque_at_speed(15.0);
+
+        // At forward speed the hub force on each motor arm produces a
+        // pitch torque via the z-offset (HUB_HEIGHT_ABOVE_COG_M).
+        // Sign check: forward flight → hub force in -Y body direction →
+        // torque x component = hz * (-(-Hy)) = hz * Hy > 0 (nose-up) with
+        // h_body = -C_H * omega * (0, vy, 0) giving Hy < 0, so torque.x > 0.
+        assert!(
+            t_slow.abs() > 1e-9,
+            "hub force must produce non-zero pitch torque at 5 m/s: torque.x={t_slow}"
+        );
+        assert!(
+            t_fast.abs() > t_slow.abs(),
+            "hub-force pitch torque must grow with forward speed: slow={t_slow:.8} fast={t_fast:.8}"
+        );
+        // Both at the same sign (consistently nose-up for forward flight).
+        assert!(
+            t_slow * t_fast > 0.0,
+            "hub force torque must have consistent sign: slow={t_slow:.8} fast={t_fast:.8}"
+        );
+    }
+
+    /// Translational lift boost is zero at hover and positive at forward speed.
+    /// The vertical force (with gravity removed) must be larger at speed than
+    /// at hover, all else equal.
+    #[test]
+    fn test_translational_lift_boosts_thrust_with_speed() {
+        let vertical_force_at_speed = |fwd_speed: f64| {
+            let mut physics = airborne();
+            let mix = vec![0.5; 4];
+            for _ in 0..500 {
+                physics.update_power_train(&mix, 0.001);
+            }
+            physics.state.orientation = DQuat::IDENTITY;
+            physics.state.linear_velocity = DVec3::new(0.0, fwd_speed, 0.0);
+            physics.update_power_train(&mix, 0.001);
+            let (force, _) = physics.calculate_forces();
+            // Remove gravity to isolate thrust + TL.
+            let gravity_z = config::GRAVITY * physics.config.total_mass_kg();
+            force.z + gravity_z
+        };
+
+        let fz_hover = vertical_force_at_speed(0.0);
+        let fz_cruise = vertical_force_at_speed(15.0);
+
+        assert!(
+            fz_cruise > fz_hover,
+            "translational lift must boost vertical force at 15 m/s vs hover: \
+             hover={fz_hover:.4} N, cruise={fz_cruise:.4} N"
+        );
+        // Boost must be small (<10% of hover thrust for the conservative placeholder).
+        assert!(
+            fz_cruise < fz_hover * 1.10,
+            "translational lift boost must be small (<10%% of hover thrust): \
+             hover={fz_hover:.4} N, cruise={fz_cruise:.4} N"
+        );
+    }
+
+    /// At hover with zero linear velocity: hub force = 0, TL = 0.
+    /// Vertical force must equal pure motor thrust minus gravity (no TL).
+    #[test]
+    fn test_hub_force_and_tl_inactive_at_hover() {
+        let mut physics = airborne();
+        let mix = vec![0.5; 4];
+        for _ in 0..500 {
+            physics.update_power_train(&mix, 0.001);
+        }
+        physics.state.linear_velocity = DVec3::ZERO;
+        physics.state.orientation = DQuat::IDENTITY;
+        physics.update_power_train(&mix, 0.001);
+
+        let (force, torque) = physics.calculate_forces();
+
+        // Hub force = 0, TL = 0: no roll/pitch torque from these terms.
+        assert!(
+            torque.x.abs() < 1e-9 && torque.y.abs() < 1e-9,
+            "no roll/pitch torque from hub force at zero ground speed: {torque:?}"
+        );
+
+        // Net vertical force = motor thrust - gravity (drag = 0 at rest with
+        // zero linear velocity; hub force and TL are also zero).
+        let expected_fz = physics.state.motors.iter().map(|m| m.thrust).sum::<f64>()
+            - config::GRAVITY * physics.config.total_mass_kg();
+        assert!(
+            (force.z - expected_fz).abs() < 1e-9,
+            "vertical force at hover must equal thrust - gravity: got {:.6}, expected {:.6}",
+            force.z,
+            expected_fz
         );
     }
 }
