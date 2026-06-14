@@ -6,6 +6,8 @@ import { triggerAction, KEY_MAP } from './input.js';
 import { isWindowOpen } from './window-chrome.js';
 import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
 import { toggleFullscreen, isFullscreen } from './fullscreen.js';
+import { isAmbientAudioEnabled } from './ambient-audio.js';
+import { isPhotoMode } from './photo-mode.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -56,11 +58,13 @@ export const MENU = [
     { label: 'Trajectory predict', action: 'cyclePrediction', info: predictionLabel },
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
+    { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },
+    { label: 'Render quality / post-FX', action: 'toggleRenderQuality' },
     { label: 'Telemetry (left)', action: 'toggleTelemetry', active: () => isWindowOpen('telemetry') },
     { label: 'Flight data (center)', action: 'toggleFlightData', active: () => isWindowOpen('debug-info') },
     { label: 'Drone debug view', action: 'toggleDebugView', active: () => isWindowOpen('debug-view') },
     { label: 'Status (top-right)', action: 'toggleStatusWindow', active: () => isWindowOpen('right-stack') },
-    { label: 'Power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
+    { label: 'Battery / power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
     { label: 'Race info', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
@@ -73,6 +77,8 @@ export const MENU = [
     { label: 'Autotune', action: 'toggleAutotune', active: () => isWindowOpen('autotune-panel') },
     { label: 'Tune: next', action: 'cycleTune' },
     { label: 'Blackbox viewer', action: 'toggleBlackboxViewer', active: () => isWindowOpen('blackbox-viewer') },
+    { label: 'Step response', action: 'toggleStepResponseView', active: () => isWindowOpen('step-response-view') },
+    { label: 'Spectral analysis', action: 'toggleSpectralView', active: () => isWindowOpen('spectral-view') },
     { label: 'Export blackbox (.bbl)', action: 'downloadBlackbox' },
     { label: 'Gate / course editor', action: 'toggleGateEditor', active: () => isWindowOpen('gate-editor-panel') },
     { label: 'Controller mapping', action: 'toggleControllerPanel', active: () => isWindowOpen('controller-panel') },
@@ -97,12 +103,15 @@ export const MENU = [
   ] },
   { title: 'Audio', items: [
     { label: 'Motor sound', action: 'toggleAudio' },
-    { label: 'Ambient soundscape', action: 'toggleAmbientAudio' },
+    // ";" governs both the island soundscape and the wind/airflow layer in lockstep.
+    { label: 'Environment audio (wind/sea/birds)', action: 'toggleAmbientAudio', active: isAmbientAudioEnabled },
   ] },
   { title: 'Race', items: [
+    { label: 'Select course', action: 'openCoursePicker' },
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
+    { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Screenshot', action: 'screenshot' },
     { label: 'Record clip', action: 'toggleClipRecording' },
   ] },
@@ -116,6 +125,7 @@ export const MENU = [
   ] },
   { title: 'Help', items: [
     { label: 'Controls (all keys)', action: 'toggleHelp' },
+    { label: 'Keymap / rebind keys', action: 'toggleKeymapView' },
     { label: 'Tutorial', action: 'toggleTutorial' },
     // Standalone tool pages — open in a new tab so the sim keeps running.
     { label: 'Asset library', href: '/library' },

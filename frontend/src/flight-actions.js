@@ -37,7 +37,7 @@ import { toggleBlackboxViewer } from './blackbox-viewer.js';
 import { toggleStepResponseView } from './step-response-view.js';
 import { toggleSpectralView } from './spectral-view.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
-import { enableWindAudio } from './wind-audio.js';
+import { enableWindAudio, setWindAudioEnabled } from './wind-audio.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 
@@ -96,7 +96,12 @@ export function handleActions(mergedActions, ctx) {
   }
 
   if (mergedActions.toggleAmbientAudio) {
-    flashBanner('ambient-audio', `Ambient: ${toggleAmbientAudio() ? 'ON' : 'off'}`);
+    // ";" is the single environment-audio control: gate the island soundscape AND
+    // the drone-airflow/weather-howl layer together, so muting actually silences
+    // every environmental voice (the howl used to play on regardless).
+    const on = toggleAmbientAudio();
+    setWindAudioEnabled(on);
+    flashBanner('ambient-audio', `Environment audio: ${on ? 'ON' : 'off'}`);
   }
 
   if (mergedActions.cycleFlightMode) {

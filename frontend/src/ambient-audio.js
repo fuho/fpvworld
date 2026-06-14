@@ -77,6 +77,10 @@ export function altitudeFromState(state) {
 let ctx = null;
 let enabled = false;
 let started = false;        // graph built + sources started (one-shot)
+// Set when the pilot explicitly silences the soundscape (";"). enableAmbientAudio()
+// — which the arm keypress calls on every arm — honours it, so re-arming after a
+// manual mute no longer brings the wind/sea/birds back against the pilot's wish.
+let userMuted = false;
 let masterGain = null;      // the single ambient bus, set to the persisted volume
 // Voice-level gains poked per frame from updateAmbientAudio().
 let windLevelGain = null;
@@ -216,19 +220,24 @@ function scheduleNextBird() {
 /// the AudioContext to actually produce sound (browser autoplay policy); the
 /// arm/toggle keypress is that gesture.
 export function enableAmbientAudio() {
+  if (userMuted) return; // pilot silenced it on purpose — don't override that on arm
   if (!started) build();
   enabled = true;
   if (ctx.state === 'suspended') ctx.resume();
   scheduleNextBird();
 }
 
-/// Toggle key handler — returns the new enabled state.
+/// Toggle key handler — returns the new enabled state. Toggling off records the
+/// pilot's intent (userMuted) so the next arm won't silently re-enable it;
+/// toggling on clears that intent (the keypress is itself the gesture).
 export function toggleAmbientAudio() {
   if (enabled) {
     enabled = false;
+    userMuted = true;
     clearTimeout(birdTimer);
     if (ctx) ctx.suspend();
   } else {
+    userMuted = false;
     enableAmbientAudio();
   }
   return enabled;

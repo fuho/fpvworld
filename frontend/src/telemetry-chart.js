@@ -3,16 +3,19 @@
 
 const SAMPLE_INTERVAL_MS = 100;
 const HISTORY = 300; // 30 s window
+// Each strip is one live battery signal. `name` is spelled out on the strip so a
+// glance tells you what the trace is (the bare unit alone read as cryptic).
 const STRIPS = [
-  { key: 'v', label: 'V', color: '#ffcc00', unit: 'V' },
-  { key: 'i', label: 'A', color: '#00ccff', unit: 'A' },
-  { key: 'p', label: 'W', color: '#ff66cc', unit: 'W' },
+  { key: 'v', name: 'Voltage', color: '#ffcc00', unit: 'V' },
+  { key: 'i', name: 'Current', color: '#00ccff', unit: 'A' },
+  { key: 'p', name: 'Power',   color: '#ff66cc', unit: 'W' },
 ];
 const STRIP_H = 44;
 const PAD_TOP = 4;
+const HEADER_H = 14; // title row naming the chart
 const FOOTER_H = 18;
 const WIDTH = 300;
-const HEIGHT = PAD_TOP + STRIPS.length * STRIP_H + FOOTER_H;
+const HEIGHT = PAD_TOP + HEADER_H + STRIPS.length * STRIP_H + FOOTER_H;
 
 let canvas = null;
 let ctx = null;
@@ -84,8 +87,13 @@ function draw(state) {
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
   ctx.font = '10px "Courier New", monospace';
 
+  // Header: name the whole chart so it isn't a mystery graph in the corner.
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.textAlign = 'left';
+  ctx.fillText('BATTERY — live (30 s)', 2, PAD_TOP + 10);
+
   STRIPS.forEach((strip, idx) => {
-    const top = PAD_TOP + idx * STRIP_H;
+    const top = PAD_TOP + HEADER_H + idx * STRIP_H;
     const h = STRIP_H - 12;
     const data = samples[strip.key];
     const [lo, hi] = stripRange(strip.key, data);
@@ -111,15 +119,15 @@ function draw(state) {
     const latest = data.length ? data[data.length - 1] : 0;
     ctx.fillStyle = strip.color;
     const digits = strip.key === 'v' ? 2 : 1;
-    ctx.fillText(`${latest.toFixed(digits)} ${strip.unit}`, 2, top + 8);
+    ctx.fillText(`${strip.name}: ${latest.toFixed(digits)} ${strip.unit}`, 2, top + 8);
     ctx.fillStyle = 'rgba(255,255,255,0.4)';
     ctx.textAlign = 'right';
-    ctx.fillText(`${hi.toFixed(0)}`, WIDTH - 2, top + 8);
+    ctx.fillText(`${hi.toFixed(0)} ${strip.unit}`, WIDTH - 2, top + 8);
     ctx.textAlign = 'left';
   });
 
-  // Footer: remaining charge bar + numbers, with a low-battery warning.
-  const top = PAD_TOP + STRIPS.length * STRIP_H + 3;
+  // Footer: remaining-charge bar + numbers, with a low-battery warning.
+  const top = PAD_TOP + HEADER_H + STRIPS.length * STRIP_H + 3;
   const frac = capacityMah > 0 ? state.battery_remaining_mah / capacityMah : 0;
   const perCell = cellCount > 0 ? state.battery_voltage / cellCount : 0;
   const low = perCell < 3.5 || frac < 0.15;

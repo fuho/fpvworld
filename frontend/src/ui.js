@@ -23,7 +23,7 @@ export function initHudWindows(renderer) {
   // #right-stack before this runs), the top-right status block, and the stick
   // overlay all become windows too.
   registerWindow(document.getElementById('telemetry-chart'), {
-    id: 'telemetry-chart', title: 'Power', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'telemetry-chart', title: 'Battery / power', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { right: 10, top: 230 }, defaultSize: { width: 320 },
   });
   registerWindow(document.getElementById('right-stack'), {

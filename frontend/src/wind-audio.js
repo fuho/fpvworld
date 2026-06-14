@@ -69,6 +69,10 @@ export function howlGain(windSpeedMs, howlRef = P.howlRef) {
 let ctx = null;
 let enabled = false;
 let started = false;
+// Set when the pilot explicitly silences the environment audio. enableWindAudio()
+// — called on every arm — honours it, so re-arming won't bring the airflow rush /
+// weather howl back after a manual mute. Driven in lockstep with ambient-audio.
+let userMuted = false;
 let masterGain = null;
 let rushLevelGain = null;
 let rushFilter = null;
@@ -137,17 +141,28 @@ function build() {
 // ---------------------------------------------------------------- public API
 
 export function enableWindAudio() {
+  if (userMuted) return; // pilot silenced it on purpose — don't override that on arm
   if (!started) build();
   enabled = true;
   if (ctx.state === 'suspended') ctx.resume();
 }
 
 export function toggleWindAudio() {
-  if (enabled) {
-    enabled = false;
-    if (ctx) ctx.suspend();
-  } else {
+  setWindAudioEnabled(!enabled);
+  return enabled;
+}
+
+/// Drive the layer to an explicit on/off state, recording the pilot's intent so a
+/// later arm respects it. Used to keep the airflow/howl in lockstep with the
+/// ambient soundscape under the single ";" environment-audio toggle.
+export function setWindAudioEnabled(on) {
+  if (on) {
+    userMuted = false;
     enableWindAudio();
+  } else {
+    enabled = false;
+    userMuted = true;
+    if (ctx) ctx.suspend();
   }
   return enabled;
 }
