@@ -116,13 +116,15 @@ class MotorVoice {
     this.bp = audioCtx.createBiquadFilter();
     this.bp.type = 'bandpass';
     this.amGain = audioCtx.createGain();   // final broadband multiplier
-    this.amBase = audioCtx.createGain();   // static floor (unchopped)
     this.amDepth = audioCtx.createGain();  // modulation depth
     this.amOsc = audioCtx.createOscillator();
     this.noiseLevel = audioCtx.createGain();
     this.noiseLevel.gain.value = P.noise;
     this.noise.connect(this.bp).connect(this.amGain).connect(this.noiseLevel).connect(this.voiceGain);
-    this.amBase.connect(this.amGain.gain);
+    // The chop floor is the amGain param's own (intrinsic) value; the depth
+    // oscillator sums on top of it. (A GainNode with no input source outputs
+    // silence, so the old `amBase` node injected nothing and the floor was
+    // stuck at the param default of 1.0 — amFloor/chop had no effect.)
     this.amOsc.connect(this.amDepth).connect(this.amGain.gain);
     this.noise.start();
     this.amOsc.start();
@@ -173,7 +175,7 @@ class MotorVoice {
 
     this.amOsc.frequency.setTargetAtTime(Math.max(1, Math.min(bpf, this.ctx.sampleRate / 2 - 100)), now, 0.015);
     const chopFloor = Math.max(1 - P.chop, P.amFloor);
-    this.amBase.gain.setTargetAtTime(chopFloor, now, 0.05);
+    this.amGain.gain.setTargetAtTime(chopFloor, now, 0.05);
     this.amDepth.gain.setTargetAtTime(P.chop, now, 0.05);
 
     const eHz = rotHz * polePairs;
