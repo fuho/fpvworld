@@ -45,7 +45,10 @@ impl EscState {
         let alpha = 1.0 - (-dt / tau).exp();
 
         for i in 0..4 {
-            let cmd = commanded.get(i).copied().unwrap_or(0.0);
+            // Clamp the raw commanded duty to [0, 1] so a caller passing > 1.0
+            // (e.g. from an unclamped mix or a test) cannot drive the slew state
+            // above 1.0 and cause integrator wind-up beyond the physical range.
+            let cmd = commanded.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
 
             // Step 2: deadband — below the threshold the motor is commanded off.
             let target = if cmd < esc.deadband { 0.0 } else { cmd };
@@ -223,6 +226,113 @@ mod tests {
                 d <= esc.max_throttle,
                 "max_throttle ceiling not applied: got {}",
                 d
+            );
+        }
+    }
+
+    /// Per-motor desync: if motor 0 and motor 2 have independently different
+    /// commanded duties (as happens during a roll manoeuvre), their slew states
+    /// must evolve independently. After diverging commands, both motors must
+    /// converge toward their own targets without cross-contaminating each other.
+    #[test]
+    fn test_per_motor_slew_state_is_independent() {
+        let esc = EscConfig {
+            deadband: 0.005,
+            min_throttle: 0.04,
+            max_throttle: 1.0,
+            throttle_curve: 1.0,
+            response_time: 0.02,
+            braking: 0.0,
+        };
+        let mut state = EscState::new();
+        // Warm all motors to 0.5.
+        for _ in 0..1000 {
+            state.step(&esc, &[0.5; 4], 0.001);
+        }
+        // Now command motor 0 to 0.9 and motor 2 to 0.1 (roll mix).
+        // Motor 1 and 3 stay at 0.5.
+        let diverged = [0.9, 0.5, 0.1, 0.5];
+        let mut last = [0.0f64; 4];
+        for _ in 0..1000 {
+            last = state.step(&esc, &diverged, 0.001);
+        }
+        // Motor 0 should have slewed up to ~0.9; motor 2 down to ~0.1.
+        assert!(last[0] > 0.85, "motor 0 should converge toward 0.9, got {}", last[0]);
+        assert!(last[2] < 0.15, "motor 2 should converge toward 0.1, got {}", last[2]);
+        // Motors 1 and 3 should stay near 0.5 (unaffected by motors 0 and 2).
+        assert!(
+            (last[1] - 0.5).abs() < 0.05,
+            "motor 1 should stay near 0.5, got {}",
+            last[1]
+        );
+        assert!(
+            (last[3] - 0.5).abs() < 0.05,
+            "motor 3 should stay near 0.5, got {}",
+            last[3]
+        );
+    }
+
+    /// Over-current edge: even if commanded duty is above max_throttle, the
+    /// output must be clamped; the slew state must also track within [0, 1]
+    /// so the next step doesn't suffer from integrator wind-up beyond range.
+    #[test]
+    fn test_overcurrent_clamp_and_no_windup() {
+        let esc = EscConfig {
+            deadband: 0.01,
+            min_throttle: 0.05,
+            max_throttle: 0.8,
+            throttle_curve: 1.0,
+            response_time: 0.005,
+            braking: 0.0,
+        };
+        let mut state = EscState::new();
+        // Command 1.2 (beyond physical range and beyond max_throttle).
+        // The step() impl clamps commanded to 0..=1 before processing, so
+        // slewed_duty must stay ≤ 1.0 and output ≤ max_throttle.
+        let commanded = [1.2f64; 4]; // caller may pass > 1
+        let mut last = [0.0f64; 4];
+        for _ in 0..500 {
+            last = state.step(&esc, &commanded, 0.001);
+        }
+        for (i, &d) in last.iter().enumerate() {
+            assert!(
+                d <= esc.max_throttle,
+                "motor {i} output must not exceed max_throttle: got {d}"
+            );
+            assert!(
+                d >= 0.0,
+                "motor {i} output must not go negative: got {d}"
+            );
+            assert!(
+                state.slewed_duty[i] <= 1.0,
+                "motor {i} slew state must not wind up beyond 1.0: got {}",
+                state.slewed_duty[i]
+            );
+        }
+    }
+
+    /// Zero response_time (tau clamped to 1e-6): the ESC should converge
+    /// essentially instantly (within floating-point tolerance over 10 steps).
+    #[test]
+    fn test_zero_response_time_converges_instantly() {
+        let esc = EscConfig {
+            deadband: 0.005,
+            min_throttle: 0.04,
+            max_throttle: 1.0,
+            throttle_curve: 1.0,
+            response_time: 0.0, // tau clamped to 1e-6 inside step()
+            braking: 0.0,
+        };
+        let mut state = EscState::new();
+        let commanded = [0.7; 4];
+        let mut last = [0.0f64; 4];
+        for _ in 0..10 {
+            last = state.step(&esc, &commanded, 0.001);
+        }
+        for &d in &last {
+            assert!(
+                (d - 0.7).abs() < 0.001,
+                "zero response_time should converge in ~1 step, got {d}"
             );
         }
     }
