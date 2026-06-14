@@ -7,15 +7,15 @@ import { registerWindow } from './window-chrome.js';
 // open/closed + position/size/background across reloads. Call once at boot.
 export function initHudWindows(renderer) {
   registerWindow(document.getElementById('telemetry'), {
-    id: 'telemetry', title: 'Telemetry', persistOpen: true, defaultBg: 'dim',
+    id: 'telemetry', title: 'Telemetry', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { top: 40, left: 10 }, defaultSize: { width: 250 },
   });
   registerWindow(document.getElementById('debug-info'), {
-    id: 'debug-info', title: 'Flight data', persistOpen: true, defaultBg: 'dim',
+    id: 'debug-info', title: 'Flight data', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { top: 40, center: true }, defaultSize: { width: 260 },
   });
   registerWindow(document.getElementById('debug-view'), {
-    id: 'debug-view', title: 'Drone debug view', persistOpen: true,
+    id: 'debug-view', title: 'Drone debug view', persistOpen: true, hud: true,
     defaultPos: { right: 10, bottom: 10 }, defaultSize: { width: 300, height: 320 },
     onResize: (w, h) => renderer.resizeDebugView && renderer.resizeDebugView(w, h),
   });
@@ -23,15 +23,15 @@ export function initHudWindows(renderer) {
   // #right-stack before this runs), the top-right status block, and the stick
   // overlay all become windows too.
   registerWindow(document.getElementById('telemetry-chart'), {
-    id: 'telemetry-chart', title: 'Power', persistOpen: true, defaultBg: 'dim',
+    id: 'telemetry-chart', title: 'Power', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { right: 10, top: 230 }, defaultSize: { width: 320 },
   });
   registerWindow(document.getElementById('right-stack'), {
-    id: 'right-stack', title: 'Status', persistOpen: true, defaultBg: 'dim',
+    id: 'right-stack', title: 'Status', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { right: 10, top: 40 }, defaultSize: { width: 200 },
   });
   registerWindow(document.getElementById('sticks'), {
-    id: 'sticks', title: 'Sticks', persistOpen: true, defaultBg: 'dim',
+    id: 'sticks', title: 'Sticks', persistOpen: true, defaultBg: 'dim', hud: true,
     defaultPos: { bottom: 40, center: true }, defaultSize: { width: 332, height: 178 },
   });
 }

@@ -227,22 +227,116 @@ warehouse scene asset size). Not a build failure.
 
 ---
 
+## Polish & Harden Pass — 2026-06-14 03:28
+
+### E2E Smoke Fix (Task 1)
+
+**Root cause 1 — Tutorial overlay**: `hasSeenTutorial()` checks localStorage
+`fpv_tutorial_seen`; headless Playwright starts with empty storage so the
+tutorial always showed on first run. The tutorial has `pointer-events: auto` and
+covers the full viewport → intercepted the canvas click at `{x:640, y:400}`.
+
+**Fix**: added `page.addInitScript()` before `page.goto()` to pre-set
+`fpv_tutorial_seen='1'` in localStorage, suppressing the tutorial overlay.
+
+**Root cause 2 — HUD windows**: `app-window[data-win="debug-info"]` (and other
+HUD readout windows) has `pointer-events: auto` on the outer wrapper. This was a
+secondary interceptor. Fixed by adding a `hud: true` option to `registerWindow()`
+which stamps `data-hud=""` on the outer `.app-window`. A new CSS rule:
+```css
+.app-window[data-hud] { pointer-events: none; }
+.app-window[data-hud] .win-titlebar { pointer-events: auto; }
+.app-window[data-hud] .win-titlebar:hover { opacity: 1; }
+```
+makes HUD windows fully click-through while keeping their titlebars draggable
+and closable. HUD windows affected: telemetry, debug-info (flight data),
+debug-view, telemetry-chart, right-stack (status), sticks.
+
+**Root cause 3 — Stale panel tests**: the smoke test asserted `display:block`
+for `#config-panel` (C key) and `#tuning-panel` (T key). Both were moved to
+menu-only (not in KEY_MAP) and now live in window-chrome wrappers which use
+`display:flex` (not `display:block`) when open. Updated:
+- Step-response view (T key → `toggleStepResponseView`, `data-win` wrapper check)
+- Keymap view (K key → `toggleKeymapView`, direct display:block/none check)
+- Added canvas `{ force: true }` refocus before second K press so the
+  keymap search-box focus doesn't trap the close keystroke.
+
+**Root cause 4 — Flight flakiness**: after the arm/disarm cycle the drone sits
+at z≈0.366 m (terrain surface). The rAF loop may run during the sleep and tip
+the drone, causing an immediate terrain-collision disarm on the first step(). 
+Fixed by replacing `keyboard.press('Space') + sleep(100)` with direct API calls:
+`disarm_drone()` + `reset_drone()` + `set_drone_position(id, 0, 0, 5)`. This
+ensures the timed flight always starts upright at 5 m with zero velocity and
+cold motors — deterministic regardless of rAF timing.
+
+**e2e result**: `npm run e2e` exits 0; 3 consecutive green runs verified.
+
+### Keymap Labels (Task 2)
+
+Both `help-overlay.js` and `keymap-view.js` derive key labels dynamically from
+the imported `KEY_MAP` (input.js). No hardcoded stale labels were found. The
+5 deconflicted keys are all present in KEY_MAP:
+- `Slash` → `toggleSpectralView`
+- `Backquote` → `toggleReplayPanel`
+- `KeyE` → `openCoursePicker`
+- `KeyO` → `togglePhotoMode`
+- `KeyQ` → `toggleRenderQuality`
+
+All 5 are wired end-to-end through input.js → flight-actions.js handlers.
+No label corrections needed.
+
+### F-02 Armed-Asymmetry — Root Cause (Task 3)
+
+**Not fixed — documented here per task instructions.**
+
+`ControllerInput.armed` (set via `set_controller_input()` every 4 ms from
+`main.js:isArmed()`) is stored in `controller.input.armed` but **never read
+in `RealisticPhysics::step()`**. The `step()` function (realistic.rs:1013) only
+looks at `self.state.armed` which is set by `engine.arm()` / `engine.disarm()`.
+
+Two arming paths exist:
+1. **WASM path** (works): `fpvSim.arm_drone(id)` → `Drone::arm()` →
+   `RealisticPhysics::arm()` → `state.armed = true`
+2. **Controller path** (dead): `set_controller_input(…, armed=true, …)` stores
+   the flag in `ControllerInput` but `step()` ignores `input.armed` entirely.
+   `rc_frame` latches `*input` at the RC link rate but none of
+   `update_rc_link` / the `step()` body read `rc_frame.armed`.
+
+**Fixing this requires deciding** whether `ControllerInput.armed` should become a
+second arming path (toggle via stick switch, like a real radio), or whether the
+field should be removed as dead code. Either option touches the arming flow in
+non-trivial ways (e.g. arm-via-controller needs a stick-guard / arm-switch idiom
+to avoid accidental arm). EPIC-PHYS owns this decision.
+
+### Final Test Counts After Polish Pass
+
+| Suite              | Tests | Passed |
+|--------------------|-------|--------|
+| cargo test         | 275   | 275    |
+| npm test (vitest)  | 760   | 760    |
+| npm run e2e        | —     | PASS   |
+
+No physics tuning, PID/rate values, drone JSONs, presets, or test tolerances
+were changed.
+
+---
+
 ## Items for Human Review / Flight Test
 
 1. **mini_freestyle preset vs JSON divergence**: JSON max_thrust fixed to
    7.848 N; Rust `presets/mini_freestyle.rs` still has old value. EPIC-PHYS
    should update the preset to match (or the F-03 fix is only half done).
 
-2. **F-01 throttle_curve / F-02 armed-asymmetry**: not addressed — physics
-   layer changes needing EPIC-PHYS review.
+2. **F-01 throttle_curve**: not addressed — physics layer change for EPIC-PHYS.
 
-3. **mini_freestyle.json vz=-0.48 m/s at full throttle** in fingerprint: the
+3. **F-02 armed-asymmetry**: `ControllerInput.armed` is dead in `step()`. See
+   root-cause analysis above. Design decision for EPIC-PHYS before fixing.
+
+4. **mini_freestyle.json vz=-0.48 m/s at full throttle** in fingerprint: the
    1-s burst test ends with drone still accelerating (ESC lag). Actual hover
    is fine (validation_metrics hover throttle passes). But worth a flight test
    to confirm the 5" feels right at real throttle levels.
 
-4. **replay KeyT→Backquote**: replay team used T; reassigned to Backquote.
-   Update any in-app help text/tooltip that references "T for replay".
-
-5. **Keymap view**: if keymap-view.js has a static key table in its UI,
-   ensure Slash (spectral), Backquote (replay), E (course picker) are shown.
+5. **replay KeyT→Backquote**: in-app help-overlay and keymap-view auto-reflect
+   the correct key (derived live from KEY_MAP). Any EXTERNAL documentation or
+   onboarding text referring to "T for replay" needs updating.

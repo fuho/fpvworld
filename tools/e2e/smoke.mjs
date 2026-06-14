@@ -198,6 +198,15 @@ async function runSmoke(chromium, baseUrl) {
     });
     page.on('pageerror', (e) => pageErrors.push(e.message || String(e)));
 
+    // Pre-set the first-run tutorial flag so the onboarding overlay never
+    // appears in e2e. The tutorial intercepts pointer events (pointer-events:
+    // auto over the full viewport) and would block the canvas click below.
+    // addInitScript runs before any page JS, so the localStorage entry exists
+    // before tutorial.js's hasSeenTutorial() check fires.
+    await page.addInitScript(() => {
+      try { localStorage.setItem('fpv_tutorial_seen', '1'); } catch { /* sandboxed */ }
+    });
+
     log(`navigating to ${baseUrl}`);
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
 
@@ -256,9 +265,27 @@ async function runSmoke(chromium, baseUrl) {
       .then((h) => h.jsonValue())
       .then(([id]) => id);
     ok(`Space armed a drone via the UI input path (id=${armedDroneId})`);
-    // Reset to a known clean state for the deterministic flight below.
-    await page.keyboard.press('Space');
-    await sleep(100);
+    // Reset the drone to a clean, upright, airborne state for the deterministic
+    // flight below. The keyboard Space + sleep approach is flaky in headless
+    // Chrome: the rAF loop ticks 0-1 times during the sleep and may leave the
+    // drone near terrain in an unknown pose. Instead:
+    //   1. reset_drone() — zero velocity, upright orientation, zero motor RPM
+    //   2. set_drone_position() — move to 5 m altitude (well clear of terrain)
+    // No additional arms/steps are run here so the timed evaluate's arm_drone()
+    // always starts from the same deterministic state (cold motors, upright,
+    // z=5 m, zero velocity). The 2500-step window is long enough to spool up
+    // and climb well past the 0.25 m threshold even from cold.
+    await page.evaluate(
+      (id) => {
+        const sim = window.fpvSim;
+        if (sim.disarm_drone) sim.disarm_drone(id);
+        if (sim.reset_drone) sim.reset_drone(id);
+        // reset() puts the drone at z=0 (may be underground); lift to open air.
+        if (sim.set_drone_position) sim.set_drone_position(id, 0, 0, 5);
+      },
+      armedDroneId,
+    );
+    await sleep(50);
 
     // 3b) Deterministic flight. Headless Chromium throttles requestAnimationFrame
     // (and thus the app's rAF-driven physics loop) to a few Hz, so we don't rely
@@ -313,11 +340,12 @@ async function runSmoke(chromium, baseUrl) {
     const stepDelta = Math.abs(flight.zAfter - flight.z1);
     assert(stepDelta > 1e-6, `sim engine advances on step() (Δz=${stepDelta.toExponential(2)}m)`);
 
-    // Settle: cut throttle and disarm so the screenshot is calm.
+    // Settle: cut throttle and disarm so the screenshot is calm. Clear god_mode.
     await page.evaluate(
       ({ droneId, controllerId }) => {
         window.fpvSim.set_controller_input(controllerId, 0, 0, 0, 0, false, 1, 1);
         window.fpvSim.disarm_drone?.(droneId);
+        window.fpvSim.set_god_mode?.(droneId, false);
       },
       { droneId, controllerId },
     );
@@ -328,31 +356,52 @@ async function runSmoke(chromium, baseUrl) {
     await page.screenshot({ path: shot, fullPage: false });
     ok(`screenshot saved -> ${shot}`);
 
-    // 7) exercise a couple of panel toggles. These panels are created lazily on
-    // first toggle and appended to #right-stack, so we assert: pressing the key
-    // makes the panel visible (element present + display:block), pressing again
-    // hides it (display:none). C = config, T = tuning.
-    const displayOf = (sel) =>
-      page.evaluate((s) => {
-        const el = document.querySelector(s);
-        return el ? getComputedStyle(el).display : 'absent';
-      }, sel);
+    // 7) exercise a couple of panel toggles. All panels now live inside
+    // window-chrome wrappers (.app-window[data-win="<id>"]). The outer wrapper
+    // gets style.display='none' when closed, and '' (resolves to flex via CSS)
+    // when open. Panels are created lazily on first keypress.
+    //
+    // Keys used here are actual KEY_MAP bindings (not the old C/T menu-only
+    // shortcuts which were removed when panels moved to the menu bar):
+    //   T  -> toggleStepResponseView  -> .app-window[data-win="step-response-view"]
+    //   K  -> toggleKeymapView        -> #keymap-view (direct display:block/none)
+    const winOpen = (id) =>
+      page.evaluate((winId) => {
+        const el = document.querySelector(`.app-window[data-win="${winId}"]`);
+        return el ? el.style.display !== 'none' : null; // null = not yet in DOM
+      }, id);
 
-    for (const [key, sel, name] of [
-      ['c', '#config-panel', 'config panel (C)'],
-      ['t', '#tuning-panel', 'tuning panel (T)'],
-    ]) {
-      // open
-      await page.keyboard.press(key);
-      await sleep(150);
-      const opened = await displayOf(sel);
-      assert(opened === 'block', `${name} opens (display=${opened})`);
-      // close (restore)
-      await page.keyboard.press(key);
-      await sleep(120);
-      const closed = await displayOf(sel);
-      assert(closed === 'none', `${name} closes (display=${closed})`);
-    }
+    // Step-response view: T key -> registerWindow-wrapped panel.
+    await page.keyboard.press('t');
+    await sleep(150);
+    const srvOpen = await winOpen('step-response-view');
+    assert(srvOpen === true, `step-response panel (T) opens (got ${srvOpen})`);
+    await page.keyboard.press('t');
+    await sleep(120);
+    const srvClosed = await winOpen('step-response-view');
+    assert(srvClosed === false, `step-response panel (T) closes (got ${srvClosed})`);
+
+    // Keymap view: K key -> direct display:block / display:none (no registerWindow).
+    // Opening the keymap panel auto-focuses its search input; pressing K again
+    // while that input has focus is eaten by the isTyping() guard in input.js.
+    // Refocus the canvas before closing so the second K press reaches input.js.
+    const kmDisplayOf = () =>
+      page.evaluate(() => {
+        const el = document.getElementById('keymap-view');
+        return el ? el.style.display : 'absent';
+      });
+    await page.keyboard.press('k');
+    await sleep(150);
+    const kmOpened = await kmDisplayOf();
+    assert(kmOpened === 'block', `keymap panel (K) opens (display=${kmOpened})`);
+    // Refocus canvas so the K keypress escapes the search-input's isTyping guard.
+    await page.locator('#canvas').click({ force: true });
+    await sleep(50);
+    await page.keyboard.press('k');
+    await sleep(120);
+    const kmClosed = await kmDisplayOf();
+    assert(kmClosed === 'none', `keymap panel (K) closes (display=${kmClosed})`);
+
 
     // Final guard: still no errors after exercising the UI.
     assert(

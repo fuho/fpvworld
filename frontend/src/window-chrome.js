@@ -235,6 +235,9 @@ function wireResize(record) {
 //   defaultSize { width, height } in px
 //   persistOpen remember open/closed across reloads (HUD windows)
 //   startOpen   initial visibility for non-persisted windows (default false)
+//   hud         true → read-only HUD overlay; outer frame is pointer-events:none
+//               so clicks pass through to the 3D canvas; titlebar stays
+//               draggable/closable via pointer-events:auto on hover
 //   onResize    (bodyW, bodyH) => void  (e.g. resize an inner canvas)
 //   onClose / onOpen callbacks (keep a panel's own flag in sync)
 export function registerWindow(bodyEl, opts = {}) {
@@ -245,6 +248,7 @@ export function registerWindow(bodyEl, opts = {}) {
   const win = document.createElement('div');
   win.className = 'app-window';
   win.dataset.win = id;
+  if (opts.hud) win.dataset.hud = '';
 
   const bar = document.createElement('div');
   bar.className = 'win-titlebar';

@@ -305,6 +305,13 @@
     .app-window[data-win="config-panel"], .app-window[data-win="drone-manager-panel"] { border-color: rgba(0, 200, 255, 0.45); }
     /* Transparent wins over the accent rules above (declared last). */
     .app-window.win-bg-transparent { background: transparent; border-color: transparent; box-shadow: none; }
+    /* HUD-only readout windows (telemetry, flight-data, sticks, etc.) must NOT
+       eat pointer events meant for the 3D canvas behind them. The outer frame is
+       pointer-events:none so clicks pass through; the titlebar re-enables
+       pointer-events so it remains draggable/closable when the user hovers it. */
+    .app-window[data-hud] { pointer-events: none; }
+    .app-window[data-hud] .win-titlebar { pointer-events: auto; }
+    .app-window[data-hud] .win-titlebar:hover { opacity: 1; }
     /* Titlebar only appears on hover — windows show just their content until
        you mouse over them, then the title + controls fade in over the top. */
     .win-titlebar {
