@@ -91,7 +91,7 @@ export class Renderer {
     // Raw signal target is recomputed at ~20 Hz (the occlusion scan over
     // thousands of colliders); the smoother still runs every frame.
     this._signalTarget = null;
-    this._signalFrame = 0;
+    this._signalLastMs = -Infinity; // wall-clock of last raw-signal recompute (20 Hz gate)
     // Optional ctx overrides ({signal, time, seed}) for /filterlab — a manual
     // signal slider and deterministic single-frame rendering for contact sheets.
     this._linkOverride = {};
@@ -1057,14 +1057,15 @@ export class Renderer {
     if (o.signal != null) {
       signal = o.signal; // manual / pinned link quality (no model, no smoothing)
     } else if (this._linkStation) {
-      // Recompute the raw target at ~20 Hz; smooth toward it every frame.
-      if (this._signalFrame <= 0 || this._signalTarget === null) {
+      // Recompute the raw target on a ~20 Hz wall-clock cadence (independent of
+      // render framerate, so the occlusion scan cost doesn't scale with a
+      // high-refresh display); smooth toward it every frame.
+      if (this._signalTarget === null || nowMs - this._signalLastMs >= 50) {
         this._signalTarget = computeSignal(
           st.position, this._linkStation, st.orientation, this._linkColliders, DEFAULT_SIGNAL_PARAMS,
         );
-        this._signalFrame = 3;
+        this._signalLastMs = nowMs;
       }
-      this._signalFrame--;
       signal = this._signalSmoother.update(this._signalTarget, dt);
     }
 

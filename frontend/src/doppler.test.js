@@ -43,6 +43,23 @@ describe('dopplerFactor', () => {
     expect(rec).toBeLessThan(1);
   });
 
+  it('matched chase (listener tracks source at same velocity) → no shift', () => {
+    // Both flying +x at 30 m/s: the gap is constant, so the pitch must not shift.
+    const f = dopplerFactor(
+      listener, { x: 10, y: 0, z: 0 }, { x: 30, y: 0, z: 0 }, { x: 30, y: 0, z: 0 },
+    );
+    expect(f).toBeCloseTo(1, 6);
+  });
+
+  it('listener closing on a stationary source → pitch up', () => {
+    // Source still, listener flying toward it at +x: gap closes → factor > 1.
+    const f = dopplerFactor(
+      listener, { x: 10, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 50, y: 0, z: 0 },
+    );
+    expect(f).toBeGreaterThan(1);
+    expect(f).toBeCloseTo(343 / (343 - 50), 5);
+  });
+
   it('clamps extreme approach to 2.0', () => {
     // At very high approach speed (e.g. -300 m/s) the formula gives
     // 343 / (343 - 300) = 343/43 ≈ 7.97, which we clamp to 2.0.

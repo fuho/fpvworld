@@ -43,6 +43,9 @@ export const SETTINGS_SCHEMA = [
   { id: 'controllerMapping', kind: 'prefix', key: 'controller_mapping_', label: 'Controller mappings', owner: 'controller-mapping.js', safe: true },
   // --- Tuning -----------------------------------------------------------------
   { id: 'tunes', kind: 'prefix', key: 'fpvsim_tunes_', label: 'Saved PID tunes (per drone)', owner: 'tune-store.js', safe: true },
+  // --- Race records -----------------------------------------------------------
+  { id: 'bestLaps', kind: 'prefix', key: 'fpvsim_best_lap_', label: 'Best laps (per course × drone)', owner: 'course-store.js', safe: true },
+  { id: 'leaderboard', kind: 'exact', key: 'fpvsim_leaderboard_v1', label: 'Leaderboard', owner: 'leaderboard.js', safe: true },
   // --- Audio ------------------------------------------------------------------
   { id: 'audioParams', kind: 'exact', key: 'fpvsim.audioParams', label: 'Audio engine parameters', owner: 'motor-audio.js', safe: true },
   { id: 'audiolabMidi', kind: 'exact', key: 'fpvsim.audiolab.midi', label: 'AudioLab MIDI mapping', owner: 'audiolab/midi.js', safe: true },
