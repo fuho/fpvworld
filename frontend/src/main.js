@@ -16,9 +16,11 @@ import {
 import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
 import { showFatalError, isFatalErrorShown } from './error-overlay.js';
-import { buildWorldLayout } from './world-layout.js';
-import { buildBandoLayout } from './bando-layout.js';
-import { buildCanyonLayout } from './canyon-layout.js';
+// Scene-layout modules are large (they pull in three.js + all procedural
+// asset generators). They are loaded on-demand via dynamic import() so the
+// main entry chunk stays slim. The scene is known at startup via ?scene=…
+// and the app is already awaiting WASM init before calling buildXLayout(),
+// so the extra async hop is invisible to the user.
 import { showBanner, clearBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
@@ -165,10 +167,20 @@ async function main() {
 
   // Scene selection: ?scene=bando selects the warehouse bando; default is island.
   // Add more layouts here as new scenes ship (one import + one case, nothing else).
+  // Layouts are loaded via dynamic import() to keep them out of the main chunk
+  // (they embed three.js geometry helpers and all procedural asset generators).
   const sceneId = new URLSearchParams(window.location.search).get('scene') ?? 'island';
-  const layout = sceneId === 'bando' ? buildBandoLayout(sim.get_terrain())
-    : sceneId === 'canyon' ? buildCanyonLayout(sim.get_terrain())
-    : buildWorldLayout(sim.get_terrain());
+  let layout;
+  if (sceneId === 'bando') {
+    const { buildBandoLayout } = await import('./bando-layout.js');
+    layout = buildBandoLayout(sim.get_terrain());
+  } else if (sceneId === 'canyon') {
+    const { buildCanyonLayout } = await import('./canyon-layout.js');
+    layout = buildCanyonLayout(sim.get_terrain());
+  } else {
+    const { buildWorldLayout } = await import('./world-layout.js');
+    layout = buildWorldLayout(sim.get_terrain());
+  }
   renderer.scene.add(layout.group);
   const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
   console.log(`World layout: ${colliderCount} colliders live in the physics`);
