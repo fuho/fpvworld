@@ -11,6 +11,34 @@ onward, so the gap between releases reads as project velocity.
 ## [Unreleased]
 
 ### Added
+- **Parallel sprint — 9 epics (2026-06-14)**, integrated on `sprint/integration`
+  (cargo 275 + vitest 760 + e2e smoke + build all green). Per-epic logs in
+  `docs/sprint/*.md`; see `SPRINT_2026-06-14.md` for the full handoff.
+  - **ESC layer + active braking** (Track C3): new `esc.rs` (clamp → deadband →
+    PT1 slew → active braking → final clamp), `EscConfig.braking`, ESC throttle
+    curve wired; all 11 drone JSONs + presets updated; BF-alignment doc updated.
+    Several propwash/flip/hands-off tolerances re-pinned for ESC lag — *flight-test pending.*
+  - **Physics validation harness**: `rust/tests/validation_{metrics,fingerprint}.rs`
+    (spec-vs-sim metrics + golden fingerprints) + `tools/validation/report.js`. Caught
+    and fixed two data bugs — mini_freestyle thrust placeholder and helion10 idle current.
+  - **Racing loop**: race modes (time-trial / N-laps / gate-rush), countdown,
+    personal-best leaderboard, finish screen, ghost-vs-PB, course picker.
+  - **Audio realism**: airspeed wind-rush, Doppler on other drones, weather howl,
+    audiolab Bank C.
+  - **Onboarding/UX**: controller calibration wizard, rebindable keymap view,
+    contextual tips.
+  - **New environments**: Warehouse Bando and Forest Canyon scenes via `?scene=`
+    picker + 5 new generators in `/library`.
+  - **Cinematic rendering**: cine-cam depth-of-field / motion-blur / bloom,
+    procedural sky dome, render-quality panel, photo mode (FPV path untouched).
+  - **Telemetry analysis**: step-response/tracking panel + spectral PSD view on a
+    dependency-free radix-2 FFT engine.
+  - **Flight replay**: full-session ring-buffer recorder + scrubber player (slerp
+    interpolation) with JSON export/import.
+  - **Hardening**: fixed a pre-existing e2e smoke failure (HUD windows now
+    click-through via `pointer-events` while titlebars stay draggable; tutorial
+    overlay suppressed in headless). Hotkeys deconflicted: spectral `/`,
+    replay `` ` ``, course-picker `E`, photo-mode `O`, render-quality `Q`.
 - Realistic, motion-driven FPV video-link filters (2026-06-14 00:52): the
   analog/digital filters went from a single fullscreen pass of hardcoded GLSL
   constants to a two-stage pipeline whose artifacts respond to flight, range and
