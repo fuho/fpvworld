@@ -62,7 +62,10 @@ pub struct RealisticPhysics {
     /// transients add the rotor-acceleration kick, braking goes negative.
     motor_reaction_nm: [f64; 4],
     /// Propwash noise source. Deliberately not the Imu's rng: gyro noise
-    /// must stay reproducible regardless of flight path.
+    /// must stay reproducible for identical control history (same RPM sequence
+    /// → same structured noise).  Since Epic 1 the Imu's structured noise IS
+    /// RPM-dependent, so the determinism invariant is now "identical input
+    /// history" rather than "any flight path with the same seed".
     propwash_rng: Rng,
     /// PT1 shaping for the roll/pitch (body x/y) torque noise.
     propwash_torque_lp: [Pt1Filter; 2],
@@ -519,9 +522,17 @@ impl RealisticPhysics {
             }
         };
 
+        // Gather motor RPMs (1-tick-stale from the previous update_power_train;
+        // fine for noise generation purposes).
+        let motor_rpms = [
+            self.motors_elec[0].rpm(),
+            self.motors_elec[1].rpm(),
+            self.motors_elec[2].rpm(),
+            self.motors_elec[3].rpm(),
+        ];
         let gyro = self
             .imu
-            .update(self.state.angular_velocity * RAD_TO_DEG, dt);
+            .update(self.state.angular_velocity * RAD_TO_DEG, motor_rpms, dt);
 
         // ── BF-parity features ─────────────────────────────────────────────
         let throttle = throttle_st.clamp(0.0, 1.0);
