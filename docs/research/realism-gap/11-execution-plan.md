@@ -53,14 +53,18 @@ The repo has two known worktree hazards (from prior sprints):
 Mitigations are mandatory:
 
 **Setup (Wave 0, do once):**
-1. In the main checkout, confirm branch is `dev` and capture the pinned base:
-   `BASE_SHA=$(git rev-parse HEAD)`. Record it in the ledger header.
-2. Create and switch the main checkout to the integration branch:
+1. The planning docs **and** the calibration datasets are **already committed on `dev`**
+   (commits `126f150` roadmap/plan/ledger, `0398238` datasets). Do NOT re-commit them. Confirm
+   you're on `dev` and that `git status docs/research/realism-gap` is clean — if it's dirty, stop
+   and investigate before proceeding. The 87 MB `UIUC-propDB.zip` is intentionally gitignored
+   (reproduce via [datasets/DATASETS.md](datasets/DATASETS.md) if a team needs the full set; the
+   tracked 3–5" subset is enough for Epic 4).
+2. Capture the pinned base from current HEAD: `BASE_SHA=$(git rev-parse HEAD)` (should be
+   `0398238…` unless newer commits landed). Record it in the ledger header.
+3. Create and switch the main checkout to the integration branch:
    `git switch -c feat/realism-epics`. **Stay on this branch in the main checkout for the entire
-   run** — do not switch the main checkout to any epic branch (prevents leak).
-3. Commit the planning docs so they're not lost:
-   `git add docs/research/realism-gap && git commit` (msg: `docs: realism epic roadmap + execution plan + ledger`).
-   Re-pin: `BASE_SHA=$(git rev-parse HEAD)` (epic branches base off this commit).
+   run** — do not switch the main checkout to any epic branch (prevents leak). Epic branches base
+   off `BASE_SHA`.
 
 **Per epic (the implementer runs in its own worktree via `isolation: "worktree"`):**
 - Instruct the implementer to branch `epic/<N>-<slug>` and, as its FIRST action, verify its base:
