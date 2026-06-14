@@ -4,16 +4,19 @@ import { ROLE_ACTIONS } from './controller-mapping.js';
 import { KEY_MAP } from './input.js';
 
 // Every menu item must either fire a real action — one that some role or key
-// already names — or open a standalone page via a root-relative href. Guards
-// against typos and against an action being renamed out from under the menu.
+// already names — or open a standalone page via a root-relative href — or
+// carry an onClick handler (e.g. scene picker, fullscreen). Guards against
+// typos and against an action being renamed out from under the menu.
 const KNOWN = new Set([...Object.values(ROLE_ACTIONS), ...Object.values(KEY_MAP)]);
 
 describe('menu bar', () => {
-  it('every item fires a known role/key action or opens a link', () => {
+  it('every item fires a known role/key action or opens a link or has onClick', () => {
     for (const group of MENU) {
       for (const item of group.items) {
         if (item.href) {
           expect(item.href.startsWith('/'), `${group.title} → "${item.label}" (${item.href})`).toBe(true);
+        } else if (item.onClick) {
+          expect(typeof item.onClick, `${group.title} → "${item.label}" onClick must be a function`).toBe('function');
         } else {
           expect(KNOWN.has(item.action), `${group.title} → "${item.label}" (${item.action})`).toBe(true);
         }

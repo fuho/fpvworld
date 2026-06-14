@@ -82,6 +82,18 @@ export const MENU = [
     { label: 'Sun & time', action: 'toggleSunPanel', active: () => isWindowOpen('sun-panel') },
     { label: 'Weather', action: 'toggleWeatherPanel', active: () => isWindowOpen('weather-panel') },
     { label: 'Weather: next preset', action: 'cycleWeather' },
+    // Scene picker — reloads the page with ?scene=<id>. active() marks current scene.
+    // These items use onClick only (no action/href); the menu renderer handles them
+    // in the same branch as toggleFullscreen (onClick before triggerAction check).
+    { label: 'Scene: Island',
+      onClick: () => { window.location.href = '?scene=island'; },
+      active: () => (new URLSearchParams(window.location.search).get('scene') ?? 'island') === 'island' },
+    { label: 'Scene: Warehouse Bando',
+      onClick: () => { window.location.href = '?scene=bando'; },
+      active: () => new URLSearchParams(window.location.search).get('scene') === 'bando' },
+    { label: 'Scene: Forest Canyon',
+      onClick: () => { window.location.href = '?scene=canyon'; },
+      active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
   ] },
   { title: 'Audio', items: [
     { label: 'Motor sound', action: 'toggleAudio' },

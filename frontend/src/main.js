@@ -17,6 +17,8 @@ import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
 import { showFatalError, isFatalErrorShown } from './error-overlay.js';
 import { buildWorldLayout } from './world-layout.js';
+import { buildBandoLayout } from './bando-layout.js';
+import { buildCanyonLayout } from './canyon-layout.js';
 import { showBanner, clearBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
@@ -153,10 +155,12 @@ async function main() {
   // The island lives in real time by default; the sun panel (K) changes it.
   renderer.setSunDate(new Date());
 
-  // Procedural world layout: settlement, hamlets, roads, river, power
-  // lines. Its collision primitives go straight into the Rust sim, so the
-  // drone hull collides with everything the layout draws.
-  const layout = buildWorldLayout(sim.get_terrain());
+  // Scene selection: ?scene=bando selects the warehouse bando; default is island.
+  // Add more layouts here as new scenes ship (one import + one case, nothing else).
+  const sceneId = new URLSearchParams(window.location.search).get('scene') ?? 'island';
+  const layout = sceneId === 'bando' ? buildBandoLayout(sim.get_terrain())
+    : sceneId === 'canyon' ? buildCanyonLayout(sim.get_terrain())
+    : buildWorldLayout(sim.get_terrain());
   renderer.scene.add(layout.group);
   const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
   console.log(`World layout: ${colliderCount} colliders live in the physics`);
