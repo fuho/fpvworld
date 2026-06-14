@@ -278,7 +278,7 @@ async function main() {
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
   // rate, so feel no longer depends on rAF cadence.
-  setInterval(() => {
+  const inputPollId = setInterval(() => {
     sampleRcTimestamp();
     const input = readInput();
     sim.set_controller_input(
@@ -292,6 +292,11 @@ async function main() {
       input.aux2,
     );
   }, INPUT_POLL_MS);
+  // Tear the poll down on HMR so a module re-run doesn't stack a second 250 Hz
+  // loop writing into a stale `sim` (and leaking the old closure).
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => clearInterval(inputPollId));
+  }
 
   initTelemetryChart();
   initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
@@ -517,7 +522,13 @@ function runFrame(now) {
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
     if (event.lapCompleted && !raceFinished) {
-      if (event.isBest) saveBestLap(raceCourseName, droneName, event.lapMs);
+      // One normalized drone name across every record path. Previously
+      // saveBestLap() got the raw (possibly empty) name while the leaderboard
+      // keyed on `droneName || 'drone'`, so an empty name silently skipped the
+      // per-drone PB while still landing in the leaderboard — the two stores
+      // disagreed about identity for the same run.
+      const dn = droneName || 'drone';
+      if (event.isBest) saveBestLap(raceCourseName, dn, event.lapMs);
       flashLap(event.lapMs, event.isBest);
 
       // Wire ghost buffer to PB: auto-save the lap ghost on a new record.
@@ -527,7 +538,7 @@ function runFrame(now) {
         ghost.lastSavedRuns = {
           ...ghost.lastSavedRuns,
           best: {
-            droneName: droneName || '',
+            droneName: dn,
             duration: lapGhost[lapGhost.length - 1]?.t || 0,
             distance: 0,
             samples: lapGhost,
@@ -542,18 +553,21 @@ function runFrame(now) {
       if (finish) {
         raceFinished = true;
         if (!leaderboard) leaderboard = loadLeaderboard();
+        // Snapshot the prior personal best BEFORE inserting this lap, otherwise
+        // getPersonalBest() can return the entry we just added and deltaMs
+        // collapses to ~0 (a lap compared against itself).
+        const pbBefore = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, dn);
         const { added, rank } = addLeaderboardEntry(leaderboard, {
           lapMs: event.lapMs,
           splits: snap.lastSplits.slice(),
-          droneName: droneName || 'drone',
+          droneName: dn,
           courseName: raceCourseName,
           mode: raceModeConfig.mode,
           timestamp: Date.now(),
         });
         if (added) saveLeaderboard(leaderboard);
-        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
-        const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
-        const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
+        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, dn, 3);
+        const deltaMs = (pbBefore && !event.isBest) ? event.lapMs - pbBefore.lapMs : null;
         showFinishScreen({
           lapMs: event.lapMs,
           isBest: event.isBest,

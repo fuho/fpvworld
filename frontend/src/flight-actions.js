@@ -76,6 +76,19 @@ function downloadBlackbox() {
 export function handleActions(mergedActions, ctx) {
   const { renderer, mapping, loopState, ghost, race } = ctx;
   const sim = getSimRef();
+
+  // Drone selection is processed first so that "select drone N + arm/reset" in
+  // the same input batch acts on the newly selected drone, not the previous
+  // one. Number key i selects the i-th drone in ascending-id order (ids are
+  // sparse after removals, so the slot index is not the drone id; sorting keeps
+  // slots stable — list_drones() is HashMap-ordered and reshuffles).
+  for (let i = 0; i < MAX_DRONES; i++) {
+    if (mergedActions[`selectDrone${i}`]) {
+      const droneIds = sortedDroneIds();
+      if (i < droneIds.length) selectDrone(droneIds[i]);
+    }
+  }
+
   const activeDroneId = getActiveDroneId();
 
   if (mergedActions.toggleArm) {
@@ -351,15 +364,5 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.cameraAnglePresetDown && mapping) {
     mapping.cameraAnglePresetDown();
-  }
-
-  // Number key i selects the i-th drone in ascending-id order (ids are sparse
-  // after removals, so the slot index is not the drone id; sorting keeps slots
-  // stable — list_drones() is HashMap-ordered and reshuffles).
-  for (let i = 0; i < MAX_DRONES; i++) {
-    if (mergedActions[`selectDrone${i}`]) {
-      const droneIds = sortedDroneIds();
-      if (i < droneIds.length) selectDrone(droneIds[i]);
-    }
   }
 }
