@@ -57,6 +57,10 @@ import { newBuffer, appendSample, poseFromState } from './ghost.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
+// --- EPIC-REPLAY sprint ---
+import { createRecorder } from './replay-recorder.js';
+import { createPlayer } from './replay-player.js';
+import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -76,6 +80,8 @@ let lastTime = 0;
 let lastPredictionMs = 0;
 let ghost = null;          // race-your-ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
+let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
+let replayPlayer = null;   // session replay player (sprint/replay)
 let raceDroneName = null;  // re-seed best lap when the active drone changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
@@ -227,6 +233,12 @@ async function main() {
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
   });
 
+  // Session replay: ring-buffer recorder + scrubber player.
+  replayRecorder = createRecorder();
+  replayPlayer = createPlayer(replayRecorder);
+  replayPlayer.init({ renderer, loopState });
+  initReplayPanel(replayRecorder, replayPlayer);
+
   // Console/debug handles (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
   window.fpvRenderer = renderer;
@@ -234,6 +246,7 @@ async function main() {
   window.fpvGhost = ghost;
   window.fpvRace = race;
   window.fpvWeather = { initWeather, updateWeather };
+  window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
 
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
@@ -411,6 +424,15 @@ function runFrame(now) {
     ghost.onActiveState(activeState, now);
   }
 
+  // Session replay: sample live state into the ring buffer; advance the player.
+  if (activeState && replayRecorder && !replayPlayer.isActive()) {
+    replayRecorder.sample(activeState, now);
+  }
+  if (replayPlayer && replayPlayer.isActive()) {
+    replayPlayer.setTarget(activeDroneId, getDroneConfig(activeDroneId));
+    replayPlayer.update(now, frameDt);
+  }
+
   // Race / lap timing. Switching the active drone re-seeds the best lap from
   // that drone's record and clears the live run (physics frame: x east, y
   // north, z up).
@@ -552,6 +574,7 @@ function runFrame(now) {
   // Weather state is read from window.fpvWeatherState if available (set by
   // weather.js's per-frame tick above via the shared module state snapshot).
   if (skyDome) skyDome.update(window.fpvWeatherState ?? null, frameDt);
+  updateReplayPanel();    // keep scrubber + time readout in sync
 
   renderer.render();
   renderer.renderDebug();

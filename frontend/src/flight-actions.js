@@ -39,6 +39,7 @@ import { toggleSpectralView } from './spectral-view.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio } from './wind-audio.js';
 import { togglePhotoMode } from './photo-mode.js';
+import { toggleReplayPanel } from './replay-panel.js';
 
 // Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
 export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
@@ -291,6 +292,11 @@ export function handleActions(mergedActions, ctx) {
     toggleKeymapView();
   }
 
+  // Session replay panel (Backquote key): toggle the timeline/scrubber window.
+  if (mergedActions.toggleReplayPanel) {
+    toggleReplayPanel();
+  }
+
   // Ghost replay: record the live run / race the saved ghost (ctx.ghost).
   if (mergedActions.toggleGhostRecord && ghost) {
     ghost.toggleRecording();
@@ -302,6 +308,12 @@ export function handleActions(mergedActions, ctx) {
   // Restart the lap timer; keeps the standing best lap (ctx.race).
   if (mergedActions.raceReset && race) {
     race.reset();
+  }
+
+  // Open the course picker (E key): delegates to window.fpvOpenCoursePicker
+  // which is wired in main.js after race + minimap are initialised.
+  if (mergedActions.openCoursePicker && window.fpvOpenCoursePicker) {
+    window.fpvOpenCoursePicker();
   }
 
   // Screenshot / clip recorder. capture forces a fresh draw and reads the

@@ -44,7 +44,9 @@ export const KEY_MAP = {
   'BracketLeft': 'toggleGhostRecord', // record a ghost run
   'BracketRight': 'toggleGhostPlay',  // race your ghost
   'Backslash': 'raceReset',           // restart the lap timer
+  'KeyE': 'openCoursePicker',          // open race course picker (race-loop)
   'KeyK': 'toggleKeymapView',         // keymap view + rebinding panel (ux)
+  'Backquote': 'toggleReplayPanel',   // session replay scrubber (was T — deconflicted; T taken by telem)
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
