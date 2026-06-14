@@ -29,10 +29,25 @@ import { initWeather, updateWeather } from './weather.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
-import { updateRaceHud, flashLap, initRaceHud } from './race-hud.js';
+import {
+  updateRaceHud, flashLap, initRaceHud,
+  updateCountdownHud, setRaceModeLabel, updateSectorHud,
+} from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { initMenuBar } from './menu-bar.js';
 import { initFullscreen } from './fullscreen.js';
+// --- Race loop epic ---
+import {
+  RaceMode, CountdownTimer, createModeConfig,
+  checkRaceFinish, computeSectors,
+} from './race-modes.js';
+import {
+  loadLeaderboard, saveLeaderboard, addLeaderboardEntry,
+  getTopEntries, getPersonalBest,
+} from './leaderboard.js';
+import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
+import { showCoursePicker } from './course-picker.js';
+import { newBuffer, appendSample, poseFromState } from './ghost.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -55,6 +70,13 @@ let race = null;           // lap-timing engine, built after the world loads
 let raceDroneName = null;  // re-seed best lap when the active drone changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
+// --- Race loop epic state ---
+let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
+let raceCourseName = 'default';                             // for leaderboard key
+let raceCountdown = null;   // CountdownTimer | null while countdown active
+let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
+let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
+let leaderboard = null;     // loaded lazily on first finish
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
 // really adjusts it. null = not sampled yet (first frame must not push).
@@ -202,6 +224,28 @@ async function main() {
   initHudWindows(renderer);
   initRaceHud(); // create + register the race window so the menu can toggle it
 
+  // --- Race loop epic wiring ---
+  // Expose course picker so menu-bar / keybindings can open it.
+  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig) => {
+    raceCourseName = courseName;
+    raceModeConfig = modeConfig;
+    race.setGates(gates);
+    minimapGates = gates;
+    race.bestLapMs = null;
+    race.reset();
+    raceFinished = false;
+    raceGhostBuffer = null;
+    hideFinishScreen();
+    // Start countdown immediately.
+    raceCountdown = new CountdownTimer(performance.now());
+    const modeLabels = {
+      [RaceMode.TIME_TRIAL]: 'Time Trial',
+      [RaceMode.N_LAPS]: `${modeConfig.laps}-Lap Race`,
+      [RaceMode.GATE_RUSH]: 'Gate Rush',
+    };
+    setRaceModeLabel(modeLabels[modeConfig.mode] || modeConfig.mode);
+  });
+
   document.getElementById('loading').style.display = 'none';
 
   // First-ever visit: pop the onboarding guide once (localStorage flag); later
@@ -334,13 +378,97 @@ function runFrame(now) {
       race.bestLapMs = best ? best.bestLapMs : null;
       race.reset();
     }
+
+    // --- Countdown gating ---
+    let inCountdown = false;
+    if (raceCountdown) {
+      const cdState = raceCountdown.tick(now);
+      updateCountdownHud(cdState.phase, cdState.remaining);
+      if (cdState.phase !== 'racing') {
+        inCountdown = true; // block gate detection below
+      } else {
+        raceCountdown = null; // countdown ended
+      }
+    } else {
+      updateCountdownHud('racing', 0);
+    }
+
+    if (inCountdown) {
+      updateRaceHud(race.snapshot(now), now);
+      // fall through to the bottom of the race block; rendering continues normally
+    } else {
+
+    // --- Ghost lap recording (for PB auto-ghost) ---
+    if (!raceFinished) {
+      const pose = poseFromState(activeState, now / 1000);
+      if (race.running) {
+        if (!raceGhostBuffer) raceGhostBuffer = newBuffer(now / 1000);
+        appendSample(raceGhostBuffer, pose);
+      } else {
+        raceGhostBuffer = null; // reset if not yet started
+      }
+    }
+
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
-    if (event.lapCompleted) {
+    if (event.lapCompleted && !raceFinished) {
       if (event.isBest) saveBestLap(droneName, event.lapMs);
       flashLap(event.lapMs, event.isBest);
+
+      // Wire ghost buffer to PB: auto-save the lap ghost on a new record.
+      if (event.isBest && raceGhostBuffer && raceGhostBuffer.length >= 2) {
+        const lapGhost = raceGhostBuffer.slice();
+        lapGhost._t0 = raceGhostBuffer._t0;
+        ghost.lastSavedRuns = {
+          ...ghost.lastSavedRuns,
+          best: {
+            droneName: droneName || '',
+            duration: lapGhost[lapGhost.length - 1]?.t || 0,
+            distance: 0,
+            samples: lapGhost,
+          },
+        };
+      }
+      raceGhostBuffer = null; // reset for next lap
+
+      // Check mode finish condition.
+      const snap = race.snapshot(now);
+      const finish = checkRaceFinish(snap, raceModeConfig);
+      if (finish) {
+        raceFinished = true;
+        if (!leaderboard) leaderboard = loadLeaderboard();
+        const { added, rank } = addLeaderboardEntry(leaderboard, {
+          lapMs: event.lapMs,
+          splits: snap.lastSplits.slice(),
+          droneName: droneName || 'drone',
+          courseName: raceCourseName,
+          mode: raceModeConfig.mode,
+          timestamp: Date.now(),
+        });
+        if (added) saveLeaderboard(leaderboard);
+        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
+        const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
+        const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
+        showFinishScreen({
+          lapMs: event.lapMs,
+          isBest: event.isBest,
+          deltaMs,
+          mode: raceModeConfig.mode,
+          lapCount: snap.lapCount,
+          leaderboard: topEntries,
+        }, () => {
+          raceFinished = false;
+          race.reset();
+        });
+      }
     }
-    updateRaceHud(race.snapshot(now), now);
+
+    const snap = race.snapshot(now);
+    updateRaceHud(snap, now);
+    // Sector display: compare current lap splits to last lap splits.
+    const sectors = computeSectors(snap.splits, snap.lastSplits);
+    updateSectorHud(sectors, now);
+    } // end else (!inCountdown)
   }
 
   updateUI(

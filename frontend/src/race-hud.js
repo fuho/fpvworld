@@ -5,11 +5,21 @@
 // renders a snapshot and flashes a banner when a lap completes.
 
 import { formatLapTime } from './race.js';
+import { formatSplitDelta } from './race-modes.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow } from './window-chrome.js';
 
 let el = null;
 let lastUpdateMs = 0;
+
+// --- countdown overlay state ---
+let countdownEl = null;
+
+// --- mode label state ---
+let raceModeLabel = '';
+
+// --- sector HUD state ---
+let lastSectorUpdateMs = 0;
 
 function ensureEl() {
   if (el) return el;
@@ -39,6 +49,29 @@ function ensureEl() {
   return el;
 }
 
+function ensureCountdownEl() {
+  if (countdownEl) return countdownEl;
+  countdownEl = document.getElementById('race-countdown');
+  if (countdownEl) return countdownEl;
+  countdownEl = document.createElement('div');
+  countdownEl.id = 'race-countdown';
+  countdownEl.style.cssText = [
+    'position:fixed',
+    'top:40%',
+    'left:50%',
+    'transform:translate(-50%,-50%)',
+    'color:#ffffff',
+    'font-family:"Courier New",monospace',
+    'font-weight:bold',
+    'text-align:center',
+    'text-shadow:2px 2px 6px rgba(0,0,0,0.9)',
+    'z-index:500',
+    'pointer-events:none',
+  ].join(';');
+  document.body.appendChild(countdownEl);
+  return countdownEl;
+}
+
 // Create + register the race window at startup so the menu can toggle it even
 // before the first lap update populates it.
 export function initRaceHud() { ensureEl(); }
@@ -62,11 +95,74 @@ export function updateRaceHud(snap, nowMs) {
   const best = snap.bestLapMs !== null ? formatLapTime(snap.bestLapMs) : '--:--';
   const gateLabel = `${snap.nextGate + 1}/${snap.gateCount}`;
   const status = snap.running ? '' : ' (cross gate 1 to start)';
+  const modePrefix = raceModeLabel ? `${raceModeLabel} — ` : '';
 
   node.innerHTML = [
-    `<div style="color:#ffaa00">RACE — gate ${gateLabel}${status}</div>`,
+    `<div style="color:#ffaa00">${modePrefix}RACE — gate ${gateLabel}${status}</div>`,
     `<div>CUR : ${cur}</div>`,
     `<div>LAST: ${last}</div>`,
     `<div>BEST: ${best}  (laps ${snap.lapCount})</div>`,
+    `<div id="race-hud-sectors"></div>`,
   ].join('');
+}
+
+/// Show countdown phase in the HUD center of screen (large overlay text).
+/// phase: 'countdown' | 'go' | 'racing', remaining: ms
+export function updateCountdownHud(phase, remaining) {
+  const node = ensureCountdownEl();
+
+  if (phase === 'racing') {
+    node.style.display = 'none';
+    return;
+  }
+
+  node.style.display = 'block';
+
+  if (phase === 'countdown') {
+    // remaining counts down from 3000 → 0; display 3, 2, 1.
+    const digit = Math.ceil(remaining / 1000);
+    node.style.fontSize = '80px';
+    node.textContent = String(digit);
+  } else if (phase === 'go') {
+    node.style.fontSize = '48px';
+    node.textContent = 'GO!';
+  }
+}
+
+/// Show the current race mode in the HUD header. Call once when mode changes.
+/// modeLabel: 'Time Trial' | '3-Lap Race' | etc.
+export function setRaceModeLabel(modeLabel) {
+  raceModeLabel = modeLabel || '';
+}
+
+/// Update split/sector display. sectors: [{sectorMs, deltaMs|null}, ...]
+/// Only last 3 sectors shown; call each frame (throttled internally, same as updateRaceHud).
+export function updateSectorHud(sectors, nowMs) {
+  if (nowMs - lastSectorUpdateMs < 66) return;
+  lastSectorUpdateMs = nowMs;
+
+  // The sectors container is re-created each updateRaceHud call so look it up
+  // fresh each time rather than caching a stale reference.
+  const container = document.getElementById('race-hud-sectors');
+  if (!container) return;
+
+  if (!Array.isArray(sectors) || sectors.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  const visible = sectors.slice(-3);
+  container.innerHTML = visible.map((s, i) => {
+    const t = formatLapTime(s.sectorMs);
+    const delta = s.deltaMs !== null && s.deltaMs !== undefined
+      ? formatSplitDelta(s.deltaMs)
+      : '';
+    const deltaColor = (s.deltaMs !== null && s.deltaMs !== undefined)
+      ? (s.deltaMs <= 0 ? '#00ff88' : '#ff4444')
+      : '#00e0ff';
+    const sectorIndex = sectors.length - visible.length + i + 1;
+    return `<div>S${sectorIndex}: ${t}` +
+      (delta ? ` <span style="color:${deltaColor}">${delta}</span>` : '') +
+      '</div>';
+  }).join('');
 }
