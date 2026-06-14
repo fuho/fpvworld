@@ -45,6 +45,48 @@ onward, so the gap between releases reads as project velocity.
   - `FpvFilter`/`PostFx` gained `dispose()` to release GPU resources on teardown.
   - Documented the blackbox `vbatLatest` centivolt vs. `vbat_scale` mismatch
     (affects third-party `.bbl` viewers only; internal pipeline is consistent).
+- **Deep-dive bug sweep — round 2.** Second multi-agent review pass; each fix
+  verified against source, all tests green (cargo 196 lib + frontend 790).
+  - **IMU gyro-noise PRNG was never reset** (`imu.rs`): `reset()` cleared the
+    filters/delay buffer but left the noise RNG advanced, so a reset/re-arm flight
+    no longer replayed bit-for-bit (the propwash RNG is re-seeded for exactly this
+    reason). Store the seed and rebuild the RNG on reset.
+  - **Crash check counted tangential speed as crash energy** (`realistic.rs`): a
+    fast, level skim that merely grazed terrain (near-zero closing speed) tripped
+    the `CRASH_TOTAL_SPEED` gate. Crash now decides on closing speed into the
+    surface normal plus the props-first tilt test; removed the unused constant.
+  - **Prop-inflow factor was a divide artifact at ~0 rpm** (`realistic.rs`): the
+    unloading factor divided by `pitch_speed.max(1e-6)`, a magnitude floor that
+    makes the ratio meaningless below spin-up. Returns a neutral 1.0 there now.
+  - **AM blade-chop floor control did nothing** (`motor-audio.js`): `amBase` was a
+    GainNode with no input source, so it injected silence into `amGain.gain` and
+    the floor was stuck at the param default of 1.0 — `amFloor`/`chop` had no
+    effect. Drive the floor via the gain param's own value; drop the dead node.
+  - **Ambient bird scheduler died when the tab was hidden** (`ambient-audio.js`):
+    `playBird()` returned early on a suspended context *without* re-arming the
+    timer, so birds never resumed. Reschedule before the early return.
+  - **Race finish delta compared a lap against itself** (`main.js`): `deltaMs` read
+    the personal best *after* inserting the new lap, collapsing to ~0. Snapshot the
+    prior PB before insertion. Also normalize the drone name once — `saveBestLap`
+    previously got the raw (possibly empty) name while the leaderboard keyed on the
+    `'drone'` fallback, silently skipping the per-drone PB.
+  - **Input poll leaked across HMR** (`main.js`): the 250 Hz `setInterval` handle
+    was discarded, so a Vite hot-reload stacked a second poll into a stale `sim`.
+    Capture the handle and `clearInterval` on `import.meta.hot.dispose`.
+  - **`select drone N + arm` armed the previous drone** (`flight-actions.js`):
+    `activeDroneId` was captured before the same batch's drone-select ran. Process
+    selection first.
+  - **Course names were interpolated unescaped into innerHTML** (`gate-editor.js`):
+    a quote broke the load dropdown and imported-JSON names could inject markup.
+    Added an attribute-safe `escapeHtml`.
+  - **`maxRpm` rpm-ratio divide was unguarded** (`renderer.js`): a `kv:0` /
+    `cell_count:0` config produced NaN/Infinity that blanked the prop visuals.
+    Floor `maxRpm` at 1.
+  - **Evaluated, deliberately not changed:** solving the battery pack voltage
+    against the post-ESC duty (instead of the raw FC mix) — it couples the battery
+    into the rate loop and regresses the hover limit cycle / rate authority, and
+    SoC accounting already uses the real ESC duties downstream. Kept mix-referenced
+    with an explaining comment.
 
 ### Added
 - **Parallel sprint — 9 epics (2026-06-14)**, integrated on `sprint/integration`
