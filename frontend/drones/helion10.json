@@ -14,7 +14,7 @@
       "weight_g": 62.0,
       "resistance_ohm": 0.065,
       "rotor_inertia_kg_m2": 4.5e-5,
-      "idle_current_a": 2.5
+      "idle_current_a": 0.35
     },
     {
       "kv": 900.0,
@@ -24,7 +24,7 @@
       "weight_g": 62.0,
       "resistance_ohm": 0.065,
       "rotor_inertia_kg_m2": 4.5e-5,
-      "idle_current_a": 2.5
+      "idle_current_a": 0.35
     },
     {
       "kv": 900.0,
@@ -34,7 +34,7 @@
       "weight_g": 62.0,
       "resistance_ohm": 0.065,
       "rotor_inertia_kg_m2": 4.5e-5,
-      "idle_current_a": 2.5
+      "idle_current_a": 0.35
     },
     {
       "kv": 900.0,
@@ -44,7 +44,7 @@
       "weight_g": 62.0,
       "resistance_ohm": 0.065,
       "rotor_inertia_kg_m2": 4.5e-5,
-      "idle_current_a": 2.5
+      "idle_current_a": 0.35
     }
   ],
   "props": {
