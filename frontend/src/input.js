@@ -35,6 +35,8 @@ export const KEY_MAP = {
   'KeyI': 'toggleMinimap',            // corner radar / minimap
   'Semicolon': 'toggleAmbientAudio',  // island soundscape
   'Quote': 'cycleCinePreset',         // cinematic spectator cameras
+  'KeyQ': 'toggleRenderQuality',      // render-quality / post-FX panel
+  'KeyO': 'togglePhotoMode',           // photo mode (pause + free camera + screenshot)
   'Comma': 'screenshot',              // PNG screenshot
   'Period': 'toggleClipRecording',    // webm clip record
   'BracketLeft': 'toggleGhostRecord', // record a ghost run

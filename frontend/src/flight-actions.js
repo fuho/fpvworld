@@ -36,6 +36,7 @@ import { toggleGateEditor } from './gate-editor.js';
 import { toggleBlackboxViewer } from './blackbox-viewer.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio } from './wind-audio.js';
+import { togglePhotoMode } from './photo-mode.js';
 
 // Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
 export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
@@ -238,6 +239,13 @@ export function handleActions(mergedActions, ctx) {
     toggleWeatherPanel();
   }
 
+  // Render-quality / post-FX panel (Q key).
+  if (mergedActions.toggleRenderQuality) {
+    if (typeof window !== 'undefined' && window.fpvRqPanel) {
+      window.fpvRqPanel.toggle();
+    }
+  }
+
   if (mergedActions.cycleWeather) {
     flashBanner('weather', `Weather: ${cycleWeather()}`);
   }
@@ -286,6 +294,12 @@ export function handleActions(mergedActions, ctx) {
 
   // Screenshot / clip recorder. capture forces a fresh draw and reads the
   // WebGL buffer in the same task (the renderer runs without preserveDrawingBuffer).
+  // Photo mode: pause + free orbit around the drone + screenshot (O key).
+  if (mergedActions.togglePhotoMode) {
+    const on = togglePhotoMode(renderer, loopState);
+    flashBanner('photo-mode', on ? 'Photo Mode — Orbit: drag · Screenshot: , · Exit: Esc' : 'Photo Mode OFF');
+  }
+
   if (mergedActions.screenshot) {
     const ok = captureScreenshot({
       canvas: renderer.canvas,
