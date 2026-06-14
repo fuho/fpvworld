@@ -62,6 +62,7 @@ export const ROLE_ACTIONS = {
   gateEditor: 'toggleGateEditor',
   help: 'toggleHelp',
   tutorial: 'toggleTutorial',
+  keymapView: 'toggleKeymapView',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',
@@ -380,6 +381,9 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   html += `</select></label>`;
   html += '</div>';
 
+  // Calibration wizard launcher (added by EPIC-UX sprint)
+  html += '<div class="panel-section"><button id="ctrl-calibrate-btn" style="font:12px monospace;background:#22224a;color:#00ff88;border:1px solid rgba(0,255,136,0.4);border-radius:4px;padding:4px 10px;cursor:pointer;">Calibration wizard…</button></div>';
+
   panel.innerHTML = html;
 
   panel.querySelectorAll('.axis-role').forEach(sel => {
@@ -404,6 +408,23 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   if (cameraSelect) {
     cameraSelect.addEventListener('change', (e) => {
       mapping.setCameraAngle(parseInt(e.target.value));
+    });
+  }
+
+  // Lazy-import the calibration wizard so controller-mapping stays self-contained
+  // for tests and can be imported without pulling in wizard DOM code.
+  const calibBtn = panel.querySelector('#ctrl-calibrate-btn');
+  if (calibBtn) {
+    calibBtn.addEventListener('click', () => {
+      import('./calibration-wizard.js').then(({ openCalibrationWizard }) => {
+        // getGamepadFn reads the live gamepad via the Web Gamepad API; the wizard
+        // never calls navigator.getGamepads() directly — it uses this callback.
+        openCalibrationWizard(mapping, () => {
+          const gpads = navigator.getGamepads ? navigator.getGamepads() : [];
+          for (const gp of gpads) { if (gp) return gp; }
+          return null;
+        });
+      });
     });
   }
 

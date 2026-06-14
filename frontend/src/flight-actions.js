@@ -28,6 +28,7 @@ import { toggleMinimap } from './minimap.js';
 import { toggleWindow } from './window-chrome.js';
 import { toggleHelp } from './help-overlay.js';
 import { toggleTutorial } from './tutorial.js';
+import { toggleKeymapView } from './keymap-view.js';
 import { toggleWeatherPanel, cycleWeather } from './weather.js';
 import { toggleSettingsPanel } from './settings-panel.js';
 import { captureScreenshot, toggleClipRecording } from './capture.js';
@@ -263,6 +264,11 @@ export function handleActions(mergedActions, ctx) {
   // switch mapped to the 'help' role.
   if (mergedActions.toggleHelp) {
     toggleHelp();
+  }
+
+  // 'K' / 'keymapView' role: searchable + rebindable keymap panel.
+  if (mergedActions.toggleKeymapView) {
+    toggleKeymapView();
   }
 
   // Ghost replay: record the live run / race the saved ghost (ctx.ghost).

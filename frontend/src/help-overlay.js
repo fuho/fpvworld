@@ -39,6 +39,7 @@ const ACTION_META = {
   toggleDroneManager: { group: 'Panels', label: 'Drone manager' },
   toggleSunPanel: { group: 'Panels', label: 'Sun / time-of-day' },
   toggleHelp: { group: 'Panels', label: 'This help overlay' },
+  toggleKeymapView: { group: 'Panels', label: 'Keymap / rebind keys' },
   cycleTune: { group: 'Panels', label: 'Cycle saved tune' },
 
   toggleAudio: { group: 'Misc', label: 'Motor sound' },
