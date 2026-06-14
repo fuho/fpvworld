@@ -43,6 +43,7 @@ import { enableWindAudio, updateWindAudio } from './wind-audio.js';
 import { computeDopplerFactors, setDopplerFactor } from './doppler.js';
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
+import { registerWindow, toggleWindow } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
 // --- Race loop epic ---
 import {
@@ -224,19 +225,20 @@ async function main() {
   skyDome = new SkyDome(renderer);
   const rqPanel = buildRenderQualityPanel();
   rqPanel.setOnChange((settings) => renderer.setRenderQuality(settings));
-  // Place the panel in a floating draggable window registered with window-chrome.
+  // Wrap the panel in a real window-chrome window so it gets a titlebar, drag,
+  // a close button, and is hidden by clean-feed mode (H) like every other panel.
+  // (It used to be a bare position:fixed div on <body> — no chrome, not movable,
+  // and it stayed on screen with the HUD hidden.)
   const rqEl = document.createElement('div');
   rqEl.id = 'render-quality-panel';
   rqEl.appendChild(rqPanel.el);
-  document.body.appendChild(rqEl);
-  // Default style: top-right corner, hidden until opened via menu/shortcut.
-  rqEl.style.cssText = [
-    'position:fixed', 'top:32px', 'right:8px', 'z-index:900',
-    'display:none', 'pointer-events:auto',
-  ].join(';');
-  // Expose on window so menu-bar / keybindings can open it (window.fpvRqPanel).
+  registerWindow(rqEl, {
+    id: 'render-quality-panel', title: 'Render quality', defaultBg: 'solid',
+    defaultPos: { right: 8, top: 60 }, defaultSize: { width: 240 },
+  });
+  // Expose on window so the menu / Q key can open it (window.fpvRqPanel).
   window.fpvRqPanel = {
-    toggle() { rqEl.style.display = rqEl.style.display === 'none' ? 'block' : 'none'; },
+    toggle() { toggleWindow('render-quality-panel'); },
     el: rqEl,
   };
 
@@ -286,6 +288,9 @@ async function main() {
   // Promote the always-on HUD readouts into draggable/resizable windows.
   initHudWindows(renderer);
   initRaceHud(); // create + register the race window so the menu can toggle it
+  // Re-apply UI scale now that #menu-bar + #window-layer exist (the boot-time
+  // initA11y() ran before they were built, so its zoom only reached #ui-overlay).
+  initA11y();
 
   // --- Race loop epic wiring ---
   // Expose course picker so menu-bar / keybindings can open it.

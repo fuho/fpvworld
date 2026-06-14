@@ -84,6 +84,17 @@ function layer() {
   return el;
 }
 
+// Current CSS `zoom` applied to the window layer by the a11y UI-scale setting
+// (1 when unscaled). getBoundingClientRect()/clientX are in *visual* (zoomed)
+// pixels, but values written to style.left/top are in the layer's *pre-zoom*
+// space and get multiplied by this factor on render — so drag math must divide
+// visual coordinates by it. Returns 1 when no zoom / no layer.
+function layerZoom() {
+  const el = document.getElementById('window-layer');
+  const z = el && parseFloat(el.style.zoom);
+  return z && z > 0 ? z : 1;
+}
+
 export function isWindowOpen(id) {
   const r = registry().get(id);
   return !!r && r.el.style.display !== 'none';
@@ -155,8 +166,10 @@ function applyRect(win, opts, saved) {
 // a single coordinate system to work in.
 function freezeToLeftTop(win) {
   const r = win.getBoundingClientRect();
-  win.style.left = `${r.left}px`;
-  win.style.top = `${r.top}px`;
+  const z = layerZoom();
+  // r is visual; style.left is pre-zoom, so divide to keep the window put.
+  win.style.left = `${r.left / z}px`;
+  win.style.top = `${r.top / z}px`;
   win.style.right = 'auto';
   win.style.bottom = 'auto';
   return r;
@@ -175,13 +188,17 @@ function wireDrag(record, handle) {
   });
   handle.addEventListener('pointermove', (e) => {
     if (!dragging) return;
+    // baseL/baseT and clientX/Y are visual px; offsetWidth is pre-zoom, so scale
+    // it up to visual for the on-screen clamp, then divide the result back to the
+    // layer's pre-zoom space before writing style.left/top.
+    const z = layerZoom();
     const c = clampRect(
       { left: baseL + (e.clientX - startX), top: baseT + (e.clientY - startY),
-        width: win.offsetWidth, height: win.offsetHeight },
+        width: win.offsetWidth * z, height: win.offsetHeight * z },
       window.innerWidth, window.innerHeight,
     );
-    win.style.left = `${c.left}px`;
-    win.style.top = `${c.top}px`;
+    win.style.left = `${c.left / z}px`;
+    win.style.top = `${c.top / z}px`;
   });
   const end = (e) => {
     if (!dragging) return;

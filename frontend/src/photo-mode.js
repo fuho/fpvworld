@@ -40,7 +40,7 @@ function getOrCreateOverlay() {
   _overlay.appendChild(title);
 
   const hint = document.createElement('div');
-  hint.textContent = 'Orbit: drag  ·  Zoom: wheel  ·  Screenshot: Comma  ·  Exit: Escape';
+  hint.textContent = 'Orbit: drag  ·  Move: right-drag / arrows  ·  Zoom: wheel  ·  Screenshot: ,  ·  Exit: Esc';
   hint.style.cssText = 'font-size:11px;opacity:0.75;';
   _overlay.appendChild(hint);
 
@@ -83,12 +83,23 @@ export function enterPhotoMode(renderer, loopState) {
   const target = droneMesh ? droneMesh.position.clone() : { x: 0, y: 0, z: 0 };
   _orbitTarget = target;
 
+  // Freeze the cine auto-compose so OrbitControls — not the preset — owns the
+  // camera. Without this the per-frame cineCam.update() drags the view back to
+  // the preset shot the instant the pilot stops moving the mouse.
+  renderer._photoFreeze = true;
+
   // Re-use the existing OrbitControls instance (it was built for cameras.global).
-  // Reassign it to the cine camera so the pilot can orbit freely in photo mode.
-  renderer.orbitControls.object = renderer.cameras.cine;
-  renderer.orbitControls.target.copy(target);
-  renderer.orbitControls.enabled = true;
-  renderer.orbitControls.update();
+  // Reassign it to the cine camera so the pilot can move freely in photo mode:
+  // left-drag orbits, right-drag (and the arrow keys) pans/dollies the position.
+  const oc = renderer.orbitControls;
+  oc.object = renderer.cameras.cine;
+  oc.target.copy(target);
+  oc.enabled = true;
+  oc.enablePan = true;
+  oc.screenSpacePanning = true; // pan in the view plane — reads as "move", not tilt
+  oc.keyPanSpeed = 16;
+  if (typeof oc.listenToKeyEvents === 'function') oc.listenToKeyEvents(window);
+  oc.update();
 
   // 5. Show overlay.
   getOrCreateOverlay().style.display = 'block';
@@ -99,9 +110,14 @@ export function exitPhotoMode(renderer, loopState) {
   if (!_active) return;
   _active = false;
 
+  // 0. Unfreeze the cine auto-compose and detach the photo-mode key listener.
+  renderer._photoFreeze = false;
+  const oc = renderer.orbitControls;
+  if (typeof oc.stopListenToKeyEvents === 'function') oc.stopListenToKeyEvents();
+
   // 1. Restore OrbitControls to cameras.global.
-  renderer.orbitControls.object = renderer.cameras.global;
-  renderer.orbitControls.enabled = _prevOrbitEnabled;
+  oc.object = renderer.cameras.global;
+  oc.enabled = _prevOrbitEnabled;
 
   // 2. Restore camera mode.
   if (_prevCameraMode && _prevCameraMode !== 'cine') {

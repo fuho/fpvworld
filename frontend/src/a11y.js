@@ -72,19 +72,26 @@ export function loadPalette(storage) {
 
 // --- Live application helpers (DOM-side) ------------------------------------
 
-// Apply scale: set CSS custom property + scale the HUD font-size root.
-// Safe to call in Node (tests) — guards all DOM access.
+// The HUD layers that UI scale zooms. The 3D canvas is deliberately NOT among
+// them (it lives outside these containers), so scaling never touches the render.
+const SCALED_LAYERS = ['ui-overlay', 'menu-bar', 'window-layer'];
+
+// Apply scale live. The HUD panels use absolute-px fonts and the windows live in
+// #window-layer (a sibling of #ui-overlay), so the old font-size-on-overlay
+// approach scaled almost nothing. CSS `zoom` reflows layout — fixed/absolute
+// panels keep their anchored corners and children (incl. windows created later)
+// inherit it — so it scales the whole HUD honestly. Safe in Node (guards DOM).
 export function applyScale(scale, root) {
   const clamped = clampScale(scale);
   const el = root || (typeof document !== 'undefined' ? document.documentElement : null);
   if (el && el.style) {
     el.style.setProperty('--ui-scale', String(clamped));
   }
-  // Drive the HUD overlay font size so em-based children scale with it.
   if (typeof document !== 'undefined') {
-    const overlay = document.getElementById('ui-overlay');
-    if (overlay) {
-      overlay.style.fontSize = clamped === 1 ? '' : `calc(${clamped} * 12px)`;
+    const z = clamped === 1 ? '' : String(clamped);
+    for (const id of SCALED_LAYERS) {
+      const c = document.getElementById(id);
+      if (c) c.style.zoom = z;
     }
   }
 }

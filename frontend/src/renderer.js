@@ -1625,7 +1625,9 @@ export class Renderer {
 
     // Cine cameras compose from the active drone's world pose and damp toward
     // the preset's shot. _frameDt is the wall-clock delta render() measures.
-    if (this.cameraMode === 'cine') {
+    // In photo mode the pilot drives the cine camera via OrbitControls, so we
+    // freeze the auto-compose — otherwise it drags the view back every frame.
+    if (this.cameraMode === 'cine' && !this._photoFreeze) {
       this.cineCam.update(mesh.position, mesh.quaternion, this._frameDt);
     }
   }

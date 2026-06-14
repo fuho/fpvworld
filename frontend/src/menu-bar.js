@@ -59,7 +59,7 @@ export const MENU = [
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
     { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },
-    { label: 'Render quality / post-FX', action: 'toggleRenderQuality' },
+    { label: 'Render quality / post-FX', action: 'toggleRenderQuality', active: () => isWindowOpen('render-quality-panel') },
     { label: 'Telemetry (left)', action: 'toggleTelemetry', active: () => isWindowOpen('telemetry') },
     { label: 'Flight data (center)', action: 'toggleFlightData', active: () => isWindowOpen('debug-info') },
     { label: 'Drone debug view', action: 'toggleDebugView', active: () => isWindowOpen('debug-view') },
