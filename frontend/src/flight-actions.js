@@ -34,6 +34,8 @@ import { toggleSettingsPanel } from './settings-panel.js';
 import { captureScreenshot, toggleClipRecording } from './capture.js';
 import { toggleGateEditor } from './gate-editor.js';
 import { toggleBlackboxViewer } from './blackbox-viewer.js';
+import { toggleStepResponseView } from './step-response-view.js';
+import { toggleSpectralView } from './spectral-view.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio } from './wind-audio.js';
 import { togglePhotoMode } from './photo-mode.js';
@@ -254,6 +256,16 @@ export function handleActions(mergedActions, ctx) {
   // session and plots it in-app — no .bbl export / Explorer round-trip.
   if (mergedActions.toggleBlackboxViewer) {
     toggleBlackboxViewer({ getFrames: () => sim.get_blackbox_frames(getActiveDroneId()) });
+  }
+
+  // Step-response / tracking analysis panel (setpoint vs gyro, error, step curves).
+  if (mergedActions.toggleStepResponseView) {
+    toggleStepResponseView({ getFrames: () => sim.get_blackbox_frames(getActiveDroneId()) });
+  }
+
+  // Spectral / PSD analysis panel (FFT of gyro or D-term, noise floor, peak).
+  if (mergedActions.toggleSpectralView) {
+    toggleSpectralView({ getFrames: () => sim.get_blackbox_frames(getActiveDroneId()) });
   }
 
   if (mergedActions.toggleSettings) {

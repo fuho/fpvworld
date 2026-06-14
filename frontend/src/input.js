@@ -29,6 +29,8 @@ export const KEY_MAP = {
   'KeyH': 'toggleHud',
   'KeyX': 'cycleFpvFilter',
   'KeyJ': 'cycleTune',
+  'KeyT': 'toggleStepResponseView',  // step-response / tracking analysis (telem)
+  'Slash': 'toggleSpectralView',     // FFT / PSD spectral analysis (telem; was K — deconflicted)
   // --- Sprint features. In-flight toggles stay on keys (panels went menu-only);
   // all are also TX-mappable via ROLE_ACTIONS. ---
   'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
@@ -36,13 +38,13 @@ export const KEY_MAP = {
   'Semicolon': 'toggleAmbientAudio',  // island soundscape
   'Quote': 'cycleCinePreset',         // cinematic spectator cameras
   'KeyQ': 'toggleRenderQuality',      // render-quality / post-FX panel
-  'KeyO': 'togglePhotoMode',           // photo mode (pause + free camera + screenshot)
+  'KeyO': 'togglePhotoMode',          // photo mode (pause + free camera + screenshot)
   'Comma': 'screenshot',              // PNG screenshot
   'Period': 'toggleClipRecording',    // webm clip record
   'BracketLeft': 'toggleGhostRecord', // record a ghost run
   'BracketRight': 'toggleGhostPlay',  // race your ghost
   'Backslash': 'raceReset',           // restart the lap timer
-  'KeyK': 'toggleKeymapView',     // searchable keymap + rebinding panel
+  'KeyK': 'toggleKeymapView',         // keymap view + rebinding panel (ux)
   'Digit1': 'selectDrone0',
   'Digit2': 'selectDrone1',
   'Digit3': 'selectDrone2',
