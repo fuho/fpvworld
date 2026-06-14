@@ -260,11 +260,19 @@ tests pass; wasm builds.
 ### Epic 4 — Validation harness scaffold (`epic/4-harness`) — SCOPE-LIMITED THIS RUN
 **Read:** `rust/src/blackbox.rs`, `rust/tests/validation_*.rs`, and the headless-build setup
 ([[headless-physics-harness]] context: native cdylib+rlib already build).
-**Do (scaffold only):** Add a headless test/example that (a) pins a drone, sweeps throttle 0→100%
+**Do (scaffold):** Add a headless test/example that (a) pins a drone, sweeps throttle 0→100%
 over ~10 s, and exports a `.bbl` (or CSV) of `bb_gyro`; and (b) a filter-bite assertion: D-term (or
 motor-duty) RMS with gyro/D-term LPFs disabled ≫ with them enabled, once Epic 1 noise is present.
-**Out of scope this run:** UIUC/MQTB dataset ingestion and coefficient fitting (needs external data
-not fetchable AFK) — leave a stub + TODO doc.
+**Do (calibration — data is now staged locally, see [datasets/DATASETS.md](datasets/DATASETS.md)):**
+(c) Parse the UIUC advance-ratio sweeps in `datasets/uiuc-propeller/quad-props-3in-5in/` (`J CT CP eta`
+columns) and fit a `C_T(J)` / `C_P(J)` polynomial — this is the surrogate shape Epics 3/7 need.
+**Respect the Reynolds caveat in DATASETS.md:** UIUC props are tested at 1.5–7k RPM, our quads at
+20–30k — use the *shape*, not absolute coefficients. (d) Parse the MQTB tables in `datasets/mqtb/`
+(`<td class="thrust|amps|volts|rpms">` cells, throttle points 100/75/50/25/idle) and add a
+steady-state cross-check of the electrical motor model (thrust/current/RPM near the bench points at
+matched voltage/throttle). **Out of scope:** motor inertia `J` from transients (MQTB has no
+spin-up series) and any real-blackbox spectrogram match (needs a real quad log) — leave both as
+documented TODOs, do not fabricate.
 **Gotchas:** this epic only becomes meaningful after Epic 1 is merged; sequence it last among the
 ready epics. Keep it a test/example, not a change to flight code.
 **Done:** the sweep export runs headless and produces a file; the filter-bite assertion passes with

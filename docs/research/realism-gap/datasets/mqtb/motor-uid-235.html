@@ -1,0 +1,353 @@
+<html>
+<head>
+  <title>MQTB - Motor Data: Xilo 2207 2550kv</title>
+  <link rel="stylesheet" type="text/css" href="summarystyle.css">
+  <!-- Plotly.js -->
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <script   src="https://code.jquery.com/jquery-1.12.4.min.js"   integrity="sha256-ZosEbRLbNQzLpnKIkEdrPv7lOy9C27hHQ+Xp8a4MxAQ="   crossorigin="anonymous"></script>
+
+<script>
+
+var processPHP = "https://datarecorder.miniquadtestbench.com/admin/getdata.php";
+$(function(){
+  getSummaryChart(2000);
+  getSummaryChart(1750);
+  getSummaryChart(1500);
+  getSummaryChart(1250);
+  getSummaryChart(1100);
+});
+function getSummaryChart(chartName) {
+  var chartDomain = [0.15, 0.87];
+  if (chartName == 2000) {
+    chartDomain = [0.10, 0.91];
+  }
+  $('#summaryChart'+chartName).append($("#loading").html());
+  var motorTitle = "Xilo 2207 2550kv";
+  $.ajax({
+    url: processPHP,
+    dataType: "jsonp",
+    data: {
+        action: "getsummarychart",
+        motoruid: 235,
+        summary: chartName,
+        hidenames: true
+    }
+  }).done(function(responseData){
+    var layout = {
+      showlegend: false,
+      title: motorTitle+" - "+chartName,
+      font: {
+        family: 'sans-serif',
+        size: 10,
+        color: '#000'
+      },
+      margin : {
+        b: 120
+      },
+      barmode : 'group',
+      bargap: 0.05,
+      bargroupgap: 0.1,
+      xaxis: {
+        tickangle: -45,
+        domain: chartDomain,
+        fixedrange: true
+      },
+      yaxis: {
+        title: "Thrust(g)",
+        fixedrange: true
+      },
+      yaxis2: {
+          title: 'Amps',
+          anchor: 'x',
+          overlaying: 'y',
+          side: 'right',
+          fixedrange: true
+
+      },
+      yaxis3: {
+          title: 'Volts',
+          anchor: 'free',
+          overlaying: 'y',
+          side: 'right',
+          position: 0.99,
+          fixedrange: true
+      },
+      yaxis4: {
+        title: 'Efficiency(g/W)',
+        anchor: "free",
+        overlaying: 'y',
+        side: 'left',
+        position:0.00,
+        fixedrange: true
+      }
+
+    };
+    $("#summaryChart"+chartName+" .blur").remove();
+    Plotly.newPlot('summaryChart'+ chartName, responseData.summary[chartName], layout);
+  }).fail(function(jqXHR, textStatus){
+    console.log("Failed! Response: ",textStatus);
+  });
+}
+</script>
+</head>
+
+<body>
+<div id="header"><img src="https://www.miniquadtestbench.com/assets/themes/mqtb/images/full_logo.svg" /></div>
+<h1>Xilo 2207 2550kv</h1>
+<!--Array
+(
+    [12] => 2572
+)
+--><div id="motorInfo">
+  <h2>
+      Tested KV:	2570kv	<br />
+      Weight:	30.6g <br />
+      Stator: 22mm x 7mm
+  </h2>
+
+  <h3>Test Environment:</h3>
+
+  <div class="indent">
+      <strong>XRotor 40A ESC</strong>	<br />
+      <div class="indent">
+      Timing: Med-high 	<br />
+      Dither: 7<br />
+      PWM: Damped Light<br />
+      </div>
+    <br />
+    Venom 60A Power Supply		<br />
+    2Farad Caps x2 in Series<br />
+
+    <h4>Custom Datalogger	</h4>
+        TI TivaC Launchpad<br />
+    		Allegro ACS758-200B<br />
+    		Voltage Divider<br />
+    		EagleTree eRPM Sensor<br />
+    		Custom Thrust Stand w/ HX711<br />
+    		4 ms logging rate<br />
+
+    <h4>Atmospheric Data (Typical)</h4>
+    	Barometric pressure:		29-30 in<br />
+    	Ambient Temperature:		70-74 deg F<br />
+    	Humidity:		50-60%<br />
+  </div>
+  <img id="badge" src="https://www.miniquadtestbench.com/assets/themes/mqtb/images/logo.svg" />
+</div>
+<div id="summaryChart2000" class="chart"><!-- Plotly chart will be drawn inside this DIV --></div>
+  <table class="main">
+  <tr class="header">
+    <td class="title">100%</td>
+    <td rowspan="1" colspan="2" class="thrust">Thrust (g)</td>
+    <td rowspan="1" colspan="2" class="amps">Current (A)</td>
+    <td rowspan="1" colspan="2" class="volts">Voltage</td>
+    <td rowspan="1" colspan="3" class="rpms">High RPM Pass</td>
+    <td rowspan="1" colspan="2" class="efficiency">Efficiency</td>
+  </tr>
+  <tr class="subheader">
+    <td>Prop Tested:</td>
+    <td class="thrust">Max(g)</td>
+    <td class="thrust">Avg Max(g)*</td>
+    <td class="amps">Max (A)</td>
+    <td class="amps">Avg Max(A)*</td>
+    <td class="volts">Avg Min(V)*</td>
+    <td class="volts">Max(V)</td>
+    <td class="rpms">Max</td>
+    <td class="rpms">Min</td>
+    <td class="rpms">Avg Max*</td>
+    <td class="efficiency">Watts</td>
+    <td class="efficiency">G/W</td>
+  </tr><tr>
+              <td>HQ v1s 5x4x3</td><td class="thrust">1340</td>
+              <td class="thrust">1321</td>
+              <td class="amps">165.31</td>
+              <td class="amps">34.98</td>
+              <td class="volts">15.33</td>
+              <td class="volts">16.14</td>
+              <td class="rpms">34702</td>
+              <td class="rpms">33222</td>
+              <td class="rpms">33675</td>
+              <td class="efficiency">536</td>
+              <td class="efficiency">2.5</td>
+          </tr><tr>
+              <td>DAL Cyclone 5x4x3</td><td class="thrust">1410</td>
+              <td class="thrust">1399</td>
+              <td class="amps">157.45</td>
+              <td class="amps">40.23</td>
+              <td class="volts">15.26</td>
+              <td class="volts">16.14</td>
+              <td class="rpms">33094</td>
+              <td class="rpms">31746</td>
+              <td class="rpms">32279</td>
+              <td class="efficiency">614</td>
+              <td class="efficiency">2.3</td>
+          </tr><tr>
+              <td>HQ v1s 5x4x4PC</td><td class="thrust">1420</td>
+              <td class="thrust">1412</td>
+              <td class="amps">161.63</td>
+              <td class="amps">40.59</td>
+              <td class="volts">15.22</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">33351</td>
+              <td class="rpms">31512</td>
+              <td class="rpms">32198</td>
+              <td class="efficiency">618</td>
+              <td class="efficiency">2.3</td>
+          </tr><tr>
+              <td>T-Motor 5143 5.1x4.3x3</td><td class="thrust">1474</td>
+              <td class="thrust">1448</td>
+              <td class="amps">152</td>
+              <td class="amps">46.36</td>
+              <td class="volts">15.09</td>
+              <td class="volts">16.16</td>
+              <td class="rpms">31282</td>
+              <td class="rpms">29865</td>
+              <td class="rpms">30404</td>
+              <td class="efficiency">699</td>
+              <td class="efficiency">2.1</td>
+          </tr><tr>
+              <td>HQ  5x4x3GF</td><td class="thrust">1454</td>
+              <td class="thrust">1450</td>
+              <td class="amps">168.09</td>
+              <td class="amps">40.9</td>
+              <td class="volts">15.21</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">32967</td>
+              <td class="rpms">31512</td>
+              <td class="rpms">32121</td>
+              <td class="efficiency">622</td>
+              <td class="efficiency">2.3</td>
+          </tr><tr>
+              <td>HQ v1s 5x4.3x3PC</td><td class="thrust">1481</td>
+              <td class="thrust">1463</td>
+              <td class="amps">152.63</td>
+              <td class="amps">42.28</td>
+              <td class="volts">15.18</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">33094</td>
+              <td class="rpms">30943</td>
+              <td class="rpms">31696</td>
+              <td class="efficiency">642</td>
+              <td class="efficiency">2.3</td>
+          </tr><tr>
+              <td>DAL Cyclone 5x4.5x3</td><td class="thrust">1507</td>
+              <td class="thrust">1490</td>
+              <td class="amps">163.91</td>
+              <td class="amps">44.14</td>
+              <td class="volts">15.13</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">31982</td>
+              <td class="rpms">30395</td>
+              <td class="rpms">31014</td>
+              <td class="efficiency">668</td>
+              <td class="efficiency">2.2</td>
+          </tr><tr>
+              <td>HQ v1s 5x4.5x3</td><td class="thrust">1541</td>
+              <td class="thrust">1528</td>
+              <td class="amps">178.61</td>
+              <td class="amps">45.21</td>
+              <td class="volts">15.11</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">31628</td>
+              <td class="rpms">30075</td>
+              <td class="rpms">30640</td>
+              <td class="efficiency">683</td>
+              <td class="efficiency">2.2</td>
+          </tr><tr>
+              <td>HQ v1s 5x4.8x3</td><td class="thrust">1555</td>
+              <td class="thrust">1534</td>
+              <td class="amps">168.98</td>
+              <td class="amps">46.25</td>
+              <td class="volts">15.09</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">31746</td>
+              <td class="rpms">29761</td>
+              <td class="rpms">30346</td>
+              <td class="efficiency">698</td>
+              <td class="efficiency">2.2</td>
+          </tr><tr>
+              <td>Lumenier Buttercutter 5x5x3</td><td class="thrust">1577</td>
+              <td class="thrust">1554</td>
+              <td class="amps">166.19</td>
+              <td class="amps">46.83</td>
+              <td class="volts">15.06</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">31055</td>
+              <td class="rpms">29658</td>
+              <td class="rpms">30180</td>
+              <td class="efficiency">705</td>
+              <td class="efficiency">2.2</td>
+          </tr><tr>
+              <td>DAL Cyclone 5x4.6x3</td><td class="thrust">1587</td>
+              <td class="thrust">1562</td>
+              <td class="amps">177.98</td>
+              <td class="amps">48.95</td>
+              <td class="volts">15.02</td>
+              <td class="volts">16.15</td>
+              <td class="rpms">30721</td>
+              <td class="rpms">28957</td>
+              <td class="rpms">29499</td>
+              <td class="efficiency">735</td>
+              <td class="efficiency">2.1</td>
+          </tr></table><div class="spacer"></div><div id="summaryChart1750" class="chart"><!-- Plotly chart will be drawn inside this DIV --></div>
+        <table>
+        <tr class="header">
+          <td class="title">75%</td>
+          <td class="thrust">Thrust (g)</td>
+          <td class="amps">Amps</td>
+          <td class="volts">Volts</td>
+          <td class="rpms">RPMs</td>
+          <td class="efficiency">Watts</td>
+          <td class="efficiency">G/W</td>
+        </tr><tr><td>HQ v1s 5x4x3</td><td class="thrust">888</td><td class="amps">19.99</td><td class="volts">15.7</td><td class="rpms">27103</td><td class="efficiency">314</td><td class="efficiency">2.8</td></tr><tr><td>DAL Cyclone 5x4x3</td><td class="thrust">934</td><td class="amps">22.18</td><td class="volts">15.65</td><td class="rpms">26500</td><td class="efficiency">347</td><td class="efficiency">2.7</td></tr><tr><td>HQ v1s 5x4x4PC</td><td class="thrust">963</td><td class="amps">23.13</td><td class="volts">15.64</td><td class="rpms">26130</td><td class="efficiency">362</td><td class="efficiency">2.7</td></tr><tr><td>HQ  5x4x3GF</td><td class="thrust">970</td><td class="amps">22.65</td><td class="volts">15.65</td><td class="rpms">26399</td><td class="efficiency">354</td><td class="efficiency">2.7</td></tr><tr><td>HQ v1s 5x4.3x3PC</td><td class="thrust">986</td><td class="amps">23.74</td><td class="volts">15.62</td><td class="rpms">26048</td><td class="efficiency">371</td><td class="efficiency">2.7</td></tr><tr><td>T-Motor 5143 5.1x4.3x3</td><td class="thrust">988</td><td class="amps">25.42</td><td class="volts">15.58</td><td class="rpms">25497</td><td class="efficiency">396</td><td class="efficiency">2.5</td></tr><tr><td>DAL Cyclone 5x4.5x3</td><td class="thrust">1009</td><td class="amps">24.68</td><td class="volts">15.6</td><td class="rpms">25737</td><td class="efficiency">385</td><td class="efficiency">2.6</td></tr><tr><td>HQ v1s 5x4.5x3</td><td class="thrust">1029</td><td class="amps">25.07</td><td class="volts">15.59</td><td class="rpms">25622</td><td class="efficiency">391</td><td class="efficiency">2.6</td></tr><tr><td>Lumenier Buttercutter 5x5x3</td><td class="thrust">1054</td><td class="amps">25.65</td><td class="volts">15.57</td><td class="rpms">25508</td><td class="efficiency">399</td><td class="efficiency">2.6</td></tr><tr><td>HQ v1s 5x4.8x3</td><td class="thrust">1059</td><td class="amps">26.32</td><td class="volts">15.57</td><td class="rpms">25166</td><td class="efficiency">410</td><td class="efficiency">2.6</td></tr><tr><td>DAL Cyclone 5x4.6x3</td><td class="thrust">1082</td><td class="amps">27.3</td><td class="volts">15.54</td><td class="rpms">25004</td><td class="efficiency">424</td><td class="efficiency">2.6</td></tr></table><div class="spacer"></div><div id="summaryChart1500" class="chart"><!-- Plotly chart will be drawn inside this DIV --></div>
+        <table>
+        <tr class="header">
+          <td class="title">50%</td>
+          <td class="thrust">Thrust (g)</td>
+          <td class="amps">Amps</td>
+          <td class="volts">Volts</td>
+          <td class="rpms">RPMs</td>
+          <td class="efficiency">Watts</td>
+          <td class="efficiency">G/W</td>
+        </tr><tr><td>HQ v1s 5x4x3</td><td class="thrust">474</td><td class="amps">9.09</td><td class="volts">15.94</td><td class="rpms">19574</td><td class="efficiency">145</td><td class="efficiency">3.3</td></tr><tr><td>DAL Cyclone 5x4x3</td><td class="thrust">483</td><td class="amps">9.64</td><td class="volts">15.94</td><td class="rpms">19422</td><td class="efficiency">154</td><td class="efficiency">3.1</td></tr><tr><td>HQ v1s 5x4x4PC</td><td class="thrust">519</td><td class="amps">10.27</td><td class="volts">15.94</td><td class="rpms">18994</td><td class="efficiency">164</td><td class="efficiency">3.2</td></tr><tr><td>HQ  5x4x3GF</td><td class="thrust">526</td><td class="amps">9.98</td><td class="volts">15.94</td><td class="rpms">19189</td><td class="efficiency">159</td><td class="efficiency">3.3</td></tr><tr><td>T-Motor 5143 5.1x4.3x3</td><td class="thrust">526</td><td class="amps">10.68</td><td class="volts">15.92</td><td class="rpms">18839</td><td class="efficiency">170</td><td class="efficiency">3.1</td></tr><tr><td>HQ v1s 5x4.3x3PC</td><td class="thrust">527</td><td class="amps">10.37</td><td class="volts">15.93</td><td class="rpms">18980</td><td class="efficiency">165</td><td class="efficiency">3.2</td></tr><tr><td>DAL Cyclone 5x4.5x3</td><td class="thrust">536</td><td class="amps">10.58</td><td class="volts">15.92</td><td class="rpms">18878</td><td class="efficiency">168</td><td class="efficiency">3.2</td></tr><tr><td>HQ v1s 5x4.5x3</td><td class="thrust">540</td><td class="amps">10.65</td><td class="volts">15.92</td><td class="rpms">18875</td><td class="efficiency">170</td><td class="efficiency">3.2</td></tr><tr><td>Lumenier Buttercutter 5x5x3</td><td class="thrust">554</td><td class="amps">10.66</td><td class="volts">15.92</td><td class="rpms">18862</td><td class="efficiency">170</td><td class="efficiency">3.3</td></tr><tr><td>HQ v1s 5x4.8x3</td><td class="thrust">569</td><td class="amps">11.28</td><td class="volts">15.91</td><td class="rpms">18533</td><td class="efficiency">179</td><td class="efficiency">3.2</td></tr><tr><td>DAL Cyclone 5x4.6x3</td><td class="thrust">571</td><td class="amps">11.4</td><td class="volts">15.9</td><td class="rpms">18440</td><td class="efficiency">181</td><td class="efficiency">3.2</td></tr></table><div class="spacer"></div><div id="summaryChart1250" class="chart"><!-- Plotly chart will be drawn inside this DIV --></div>
+        <table>
+        <tr class="header">
+          <td class="title">25%</td>
+          <td class="thrust">Thrust (g)</td>
+          <td class="amps">Amps</td>
+          <td class="volts">Volts</td>
+          <td class="rpms">RPMs</td>
+          <td class="efficiency">Watts</td>
+          <td class="efficiency">G/W</td>
+        </tr><tr><td>DAL Cyclone 5x4x3</td><td class="thrust">156</td><td class="amps">3.17</td><td class="volts">16.08</td><td class="rpms">11454</td><td class="efficiency">51</td><td class="efficiency">3.1</td></tr><tr><td>HQ v1s 5x4x3</td><td class="thrust">157</td><td class="amps">3.03</td><td class="volts">16.07</td><td class="rpms">11433</td><td class="efficiency">49</td><td class="efficiency">3.2</td></tr><tr><td>T-Motor 5143 5.1x4.3x3</td><td class="thrust">173</td><td class="amps">3.41</td><td class="volts">16.09</td><td class="rpms">11307</td><td class="efficiency">55</td><td class="efficiency">3.2</td></tr><tr><td>HQ v1s 5x4x4PC</td><td class="thrust">179</td><td class="amps">3.33</td><td class="volts">16.08</td><td class="rpms">11332</td><td class="efficiency">54</td><td class="efficiency">3.3</td></tr><tr><td>HQ v1s 5x4.3x3PC</td><td class="thrust">181</td><td class="amps">3.33</td><td class="volts">16.08</td><td class="rpms">11333</td><td class="efficiency">54</td><td class="efficiency">3.4</td></tr><tr><td>HQ v1s 5x4.5x3</td><td class="thrust">182</td><td class="amps">3.37</td><td class="volts">16.08</td><td class="rpms">11307</td><td class="efficiency">54</td><td class="efficiency">3.4</td></tr><tr><td>DAL Cyclone 5x4.5x3</td><td class="thrust">183</td><td class="amps">3.39</td><td class="volts">16.08</td><td class="rpms">11330</td><td class="efficiency">54</td><td class="efficiency">3.4</td></tr><tr><td>HQ  5x4x3GF</td><td class="thrust">187</td><td class="amps">3.32</td><td class="volts">16.09</td><td class="rpms">11296</td><td class="efficiency">53</td><td class="efficiency">3.5</td></tr><tr><td>Lumenier Buttercutter 5x5x3</td><td class="thrust">188</td><td class="amps">3.41</td><td class="volts">16.08</td><td class="rpms">11305</td><td class="efficiency">55</td><td class="efficiency">3.4</td></tr><tr><td>DAL Cyclone 5x4.6x3</td><td class="thrust">199</td><td class="amps">3.55</td><td class="volts">16.08</td><td class="rpms">11181</td><td class="efficiency">57</td><td class="efficiency">3.5</td></tr><tr><td>HQ v1s 5x4.8x3</td><td class="thrust">199</td><td class="amps">3.6</td><td class="volts">16.08</td><td class="rpms">11170</td><td class="efficiency">58</td><td class="efficiency">3.4</td></tr></table><div class="spacer"></div><div id="summaryChart1100" class="chart"><!-- Plotly chart will be drawn inside this DIV --></div>
+        <table>
+        <tr class="header">
+          <td class="title">IDLE</td>
+          <td class="thrust">Thrust (g)</td>
+          <td class="amps">Amps</td>
+          <td class="volts">Volts</td>
+          <td class="rpms">RPMs</td>
+          <td class="efficiency">Watts</td>
+          <td class="efficiency">G/W</td>
+        </tr><tr><td>DAL Cyclone 5x4x3</td><td class="thrust">40</td><td class="amps">1.35</td><td class="volts">16.12</td><td class="rpms">6021</td><td class="efficiency">22</td><td class="efficiency">1.8</td></tr><tr><td>HQ v1s 5x4x3</td><td class="thrust">41</td><td class="amps">1.35</td><td class="volts">16.11</td><td class="rpms">6010</td><td class="efficiency">22</td><td class="efficiency">1.9</td></tr><tr><td>T-Motor 5143 5.1x4.3x3</td><td class="thrust">44</td><td class="amps">1.39</td><td class="volts">16.13</td><td class="rpms">6006</td><td class="efficiency">22</td><td class="efficiency">1.9</td></tr><tr><td>HQ v1s 5x4.3x3PC</td><td class="thrust">46</td><td class="amps">1.44</td><td class="volts">16.13</td><td class="rpms">5969</td><td class="efficiency">23</td><td class="efficiency">2</td></tr><tr><td>HQ v1s 5x4.5x3</td><td class="thrust">47</td><td class="amps">1.4</td><td class="volts">16.13</td><td class="rpms">6008</td><td class="efficiency">23</td><td class="efficiency">2.1</td></tr><tr><td>HQ v1s 5x4x4PC</td><td class="thrust">47</td><td class="amps">1.51</td><td class="volts">16.13</td><td class="rpms">6005</td><td class="efficiency">24</td><td class="efficiency">1.9</td></tr><tr><td>Lumenier Buttercutter 5x5x3</td><td class="thrust">48</td><td class="amps">1.46</td><td class="volts">16.12</td><td class="rpms">6023</td><td class="efficiency">23</td><td class="efficiency">2</td></tr><tr><td>DAL Cyclone 5x4.5x3</td><td class="thrust">49</td><td class="amps">1.4</td><td class="volts">16.12</td><td class="rpms">6004</td><td class="efficiency">23</td><td class="efficiency">2.1</td></tr><tr><td>HQ  5x4x3GF</td><td class="thrust">51</td><td class="amps">1.41</td><td class="volts">16.13</td><td class="rpms">6023</td><td class="efficiency">23</td><td class="efficiency">2.3</td></tr><tr><td>DAL Cyclone 5x4.6x3</td><td class="thrust">53</td><td class="amps">1.51</td><td class="volts">16.12</td><td class="rpms">5994</td><td class="efficiency">24</td><td class="efficiency">2.2</td></tr><tr><td>HQ v1s 5x4.8x3</td><td class="thrust">53</td><td class="amps">1.51</td><td class="volts">16.13</td><td class="rpms">5956</td><td class="efficiency">24</td><td class="efficiency">2.2</td></tr></table></table><div class="spacer"></div><script>
+  (function(i,s,o,g,r,a,m){i['GoogleAnalyticsObject']=r;i[r]=i[r]||function(){
+  (i[r].q=i[r].q||[]).push(arguments)},i[r].l=1*new Date();a=s.createElement(o),
+  m=s.getElementsByTagName(o)[0];a.async=1;a.src=g;m.parentNode.insertBefore(a,m)
+  })(window,document,'script','//www.google-analytics.com/analytics.js','ga');
+
+  ga('create', 'UA-763624-13', 'auto');
+  ga('send', 'pageview');
+
+</script>
+<div id="loading" class="chart">
+        <div class="blur">
+          <div class="spinner">
+            <div class="rect1"></div>
+            <div class="rect2"></div>
+            <div class="rect3"></div>
+            <div class="rect4"></div>
+            <div class="rect5"></div>
+          </div>
+        </div>
+  </div>
+</body>
+</html>
