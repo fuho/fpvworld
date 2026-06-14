@@ -53,6 +53,19 @@ const BF_FEATURE_FIELDS = [
   ['d_min_advance',   'D-min advance',   1,    '',    0,  200,  20],
 ];
 
+// ESC knobs: throttle_curve (expo map) and braking (active braking strength).
+// These live on config.esc, not config.fc.
+// [esc key, label, step, unit, min, max, default, description]
+const ESC_FIELDS = [
+  // throttle_curve: exponent for collective throttle expo map.
+  // 1.0 = linear (no curve), >1 = gentler low-end (more resolution at hover),
+  // <1 = aggressive (more top-end punch). Applies before the mixer.
+  ['throttle_curve', 'Thr curve', 0.05, '', 0.5, 3.0, 1.0],
+  // braking: 0 = coast (motor spins down via inertia only),
+  // 1 = hard brake (ESC actively pulls duty below slewed trajectory on chop).
+  ['braking',        'Braking',   0.1,  '', 0.0, 1.0, 0.0],
+];
+
 let panelEl = null;
 let visible = false;
 let lastGetConfig = null;
@@ -174,6 +187,22 @@ function render(getConfig, applyConfig) {
   }
   html += '</div>';
 
+  // ESC section: throttle_curve and braking. Lives on config.esc.
+  // throttle_curve: collective expo map applied before the mixer
+  //   (ESC-side; see BETAFLIGHT_ALIGNMENT.md C3 note — differs from BF thr_mid/thr_expo).
+  // braking: 0 = coast, 1 = hard brake on throttle chop.
+  const esc = config.esc || {};
+  html += '<div class="panel-section"><div class="panel-section-title">ESC</div>';
+  for (const [key, label, step, unit, min, max, dflt] of ESC_FIELDS) {
+    const val = (esc[key] !== undefined && esc[key] !== null) ? esc[key] : dflt;
+    html += `<div class="config-row">`;
+    html += `<span class="config-label">${label}</span>`;
+    html += `<input type="number" class="tuning-input" id="tune-esc-${key}" value="${val}" step="${step}" min="${min}" max="${max}">`;
+    html += `<span class="config-unit">${unit}</span>`;
+    html += `</div>`;
+  }
+  html += '</div>';
+
   html += '<div class="panel-section">';
   html += '<button id="tuning-apply" class="tuning-btn">Apply</button> ';
   html += '<button id="tuning-revert" class="tuning-btn">Reload</button>';
@@ -277,6 +306,16 @@ function render(getConfig, applyConfig) {
       if (!Number.isFinite(v)) continue;
       v = Math.max(min, Math.min(max, v));
       fresh.fc[key] = v;
+    }
+    // Collect ESC knobs (live on config.esc, not config.fc).
+    if (!fresh.esc) fresh.esc = {};
+    for (const [key, , , , min, max] of ESC_FIELDS) {
+      const el = panelEl.querySelector(`#tune-esc-${key}`);
+      if (!el) continue;
+      let v = parseFloat(el.value);
+      if (!Number.isFinite(v)) continue;
+      v = Math.max(min, Math.min(max, v));
+      fresh.esc[key] = v;
     }
     const status = panelEl.querySelector('#tuning-status');
     try {

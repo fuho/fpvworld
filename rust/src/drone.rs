@@ -190,6 +190,12 @@ pub struct EscConfig {
     pub max_throttle: f64,
     pub throttle_curve: f64,
     pub response_time: f64,
+    /// Active-braking strength: 0 = coast, 1 = hard brake.
+    /// When the ESC is spinning down (commanded < slewed), a braking=1 ESC
+    /// applies an extra pull-down proportional to the speed error, shortening
+    /// the spin-down time beyond what passive coast allows.
+    #[serde(default)]
+    pub braking: f64,
 }
 
 impl Default for EscConfig {
@@ -200,6 +206,7 @@ impl Default for EscConfig {
             max_throttle: 1.0,
             throttle_curve: 1.0,
             response_time: 0.02,
+            braking: 0.0,
         }
     }
 }

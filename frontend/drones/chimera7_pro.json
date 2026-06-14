@@ -59,10 +59,11 @@
   },
   "esc": {
     "deadband": 0.02,
-    "min_throttle": 0.05,
+    "min_throttle": 0.04,
     "max_throttle": 1.0,
     "throttle_curve": 2.0,
-    "response_time": 0.02
+    "response_time": 0.003,
+    "braking": 0.0
   },
   "total_mass_g": 1621.0,
   "drag_coefficient": 1.2,
