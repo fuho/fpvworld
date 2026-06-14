@@ -142,8 +142,6 @@ const GROUND_RESTITUTION: f64 = 0.25;
 const GROUND_BOUNCE_MIN_SPEED: f64 = 1.0;
 /// Speed into the surface that counts as a crash (~0.6 m drop).
 const CRASH_IMPACT_SPEED: f64 = 3.5;
-/// Total speed at ground contact that counts as a crash even when shallow.
-const CRASH_TOTAL_SPEED: f64 = 9.0;
 /// Touching down tilted past ~72 deg means the props hit first.
 const CRASH_TILT_UP_Z: f64 = 0.3;
 const CRASH_TILT_MIN_SPEED: f64 = 1.0;
@@ -625,6 +623,15 @@ impl RealisticPhysics {
         let ocv = self.battery.open_circuit_voltage(remaining);
         let avionics_current = self.config.avionics_power_w / ocv.max(1.0);
 
+        // The pack sag is solved against the raw FC mix (pre-ESC), not the
+        // post-ESC duty the motors run on. This is a deliberate, second-order
+        // inconsistency: the *actual* per-motor current draw and battery drain
+        // are computed downstream from the real `esc_duties` + this voltage, so
+        // SoC accounting stays correct. Solving the shared pack voltage against
+        // the ESC's slewed/braked duties instead couples the battery into the
+        // rate loop and measurably erodes its phase margin (amplifies the hover
+        // limit cycle and cuts rate authority) — the whole flight tune is built
+        // against the mix-referenced voltage. Keep it referenced to mix.
         let mut conductance = 0.0;
         let mut bemf_feed = 0.0;
         for (i, motor) in self.motors_elec.iter().enumerate() {
@@ -659,7 +666,9 @@ impl RealisticPhysics {
         self.update_propwash(dt);
 
         // ESC layer: deadband, PT1 slew, active braking, duty clamp.
-        // mix is the FC+airmode output [0, 1]; esc_duties replaces duty below.
+        // mix is the FC+airmode output [0, 1]; esc_duties is what each motor
+        // actually runs on (the voltage above is intentionally still mix-based —
+        // see the conductance comment).
         let esc_duties = self.esc.step(&self.config.esc, mix, dt);
 
         let mut total_current = avionics_current;
@@ -673,8 +682,14 @@ impl RealisticPhysics {
             let local_inflow =
                 axial_inflow + omega_body.cross(self.config.motors[i].position).z;
             // Applied before the turtle-mode thrust sign flip; the >= 0
-            // clamp keeps the reversed-thrust math sane.
-            let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
+            // clamp keeps the reversed-thrust math sane. At ~0 rpm the pitch
+            // speed is meaningless (and thrust is ~0 anyway), so unloading is
+            // neutral rather than a divide-driven clamp artifact.
+            let inflow_factor = if pitch_speed > 1e-3 {
+                (1.0 - local_inflow / pitch_speed).clamp(0.0, 1.15)
+            } else {
+                1.0
+            };
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
             motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
             motor.current_draw_a = out.battery_current_a;
@@ -916,11 +931,14 @@ impl RealisticPhysics {
         let turtling = self.state.turtle_mode && self.state.armed;
         let splash = contacts.iter().any(|c| c.splash);
         if touchdown && !self.state.god_mode {
+            // Crash energy is the speed *into* the surface (closing speed along
+            // the contact normal), not raw total speed — a fast, level skim that
+            // merely grazes terrain has near-zero closing speed and should
+            // survive, while a head-on hit still registers a high `impact`.
             let hard_normal = impact > CRASH_IMPACT_SPEED;
-            let hard_total = vel.length() > CRASH_TOTAL_SPEED;
             let props_first =
                 up.dot(contacts[0].n) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
-            if splash || (!turtling && (hard_normal || hard_total || props_first)) {
+            if splash || (!turtling && (hard_normal || props_first)) {
                 self.state.crashed = true;
                 self.state.armed = false;
             }

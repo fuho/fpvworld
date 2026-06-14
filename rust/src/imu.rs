@@ -47,6 +47,9 @@ pub struct Imu {
     delay_buffer: VecDeque<DVec3>,
     delay_samples: usize,
     rng: Rng,
+    /// Original seed, kept so `reset()` can restore the noise stream — otherwise
+    /// the gyro noise diverges across arm/reset and breaks replay determinism.
+    seed: u64,
 }
 
 impl Imu {
@@ -61,6 +64,7 @@ impl Imu {
             delay_buffer: VecDeque::new(),
             delay_samples: 2, // ~2 ms at 1 kHz
             rng: Rng(seed | 1),
+            seed,
         }
     }
 
@@ -92,6 +96,8 @@ impl Imu {
             f.reset();
         }
         self.delay_buffer.clear();
+        // Restore the noise stream so a reset flight replays bit-for-bit.
+        self.rng = Rng::new(self.seed);
     }
 }
 
