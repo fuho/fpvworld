@@ -8,6 +8,7 @@ import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow } from './window-chrome.js';
+import { getHudColors } from './hud-colors.js';
 
 let el = null;
 let lastUpdateMs = 0;
@@ -97,8 +98,9 @@ export function updateRaceHud(snap, nowMs) {
   const status = snap.running ? '' : ' (cross gate 1 to start)';
   const modePrefix = raceModeLabel ? `${raceModeLabel} — ` : '';
 
+  const { COLOR_OK, COLOR_WARN } = getHudColors();
   node.innerHTML = [
-    `<div style="color:#ffaa00">${modePrefix}RACE — gate ${gateLabel}${status}</div>`,
+    `<div style="color:${COLOR_WARN}">${modePrefix}RACE — gate ${gateLabel}${status}</div>`,
     `<div>CUR : ${cur}</div>`,
     `<div>LAST: ${last}</div>`,
     `<div>BEST: ${best}  (laps ${snap.lapCount})</div>`,
@@ -151,6 +153,7 @@ export function updateSectorHud(sectors, nowMs) {
     return;
   }
 
+  const { COLOR_OK, COLOR_CRIT, COLOR_DIM } = getHudColors();
   const visible = sectors.slice(-3);
   container.innerHTML = visible.map((s, i) => {
     const t = formatLapTime(s.sectorMs);
@@ -158,8 +161,8 @@ export function updateSectorHud(sectors, nowMs) {
       ? formatSplitDelta(s.deltaMs)
       : '';
     const deltaColor = (s.deltaMs !== null && s.deltaMs !== undefined)
-      ? (s.deltaMs <= 0 ? '#00ff88' : '#ff4444')
-      : '#00e0ff';
+      ? (s.deltaMs <= 0 ? COLOR_OK : COLOR_CRIT)
+      : COLOR_DIM;
     const sectorIndex = sectors.length - visible.length + i + 1;
     return `<div>S${sectorIndex}: ${t}` +
       (delta ? ` <span style="color:${deltaColor}">${delta}</span>` : '') +

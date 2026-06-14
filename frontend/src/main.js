@@ -59,6 +59,8 @@ import { newBuffer, appendSample, poseFromState } from './ghost.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
+// --- Accessibility sprint ---
+import { initA11y } from './a11y.js';
 // --- EPIC-REPLAY sprint ---
 import { createRecorder } from './replay-recorder.js';
 import { createPlayer } from './replay-player.js';
@@ -133,6 +135,7 @@ async function main() {
   installGlobalErrorHandlers();
 
   sim = await initWasm();
+  initA11y(); // restore UI scale + colorblind palette from localStorage before first frame
   initInput();
   // '?' opens the controls/keybindings reference; the Radio column reads the
   // live mapping each render, so remaps show without a refresh.
