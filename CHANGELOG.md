@@ -10,6 +10,42 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+### Fixed
+- **Deep-dive bug sweep.** Multi-agent review of the Rust sim + JS frontend;
+  fixes verified against source and covered by tests (cargo 196 lib + frontend
+  790, all green).
+  - **Best laps were keyed by drone name only** (`course-store.js`), so flying a
+    second course on the same drone compared against and overwrote the first
+    course's record. Now keyed per course × drone; `main.js` re-seeds the PB on
+    course *or* drone change (was drone-only) and saves under the course key.
+    One-time PB reset (no migration of the old drone-only keys). New
+    `course-store.test.js`.
+  - **Physics loop had no step-drop escape** (`main.js`): a slow frame could bank
+    time and spiral into an unrecoverable slideshow. Added `MAX_STEPS_PER_FRAME`
+    cap that sheds leftover accumulator instead of banking it.
+  - **Forward-prediction reset ESC slew to zero** (`realistic.rs`
+    `clone_for_prediction`): a mid-flight predicted path bent downward from a
+    fresh ESC duty instead of the live hover duty. Now clones live ESC state;
+    new `test_predict_from_settled_hover_matches_live` (the prior test predicted
+    from a freshly-armed state and masked it).
+  - **Anti-gravity used a loop-rate-coupled throttle derivative**
+    (`realistic.rs`): switched to BF continuous-mode throttle high-pass
+    (`throttle − pt1(throttle)`, dimensionless), so `agGain` transfers 1:1 to
+    Betaflight. AG is off by default; alignment doc updated.
+  - **Doppler used source velocity only** (`doppler.js`): a matched chase
+    produced a spurious shift. Now uses relative (source − listener) radial
+    velocity. The per-frame compute is gated off until per-drone audio voices
+    exist (nothing consumed it). New regression tests.
+  - **Raceflight super-rate** missing BF's `constrain(·, 0, 0.99)` clamp
+    (`rates.rs`).
+  - **Settings export/reset** now cover race records (best-lap + leaderboard
+    keys), which were previously omitted.
+  - **FPV signal-occlusion scan** recomputed per render-frame (cost scaled with
+    refresh rate); now gated to ~20 Hz wall-time (`renderer.js`).
+  - `FpvFilter`/`PostFx` gained `dispose()` to release GPU resources on teardown.
+  - Documented the blackbox `vbatLatest` centivolt vs. `vbat_scale` mismatch
+    (affects third-party `.bbl` viewers only; internal pipeline is consistent).
+
 ### Added
 - **Parallel sprint — 9 epics (2026-06-14)**, integrated on `sprint/integration`
   (cargo 275 + vitest 760 + e2e smoke + build all green). Per-epic logs in
