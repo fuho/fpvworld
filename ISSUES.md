@@ -5,7 +5,7 @@
 
 
 # Fixed issues ready to verify:
- - trajectory line now shows THROUGH the spinning prop — dropped depthWrite on the motion-blur disc + blade ghost so the prediction ribbon reads through the prop (like a real spinning prop) while the solid body/motors still occlude it
+ - trajectory line vs prop now behaves like a real prop: the ribbon is a depth-writing world object, so a solid (slow/stopped) blade fully occludes it, while the fast-spin semi-transparent disc blends OVER it — you read the line faintly through the spinning prop in proportion to the disc's coverage, not all-or-nothing. Disc opacity is the tuning knob if it reads too faint/too solid in flight.
  - roads no longer shimmer — roads/markings draped over terrain got a negative polygon offset that biases them toward the camera so they stop z-fighting the ground at distance
  - open-sea shimmer fixed — the seafloor was only 3 m under the surface (inside the depth buffer's resolution at altitude); dropped it to -25 m so the transparent sea and floor can't z-fight
 
