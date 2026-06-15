@@ -126,16 +126,21 @@ fn check(name: &str, metric: &str, golden: f64, actual: f64, tol_frac: f64) {
     );
 }
 
-// ─── Golden table (re-baselined 2026-06-14, sprint/integration post-ESC) ─────
-// Shift from pre-ESC baseline: ESC response_time adds lag → RPM ~10-20% lower.
-// mini_freestyle.json max_thrust fixed 3.5→7.848 N; helion10 idle_current 2.5→0.35 A.
+// ─── Golden table (re-baselined 2026-06-15, epic/2-ang-damping, combined Epic1+2) ──
+// Epic 1 (gyro-noise) + Epic 2 (RPM-scaled angular damping) both active.
+// ESC layer from sprint/integration still in effect (RPM ~10-20% below pre-ESC).
+// mini_freestyle.json max_thrust fixed 3.5→7.848 N (F-03); helion10 idle_current 2.5→0.35 A (F-04).
+// Epic 2 RPM-scaled damping partially offsets Epic 1 resonance on micro_whoop
+// (higher damping → more stable PID → vz recovers from Epic-1 baseline 0.155→0.277).
+// mini_freestyle.json RPM rises vs Epic-1-alone (Epic-2 damping reduces D-term chatter
+// that Epic 1 introduced, partial cancellation; net RPM 9494→10761).
 // drone                        mean_rpm   cur_a    vz_m/s
-// micro_whoop.json            29959.5    5.391    0.18
-// micro_whoop (preset)        29959.5    5.391    0.18
+// micro_whoop.json            30011.6    5.374    0.277  (Epic-2 damping stabilises vz)
+// micro_whoop (preset)        30011.6    5.374    0.277
 // cinelog35 (preset)          25032.8   90.197   10.67
 // cinelog35_v2.json           20118.0   72.782    3.68
-// mini_freestyle.json         10737.0   89.959   -0.48   (max_thrust fixed; preset differs)
-// mini_freestyle (preset)     15174.2  106.088   -2.68   (preset uses old max_thrust)
+// mini_freestyle.json         10761.7   90.380   -0.50  (Epic-2 partially cancels Epic-1 resonance)
+// mini_freestyle (preset)     15174.2  106.088   -2.68  (preset uses old max_thrust)
 // nazgul5_v3.json             18210.9  121.465   10.61
 // ft5_mkii.json               18088.9  133.189    8.53
 // evoque_f6.json              12304.0  164.342    1.32
@@ -146,9 +151,9 @@ fn fingerprint_micro_whoop_json() {
     let fp = fingerprint(json_config!("micro_whoop.json"));
     println!("FINGERPRINT | micro_whoop.json              | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("micro_whoop.json",    "mean_rpm",    29959.5, fp.mean_rpm,       0.05);
-    check("micro_whoop.json",    "mean_current",    5.391, fp.mean_current_a, 0.05);
-    check("micro_whoop.json",    "mean_vz",         0.18, fp.mean_vz,        0.05);
+    check("micro_whoop.json",    "mean_rpm",    30011.6, fp.mean_rpm,       0.05);
+    check("micro_whoop.json",    "mean_current",    5.374, fp.mean_current_a, 0.05);
+    check("micro_whoop.json",    "mean_vz",         0.277, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -156,9 +161,9 @@ fn fingerprint_micro_whoop_preset() {
     let fp = fingerprint(presets::get_preset("micro_whoop").unwrap());
     println!("FINGERPRINT | micro_whoop (preset)          | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("micro_whoop preset",  "mean_rpm",    29959.5, fp.mean_rpm,       0.05);
-    check("micro_whoop preset",  "mean_current",    5.391, fp.mean_current_a, 0.05);
-    check("micro_whoop preset",  "mean_vz",         0.18, fp.mean_vz,        0.05);
+    check("micro_whoop preset",  "mean_rpm",    30011.6, fp.mean_rpm,       0.05);
+    check("micro_whoop preset",  "mean_current",    5.374, fp.mean_current_a, 0.05);
+    check("micro_whoop preset",  "mean_vz",         0.277, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -189,9 +194,11 @@ fn fingerprint_mini_freestyle_json() {
     // NOTE: max_thrust fixed 3.5→7.848 N/motor (F-03). RPM and current
     // both shift from pre-ESC baseline. vz is still negative due to ESC
     // lag during the 1-s burst (drone is still accelerating at burst end).
-    check("mini_freestyle.json", "mean_rpm",    10737.0, fp.mean_rpm,       0.05);
-    check("mini_freestyle.json", "mean_current",  89.959, fp.mean_current_a, 0.05);
-    check("mini_freestyle.json", "mean_vz",        -0.48, fp.mean_vz,        0.05);
+    // NOTE: Epic 1 gyro-noise introduced H1~180Hz resonance D-term chatter; Epic 2
+    // RPM-scaled damping partially cancels it → net RPM higher than Epic-1-alone.
+    check("mini_freestyle.json", "mean_rpm",    10761.7, fp.mean_rpm,       0.05);
+    check("mini_freestyle.json", "mean_current",  90.380, fp.mean_current_a, 0.05);
+    check("mini_freestyle.json", "mean_vz",        -0.50, fp.mean_vz,        0.05);
 }
 
 #[test]
