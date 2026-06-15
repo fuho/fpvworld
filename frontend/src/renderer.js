@@ -50,7 +50,18 @@ export class Renderer {
 
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // Logarithmic depth: the FPV camera spans a brutal range — a 3 mm near
+    // plane (so the drone's own props render right at the lens) out to a 1.2 km
+    // far plane. A linear depth buffer packs almost all its precision into the
+    // first few centimetres, so at altitude a distant surface like the sea
+    // plane is quantised to *metres*; the drone's gyro-noise jitter then flips
+    // it across those coarse steps and the water appears to bob up and down.
+    // Log depth spreads precision across the whole range and holds it steady.
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      logarithmicDepthBuffer: true,
+    });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     // Size to the canvas's own box (it sits below the menu bar — see #canvas
     // CSS), not the full window, so the FPV view isn't squished or hidden.
@@ -380,6 +391,19 @@ export class Renderer {
         const pad = this._launchPad;
         if (pad && Math.abs(x) <= pad.half_extent_m && Math.abs(y) <= pad.half_extent_m) {
           h -= 0.15;
+        }
+        // Shoreline anti-shimmer (render only): terrain sitting just under the
+        // water line is near-coplanar with the flat water plane and z-fights —
+        // flickering at the shore — as the camera moves at altitude, where depth
+        // precision is worst. polygonOffset only biases that contest; here we
+        // open a real geometric gap. Sink the submerged shelf so every vertex
+        // below the water line clears the plane by at least ~0.6 m: the drop
+        // grows from 0 well below water up to 0.6 m right at the shore. The
+        // crossing (h = wl) itself is untouched, so the visible beach and
+        // waterline don't move; the depressed shelf is hidden under the
+        // semi-opaque water anyway.
+        if (h < wl) {
+          h -= Math.max(0, 0.6 - (wl - h));
         }
         // Physics (x, y, z) -> three (x, z, -y).
         positions[i * 3] = x;
