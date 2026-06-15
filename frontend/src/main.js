@@ -7,7 +7,7 @@ import { updateControllerPanel } from './controller-mapping.js';
 import { Renderer } from './renderer.js';
 import { updateUI, initHudWindows } from './ui.js';
 import { initTelemetryChart, updateTelemetryChart } from './telemetry-chart.js';
-import { isMotorAudioEnabled, updateMotorAudio } from './motor-audio.js';
+import { isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
@@ -369,6 +369,9 @@ function runFrame(now) {
 
   const simStart = performance.now();
   let stepsThisFrame = 0;
+  // Freeze the drone's sound + prop spin in lockstep with the physics clock.
+  renderer.setPaused(loopState.paused);
+  setMotorAudioPaused(loopState.paused);
   if (loopState.paused) {
     // Freeze the sim without banking time: otherwise unpausing would fast-
     // forward through the entire pause in one frame.

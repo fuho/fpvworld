@@ -59,6 +59,10 @@ let enabled = false;
 // so arming after a manual mute no longer brings the motor sound back against
 // the pilot's wish. Mirrors the userMuted guard in ambient/wind audio.
 let userMuted = false;
+// Set while the sim is paused. We suspend the context so the frozen-frame RPMs
+// don't keep droning, and resume on unpause (unless the tab is hidden or the
+// pilot has muted). Mirrors the visibilitychange suspend below.
+let paused = false;
 // Graph nodes poked by setAudioParam (built lazily in build()).
 let masterGain = null;
 let waveShaper = null;
@@ -232,7 +236,7 @@ function build() {
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
     if (document.hidden) ctx.suspend();
-    else if (enabled) ctx.resume();
+    else if (enabled && !paused) ctx.resume();
   });
 }
 
@@ -330,6 +334,19 @@ export function toggleMotorAudio() {
 
 export function isMotorAudioEnabled() {
   return enabled;
+}
+
+/// Freeze/thaw the motor sound with the sim's pause state. Suspends the audio
+/// context so paused frames don't keep emitting the last frame's RPM tone.
+/// Idempotent — safe to call every frame from the loop.
+export function setMotorAudioPaused(p) {
+  paused = !!p;
+  if (!ctx) return;
+  if (paused) {
+    if (ctx.state === 'running') ctx.suspend();
+  } else if (enabled && !document.hidden && ctx.state === 'suspended') {
+    ctx.resume();
+  }
 }
 
 /// Debug snapshot: context state plus each voice's fundamental (Hz).

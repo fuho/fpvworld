@@ -27,6 +27,18 @@ function physicsVecToThree(v, target) {
   return target.set(v.x, v.z, -v.y);
 }
 
+// Lerp a packed 0xRRGGBB color toward white by `t` (0 = unchanged, 1 = white).
+// Used for the debug prop rim: a brighter shade of the same hue as the fill.
+function brightenColor(hex, t) {
+  const r = (hex >> 16) & 0xff;
+  const g = (hex >> 8) & 0xff;
+  const b = hex & 0xff;
+  const nr = Math.round(r + (255 - r) * t);
+  const ng = Math.round(g + (255 - g) * t);
+  const nb = Math.round(b + (255 - b) * t);
+  return (nr << 16) | (ng << 8) | nb;
+}
+
 export class Renderer {
   // Half-extent of the drone-following ortho shadow frustum (near / crisp).
   static SUN_SHADOW_RANGE_M = 70;
@@ -73,6 +85,9 @@ export class Renderer {
     this._propGeometryCache = new Map();
     // Wall-clock frame delta measured in render(); drives prop spin.
     this._frameDt = 1 / 60;
+    // When the sim is paused the drone is frozen, so props must stop turning
+    // even though render() keeps ticking. Set via setPaused() from the loop.
+    this._paused = false;
     // Scratch vectors for the per-frame shadow-frustum placement.
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
@@ -620,6 +635,7 @@ export class Renderer {
 
     this.debugMotorCylinders = [];
     this.debugPropDiscs = [];
+    this.debugPropRims = [];
     this.debugMotorPositions = [];
 
     this.debugVelocityArrow = new THREE.ArrowHelper(
@@ -682,6 +698,7 @@ export class Renderer {
     }
     this.debugMotorCylinders = [];
     this.debugPropDiscs = [];
+    this.debugPropRims = [];
     this.debugMotorPositions = [];
 
     const scale = 3.0;
@@ -728,6 +745,21 @@ export class Renderer {
       this.debugDroneGroup.add(prop);
       this.debugPropDiscs.push(prop);
 
+      // Bright rim marking the prop's full swept disc. It tracks RPM (like the
+      // fill) but ignores damage, so a chipped prop reads as a shrunken fill
+      // sitting inside an intact rim — the gap is the lost blade.
+      const rimGeo = new THREE.RingGeometry(propRadius * 0.9, propRadius, 48);
+      const rimMat = new THREE.MeshBasicMaterial({
+        color: brightenColor(propColors[i], 0.55),
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      });
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.set(physX, physY, 0.0032); // just above the fill disc
+      this.debugDroneGroup.add(rim);
+      this.debugPropRims.push(rim);
+
       this.debugMotorPositions.push(new THREE.Vector3(physX, physY, 0));
     }
 
@@ -754,15 +786,17 @@ export class Renderer {
       this._debugConfigName = config.name;
     }
 
+    const propDamage = state.prop_damage || [0, 0, 0, 0];
     for (let i = 0; i < state.motors.length; i++) {
       const motor = state.motors[i];
       const cylinder = this.debugMotorCylinders[i];
       const disc = this.debugPropDiscs[i];
+      const rim = this.debugPropRims[i];
 
       if (cylinder) {
         const maxRpm = config.battery.cell_count * config.motors[i].kv * 3.7;
         const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
-        
+
         const color = new THREE.Color();
         if (rpmRatio < 0.5) {
           color.setRGB(rpmRatio * 2, 1, 0);
@@ -771,9 +805,18 @@ export class Renderer {
         }
         cylinder.material.color = color;
 
-        const scale = 1 + rpmRatio * 0.5;
-        disc.scale.set(scale, scale, 1);
+        // RPM drives the swept-disc size; the bright rim marks that full
+        // extent. Damage shrinks only the inner fill, so the rim-to-fill gap
+        // grows as a prop chips away (0 damage = fill meets rim).
+        const rpmScale = 1 + rpmRatio * 0.5;
+        const dmg = Math.min(Math.max(propDamage[i] || 0, 0), 1);
+        const fillScale = rpmScale * (1 - dmg);
+        disc.scale.set(fillScale, fillScale, 1);
         disc.material.opacity = 0.3 + rpmRatio * 0.4;
+        if (rim) {
+          rim.scale.set(rpmScale, rpmScale, 1);
+          rim.material.opacity = 0.35 + rpmRatio * 0.5;
+        }
       }
     }
 
@@ -1166,6 +1209,10 @@ export class Renderer {
     return this.droneMeshes.get(this.activeDroneId)?.userData.targetCameraAngle ?? 30;
   }
 
+  setPaused(paused) {
+    this._paused = !!paused;
+  }
+
   setActiveDrone(id) {
     this.activeDroneId = id;
     this._bindActiveFpvCamera();
@@ -1526,7 +1573,9 @@ export class Renderer {
       // True spin rate up to a cap (~4 rev/s) past which rotation would
       // just strobe — by then the blur disc carries the motion anyway.
       const radPerSec = (Math.min(rpm, 240) / 60) * 2 * Math.PI;
-      v.spinAngle += v.direction * radPerSec * this._frameDt;
+      // Frozen while paused: the physics clock isn't advancing, so neither
+      // should the visible blades.
+      v.spinAngle += v.direction * radPerSec * (this._paused ? 0 : this._frameDt);
       if (v.bladeMesh) {
         v.bladeMesh.rotation.z = v.spinAngle;
         v.bladeMesh.material.opacity = 1 - 0.85 * blur;
