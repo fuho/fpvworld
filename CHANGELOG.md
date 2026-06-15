@@ -10,6 +10,38 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+### Added
+- **Audio mixer panel** — per-bus faders decoupled from the wind whoosh, with a
+  motor-sound checkmark and live UI refresh. Fader taper tuned from linear →
+  logarithmic → a gentler curve halfway between linear and dB.
+- **"Fix" action** — recharge the LiPo and fit fresh props in place, without
+  moving the drone.
+- **Prop damage in the debug view** — surfaced alongside the freeze-while-paused
+  behaviour.
+
+### Fixed
+- **Sea plane bobbing at altitude** — the FPV camera spans a 3 mm near plane
+  (to render the drone's own props) out to 1.2 km, and a linear depth buffer
+  quantised distant surfaces to metres up high, so gyro-noise jitter made the
+  sea appear to vibrate up and down by several metres. Switched to a
+  logarithmic depth buffer, which holds precision across the whole range.
+- **Shoreline shimmer** — terrain just under the water line was near-coplanar
+  with the flat water plane and z-fought at altitude; the submerged shelf is now
+  sunk to clear the plane by a guaranteed margin, opening a clean depth gap (on
+  top of the earlier open-sea-floor deepening and water/road `polygonOffset`).
+- **Open-sea shimmer** — deepened the seafloor (the surface was only ~3 m down,
+  inside the depth buffer's resolution at altitude) so the transparent sea and
+  floor can't z-fight.
+- **Water + roads shimmering at altitude** — `polygonOffset` biases these flat
+  surfaces toward the camera so they stop fighting the terrain beneath them.
+- **Trajectory ribbon vs. prop** — the path line now shows through the spinning
+  prop and is occluded like a real prop blade (per-fragment), not all-or-nothing.
+- **Stale gamepad axis** no longer forces the wrong flight mode after an AFK
+  reload.
+- **Paused audio** — wind whoosh is silenced while the sim is paused; props and
+  sound freeze with it.
+- **Motor mute on arm** is honoured; duplicate wind whoosh de-duped.
+
 ## [0.7.0] - 2026-06-15 15:58
 
 ### Added
