@@ -67,6 +67,13 @@ export const ROLE_ACTIONS = {
   help: 'toggleHelp',
   tutorial: 'toggleTutorial',
   keymapView: 'toggleKeymapView',
+  // --- View panels & modes ---------------------------------------------------
+  photoMode: 'togglePhotoMode',
+  renderQuality: 'toggleRenderQuality',
+  stepResponseView: 'toggleStepResponseView',
+  spectralView: 'toggleSpectralView',
+  coursePicker: 'openCoursePicker',
+  replayPanel: 'toggleReplayPanel',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',
