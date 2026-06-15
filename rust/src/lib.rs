@@ -210,6 +210,18 @@ impl WasmSimulation {
         Ok(())
     }
 
+    /// Field repair: full LiPo + fresh props with the craft left where it is.
+    /// Backs the "fix" key / TX role — recover from a drained pack or chipped
+    /// props mid-session without the reset-to-spawn teleport.
+    pub fn repair_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        drone.repair();
+        Ok(())
+    }
+
     pub fn arm_drone(&mut self, drone_id: DroneId) -> Result<(), JsError> {
         let drone = self
             .sim

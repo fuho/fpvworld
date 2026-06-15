@@ -16,6 +16,8 @@ const keyJustPressed = {};
 export const KEY_MAP = {
   'Space': 'toggleArm',
   'KeyR': 'reset',
+  'KeyC': 'fix',                       // recharge LiPo + fit fresh props, stay put
+
   'KeyV': 'switchCamera',
   'KeyM': 'toggleAudio',
   'KeyF': 'toggleFullscreen',

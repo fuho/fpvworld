@@ -20,6 +20,7 @@ import { KEY_MAP } from './input.js';
 const ACTION_META = {
   toggleArm: { group: 'Flight', label: 'Arm / Disarm' },
   reset: { group: 'Flight', label: 'Reset drone' },
+  fix: { group: 'Flight', label: 'Fix drone (recharge + fresh props, stay put)' },
   cycleFlightMode: { group: 'Flight', label: 'Flight mode (Acro/Angle/Horizon)' },
   toggleAirmode: { group: 'Flight', label: 'Airmode' },
   toggleGodMode: { group: 'Flight', label: 'God mode' },

@@ -191,6 +191,14 @@ export function handleActions(mergedActions, ctx) {
     resetTelemetryChart(); // fresh pack, fresh trace
   }
 
+  // "Fix" (C): a pit stop without the teleport — top the pack back to full and
+  // fit fresh props, but leave the craft exactly where it is and still armed.
+  // Lets a pilot recover from a sagging pack or chipped props mid-line.
+  if (mergedActions.fix) {
+    sim.repair_drone(activeDroneId);
+    flashBanner('fix', 'Fixed: full pack + fresh props');
+  }
+
   if (mergedActions.switchCamera) {
     renderer.switchCamera();
   }

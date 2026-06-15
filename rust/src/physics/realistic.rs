@@ -3048,6 +3048,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_repair_recharges_and_refits_props_without_moving() {
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.arm();
+        let pos = DVec3::new(3.0, -2.0, 5.0);
+        let att = DQuat::from_axis_angle(DVec3::X, 0.7);
+        p.state.position = pos;
+        p.state.orientation = att;
+        let input = input_with(0.8, 0.0, 0.0, 0.0);
+        // Fly a while to drain the pack and chip the props.
+        for _ in 0..500 {
+            p.step(0.001, &input);
+        }
+        p.state.prop_damage = [0.6, 0.2, 0.9, 0.4];
+        let drained = p.state.battery_remaining_mah;
+        let capacity = p.config.battery.capacity_mah;
+        assert!(drained < capacity, "pack must have drained: {drained} of {capacity}");
+        // Move the craft so we can prove repair() leaves it put (a reset wouldn't).
+        let moved = DVec3::new(10.0, 20.0, 30.0);
+        p.state.position = moved;
+        let att_before = p.state.orientation;
+
+        p.repair();
+
+        assert_eq!(p.state.prop_damage, [0.0; 4], "repair fits fresh props");
+        assert_eq!(
+            p.state.battery_remaining_mah, capacity,
+            "repair tops the pack back up to full"
+        );
+        let full_ocv = p.battery.open_circuit_voltage(capacity);
+        assert!(
+            (p.state.battery_voltage - full_ocv).abs() < 1e-9,
+            "repair restores the full-pack open-circuit voltage: {} vs {full_ocv}",
+            p.state.battery_voltage
+        );
+        assert_eq!(p.state.position, moved, "repair must not move the craft");
+        assert_eq!(p.state.orientation, att_before, "repair must not re-level the craft");
+    }
+
     /// Regression: zero damage must leave thrust identical to the default
     /// (unset) case. Two fresh physics instances — one with prop_damage left
     /// at default, one with prop_damage explicitly zeroed — must produce the

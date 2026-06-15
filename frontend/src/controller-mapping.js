@@ -15,6 +15,7 @@ function chromeControllerPanel(panel) {
 export const ROLE_ACTIONS = {
   arm: 'toggleArm',
   reset: 'reset',
+  fix: 'fix',
   turtleMode: 'toggleTurtleMode',
   switchCamera: 'switchCamera',
   pause: 'togglePause',

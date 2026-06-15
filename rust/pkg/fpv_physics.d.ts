@@ -53,6 +53,12 @@ export class WasmSimulation {
     predict_trajectory(drone_id: number, horizon_s: number, dt: number, stride: number): Float64Array;
     remove_controller(id: number): boolean;
     remove_drone(id: number): boolean;
+    /**
+     * Field repair: full LiPo + fresh props with the craft left where it is.
+     * Backs the "fix" key / TX role — recover from a drained pack or chipped
+     * props mid-session without the reset-to-spawn teleport.
+     */
+    repair_drone(drone_id: number): void;
     reset_drone(drone_id: number): void;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
@@ -130,6 +136,7 @@ export interface InitOutput {
     readonly wasmsimulation_predict_trajectory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wasmsimulation_remove_controller: (a: number, b: number) => number;
     readonly wasmsimulation_remove_drone: (a: number, b: number) => number;
+    readonly wasmsimulation_repair_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];

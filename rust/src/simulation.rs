@@ -65,6 +65,13 @@ impl Drone {
         self.engine.disarm();
     }
 
+    /// Field repair: recharge the pack to full and fit fresh props without
+    /// moving the craft — the pilot's "fix" key. Unlike reset(), the
+    /// position/attitude/velocity and armed state are all preserved.
+    pub fn repair(&mut self) {
+        self.engine.repair();
+    }
+
     /// God mode: impacts never crash/disarm and the pack's state of charge
     /// is frozen (voltage sag from current draw still applies).
     pub fn set_god_mode(&mut self, enabled: bool) {

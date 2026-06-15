@@ -28,6 +28,20 @@ pub trait PhysicsEngine {
     fn set_state(&mut self, state: DroneState);
     fn arm(&mut self);
     fn disarm(&mut self);
+    /// Field repair: a full LiPo and fresh props with the craft left exactly
+    /// where it is — position, orientation, velocity and armed state are all
+    /// untouched. This is the pilot's "fix" mid-session, not the teleport-to-
+    /// spawn of a reset. The state-of-charge lives in the state (the battery
+    /// model is stateless), so recharging is just resetting those fields.
+    fn repair(&mut self) {
+        let capacity = self.get_config().battery.capacity_mah;
+        let ocv = crate::battery::BatteryModel::new(&self.get_config().battery)
+            .open_circuit_voltage(capacity);
+        let state = self.state_mut();
+        state.battery_remaining_mah = capacity;
+        state.battery_voltage = ocv;
+        state.prop_damage = [0.0; 4];
+    }
     /// Betaflight .bbl bytes of the last (or in-progress) blackbox session,
     /// None for engines without a recorder or when nothing was recorded.
     fn export_blackbox(&self) -> Option<Vec<u8>> {
@@ -140,6 +154,10 @@ impl EngineType {
 
     pub fn disarm(&mut self) {
         self.inner_mut().disarm()
+    }
+
+    pub fn repair(&mut self) {
+        self.inner_mut().repair()
     }
 
     pub fn export_blackbox(&self) -> Option<Vec<u8>> {

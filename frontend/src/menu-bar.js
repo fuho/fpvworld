@@ -124,6 +124,7 @@ export const MENU = [
   { title: 'Sim', items: [
     { label: 'Pause', action: 'togglePause' },
     { label: 'Reset drone', action: 'reset' },
+    { label: 'Fix drone (recharge + props)', action: 'fix' },
     { label: 'God mode', action: 'toggleGodMode' },
     { label: 'Turtle mode', action: 'toggleTurtleMode' },
     { label: 'Flight mode', action: 'cycleFlightMode' },
