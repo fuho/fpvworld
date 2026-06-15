@@ -461,6 +461,13 @@ export class Renderer {
       color: 0x2e6f9e,
       transparent: true,
       opacity: 0.82,
+      // Bias the surface toward the camera in depth so the shallows (terrain
+      // sitting just under the water line) don't z-fight and shimmer when the
+      // drone is high and moving. The GL offset scales with depth resolution,
+      // so it stays effective at distance where precision is worst.
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.position.y = wl;

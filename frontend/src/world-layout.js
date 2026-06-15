@@ -68,14 +68,28 @@ function mergeStaticMeshes(root) {
   return merged;
 }
 
+// Roads/markings/water are decals draped a few cm over the terrain. Their tiny
+// vertical lift falls below the depth buffer's resolution once the drone is high
+// and far, so they z-fight the ground and shimmer as the camera moves. A negative
+// polygon offset biases them toward the camera in *depth-buffer* units — which
+// the GL formula scales by the local depth resolution, so the bias stays
+// effective at any distance — pinning them reliably in front of the terrain.
+// Markings get a stronger offset so they keep winning over the road beneath them.
+function drapeOffset(mat, factor = -1, units = -1) {
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = factor;
+  mat.polygonOffsetUnits = units;
+  return mat;
+}
+
 // Darker asphalt so roads read clearly from 30-100 m altitude.
-const ROAD_MAT = new THREE.MeshLambertMaterial({ color: 0x3a3830 });
-const LANE_MAT = new THREE.MeshLambertMaterial({ color: 0x4a453c });
+const ROAD_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x3a3830 }));
+const LANE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x4a453c }));
 // Centre-line dashes and edge striping: bright enough to see at altitude.
-const ROAD_MARK_MAT = new THREE.MeshLambertMaterial({ color: 0xf0e060 });
-const ROAD_EDGE_MAT = new THREE.MeshLambertMaterial({ color: 0xe8e8d0 });
+const ROAD_MARK_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xf0e060 }), -2, -2);
+const ROAD_EDGE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xe8e8d0 }), -2, -2);
 // Matches the renderer's sea plane so river and lakes read as one water body.
-const RIVER_MAT = new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 });
+const RIVER_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 }));
 const PLINTH_MAT = new THREE.MeshLambertMaterial({ color: 0x9a958b });
 
 export function buildWorldLayout(terrain = null) {
