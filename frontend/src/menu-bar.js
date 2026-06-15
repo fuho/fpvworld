@@ -7,6 +7,8 @@ import { isWindowOpen } from './window-chrome.js';
 import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
 import { toggleFullscreen, isFullscreen } from './fullscreen.js';
 import { isAmbientAudioEnabled } from './ambient-audio.js';
+import { isMotorAudioEnabled } from './motor-audio.js';
+import { isWindAudioEnabled } from './wind-audio.js';
 import { isPhotoMode } from './photo-mode.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
@@ -102,9 +104,12 @@ export const MENU = [
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
   ] },
   { title: 'Audio', items: [
-    { label: 'Motor sound', action: 'toggleAudio' },
-    // ";" governs both the island soundscape and the wind/airflow layer in lockstep.
-    { label: 'Environment audio (wind/sea/birds)', action: 'toggleAmbientAudio', active: isAmbientAudioEnabled },
+    { label: 'Audio mixer…', action: 'toggleAudioMixer', active: () => isWindowOpen('audio-mixer-panel') },
+    { label: 'Motor sound', action: 'toggleAudio', active: isMotorAudioEnabled },
+    // ";" governs the island soundscape (sea/birds/breeze).
+    { label: 'Environment audio (sea/birds/breeze)', action: 'toggleAmbientAudio', active: isAmbientAudioEnabled },
+    // Drone-body airflow rush + weather howl — its own channel now (was lockstep with environment).
+    { label: 'Wind whoosh (airflow)', action: 'toggleWindAudio', active: isWindAudioEnabled },
   ] },
   { title: 'Race', items: [
     { label: 'Select course', action: 'openCoursePicker' },

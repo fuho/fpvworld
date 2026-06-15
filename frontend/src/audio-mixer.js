@@ -1,0 +1,152 @@
+// Audio mixer panel — one place to balance the three independent sound engines
+// the sim runs:
+//   • Motor       (motor-audio.js)   — the per-motor procedural drone sound
+//   • Environment (ambient-audio.js) — island soundscape: sea, birds, breeze
+//   • Wind whoosh (wind-audio.js)    — drone-body airflow rush + weather howl
+//
+// Each engine already owns its own AudioContext, master gain, and persisted
+// volume; this panel is purely a control surface that reads/writes those
+// existing knobs. No new audio graph is created here. The wind layer used to be
+// chained to the environment toggle in lockstep (the ";" key gated both); with
+// this mixer it gets its own mute + level so it can be balanced separately.
+//
+// Styled to match weather.js / sun-panel.js and hosted in the shared draggable
+// window chrome, so it persists position/size like every other panel.
+
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import {
+  getAudioParamValues, setAudioParam, isMotorAudioEnabled, toggleMotorAudio,
+} from './motor-audio.js';
+import {
+  getAmbientVolume, setAmbientVolume, isAmbientAudioEnabled, toggleAmbientAudio,
+} from './ambient-audio.js';
+import {
+  getWindParamValues, setWindParam, isWindAudioEnabled, toggleWindAudio,
+} from './wind-audio.js';
+
+// Each channel is described by the small set of accessors it needs from its
+// engine, so the row builder/sync below stay engine-agnostic. Volumes are all
+// 0..1 masters; `get`/`set` read/write that master, `isOn`/`toggle` mute it.
+const CHANNELS = [
+  {
+    key: 'motor', label: 'Motor',
+    get: () => getAudioParamValues().volume ?? 0,
+    set: (v) => setAudioParam('volume', v),
+    isOn: isMotorAudioEnabled,
+    toggle: toggleMotorAudio,
+  },
+  {
+    key: 'env', label: 'Environment',
+    get: () => getAmbientVolume(),
+    set: (v) => setAmbientVolume(v),
+    isOn: isAmbientAudioEnabled,
+    toggle: toggleAmbientAudio,
+  },
+  {
+    key: 'wind', label: 'Wind whoosh',
+    get: () => getWindParamValues().wVolume ?? 0,
+    set: (v) => setWindParam('wVolume', v),
+    isOn: isWindAudioEnabled,
+    toggle: toggleWindAudio,
+  },
+];
+
+let panelEl = null;
+let visible = false;
+
+export function toggleAudioMixerPanel() {
+  visible = !visible;
+  if (!visible) {
+    closeWindow('audio-mixer-panel');
+    return;
+  }
+  if (!panelEl) buildPanel();
+  registerWindow(panelEl, {
+    id: 'audio-mixer-panel', title: 'Audio Mixer', defaultSize: { width: 240 },
+    onClose: () => { visible = false; },
+  });
+  openWindow('audio-mixer-panel');
+  syncPanel();
+}
+
+function buildPanel() {
+  panelEl = document.createElement('div');
+  panelEl.id = 'audio-mixer-panel';
+  panelEl.innerHTML = `
+    <div class="ax-title">AUDIO MIXER</div>
+    ${CHANNELS.map((c) => `
+      <div class="ax-chan" data-key="${c.key}">
+        <button class="ax-mute" id="ax-${c.key}-mute"></button>
+        <label>${c.label}</label>
+        <input type="range" id="ax-${c.key}-vol" min="0" max="1" step="0.01">
+        <span id="ax-${c.key}-v"></span>
+      </div>`).join('')}
+    <div class="ax-readout" id="ax-readout">Mute buttons gate each engine; sliders set its level.</div>
+  `;
+  Object.assign(panelEl.style, {
+    position: 'absolute',
+    top: '70px',
+    left: '12px',
+    padding: '10px 12px',
+    background: 'rgba(20, 20, 40, 0.92)',
+    border: '1px solid #2a2a4a',
+    borderRadius: '6px',
+    font: '12px monospace',
+    color: '#cfe3ff',
+    zIndex: 30,
+    pointerEvents: 'auto',
+    minWidth: '210px',
+  });
+  (document.getElementById('ui-overlay') || document.body).appendChild(panelEl);
+
+  // Wire each channel's slider (live volume) and mute button (engine toggle).
+  for (const c of CHANNELS) {
+    const slider = panelEl.querySelector(`#ax-${c.key}-vol`);
+    slider.addEventListener('input', () => {
+      c.set(parseFloat(slider.value));
+      syncPanel();
+    });
+    panelEl.querySelector(`#ax-${c.key}-mute`).addEventListener('click', () => {
+      c.toggle();      // the click is the user gesture the AudioContext needs
+      syncPanel();
+    });
+  }
+
+  // Style to match the weather/sun panel idiom.
+  for (const b of panelEl.querySelectorAll('button')) {
+    Object.assign(b.style, {
+      background: '#22224a', color: '#cfe3ff', border: '1px solid #3a3a6a',
+      borderRadius: '4px', margin: '2px 6px 2px 0', padding: '2px 6px',
+      cursor: 'pointer', font: 'inherit', minWidth: '2.6em',
+    });
+  }
+  for (const s of panelEl.querySelectorAll('input[type=range]')) {
+    Object.assign(s.style, { flex: '1', accentColor: '#cfe3ff', margin: '0 6px' });
+  }
+  for (const row of panelEl.querySelectorAll('.ax-chan')) {
+    Object.assign(row.style, { display: 'flex', alignItems: 'center', marginTop: '4px' });
+    const label = row.querySelector('label');
+    Object.assign(label.style, { minWidth: '6.4em' });
+    const val = row.querySelector('span');
+    Object.assign(val.style, { minWidth: '2.8em', textAlign: 'right' });
+  }
+  const readout = panelEl.querySelector('#ax-readout');
+  Object.assign(readout.style, { marginTop: '8px', opacity: '0.6', fontSize: '11px', lineHeight: '1.3' });
+}
+
+// Reflect each engine's live state into its widgets.
+function syncPanel() {
+  if (!panelEl) return;
+  for (const c of CHANNELS) {
+    const on = c.isOn();
+    const vol = c.get();
+    panelEl.querySelector(`#ax-${c.key}-vol`).value = vol;
+    panelEl.querySelector(`#ax-${c.key}-v`).textContent = `${Math.round(vol * 100)}%`;
+    const mute = panelEl.querySelector(`#ax-${c.key}-mute`);
+    mute.textContent = on ? 'ON' : 'off';
+    mute.style.background = on ? '#2c5a2c' : '#5a2c2c';
+    mute.style.borderColor = on ? '#4a8a4a' : '#8a4a4a';
+    // Dim a muted channel's row so the balance reads at a glance.
+    panelEl.querySelector(`.ax-chan[data-key="${c.key}"]`).style.opacity = on ? '1' : '0.5';
+  }
+}
