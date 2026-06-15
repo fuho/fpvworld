@@ -103,9 +103,14 @@ pub struct RealisticPhysics {
     /// produce an estimated attitude quaternion for the Angle / Horizon level
     /// loop (see `attitude.rs`).  Acro mode does not touch this field.
     mahony: MahonyEstimator,
-    /// World-frame linear acceleration from the previous integrator step
-    /// (force/mass).  Staged here so `run_flight_controller` can read it
-    /// without recomputing forces.  Zero until the first step.
+    /// World-frame TOTAL kinematic acceleration from the previous integrator
+    /// step (`force/mass` where force = thrust + gravity + drag).  Staged here
+    /// so `run_flight_controller` can pass it to the Mahony estimator without
+    /// recomputing forces.  Zero until the first step.
+    ///
+    /// NOTE: gravity IS included in this value (it is not the non-gravitational
+    /// acceleration).  `attitude::MahonyEstimator::update` expects this form
+    /// and computes the specific force as `a_total + g_up_world`.
     last_linear_accel: DVec3,
     /// Flag: whether the Mahony estimator has been initialised against the
     /// current `state.orientation`.  Set false on `reset_fc()`; set true on
@@ -1272,9 +1277,10 @@ impl PhysicsEngine for RealisticPhysics {
         let moi = self.config.moment_of_inertia();
 
         let acceleration = force / mass;
-        // Epic 5: stage the CoG inertial acceleration (world frame, includes
-        // gravity implicitly through force) for the Mahony estimator on the
-        // NEXT tick.  This is 1-tick stale — fine, matching real IMU lag.
+        // Epic 5: stage the total kinematic acceleration (force/mass, gravity
+        // INCLUDED) for the Mahony estimator on the NEXT tick.  1-tick stale
+        // is fine — matches real IMU lag.  The estimator computes the specific
+        // force as `a_total + g_up_world` (see attitude.rs).
         self.last_linear_accel = acceleration;
         self.state.linear_velocity += acceleration * dt;
         self.state.position += self.state.linear_velocity * dt;
@@ -1865,8 +1871,9 @@ mod tests {
         // still ~195 deg/s due to the ESC lag adding phase delay that causes a
         // mild limit cycle in the angle-mode PID; was < 30 deg/s (no ESC lag).
         // Re-pinned for Epic 5 (Mahony estimator): estimator lag adds a small
-        // additional phase delay → limit cycle peaks at ~297 deg/s.  Still well
-        // below the Acro ceiling of ~670 deg/s; threshold raised to 350 deg/s.
+        // additional phase delay → measured limit cycle peak ~297 deg/s (post
+        // sign-fix).  Threshold tightened to 330 deg/s (snug, well below Acro
+        // ceiling of ~670 deg/s).
         for _ in 0..2000 {
             physics.step(0.001, &input);
         }
@@ -1878,7 +1885,7 @@ mod tests {
             "should hold ~60 deg lean, got {tilt_deg}"
         );
         assert!(
-            state.angular_velocity.length() * RAD_TO_DEG < 350.0,
+            state.angular_velocity.length() * RAD_TO_DEG < 330.0,
             "should hold the lean, not rotate (angular_vel = {} deg/s)",
             state.angular_velocity.length() * RAD_TO_DEG
         );

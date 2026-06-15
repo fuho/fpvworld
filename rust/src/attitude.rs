@@ -133,35 +133,34 @@ impl MahonyEstimator {
     ///
     /// # Arguments
     /// * `gyro_deg_s` — body-frame rates from the Epic-1 IMU (deg/s, noisy).
-    /// * `true_linear_accel_world` — world-frame linear acceleration of the
-    ///   CoG computed by the physics integrator (`force/mass - gravity`).
-    ///   This is the INERTIAL acceleration, i.e. total force/mass minus
-    ///   gravity; it is zero in hover, non-zero during thrust changes.
+    /// * `true_linear_accel_world` — world-frame TOTAL kinematic acceleration
+    ///   of the CoG (`force/mass` where force includes thrust, gravity, and
+    ///   drag).  This is the net acceleration including gravity's contribution;
+    ///   it is zero in hover (thrust cancels gravity), upward-positive during
+    ///   a punch-out.
     /// * `true_orientation` — true physics orientation (body→world) used to
-    ///   synthesise the body-frame specific force `f = Rᵀ·g − a_linear_body`.
+    ///   synthesise the body-frame specific force.
     /// * `dt` — simulation step (seconds).
     ///
     /// # Specific-force derivation (sign convention check)
     ///
-    /// An ideal accelerometer in the body frame measures:
-    ///   `f_body = Rᵀ · (g_world − a_linear_world)`
+    /// `true_linear_accel_world` = `a_total` = `(thrust + gravity + drag) / mass`
     ///
-    /// where `g_world = (0, 0, −9.81)` (gravity pulls DOWN in world frame),
-    /// and `a_linear_world` is the CoG acceleration (NOT including gravity).
+    /// An ideal accelerometer measures the **specific force** (reaction to
+    /// gravity, positive-up when stationary):
+    ///   `f = a_total − g_down_world = a_total + g_up_world`
     ///
-    /// In hover: `a_linear_world = 0`, `Rᵀ·g_world = (0, 0, −9.81)` when
-    /// level.  BUT BF and most IMU chips define the accelerometer reading as
-    /// **positive-up** on Z when stationary (i.e. the reaction force to
-    /// gravity), so the convention used here is:
-    ///   `f_body = Rᵀ · (−g_world) + a_noise`  (reaction force = −gravity pull)
+    /// where `g_up_world = (0, 0, +9.81)` (the up-reaction convention used
+    /// by BF and most MEMS chips).
     ///
-    /// Concretely, with gravity = `DVec3::new(0,0,−g)` world frame:
-    ///   `f_body = Rᵀ · DVec3::new(0,0,+g) − Rᵀ · a_linear_world + noise`
-    ///          = `Rᵀ · (g_up − a_linear_world) + noise`
+    /// Sanity checks:
+    /// * **Hover**: `a_total = 0` → `f = (0, 0, +g)` → `|f|² = g²` → inside
+    ///   trust window → accel correction active ✓
+    /// * **2 g punch** (thrust = 3 g, gravity = −g, net = +2 g):
+    ///   `a_total = (0,0,2g)` → `f = (0,0,3g)` → `|f|² = 9g²` → OUTSIDE
+    ///   [0.81, 1.21] g² trust window → correction suppressed ✓
     ///
-    /// This matches how BF reads the IMU (Z reads ~+1 g when stationary).
-    /// In hover `f_body ≈ (0, 0, +1 g)` which the Mahony algorithm correctly
-    /// reconciles with the estimated gravity direction = `(0, 0, +1)`.
+    /// In body frame at level orientation: `Rᵀ·(0,0,+g) = (0,0,+g)` ✓
     pub fn update(
         &mut self,
         gyro_deg_s: DVec3,
@@ -171,15 +170,21 @@ impl MahonyEstimator {
     ) {
         // ── 1. Synthesise body-frame specific force with noise ────────────────
         //
-        // The "true" specific-force reading in the body frame:
-        //   f = R^T * (g_up_world - a_linear_world) + noise
-        // where g_up_world = (0,0,+9.81): the reaction to Earth's gravity.
-        // In hover a_linear_world=0 so f = R^T*(0,0,9.81) ≈ (0,0,9.81) [level].
+        // `true_linear_accel_world` is the TOTAL kinematic acceleration
+        // (force/mass, gravity already included).  The specific force that an
+        // accelerometer reads is:
+        //
+        //   f = a_total + g_up_world
+        //
+        // where g_up_world = (0,0,+9.81) (up-reaction convention, same as BF).
+        //
+        // At hover: a_total = 0  →  f = (0,0,+g)          |f|² = g²  ✓
+        // At 2g up: a_total = (0,0,2g) → f = (0,0,3g)     |f|² = 9g² > trust ✓
         //
         // We normalise f before feeding Mahony, so the 9.81 scale cancels out
         // and only the direction matters.
         let g_up_world = DVec3::new(0.0, 0.0, crate::config::GRAVITY);
-        let g_body = true_orientation.inverse() * (g_up_world - true_linear_accel_world);
+        let g_body = true_orientation.inverse() * (true_linear_accel_world + g_up_world);
 
         // Add independent accel white noise (each axis).
         let noise_g = DVec3::new(
@@ -355,6 +360,73 @@ mod tests {
                 "quaternion not normalised: len={len}"
             );
         }
+    }
+
+    /// Regression guard: a REALISTIC ~2 g net punch must push the specific-force
+    /// magnitude OUTSIDE the trust window so the accel correction is suppressed.
+    ///
+    /// This test guards the sign-fix for the specific-force formula.  With the
+    /// old (wrong) formula `R^T * (g_up − a_total)` a 2 g upward punch would
+    /// yield magnitude = g (inside the window) and corrupt the estimate.
+    ///
+    /// With the corrected formula `R^T * (a_total + g_up)`:
+    ///   a_total = (0, 0, 2g)  →  f = (0, 0, 3g)  →  |f|² = 9g² >> 1.21g²
+    ///
+    /// The test asserts the trust window rejects the reading and that the
+    /// estimator therefore stays on gyro-only integration (it diverges from
+    /// the true level orientation, since we inject zero gyro + a level
+    /// orientation but let the estimator drift without accel correction).
+    #[test]
+    fn test_realistic_2g_punch_exits_trust_window() {
+        // Compute the specific-force magnitude for a 2g upward punch.
+        // a_total = (0, 0, 2g) (thrust = 3g, gravity = -g, net = 2g up).
+        let a_total = DVec3::new(0.0, 0.0, 2.0 * G);
+        let g_up = DVec3::new(0.0, 0.0, G);
+        // Corrected specific force: a_total + g_up
+        let f = a_total + g_up;
+        let f_len_sq = f.length_squared();
+        let g_sq = G * G;
+
+        // Must be OUTSIDE the trust window [0.81, 1.21] g².
+        assert!(
+            f_len_sq > ACCEL_TRUST_SQ_HI * g_sq,
+            "2g punch: |f|² = {f_len_sq:.3} should exceed trust_hi = {:.3} g² = {:.3}; \
+             formula gives |f| = {:.3} g",
+            ACCEL_TRUST_SQ_HI,
+            ACCEL_TRUST_SQ_HI * g_sq,
+            f_len_sq.sqrt() / G
+        );
+
+        // Also verify the OLD (wrong) formula would have sat INSIDE the window
+        // (confirming this test actually guards the regression):
+        let f_old = g_up - a_total; // old formula: g_up - a_total
+        let f_old_sq = f_old.length_squared();
+        assert!(
+            f_old_sq >= ACCEL_TRUST_SQ_LO * g_sq && f_old_sq <= ACCEL_TRUST_SQ_HI * g_sq,
+            "sanity: old formula for 2g punch should land inside trust window \
+             (|f_old|² = {f_old_sq:.3}); if this fails the test guard is invalid"
+        );
+
+        // Integration check: run the estimator with a 2g punch and zero gyro
+        // for 0.2 s.  With the corrected formula the trust window rejects the
+        // accel, so the estimator stays at its initial (identity) orientation
+        // — it has no gyro signal to drift and no accel correction to apply.
+        let mut est = MahonyEstimator::new(555);
+        est.reset(DQuat::IDENTITY);
+        for _ in 0..200 {
+            // True orientation: level.  True a_total: 2g upward.
+            est.update(DVec3::ZERO, a_total, DQuat::IDENTITY, DT);
+        }
+        // Estimator must NOT have been pulled toward an incorrect direction.
+        // (With the old formula it would have been driven toward a WRONG
+        // estimated up direction because the accel was inside the trust window.)
+        let up_est = est.q_est().inverse() * DVec3::Z;
+        let tilt_deg = up_est.angle_between(DVec3::Z).to_degrees();
+        assert!(
+            tilt_deg < 1.0,
+            "2g punch trust-window guard: estimator should be near identity \
+             orientation (accel suppressed), but tilt = {tilt_deg:.3}°"
+        );
     }
 
     /// Determinism: two estimators with the same seed and same inputs must
