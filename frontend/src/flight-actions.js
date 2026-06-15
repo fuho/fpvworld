@@ -87,6 +87,12 @@ export function handleActions(mergedActions, ctx) {
       enableMotorAudio(); // the arm keypress is the user gesture audio needs
       enableAmbientAudio(); // same gesture brings the island soundscape up
       enableWindAudio();    // and the drone-body airflow rush
+      // After an AFK reload the mode switch can read a stale 0; we're holding
+      // Acro/airmode-on until it's flipped. Tell the pilot so the held mode
+      // isn't a surprise.
+      if (mapping?.auxNeedsSync()) {
+        flashBanner('aux-sync', 'Flip your mode switch to sync flight mode');
+      }
     } else {
       setArmed(false);
       sim.disarm_drone(activeDroneId);

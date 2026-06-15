@@ -41,7 +41,45 @@ describe('getMappedInput — aux channels', () => {
     m.setAxisRole(0, 'aux1');
     m.setAxisInverted(0, true);
     const gp = makeGamepad({ axes: [0.7] });
+    // The 0.7 reading also marks the axis live, so it passes through inverted.
     expect(m.getMappedInput(gp).aux1).toBeCloseTo(-0.7);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// stale-axis liveness gate: a mode switch resting at a stale post-reload 0
+// must not silently force Horizon; hold the Acro/airmode default until moved.
+// ---------------------------------------------------------------------------
+
+describe('getMappedInput — aux liveness gate', () => {
+  it('holds the default (acro/airmode) while a mapped aux axis reads a stale 0', () => {
+    const m = freshMapping(2, 0);
+    m.setAxisRole(0, 'aux1');
+    m.setAxisRole(1, 'aux2');
+    const gp = makeGamepad({ axes: [0, 0] });
+    const input = m.getMappedInput(gp);
+    expect(input.aux1).toBe(1.0); // not 0 → not Horizon
+    expect(input.aux2).toBe(1.0);
+    expect(m.auxNeedsSync()).toBe(true);
+  });
+
+  it('passes the real value through once the switch deflects, and stays live', () => {
+    const m = freshMapping(1, 0);
+    m.setAxisRole(0, 'aux1');
+    // Stale frame first: held at default.
+    expect(m.getMappedInput(makeGamepad({ axes: [0] })).aux1).toBe(1.0);
+    // Switch flipped to Acro position: now live, passes through.
+    expect(m.getMappedInput(makeGamepad({ axes: [1] })).aux1).toBeCloseTo(1);
+    // Switch moved to Horizon (0): a live axis keeps reporting its real value.
+    expect(m.getMappedInput(makeGamepad({ axes: [0] })).aux1).toBe(0);
+    expect(m.auxNeedsSync()).toBe(false);
+  });
+
+  it('auxNeedsSync is false when no aux axis is mapped', () => {
+    const m = freshMapping(2, 0);
+    m.setAxisRole(0, 'throttle');
+    m.getMappedInput(makeGamepad({ axes: [0, 0] }));
+    expect(m.auxNeedsSync()).toBe(false);
   });
 });
 

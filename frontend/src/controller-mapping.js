@@ -84,6 +84,12 @@ export const AXIS_ROLES = ['none', 'throttle', 'yaw', 'pitch', 'roll', 'aux1', '
 export const BUTTON_ROLES = ['none', ...Object.keys(ROLE_ACTIONS)];
 export const CAMERA_ANGLE_PRESETS = [-10, 0, 10, 20, 30, 40, 50];
 const AXIS_BUTTON_THRESHOLD = 0.5;
+// An aux axis counts as "live" once it reports any reading past this. The
+// stale post-reload value is exactly 0, so any real deflection clears it; a
+// genuinely centered switch sitting at 0 stays "unknown" (held at default)
+// until it's moved, which is the accepted trade for never auto-forcing the
+// wrong mode. See axisLive below.
+const AXIS_LIVE_EPS = 1e-4;
 const STORAGE_KEY_PREFIX = 'controller_mapping_';
 const STICK_DEADZONE = 0.05;
 
@@ -105,6 +111,14 @@ export class ControllerMapping {
     this.previousButtons = Array.from({ length: buttonCount }, () => false);
     // Discretized switch positions (-1 / 0 / +1) from the previous poll.
     this.previousAxisButtons = Array.from({ length: axisCount }, () => 0);
+    // Per-axis "liveness". After an AFK reload, Chrome's Gamepad API keeps
+    // reporting 0 for any control the pilot hasn't physically moved yet (only
+    // axes that change get refreshed), so a mode switch resting at Acro reads
+    // as a stale 0 → Horizon until it's flipped. We treat an aux axis as
+    // unknown until it deflects once, and hold the safe default meanwhile (see
+    // getMappedInput + auxNeedsSync). Reset per ControllerMapping instance,
+    // which is exactly the reload scope (a fresh bind builds a new instance).
+    this.axisLive = Array.from({ length: axisCount }, () => false);
     // First getButtonActions poll only records switch positions (see below).
     this.axisButtonsPrimed = false;
     this.cameraAngle = 30;
@@ -157,6 +171,18 @@ export class ControllerMapping {
 
   hasAxisRole(role) {
     return this.axes.some(a => a.role === role);
+  }
+
+  /// True when a mapped aux1/aux2 axis hasn't gone live yet — i.e. the
+  /// stale-axis quirk may still be masking its real position, so the flight
+  /// mode / airmode are being held at their defaults. The UI uses this to nudge
+  /// the pilot to flip the switch once (see the arm handler).
+  auxNeedsSync() {
+    for (let i = 0; i < this.axisCount; i++) {
+      const role = this.axes[i].role;
+      if ((role === 'aux1' || role === 'aux2') && !this.axisLive[i]) return true;
+    }
+    return false;
   }
 
   setAxisRole(idx, role) {
@@ -226,6 +252,9 @@ export class ControllerMapping {
       const { role, inverted } = this.axes[i];
       if (role === 'none') continue;
       let val = gamepad.axes[i] || 0;
+      // First non-zero reading means the pilot has moved this control, so the
+      // API value is now real rather than a stale post-reload 0.
+      if (!this.axisLive[i] && Math.abs(val) > AXIS_LIVE_EPS) this.axisLive[i] = true;
       if (inverted) val = -val;
 
       switch (role) {
@@ -242,10 +271,12 @@ export class ControllerMapping {
           input.roll = applyDeadzone(val);
           break;
         case 'aux1':
-          input.aux1 = val;
+          // Hold Acro (1.0, the unmapped default) until the switch is known
+          // live, so a stale 0 can't silently force Horizon on first arm.
+          input.aux1 = this.axisLive[i] ? val : 1.0;
           break;
         case 'aux2':
-          input.aux2 = val;
+          input.aux2 = this.axisLive[i] ? val : 1.0; // airmode on until known
           break;
         case 'cameraAngle':
           // Drive the stored angle so getCameraAngle() (renderer + UI) follows
