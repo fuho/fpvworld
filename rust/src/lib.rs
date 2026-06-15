@@ -1,3 +1,4 @@
+pub mod attitude;
 pub mod battery;
 pub mod blackbox;
 pub mod colliders;
