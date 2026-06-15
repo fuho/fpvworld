@@ -2,12 +2,10 @@
 
 
 # Issues I noticed while testing
+- We will need to remap some buttons, M is a perfect key to use for COMPLETE mute/unmute. We probably don't need to have a separate key for motors, ambiend and wind..those can be configure from the mixer. But it's important that the settings are stored between reload. This actually applies to all settings.
 
 
 # Fixed issues ready to verify:
- - trajectory line vs prop now behaves like a real prop: the ribbon is a depth-writing world object, so a solid (slow/stopped) blade fully occludes it, while the fast-spin semi-transparent disc blends OVER it — you read the line faintly through the spinning prop in proportion to the disc's coverage, not all-or-nothing. Disc opacity is the tuning knob if it reads too faint/too solid in flight.
- - roads no longer shimmer — roads/markings draped over terrain got a negative polygon offset that biases them toward the camera so they stop z-fighting the ground at distance
- - open-sea shimmer fixed — the seafloor was only 3 m under the surface (inside the depth buffer's resolution at altitude); dropped it to -25 m so the transparent sea and floor can't z-fight
 
 
 # Bigger issues that need a bit of developing:
