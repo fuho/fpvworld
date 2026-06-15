@@ -1358,6 +1358,10 @@ export class Renderer {
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0,
+        // A spinning prop is a see-through blur, not a solid wall: don't write
+        // depth, so the trajectory-prediction ribbon (and anything else behind)
+        // stays visible through the disc, the way you'd see through a real prop.
+        depthWrite: false,
       });
       const prop = new THREE.Mesh(propGeo, propMat); // circle already faces +Z
       prop.position.set(physX, physY, motorHeight + wheelbase * 0.015);
@@ -1464,6 +1468,9 @@ export class Renderer {
         color: v.disc.material.color,
         transparent: true,
         side: THREE.DoubleSide, // mirrored clones flip the winding order
+        // Like the blur disc: a spinning blade ghost shouldn't occlude the
+        // trajectory ribbon behind it — you see through a rotating prop.
+        depthWrite: false,
       });
       const blade = new THREE.Mesh(geo, mat);
       blade.userData.sharedGeometry = true; // cache-owned: never dispose
