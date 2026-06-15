@@ -54,22 +54,24 @@ const CHANNELS = [
 
 // Faders read linearly in *amplitude*, but loudness is perceived ~logarithmically,
 // so a linear fader crams almost all the audible change into the bottom and feels
-// dead up top. Map the 0..1 slider position to gain on a dB taper instead: the
-// slider position is linear in decibels over a 60 dB range, so equal travel is
-// equal perceived loudness. Position 1 → unity gain, position 0 → silence.
-const FADER_DB_RANGE = 60;
+// dead up top. A full dB taper (60 dB, equal-travel-equal-dB) over-corrects the
+// other way: the very bottom of the slider turns hyper-sensitive, a hair's nudge
+// swinging the level. Split the difference with a power-law taper, gain = pos^EXP:
+// EXP=1 is linear, higher curves toward log. 2.5 sits about halfway — gentle at
+// the bottom without the dead top of a linear fader. Cleanly invertible for the
+// readout. Position 1 → unity gain, position 0 → silence.
+const FADER_TAPER_EXP = 2.5;
 
 function faderPosToGain(pos) {
   if (pos <= 0) return 0;
   if (pos >= 1) return 1;
-  return Math.pow(10, ((pos - 1) * FADER_DB_RANGE) / 20);
+  return Math.pow(pos, FADER_TAPER_EXP);
 }
 
 function gainToFaderPos(gain) {
   if (gain <= 0) return 0;
   if (gain >= 1) return 1;
-  const pos = 1 + (20 * Math.log10(gain)) / FADER_DB_RANGE;
-  return Math.max(0, Math.min(1, pos));
+  return Math.pow(gain, 1 / FADER_TAPER_EXP);
 }
 
 let panelEl = null;
