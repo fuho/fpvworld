@@ -36,8 +36,12 @@ pub struct Gate {
 /// Sea surface height; the renderer draws the water plane here and the
 /// physics counts any touchdown below it as a splash (crash).
 pub const WATER_LEVEL_M: f64 = -1.0;
-/// Open-sea terrain floor beyond the island shore.
-const SEA_FLOOR_M: f64 = -4.0;
+/// Open-sea terrain floor beyond the island shore. Sits well below the surface
+/// (a ~24 m water column) on purpose: the sea plane is transparent, so a
+/// shallow floor sits within the depth buffer's resolution at altitude and
+/// z-fights the surface into a shimmer. A deep floor keeps the two surfaces
+/// far enough apart in depth to never fight, and reads as real ocean depth.
+const SEA_FLOOR_M: f64 = -25.0;
 /// Rolling-hill noise amplitude; slopes stay mostly under ~30 deg so
 /// friction can hold a landed quad.
 const HILL_AMP_M: f64 = 16.0;
