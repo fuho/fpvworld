@@ -40,7 +40,8 @@ import {
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
-import { computeDopplerFactors, setDopplerFactor } from './doppler.js';
+import { triggerImpact } from './collision-audio.js';
+import { computeDopplerFactors, setDopplerFactor, getDopplerFactor } from './doppler.js';
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
 import { registerWindow, toggleWindow } from './window-chrome.js';
@@ -460,6 +461,8 @@ function runFrame(now) {
     if (activeState.crashed && !getWasCrashed()) {
       flashCrash();
       triggerTipsEvent('first_crash');
+      const v = activeState.linear_velocity || { x: 0, y: 0, z: 0 };
+      triggerImpact(Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2));
     }
     setWasCrashed(activeState.crashed);
   }
@@ -596,7 +599,7 @@ function runFrame(now) {
       : null,
   );
   updateTelemetryChart(activeState, activeConfig, now);
-  updateMotorAudio(activeState, activeConfig);
+  updateMotorAudio(activeState, activeConfig, getDopplerFactor(activeDroneId));
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
   // Wind-rush audio: close-mic airflow on the active drone + weather howl.
   if (activeState) {
