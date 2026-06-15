@@ -10,7 +10,34 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-06-15 15:58
+
 ### Added
+- **Realism-gap epics 1–6 (2026-06-15)** — physics-fidelity pass, merged to `dev`
+  (cargo 217 lib + all integration suites green, wasm builds, determinism preserved).
+  All new tunables ship as documented **placeholder coefficients pending blackbox
+  calibration** — flight feel not yet validated. Coordinator playbook + per-epic
+  ledger in `docs/research/realism-gap/IMPLEMENTATION-LOG.md`.
+  - **Structured gyro noise** (`imu.rs`, `filters.rs`): RPM-keyed harmonic vibration
+    (magic-circle oscillators + per-axis quad-X projection), a 180 Hz frame-resonance
+    biquad, white floor and Nyquist fold-back. `Imu::update` now takes motor RPMs; new
+    `Biquad` primitive.
+  - **RPM/airspeed angular damping** (`realistic.rs`): constant-τ angular-rate decay
+    replaced with `ω *= exp(-(k0 + k1·Ω̄)·dt)` — damping tightens at high throttle and
+    relaxes near idle (continuity: τ ≈ 0.6 s at hover).
+  - **Translational lift + hub-force pitch-back**: in-plane rotor hub force applied at
+    the hub position yields speed-dependent nose-up pitch-back; a small translational-
+    lift boost drops altitude-hold throttle with forward speed.
+  - **Mahony attitude estimator** (`attitude.rs`): Betaflight-parity complementary
+    filter fed by the noisy gyro + injected bias; Angle/Horizon now level off the
+    *estimated* attitude (so a hard punch-out shows non-instant return). Acro unaffected.
+  - **VRS / Wayne Johnson inflow**: momentum-theory mean thrust loss in the descent
+    window (−2 < v_z/v_h < 0), smoothly blended and layered over the existing
+    stochastic propwash burble.
+  - **Validation harness scaffold** (tests only): headless throttle-sweep `.bbl`/CSV
+    export, a gyro/D-term filter-bite assertion, a UIUC C_T(J)/C_P(J) polynomial fit,
+    and an MQTB steady-state motor cross-check. (Motor-inertia-from-transients and a
+    real-blackbox spectrogram match left as documented TODOs.)
 - **Parallel sprint — 9 epics (2026-06-14)**, integrated on `sprint/integration`
   (cargo 275 + vitest 760 + e2e smoke + build all green). Per-epic logs in
   `docs/sprint/*.md`; see `SPRINT_2026-06-14.md` for the full handoff.
