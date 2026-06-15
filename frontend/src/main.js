@@ -39,7 +39,7 @@ import {
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
-import { enableWindAudio, updateWindAudio } from './wind-audio.js';
+import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
 import { computeDopplerFactors, setDopplerFactor } from './doppler.js';
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
@@ -372,6 +372,7 @@ function runFrame(now) {
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
   renderer.setPaused(loopState.paused);
   setMotorAudioPaused(loopState.paused);
+  setWindAudioPaused(loopState.paused);
   if (loopState.paused) {
     // Freeze the sim without banking time: otherwise unpausing would fast-
     // forward through the entire pause in one frame.

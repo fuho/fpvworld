@@ -69,6 +69,9 @@ export function howlGain(windSpeedMs, howlRef = P.howlRef) {
 let ctx = null;
 let enabled = false;
 let started = false;
+// Set while the sim is paused. Like motor-audio, we suspend the context so a
+// frozen frame doesn't keep emitting the last frame's airspeed rush.
+let paused = false;
 // Set when the pilot explicitly silences the environment audio. enableWindAudio()
 // — called on every arm — honours it, so re-arming won't bring the airflow rush /
 // weather howl back after a manual mute. Driven in lockstep with ambient-audio.
@@ -132,7 +135,7 @@ function build() {
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
     if (document.hidden) ctx.suspend();
-    else if (enabled) ctx.resume();
+    else if (enabled && !paused) ctx.resume();
   });
 
   started = true;
@@ -144,7 +147,20 @@ export function enableWindAudio() {
   if (userMuted) return; // pilot silenced it on purpose — don't override that on arm
   if (!started) build();
   enabled = true;
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended' && !paused) ctx.resume();
+}
+
+/// Freeze/thaw the airflow rush with the sim's pause state, mirroring
+/// motor-audio. Suspends the context so paused frames stay silent instead of
+/// holding the last airspeed's whoosh. Idempotent — safe to call every frame.
+export function setWindAudioPaused(p) {
+  paused = !!p;
+  if (!ctx) return;
+  if (paused) {
+    if (ctx.state === 'running') ctx.suspend();
+  } else if (enabled && !document.hidden && ctx.state === 'suspended') {
+    ctx.resume();
+  }
 }
 
 export function toggleWindAudio() {
