@@ -891,7 +891,12 @@ export class Renderer {
       transparent: true,
       opacity: 0.35,
       side: THREE.DoubleSide,
-      depthWrite: false, // the band overlaps itself in tumbles; let it blend
+      // The ribbon is a virtual world object: it writes depth so the props
+      // occlude it like any other geometry — a solid blade hides it, and the
+      // semi-transparent spin disc (rendered after, see _addDrone) blends over
+      // it so you read it faintly through the rotating prop, the way a fast
+      // prop only covers what's behind it part of the time.
+      depthWrite: true,
     });
     this.trajRibbon = new THREE.Mesh(geo, mat);
     this.trajRibbon.frustumCulled = false; // the buffer's unused tail would skew the bounds
@@ -1358,14 +1363,17 @@ export class Renderer {
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0,
-        // A spinning prop is a see-through blur, not a solid wall: don't write
-        // depth, so the trajectory-prediction ribbon (and anything else behind)
-        // stays visible through the disc, the way you'd see through a real prop.
+        // The spin disc is a translucent blur, not a solid wall: it doesn't
+        // write depth, so it blends *over* whatever's behind (the trajectory
+        // ribbon, gates, …) rather than fully hiding it — you see through the
+        // rotating prop in proportion to the disc's alpha. renderOrder 2 keeps
+        // it drawn after the ribbon so the blend lands on top of it.
         depthWrite: false,
       });
       const prop = new THREE.Mesh(propGeo, propMat); // circle already faces +Z
       prop.position.set(physX, physY, motorHeight + wheelbase * 0.015);
       prop.userData.motorIndex = i;
+      prop.renderOrder = 2;
       group.add(prop);
 
       motorVisuals.push({
@@ -1468,9 +1476,11 @@ export class Renderer {
         color: v.disc.material.color,
         transparent: true,
         side: THREE.DoubleSide, // mirrored clones flip the winding order
-        // Like the blur disc: a spinning blade ghost shouldn't occlude the
-        // trajectory ribbon behind it — you see through a rotating prop.
-        depthWrite: false,
+        // depthWrite is driven per-frame in updateDrone: a solid (slow) plastic
+        // blade writes depth and fully occludes the ribbon; as it spools up and
+        // dissolves into the spin disc it stops writing depth so it no longer
+        // hard-hides what's behind. renderOrder 2 draws it after the ribbon.
+        depthWrite: true,
       });
       const blade = new THREE.Mesh(geo, mat);
       blade.userData.sharedGeometry = true; // cache-owned: never dispose
@@ -1478,6 +1488,7 @@ export class Renderer {
       // CW and CCW props are mirror-handed; flip one side across X.
       blade.scale.set(v.direction < 0 ? -d : d, d, d);
       blade.castShadow = true;
+      blade.renderOrder = 2;
       group.add(blade);
       v.bladeMesh = blade;
     }
@@ -1593,6 +1604,11 @@ export class Renderer {
       if (v.bladeMesh) {
         v.bladeMesh.rotation.z = v.spinAngle;
         v.bladeMesh.material.opacity = 1 - 0.85 * blur;
+        // While the blade still reads as a solid plastic disc (low spin) it
+        // writes depth and fully occludes the ribbon; once it's dissolved into
+        // the blur disc it stops, so the disc's alpha alone gates how much of
+        // the ribbon shows through the rotating prop.
+        v.bladeMesh.material.depthWrite = blur < 0.5;
       }
 
       // --- Prop damage visuals ---
