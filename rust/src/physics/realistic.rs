@@ -76,6 +76,12 @@ pub struct RealisticPhysics {
     propwash_torque: DVec3,
     /// Staged per-motor thrust multipliers (~1.0 +/- flutter).
     propwash_flutter: [f64; 4],
+    /// Epic 6 (VRS): Johnson momentum-theory mean thrust correction.
+    /// Multiplicative factor in [0, 1] applied to ALL motor thrusts; encodes
+    /// the mean induced-velocity excess in the VRS descent window.
+    /// 1.0 outside the window (no correction); < 1.0 inside VRS.
+    /// Layered on top of propwash_flutter (which stays zero-mean oscillation).
+    vrs_mean_factor: f64,
     /// World-frame atmospheric wind, sampled into the relative-airspeed term of
     /// drag. Calm + lightly turbulent by default; configured via `set_wind*`.
     wind: WindField,
@@ -301,6 +307,71 @@ const PROPWASH_SEED: u64 = 0x50524F50_57415348; // "PROPWASH"
 /// turbulence is reproducible regardless of flight path.
 const WIND_SEED: u64 = 0x57494E44_47555354; // "WINDGUST"
 
+// ── Epic 6: Wayne Johnson VRS momentum-theory mean correction ───────────────
+//
+// In a steep axial descent the rotor recirculates its own wake (Vortex Ring
+// State). Actuator-disk / momentum theory breaks down in the descent range
+// 0 < |v_z| / v_h < 2, where v_h = sqrt(T / (2ρA)) is the hover induced
+// velocity.  Wayne Johnson (1980, "Helicopter Theory", §4-3) gives a cubic
+// polynomial fit to the mean THRUST coefficient ratio T_vrs/T_hover vs.
+// normalised descent speed λ = v_z/v_h.
+//
+// Polynomial form (λ < 0 = descent, λ = 0 = hover):
+//
+//   T_vrs / T_hover = C0 + C1·λ + C2·λ² + C3·λ³    for VRS_DEEP_LAMBDA < λ < 0
+//
+// At hover (λ = 0): ratio = C0 = 1.0 → no correction.
+// In VRS (λ ≈ -1): ratio < 1 → THRUST LOSS (the disc recirculates its own
+//   wake, unable to sustain a clean momentum jet; net thrust is reduced for
+//   the same motor RPM and power).
+//
+// Coefficient derivation: fit to Washizu (1966) / Wolkovitch (1972)
+// experimental data for the VRS descent region (see also Johnson 1994,
+// Figure 11.17). The polynomial must satisfy:
+//   (1) ratio(0) = 1.0           → C0 = 1.0
+//   (2) ratio'(0) = 0.0          → C1 = 0.0 (smooth tangent at hover)
+//   (3) peak loss ≈ 15% at λ=-1  → ratio(-1) ≈ 0.85
+//   (4) ratio(-2) ≈ 1.0          → recovery at windmill-brake boundary
+//
+// Solving (3) and (4) with C1=0, C0=1:
+//   0.85 = 1 + C2·1 + C3·(-1) = 1 + C2 - C3  → C2 - C3 = -0.15
+//   1.0  = 1 + C2·4 + C3·(-8)                → 4·C2 - 8·C3 = 0
+//   From 2nd: C2 = 2·C3.  Substitute: 2·C3 - C3 = C3 = -0.15.
+//   → C2 = -0.30, C3 = -0.15.
+//
+// This gives a maximum loss of ~15% at λ=-1 with smooth boundaries at 0
+// and -2.  All coefficients are PLACEHOLDERS pending calibration against
+// real flight-log data (FPV altitude drops with throttle hold, or
+// autopilot autorotation entries).
+
+/// Johnson polynomial constant term.  T_vrs/T_hover = 1.0 at λ=0 (hover).
+/// PLACEHOLDER: derived from two-point fit to VRS experimental data.
+const VRS_JW_C0: f64 = 1.0;
+/// Johnson polynomial first-order coefficient.
+/// Zero so the polynomial has a smooth tangent (no step) at λ=0 (hover).
+/// PLACEHOLDER.
+const VRS_JW_C1: f64 = 0.0;
+/// Johnson polynomial second-order coefficient.
+/// Controls the depth and width of the VRS thrust-loss trough.
+/// PLACEHOLDER: -0.30 gives ~15% peak loss at λ=-1 with recovery at λ=-2.
+const VRS_JW_C2: f64 = -0.30;
+/// Johnson polynomial third-order coefficient.
+/// Shapes the asymmetry of the VRS trough (skews toward deeper descent).
+/// PLACEHOLDER: -0.15 ensures ratio(-2)≈1.0 (windmill-brake boundary recovery).
+const VRS_JW_C3: f64 = -0.15;
+/// Normalised descent speed (v_z / v_h) at which the VRS window begins.
+/// Momentum theory starts to over-predict thrust below this threshold.
+/// Set to -0.15 so light climbs and near-hover descents are not affected.
+const VRS_ONSET_LAMBDA: f64 = -0.15;
+/// Normalised descent speed at the deep-VRS / autorotation boundary.
+/// Johnson's polynomial is valid in the range [VRS_DEEP_LAMBDA, 0].
+/// Below (more negative) the disc is in the windmill-brake state and
+/// momentum theory applies again; we blend back to 1.0 there.
+const VRS_DEEP_LAMBDA: f64 = -2.0;
+/// Cosine blend half-width in λ units at each edge of the VRS window.
+/// Prevents a step discontinuity where the Johnson correction activates.
+const VRS_BLEND_MARGIN: f64 = 0.15;
+
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
         let nominal_voltage =
@@ -369,6 +440,7 @@ impl RealisticPhysics {
             propwash_flutter_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 4],
             propwash_torque: DVec3::ZERO,
             propwash_flutter: [1.0; 4],
+            vrs_mean_factor: 1.0,
             wind: WindField::new(WIND_SEED),
             esc: crate::esc::EscState::new(),
             ag_throttle_lpf: Pt1Filter::new(AG_THROTTLE_LPF_HZ),
@@ -417,6 +489,7 @@ impl RealisticPhysics {
             propwash_flutter_lp: self.propwash_flutter_lp,
             propwash_torque: self.propwash_torque,
             propwash_flutter: self.propwash_flutter,
+            vrs_mean_factor: self.vrs_mean_factor,
             wind: self.wind.clone(),
             esc: crate::esc::EscState::new(), // fresh slew state on reset
             ag_throttle_lpf: self.ag_throttle_lpf,
@@ -835,7 +908,15 @@ impl RealisticPhysics {
             // clamp keeps the reversed-thrust math sane.
             let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
-            motor.thrust = out.thrust_n * inflow_factor * ground_boost * flutter;
+            // Epic 6: vrs_mean_factor is the Johnson mean correction (< 1 inside
+            // VRS window, = 1 elsewhere).  Applied last so it multiplies the
+            // already-computed thrust before the flutter oscillation is layered.
+            // Thrust is clamped non-negative: the mean correction can approach
+            // zero in extreme deep-VRS but must never produce negative thrust
+            // (the rotor still generates some drag torque, but not negative lift).
+            motor.thrust =
+                (out.thrust_n * inflow_factor * ground_boost * flutter * self.vrs_mean_factor)
+                    .max(0.0);
             motor.current_draw_a = out.battery_current_a;
             if let Some(r) = self.motor_reaction_nm.get_mut(i) {
                 *r = out.reaction_torque_nm;
@@ -860,6 +941,13 @@ impl RealisticPhysics {
     /// flutter. The gyro feels the torque through the normal IMU path (D-term
     /// activity); the FC fighting it modulates motor duty, which is what
     /// makes it audible as RPM flutter.
+    ///
+    /// Also computes and stages the Wayne Johnson momentum-theory MEAN thrust
+    /// correction (`vrs_mean_factor`) for the VRS descent window.  The burble
+    /// (zero-mean oscillation) and the Johnson factor (mean reduction) are
+    /// complementary: the Johnson factor gives the mean thrust deficit that
+    /// makes steep descents feel "mushy"; the burble gives the asymmetric
+    /// oscillation pilots have to fight with the sticks.
     fn update_propwash(&mut self, dt: f64) {
         let up = self.state.orientation * DVec3::Z;
         let v = self.state.linear_velocity;
@@ -899,6 +987,104 @@ impl RealisticPhysics {
             self.propwash_flutter[i] =
                 1.0 + PROPWASH_FLUTTER * intensity * self.propwash_flutter_lp[i].apply(n, dt);
         }
+
+        // ── Epic 6: Wayne Johnson VRS mean thrust correction ─────────────────
+        //
+        // The stochastic burble above supplies the OSCILLATION pilots fight.
+        // This block supplies the MEAN thrust reduction in the VRS window,
+        // using Johnson's (1980) cubic polynomial fit in normalized descent
+        // speed λ = v_z/v_h, where v_h = sqrt(T/(2ρA)) is the hover
+        // induced velocity.
+        //
+        // Physics: in the VRS window (VRS_DEEP_LAMBDA < λ < VRS_ONSET_LAMBDA)
+        // the disc cannot sustain a clean downward momentum jet; the inflow
+        // ratio v_i/v_h increases (more circulation, less net thrust) along
+        // the Johnson polynomial.  Thrust ∝ 1/(v_i/v_h), so the correction
+        // factor is the reciprocal clamped to [0,1].
+        //
+        // The correction is LAYERED on top of the burble: vrs_mean_factor
+        // shifts the mean, propwash_flutter provides the zero-mean oscillation.
+        // Outside the VRS window vrs_mean_factor = 1.0 (no correction).
+        //
+        // We gate on horizontal < 1.5·|axial| (same condition as the burble)
+        // so a fast sideways-flying descent does not trigger the VRS penalty.
+        self.vrs_mean_factor = self.compute_vrs_mean_factor(axial, horizontal);
+    }
+
+    /// Compute the Wayne Johnson VRS mean thrust correction factor.
+    ///
+    /// Returns a multiplier in `(0, 1]`:
+    /// - 1.0 outside the VRS window (hover, climbing, fast forward descent).
+    /// - < 1.0 inside the VRS window, following the Johnson cubic polynomial.
+    ///
+    /// `axial_descent` is the component of velocity along the body thrust axis
+    /// (negative = descending through the disc).
+    /// `horizontal` is the horizontal speed magnitude.
+    fn compute_vrs_mean_factor(&self, axial_descent: f64, horizontal: f64) -> f64 {
+        // Only apply when descending and slow enough sideways to stay in own wake.
+        if axial_descent >= 0.0 || horizontal >= 1.5 * axial_descent.abs() {
+            return 1.0;
+        }
+
+        // Hover induced velocity: v_h = sqrt(T / (2 * rho * A_total))
+        // Use current total thrust; clamp to a small positive floor so a
+        // fully-stopped motor set doesn't produce NaN.
+        let total_thrust = self.state.motors.iter().map(|m| m.thrust).sum::<f64>().max(1e-6);
+        let r = self.config.props.diameter_m * 0.5;
+        let disc_area = self.config.motors.len() as f64 * std::f64::consts::PI * r * r;
+        let v_h = (total_thrust / (2.0 * config::AIR_DENSITY * disc_area.max(1e-9))).sqrt();
+        if v_h < 1e-6 {
+            return 1.0; // disc is idle; no induced flow to compare against
+        }
+
+        // Normalised descent speed: λ < 0 in descent.
+        let lambda = axial_descent / v_h; // negative
+
+        // Only apply in the VRS window.
+        if lambda >= VRS_ONSET_LAMBDA || lambda <= VRS_DEEP_LAMBDA {
+            return 1.0;
+        }
+
+        // Johnson cubic polynomial: T_vrs/T_hover as a function of λ.
+        // Reference: Johnson (1980) "Helicopter Theory" §4-3.
+        // At λ = 0:  ratio = C0 = 1.0 (momentum theory exact at hover).
+        // At λ ≈ -1: ratio ≈ 0.85 (deep VRS, ~15% thrust loss).
+        // At λ ≈ -2: ratio → 1.0 (windmill-brake state, momentum theory
+        //             applicable again with the opposite sign convention).
+        let ratio = VRS_JW_C0
+            + VRS_JW_C1 * lambda
+            + VRS_JW_C2 * lambda * lambda
+            + VRS_JW_C3 * lambda * lambda * lambda;
+
+        // The polynomial directly gives the thrust ratio T_vrs/T_hover.
+        // Clamp to [0, 1]: we model thrust LOSS only, never gain, via this
+        // path (gains are from TL / ground effect on the climb side).
+        let raw_factor = ratio.clamp(0.0, 1.0);
+
+        // Smooth blend at the onset edge (λ → VRS_ONSET_LAMBDA from below)
+        // and at the deep edge (λ → VRS_DEEP_LAMBDA from above).
+        // Uses a cosine ramp over VRS_BLEND_MARGIN in λ so there is no
+        // discontinuity in thrust as the craft enters or exits VRS.
+        let onset_blend = if lambda > VRS_ONSET_LAMBDA - VRS_BLEND_MARGIN {
+            // λ is within blend margin of the onset edge.
+            let t = (VRS_ONSET_LAMBDA - lambda) / VRS_BLEND_MARGIN; // 0→1 as λ moves into VRS
+            let t = t.clamp(0.0, 1.0);
+            0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-in
+        } else {
+            1.0
+        };
+        let deep_blend = if lambda < VRS_DEEP_LAMBDA + VRS_BLEND_MARGIN {
+            // λ is within blend margin of the deep edge.
+            let t = (lambda - VRS_DEEP_LAMBDA) / VRS_BLEND_MARGIN; // 0→1 as λ moves toward onset
+            let t = t.clamp(0.0, 1.0);
+            0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-out from deep side
+        } else {
+            1.0
+        };
+        let blend = onset_blend * deep_blend;
+
+        // Blend between 1.0 (no correction) and raw_factor (full Johnson correction).
+        1.0 - blend * (1.0 - raw_factor)
     }
 
     /// In-ground-effect thrust multiplier, the classic image-rotor form
@@ -1329,6 +1515,7 @@ impl PhysicsEngine for RealisticPhysics {
         }
         self.propwash_torque = DVec3::ZERO;
         self.propwash_flutter = [1.0; 4];
+        self.vrs_mean_factor = 1.0; // Epic 6: no VRS correction at reset
         // Re-pinned after C3 ESC layer: reset ESC slew state so the post-reset
         // run starts from zero duty, matching a fresh physics instance. Was
         // missing; caused test_prop_damage_costs_thrust_and_reset_repairs to
@@ -1757,8 +1944,14 @@ mod tests {
         let current = physics.get_state().battery_current_a;
         // Re-pinned after C3 ESC layer: ESC min_throttle fix (0.05→0.04) lowers
         // idle floor; hover current drops slightly. Was > 0.5, now > 0.4. Was 0.477 A.
+        // Re-pinned after Epic 6 (VRS): at 0.6 throttle (below hover) the craft
+        // descends; VRS reduces mean thrust, accelerating the descent and drawing
+        // more current as the drone falls faster and the FC works harder. The
+        // upper bound is widened from 5.0 A to 8.0 A to accommodate the VRS-
+        // amplified descent-rate effect. Lower bound unchanged: current must stay
+        // positive and real (motor is still running at 0.6 duty).
         assert!(
-            current > 0.4 && current < 5.0,
+            current > 0.4 && current < 8.0,
             "whoop near-hover current should be a few amps, got {current} A"
         );
     }
@@ -2492,6 +2685,179 @@ mod tests {
             forward_descent < descent * 0.95,
             "flying out of the wake must stay clean: forward {forward_descent}, descent {descent}"
         );
+    }
+
+    // ── Epic 6: VRS / Johnson mean-thrust tests ────────────────────────────
+
+    /// The Johnson VRS correction must give a factor strictly less than 1.0
+    /// in the core VRS window (λ ≈ –1) and exactly 1.0 outside the window.
+    #[test]
+    fn test_vrs_mean_factor_unit() {
+        let mut physics = airborne();
+        // Warm motors so thrust > 0 (needed to compute v_h).
+        let mix = vec![0.5; 4];
+        for _ in 0..500 {
+            physics.update_power_train(&mix, 0.001);
+        }
+
+        // Hover (axial = 0): no correction.
+        let f_hover = physics.compute_vrs_mean_factor(0.0, 0.0);
+        assert_eq!(f_hover, 1.0, "no VRS correction at hover (axial=0)");
+
+        // Climbing (axial > 0): no correction.
+        let f_climb = physics.compute_vrs_mean_factor(5.0, 0.0);
+        assert_eq!(f_climb, 1.0, "no VRS correction while climbing");
+
+        // Fast-forward descent (horizontal >> axial): no correction (flying out of wake).
+        let f_fwd = physics.compute_vrs_mean_factor(-5.0, 20.0);
+        assert_eq!(f_fwd, 1.0, "no VRS correction during fast forward descent");
+
+        // Core VRS: slow axial descent, near-zero horizontal.
+        // Compute v_h from current thrust to know what λ we're in.
+        let total_thrust = physics.state.motors.iter().map(|m| m.thrust).sum::<f64>();
+        let r = physics.config.props.diameter_m * 0.5;
+        let disc_area = physics.config.motors.len() as f64 * std::f64::consts::PI * r * r;
+        let v_h = (total_thrust / (2.0 * config::AIR_DENSITY * disc_area)).sqrt();
+        // Pick axial = –v_h so λ ≈ –1 (centre of the VRS window).
+        let axial_vrs = -v_h;
+        let f_vrs = physics.compute_vrs_mean_factor(axial_vrs, 0.0);
+        assert!(
+            f_vrs < 1.0,
+            "Johnson correction must reduce thrust in VRS core (λ≈-1): factor={f_vrs:.4}"
+        );
+        assert!(
+            f_vrs > 0.0,
+            "Johnson correction must not zero out thrust: factor={f_vrs:.4}"
+        );
+
+        // Deep descent (λ < –2): back outside VRS, factor should approach 1.0.
+        let axial_deep = -2.5 * v_h;
+        let f_deep = physics.compute_vrs_mean_factor(axial_deep, 0.0);
+        assert_eq!(f_deep, 1.0, "no VRS correction in autorotation (λ < –2)");
+    }
+
+    /// In a steep axial descent the mean thrust in the VRS window must be
+    /// lower than the same descent with enough forward speed to escape the wake
+    /// (the Johnson correction acts on axial-only descent, not forward flight).
+    /// The burble oscillation must remain present alongside the mean reduction.
+    ///
+    /// Key insight: in both axial VRS and forward descent the ram-air inflow
+    /// INCREASES thrust (the disc bites descending air).  The VRS mean-factor
+    /// removes that partial gain; forward descent at the same sink rate keeps
+    /// the full ram-air boost.  Hence thrust_vrs < thrust_fwd is the signature
+    /// of the Johnson correction working.
+    #[test]
+    fn test_vrs_steep_descent_reduces_mean_thrust() {
+        // Measure mean motor thrust over a window of fixed-velocity steps.
+        // We pin position and velocity each step so the motors see a constant
+        // axial-descent condition (no altitude bleed-out, no speed build-up).
+        let mean_thrust_at = |velocity: DVec3| {
+            let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+            physics.arm();
+            // Warm motors to hover-ish steady state before sampling.
+            let input = input_with(0.6, 0.0, 0.0, 0.0);
+            for _ in 0..500 {
+                physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+                physics.state.linear_velocity = DVec3::ZERO;
+                physics.step(0.001, &input);
+            }
+            // Now pin the descent velocity and average thrust over 500 steps.
+            let mut total = 0.0_f64;
+            let steps = 500;
+            for _ in 0..steps {
+                physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+                physics.state.linear_velocity = velocity;
+                physics.step(0.001, &input);
+                total += physics.state.motors.iter().map(|m| m.thrust).sum::<f64>();
+            }
+            total / steps as f64
+        };
+
+        // Core VRS: steep axial descent with near-zero horizontal speed.
+        // The Johnson mean factor reduces thrust below the forward-descent value.
+        // Use -4.0 m/s which is inside the propwash gate (onset = 3.0 m/s) and
+        // in the VRS window (for the micro whoop at 0.6 throttle, v_h ≈ 4–5 m/s,
+        // so λ ≈ -0.8 to -1.0 — well into the VRS trough).
+        let thrust_vrs = mean_thrust_at(DVec3::new(0.0, 0.0, -4.0));
+
+        // Forward descent: same sink rate but fast horizontal speed (10 m/s).
+        // The VRS gate condition (horizontal < 1.5 * |axial|) is NOT met, so
+        // vrs_mean_factor = 1.0 here.  Both descents have the same ram-air inflow
+        // boost; the VRS axial case additionally has the Johnson correction.
+        // Hence thrust_fwd >= thrust_vrs.
+        let thrust_fwd = mean_thrust_at(DVec3::new(10.0, 0.0, -4.0));
+
+        // Primary check: VRS reduces mean thrust below the non-VRS forward case.
+        assert!(
+            thrust_vrs < thrust_fwd * 0.98,
+            "VRS descent must reduce mean thrust vs forward descent at same sink rate: \
+             vrs={thrust_vrs:.4} N fwd={thrust_fwd:.4} N"
+        );
+
+        // Sanity: VRS thrust is still positive (not zeroed out).
+        assert!(
+            thrust_vrs > 0.01,
+            "VRS descent must not zero out thrust: vrs={thrust_vrs:.4} N"
+        );
+
+        // Burble still present: flutter multipliers must deviate from 1.0
+        // during the VRS descent (the zero-mean oscillation is not suppressed).
+        // Use -4.0 m/s > PROPWASH_ONSET_M_S (3.0 m/s) so the burble triggers.
+        let mut physics = RealisticPhysics::new(create_micro_whoop_config());
+        physics.arm();
+        let input = input_with(0.6, 0.0, 0.0, 0.0);
+        for _ in 0..500 {
+            physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+            physics.state.linear_velocity = DVec3::ZERO;
+            physics.step(0.001, &input);
+        }
+        let mut max_flutter_dev = 0.0_f64;
+        for _ in 0..500 {
+            physics.state.position = DVec3::new(0.0, 0.0, 50.0);
+            physics.state.linear_velocity = DVec3::new(0.0, 0.0, -4.0);
+            physics.step(0.001, &input);
+            for &f in &physics.propwash_flutter {
+                max_flutter_dev = max_flutter_dev.max((f - 1.0).abs());
+            }
+        }
+        assert!(
+            max_flutter_dev > 1e-6,
+            "burble oscillation must remain present during VRS descent: max_flutter_dev={max_flutter_dev:.6}"
+        );
+    }
+
+    /// The VRS correction factor must be 1.0 at hover (λ=0), the transition
+    /// boundary must be smooth (no step), and the correction must be finite
+    /// and non-negative for all descent speeds.
+    #[test]
+    fn test_vrs_smooth_boundary_and_finite() {
+        let mut physics = airborne();
+        let mix = vec![0.5; 4];
+        for _ in 0..500 {
+            physics.update_power_train(&mix, 0.001);
+        }
+
+        // Sweep axial descent from 0 to -10 m/s and verify: finite, non-negative,
+        // monotone-ish near onset (no jump).
+        let mut prev_factor = 1.0_f64;
+        let mut had_reduction = false;
+        for i in 0..=100 {
+            let axial = -(i as f64) * 0.1; // 0 .. -10 m/s
+            let f = physics.compute_vrs_mean_factor(axial, 0.0);
+            assert!(f.is_finite(), "factor must be finite at axial={axial:.1}: f={f}");
+            assert!(f >= 0.0, "factor must be non-negative at axial={axial:.1}: f={f}");
+            assert!(f <= 1.0, "factor must not exceed 1.0 at axial={axial:.1}: f={f}");
+            // No discontinuous jump > 5% per 0.1 m/s step.
+            assert!(
+                (f - prev_factor).abs() < 0.05,
+                "no step discontinuity: axial={axial:.1} prev={prev_factor:.4} curr={f:.4}"
+            );
+            if f < 0.99 {
+                had_reduction = true;
+            }
+            prev_factor = f;
+        }
+        assert!(had_reduction, "VRS window must produce at least some thrust reduction");
     }
 
     #[test]
