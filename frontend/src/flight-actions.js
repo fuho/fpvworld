@@ -43,9 +43,6 @@ import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 
-// Predicted-path horizon in seconds; 0 = off. cyclePrediction steps through.
-export const PREDICTION_HORIZONS = [0, 1, 2, 3, 5, 10, 15, 20];
-
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
 function downloadBlackbox() {
@@ -180,8 +177,10 @@ export function handleActions(mergedActions, ctx) {
   }
 
   if (mergedActions.cyclePrediction) {
-    const i = PREDICTION_HORIZONS.indexOf(loopState.predictionHorizon);
-    loopState.predictionHorizon = PREDICTION_HORIZONS[(i + 1) % PREDICTION_HORIZONS.length];
+    // Toggle the ribbon on/off; its lead + duration are tuned via loopState
+    // (window.fpvLoopState), not cycled here.
+    loopState.predict = !loopState.predict;
+    flashBanner('trajectory-predict', `Trajectory: ${loopState.predict ? 'ON' : 'OFF'}`);
   }
 
   if (mergedActions.reset) {

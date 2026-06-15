@@ -42,8 +42,9 @@ const fpvFilterLabel = () => {
   return m ? m[0].toUpperCase() + m.slice(1) : '';
 };
 const predictionLabel = () => {
-  const h = window.fpvLoopState?.predictionHorizon;
-  return h ? `${h}s` : 'Off';
+  const s = window.fpvLoopState;
+  if (!s?.predict) return 'Off';
+  return `${(s.predictionDurationMs / 1000).toFixed(1)}s +${(s.predictionLeadMs / 1000).toFixed(1)}s`;
 };
 
 // Menu groups. `action` is the action flag (must exist in ROLE_ACTIONS or

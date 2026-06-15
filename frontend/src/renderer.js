@@ -13,9 +13,6 @@ import { PostFx } from './post-fx.js';
 const PHYS_TO_THREE = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 // Drones render at true physical size so visuals match the colliders.
 const RENDER_SCALE = 1.0;
-// In FPV the trajectory ribbon skips the first stretch of path so the wide
-// root doesn't fill the viewport (the path starts at the CoG, behind the lens).
-const FPV_CLIP_AHEAD_M = 1.0;
 
 // Drone meshes are authored in the physics body frame, so the world rotation
 // is F * q_physics (body rotation first, then change of frame).
@@ -995,14 +992,15 @@ export class Renderer {
     return new THREE.CanvasTexture(c);
   }
 
-  // Ribbon width at the root. In FPV it is sized to subtend a third of the
-  // viewport at the clip distance where it starts; elsewhere it scales with
-  // the craft.
-  _ribbonBaseWidth() {
+  // Ribbon width at the root. In FPV it subtends ~a third of the viewport at
+  // the ribbon's actual start distance — which now varies with speed, since
+  // the start is a fixed time ahead — so it keeps a steady on-screen size;
+  // elsewhere it scales with the craft.
+  _ribbonBaseWidth(fpvStartDist = 0) {
     if (this.cameraMode === 'fpv') {
       const cam = this.cameras.fpv;
       const halfV = THREE.MathUtils.degToRad(cam.fov) / 2;
-      return (2 * Math.tan(halfV) * cam.aspect * FPV_CLIP_AHEAD_M) / 3;
+      return (2 * Math.tan(halfV) * cam.aspect * fpvStartDist) / 3;
     }
     const wb = this.droneConfigs?.get(this.activeDroneId)?.frame.wheelbase_m ?? 0.1;
     return wb * 2.5;
@@ -1014,7 +1012,7 @@ export class Renderer {
   // (horizon) so depth along the path reads even where it overlaps itself
   // in a tumble. event = 1 samples get a red X; every ~0.5 s a chevron
   // carries the full predicted attitude.
-  setTrajectory(samples) {
+  setTrajectory(samples, leadSamples = 0) {
     const ribbon = this.trajRibbon;
     if (!samples || samples.length < 16) {
       ribbon.visible = false;
@@ -1027,22 +1025,12 @@ export class Renderer {
     const col = ribbon.geometry.getAttribute('color');
     const n = Math.min(samples.length / 8, this._trajMaxSamples);
 
-    // In FPV the path starts at the CoG behind the lens; skip the first
-    // stretch so the wide root sits ahead of the camera instead of
-    // wallpapering the viewport. A hover whose whole path stays inside the
-    // clip radius simply shows no ribbon — there is nowhere to go anyway.
-    let first = 0;
-    if (this.cameraMode === 'fpv') {
-      const clipSq = FPV_CLIP_AHEAD_M * FPV_CLIP_AHEAD_M;
-      while (first < n) {
-        const o = first * 8;
-        const dx = samples[o] - samples[0];
-        const dy = samples[o + 1] - samples[1];
-        const dz = samples[o + 2] - samples[2];
-        if (dx * dx + dy * dy + dz * dz >= clipSq) break;
-        first++;
-      }
-    }
+    // In FPV the path starts at the CoG behind the lens; skip a fixed *time*
+    // ahead (passed as a sample count) so the wide root sits out in front of
+    // the camera instead of wallpapering the viewport. Other views draw the
+    // path from the craft. A near-hover whose lead point barely moves shows
+    // little-to-no ribbon — there is nowhere to go anyway.
+    const first = this.cameraMode === 'fpv' ? Math.min(n, Math.round(leadSamples)) : 0;
     const m = n - first;
     if (m < 2) {
       ribbon.visible = false;
@@ -1051,7 +1039,14 @@ export class Renderer {
       return;
     }
 
-    const baseWidth = this._ribbonBaseWidth();
+    // FPV root width tracks how far ahead the ribbon actually starts (lead
+    // time × speed), so it holds a steady on-screen size; at a near-hover the
+    // start distance → 0 and the ribbon fades to nothing, which is correct.
+    const o0 = first * 8;
+    const sdx = samples[o0] - samples[0];
+    const sdy = samples[o0 + 1] - samples[1];
+    const sdz = samples[o0 + 2] - samples[2];
+    const baseWidth = this._ribbonBaseWidth(Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz));
     const wb = this.droneConfigs?.get(this.activeDroneId)?.frame.wheelbase_m ?? 0.1;
     const impactSize = Math.max(wb * 3, 0.25);
     const chevEvery = 25; // samples; 0.5 s at the 50 Hz sample rate

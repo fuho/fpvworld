@@ -77,6 +77,18 @@ const MAX_FRAME_DT = 0.05;
 const INPUT_POLL_MS = 4;
 // Sample the predicted CoG every N physics steps: 1 kHz / 20 = 50 points/s.
 const PREDICTION_STRIDE = 20;
+// Predicted-path sample spacing in ms (50 Hz → 20 ms per point). The ribbon's
+// time knobs below are converted to sample counts with this.
+const PREDICTION_SAMPLE_MS = PREDICTION_STRIDE * PHYSICS_DT * 1000;
+// Trajectory ribbon time knobs (ms). LEAD is how far ahead of the craft the
+// ribbon starts — it skips the near path so the wide root sits out in front of
+// the lens instead of wallpapering the FPV view (this replaces the old
+// fixed-metre clip, so start is now time, not distance). DURATION is the length
+// of the predicted window the ribbon spans. These are just the defaults: both
+// live on loopState and can be dialled in at runtime from the console via
+// window.fpvLoopState.predictionLeadMs / .predictionDurationMs.
+const PREDICTION_LEAD_MS = 500;
+const PREDICTION_DURATION_MS = 5000;
 
 let sim = null;
 let renderer = null;
@@ -106,7 +118,12 @@ let lastMappedCameraAngle = null;
 // State the loop owns; handed to flight-actions by reference so its handlers
 // can flip them. paused zeroes the accumulator each frame so unpausing never
 // fast-forwards through the pause.
-const loopState = { paused: false, predictionHorizon: 0 };
+const loopState = {
+  paused: false,
+  predict: false, // Y / menu toggles the trajectory ribbon on and off
+  predictionLeadMs: PREDICTION_LEAD_MS,
+  predictionDurationMs: PREDICTION_DURATION_MS,
+};
 
 // Tracks the previous frame's controller presence so we can surface a
 // connect/disconnect transition exactly once (input.js falls back silently).
@@ -389,12 +406,16 @@ function runFrame(now) {
   // Counted into the sim-load perf number on purpose. Long horizons cost
   // real CPU (20 s = 20k physics steps), so past 5 s recompute at ~30 Hz;
   // the FPV ribbon anchor still follows the camera every rendered frame.
-  if (loopState.predictionHorizon > 0) {
-    const interval = loopState.predictionHorizon > 5 ? 33 : 0;
+  if (loopState.predict && loopState.predictionDurationMs > 0) {
+    // Forward-sim lead + duration, then tell the renderer how many leading
+    // samples to drop so the ribbon starts `lead` ms in front of the craft.
+    const horizonS = (loopState.predictionLeadMs + loopState.predictionDurationMs) / 1000;
+    const interval = horizonS > 5 ? 33 : 0;
     if (now - lastPredictionMs >= interval) {
       lastPredictionMs = now;
       renderer.setTrajectory(
-        sim.predict_trajectory(activeDroneId, loopState.predictionHorizon, PHYSICS_DT, PREDICTION_STRIDE),
+        sim.predict_trajectory(activeDroneId, horizonS, PHYSICS_DT, PREDICTION_STRIDE),
+        loopState.predictionLeadMs / PREDICTION_SAMPLE_MS,
       );
     }
   } else {
@@ -570,7 +591,9 @@ function runFrame(now) {
     getPerf(),
     isMotorAudioEnabled(),
     loopState.paused,
-    loopState.predictionHorizon,
+    loopState.predict
+      ? { leadMs: loopState.predictionLeadMs, durationMs: loopState.predictionDurationMs }
+      : null,
   );
   updateTelemetryChart(activeState, activeConfig, now);
   updateMotorAudio(activeState, activeConfig);
