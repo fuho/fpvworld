@@ -37,6 +37,10 @@ export const AUDIO_PARAMS = [
 ];
 
 const STORAGE_KEY = 'fpvsim.audioParams';
+// The pilot's per-bus mute intent persists on its own key so a bus silenced in
+// the mixer stays silenced across a reload (volumes already persisted; the mute
+// state didn't until now).
+const MUTE_KEY = 'fpvsim.motorMuted';
 
 // Live values, defaults overlaid with whatever the lab last saved.
 const P = {};
@@ -58,11 +62,18 @@ let enabled = false;
 // enableMotorAudio() — which the arm keypress calls on every arm — honours it,
 // so arming after a manual mute no longer brings the motor sound back against
 // the pilot's wish. Mirrors the userMuted guard in ambient/wind audio.
+// Loaded from storage so a mixer mute survives a reload.
 let userMuted = false;
+try { userMuted = localStorage.getItem(MUTE_KEY) === 'true'; } catch { /* no storage */ }
 // Set while the sim is paused. We suspend the context so the frozen-frame RPMs
 // don't keep droning, and resume on unpause (unless the tab is hidden or the
 // pilot has muted). Mirrors the visibilitychange suspend below.
 let paused = false;
+// Set by the global "mute all" (M key / audio-master.js). An overlay gate: it
+// silences the engine without touching userMuted, so unmuting restores the
+// pilot's per-bus mixer state exactly. All four suspend/resume decisions funnel
+// through applyContextState() so the conditions can't drift apart.
+let masterMuted = false;
 // Graph nodes poked by setAudioParam (built lazily in build()).
 let masterGain = null;
 let waveShaper = null;
@@ -233,11 +244,25 @@ function build() {
   });
 
   // Don't drone on with stale frequencies while the tab is hidden.
-  document.addEventListener('visibilitychange', () => {
-    if (!ctx) return;
-    if (document.hidden) ctx.suspend();
-    else if (enabled && !paused) ctx.resume();
-  });
+  document.addEventListener('visibilitychange', applyContextState);
+}
+
+// Single source of truth for the AudioContext's running state. The engine
+// should make sound only when it's enabled, not paused, not globally muted, and
+// the tab is visible — every caller (enable, pause, master-mute, visibility)
+// just updates its flag and calls this.
+function applyContextState() {
+  if (!ctx) return;
+  const shouldRun = enabled && !paused && !masterMuted && !document.hidden;
+  if (shouldRun) {
+    if (ctx.state === 'suspended') ctx.resume();
+  } else if (ctx.state === 'running') {
+    ctx.suspend();
+  }
+}
+
+function persistMuted() {
+  try { localStorage.setItem(MUTE_KEY, String(userMuted)); } catch { /* quota */ }
 }
 
 /// Poke graph-level nodes when a param changes. Per-frame params (jitter,
@@ -317,18 +342,19 @@ export function enableMotorAudio() {
   if (userMuted) return;
   if (!ctx) build();
   enabled = true;
-  if (ctx.state === 'suspended') ctx.resume();
+  applyContextState();
 }
 
 export function toggleMotorAudio() {
   if (enabled) {
     enabled = false;
     userMuted = true;
-    if (ctx) ctx.suspend();
+    applyContextState();
   } else {
     userMuted = false;
     enableMotorAudio();
   }
+  persistMuted();
   return enabled;
 }
 
@@ -336,17 +362,20 @@ export function isMotorAudioEnabled() {
   return enabled;
 }
 
+/// Global "mute all" gate (M key / audio-master.js). Silences the engine while
+/// leaving enabled/userMuted untouched, so unmuting restores the pilot's mixer
+/// state. Idempotent.
+export function setMotorMasterMuted(m) {
+  masterMuted = !!m;
+  applyContextState();
+}
+
 /// Freeze/thaw the motor sound with the sim's pause state. Suspends the audio
 /// context so paused frames don't keep emitting the last frame's RPM tone.
 /// Idempotent — safe to call every frame from the loop.
 export function setMotorAudioPaused(p) {
   paused = !!p;
-  if (!ctx) return;
-  if (paused) {
-    if (ctx.state === 'running') ctx.suspend();
-  } else if (enabled && !document.hidden && ctx.state === 'suspended') {
-    ctx.resume();
-  }
+  applyContextState();
 }
 
 /// Debug snapshot: context state plus each voice's fundamental (Hz).

@@ -45,6 +45,12 @@ export const SETTINGS_SCHEMA = [
   { id: 'tunes', kind: 'prefix', key: 'fpvsim_tunes_', label: 'Saved PID tunes (per drone)', owner: 'tune-store.js', safe: true },
   // --- Audio ------------------------------------------------------------------
   { id: 'audioParams', kind: 'exact', key: 'fpvsim.audioParams', label: 'Audio engine parameters', owner: 'motor-audio.js', safe: true },
+  { id: 'ambientVolume', kind: 'exact', key: 'fpvsim.ambientVolume', label: 'Environment audio volume', owner: 'ambient-audio.js', safe: true },
+  { id: 'windParams', kind: 'exact', key: 'fpvsim.windParams', label: 'Wind audio parameters', owner: 'wind-audio.js', safe: true },
+  { id: 'audioMuted', kind: 'exact', key: 'fpvsim.audioMuted', label: 'Master audio mute', owner: 'audio-master.js', safe: true },
+  { id: 'motorMuted', kind: 'exact', key: 'fpvsim.motorMuted', label: 'Motor mute', owner: 'motor-audio.js', safe: true },
+  { id: 'ambientMuted', kind: 'exact', key: 'fpvsim.ambientMuted', label: 'Environment mute', owner: 'ambient-audio.js', safe: true },
+  { id: 'windMuted', kind: 'exact', key: 'fpvsim.windMuted', label: 'Wind mute', owner: 'wind-audio.js', safe: true },
   { id: 'audiolabMidi', kind: 'exact', key: 'fpvsim.audiolab.midi', label: 'AudioLab MIDI mapping', owner: 'audiolab/midi.js', safe: true },
   { id: 'audiolabSnapshots', kind: 'exact', key: 'fpvsim.audiolab.snapshots', label: 'AudioLab snapshots', owner: 'audiolab/main.js', safe: true },
   { id: 'audiolabPresets', kind: 'exact', key: 'fpvsim.audiolab.presets', label: 'AudioLab presets', owner: 'audiolab/main.js', safe: true },

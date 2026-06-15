@@ -2,10 +2,10 @@
 
 
 # Issues I noticed while testing
-- We will need to remap some buttons, M is a perfect key to use for COMPLETE mute/unmute. We probably don't need to have a separate key for motors, ambiend and wind..those can be configure from the mixer. But it's important that the settings are stored between reload. This actually applies to all settings.
 
 
 # Fixed issues ready to verify:
+ - button remap + settings persistence: M is now COMPLETE mute/unmute over all audio (overlay — unmuting restores each bus to its mixer state). The per-bus motor/ambient/wind keys are gone (";" freed up); set them in the Audio Mixer / Audio menu / a mapped TX switch. All audio mutes now persist across reload alongside the volumes (master + per-bus), and the environment volume + wind params + every mute flag joined the Settings panel (export/import/reset). Verify: mute with M, reload → still muted; mute one bus in the mixer, reload → that bus still muted; M-unmute restores the mixer balance.
 
 
 # Bigger issues that need a bit of developing:

@@ -9,6 +9,7 @@ import { toggleFullscreen, isFullscreen } from './fullscreen.js';
 import { isAmbientAudioEnabled } from './ambient-audio.js';
 import { isMotorAudioEnabled } from './motor-audio.js';
 import { isWindAudioEnabled } from './wind-audio.js';
+import { isAudioMasterMuted } from './audio-master.js';
 import { isPhotoMode } from './photo-mode.js';
 import { onUiRefresh } from './ui-bus.js';
 
@@ -106,6 +107,8 @@ export const MENU = [
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
   ] },
   { title: 'Audio', items: [
+    // "M" — the master kill switch over every engine (checked while muted).
+    { label: 'Mute all audio', action: 'toggleMasterMute', active: isAudioMasterMuted },
     { label: 'Audio mixer…', action: 'toggleAudioMixer', active: () => isWindowOpen('audio-mixer-panel') },
     { label: 'Motor sound', action: 'toggleAudio', active: isMotorAudioEnabled },
     // ";" governs the island soundscape (sea/birds/breeze).

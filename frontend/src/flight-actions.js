@@ -39,6 +39,7 @@ import { toggleSpectralView } from './spectral-view.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, toggleWindAudio } from './wind-audio.js';
 import { toggleAudioMixerPanel } from './audio-mixer.js';
+import { toggleAudioMaster } from './audio-master.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
@@ -96,6 +97,16 @@ export function handleActions(mergedActions, ctx) {
     }
   }
 
+  // "M" — complete mute/unmute of every audio engine at once. An overlay over
+  // the per-bus mixer state: unmuting restores each bus to where the mixer left
+  // it (see audio-master.js).
+  if (mergedActions.toggleMasterMute) {
+    const muted = toggleAudioMaster();
+    flashBanner('audio-master', muted ? 'Audio muted' : 'Audio on');
+  }
+
+  // Per-bus motor toggle is still reachable from the mixer / Audio menu / a TX
+  // switch (the `audio` role) — it just no longer owns a hotkey.
   if (mergedActions.toggleAudio) {
     toggleMotorAudio();
   }

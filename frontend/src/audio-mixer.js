@@ -24,6 +24,7 @@ import {
 import {
   getWindParamValues, setWindParam, isWindAudioEnabled, toggleWindAudio,
 } from './wind-audio.js';
+import { isAudioMasterMuted, toggleAudioMaster } from './audio-master.js';
 
 // Each channel is described by the small set of accessors it needs from its
 // engine, so the row builder/sync below stay engine-agnostic. Volumes are all
@@ -97,6 +98,11 @@ function buildPanel() {
   panelEl.id = 'audio-mixer-panel';
   panelEl.innerHTML = `
     <div class="ax-title">AUDIO MIXER</div>
+    <div class="ax-chan" data-key="master">
+      <button class="ax-mute" id="ax-master-mute"></button>
+      <label>Master (M)</label>
+      <span id="ax-master-state" style="flex:1;opacity:0.6;"></span>
+    </div>
     ${CHANNELS.map((c) => `
       <div class="ax-chan" data-key="${c.key}">
         <button class="ax-mute" id="ax-${c.key}-mute"></button>
@@ -121,6 +127,13 @@ function buildPanel() {
     minWidth: '210px',
   });
   (document.getElementById('ui-overlay') || document.body).appendChild(panelEl);
+
+  // Master "mute all" — the same overlay the M key drives. Gates every engine
+  // at once without disturbing the per-bus mute state below.
+  panelEl.querySelector('#ax-master-mute').addEventListener('click', () => {
+    toggleAudioMaster();
+    syncPanel();
+  });
 
   // Wire each channel's slider (live volume) and mute button (engine toggle).
   for (const c of CHANNELS) {
@@ -164,6 +177,13 @@ function buildPanel() {
 // Reflect each engine's live state into its widgets.
 function syncPanel() {
   if (!panelEl) return;
+  const allMuted = isAudioMasterMuted();
+  // Master row: the button reads ON when audio is live, MUTED when gated.
+  const masterBtn = panelEl.querySelector('#ax-master-mute');
+  masterBtn.textContent = allMuted ? 'MUTED' : 'ON';
+  masterBtn.style.background = allMuted ? '#5a2c2c' : '#2c5a2c';
+  masterBtn.style.borderColor = allMuted ? '#8a4a4a' : '#4a8a4a';
+  panelEl.querySelector('#ax-master-state').textContent = allMuted ? 'all audio muted' : '';
   for (const c of CHANNELS) {
     const on = c.isOn();
     const vol = c.get();
@@ -173,7 +193,9 @@ function syncPanel() {
     mute.textContent = on ? 'ON' : 'off';
     mute.style.background = on ? '#2c5a2c' : '#5a2c2c';
     mute.style.borderColor = on ? '#4a8a4a' : '#8a4a4a';
-    // Dim a muted channel's row so the balance reads at a glance.
-    panelEl.querySelector(`.ax-chan[data-key="${c.key}"]`).style.opacity = on ? '1' : '0.5';
+    // Dim a muted channel's row so the balance reads at a glance. While the
+    // master is muted, dim every bus row — nothing's audible regardless of its
+    // own toggle (its per-bus state is preserved for the unmute).
+    panelEl.querySelector(`.ax-chan[data-key="${c.key}"]`).style.opacity = (on && !allMuted) ? '1' : '0.5';
   }
 }

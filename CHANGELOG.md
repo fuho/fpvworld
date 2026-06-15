@@ -11,6 +11,14 @@ onward, so the gap between releases reads as project velocity.
 ## [Unreleased]
 
 ### Changed
+- **`M` is now "mute all", not "motor sound"** — one key is a complete
+  mute/unmute over every audio engine (motor, environment, wind). It's an
+  *overlay*: muting silences everything at once and unmuting restores each bus to
+  exactly the on/off state it had in the Audio Mixer, so the per-bus balance is
+  never clobbered. The per-bus toggles lost their own hotkeys (the `;`
+  environment key is gone) — set them in the Audio Mixer, the Audio menu, or a
+  mapped TX switch. New `masterMute` TX role; a "Mute all" row in the mixer and
+  the Audio menu mirror the key.
 - **Trajectory ribbon start is now time-based, not distance-based** — the FPV
   ribbon used to skip a fixed 1 m of path; it now skips a fixed *lead time*
   (default 500 ms) and spans a *duration* (default 5000 ms). Both are exposed
@@ -20,6 +28,12 @@ onward, so the gap between releases reads as project velocity.
   width tracks the actual start distance so it keeps a steady on-screen size.
 
 ### Added
+- **Audio settings persist across reload** — every mute now survives a reload
+  alongside the volumes that already did: the master mute (`fpvsim.audioMuted`)
+  and each bus's own mute (`fpvsim.motorMuted` / `ambientMuted` / `windMuted`).
+  A bus you silence in the mixer stays silenced next session. The environment
+  volume and wind parameters (and all four mute flags) also joined the Settings
+  panel, so export / import / reset finally covers the whole audio setup.
 - **Audio mixer panel** — per-bus faders decoupled from the wind whoosh, with a
   motor-sound checkmark and live UI refresh. Fader taper tuned from linear →
   logarithmic → a gentler curve halfway between linear and dB.

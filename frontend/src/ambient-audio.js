@@ -18,6 +18,9 @@
 // Master ambient volume persists on its own key, separate from the motor
 // synth's fpvsim.audioParams, so tuning one never clobbers the other.
 const STORAGE_KEY = 'fpvsim.ambientVolume';
+// Per-bus mute intent, persisted so a mixer mute survives a reload (the volume
+// already did; the mute state didn't until now).
+const MUTE_KEY = 'fpvsim.ambientMuted';
 const DEFAULT_VOLUME = 0.35;
 
 // Telemetry → loudness shaping constants. Tuned for the island's scale: the
@@ -78,10 +81,15 @@ export function altitudeFromState(state) {
 let ctx = null;
 let enabled = false;
 let started = false;        // graph built + sources started (one-shot)
-// Set when the pilot explicitly silences the soundscape (";"). enableAmbientAudio()
-// — which the arm keypress calls on every arm — honours it, so re-arming after a
-// manual mute no longer brings the wind/sea/birds back against the pilot's wish.
+// Set when the pilot explicitly silences the soundscape (the mixer / menu).
+// enableAmbientAudio() — which the arm keypress calls on every arm — honours it,
+// so re-arming after a manual mute no longer brings the wind/sea/birds back
+// against the pilot's wish. Loaded from storage so the mute survives a reload.
 let userMuted = false;
+try { userMuted = localStorage.getItem(MUTE_KEY) === 'true'; } catch { /* no storage */ }
+// Global "mute all" overlay gate (M key / audio-master.js): silences the engine
+// without touching userMuted, so unmuting restores the pilot's mixer state.
+let masterMuted = false;
 let masterGain = null;      // the single ambient bus, set to the persisted volume
 // Voice-level gains poked per frame from updateAmbientAudio().
 let windLevelGain = null;
@@ -103,6 +111,23 @@ function schedulePersist() {
   persistTimer = setTimeout(() => {
     try { localStorage.setItem(STORAGE_KEY, String(volume)); } catch { /* quota */ }
   }, 300);
+}
+
+function persistMuted() {
+  try { localStorage.setItem(MUTE_KEY, String(userMuted)); } catch { /* quota */ }
+}
+
+// Single source of truth for the context's running state: audible only when
+// enabled, not globally muted, and the tab is visible. Every flag-setter calls
+// this. (Ambient has no sim-pause gate — the soundscape plays on while paused.)
+function applyContextState() {
+  if (!ctx) return;
+  const shouldRun = enabled && !masterMuted && !document.hidden;
+  if (shouldRun) {
+    if (ctx.state === 'suspended') ctx.resume();
+  } else if (ctx.state === 'running') {
+    ctx.suspend();
+  }
 }
 
 // Two seconds of white noise, looped — the raw material for wind and surf.
@@ -175,11 +200,7 @@ function build() {
   birdsBus.connect(masterGain);
 
   // Don't keep synthesizing while the tab is hidden.
-  document.addEventListener('visibilitychange', () => {
-    if (!ctx) return;
-    if (document.hidden) ctx.suspend();
-    else if (enabled) ctx.resume();
-  });
+  document.addEventListener('visibilitychange', applyContextState);
 
   started = true;
 }
@@ -224,8 +245,18 @@ export function enableAmbientAudio() {
   if (userMuted) return; // pilot silenced it on purpose — don't override that on arm
   if (!started) build();
   enabled = true;
-  if (ctx.state === 'suspended') ctx.resume();
-  scheduleNextBird();
+  applyContextState();
+  if (!masterMuted) scheduleNextBird();
+}
+
+/// Global "mute all" gate (M key / audio-master.js). Suspends the soundscape
+/// without recording mute intent, so unmuting restores the pilot's mixer state.
+/// Birds reschedule on unmute (playBird only re-arms itself while running).
+export function setAmbientMasterMuted(m) {
+  masterMuted = !!m;
+  applyContextState();
+  if (!masterMuted && enabled && ctx && ctx.state === 'running') scheduleNextBird();
+  else if (masterMuted) clearTimeout(birdTimer);
 }
 
 /// Toggle key handler — returns the new enabled state. Toggling off records the
@@ -236,11 +267,12 @@ export function toggleAmbientAudio() {
     enabled = false;
     userMuted = true;
     clearTimeout(birdTimer);
-    if (ctx) ctx.suspend();
+    applyContextState();
   } else {
     userMuted = false;
     enableAmbientAudio();
   }
+  persistMuted();
   return enabled;
 }
 

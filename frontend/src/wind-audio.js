@@ -26,6 +26,8 @@ export const WIND_PARAMS = [
 ];
 
 const STORAGE_KEY = 'fpvsim.windParams';
+// Per-bus mute intent, persisted so a mixer mute survives a reload.
+const MUTE_KEY = 'fpvsim.windMuted';
 
 const P = {};
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -74,8 +76,13 @@ let started = false;
 let paused = false;
 // Set when the pilot explicitly silences the environment audio. enableWindAudio()
 // — called on every arm — honours it, so re-arming won't bring the airflow rush /
-// weather howl back after a manual mute. Driven in lockstep with ambient-audio.
+// weather howl back after a manual mute. Loaded from storage so the mute survives
+// a reload.
 let userMuted = false;
+try { userMuted = localStorage.getItem(MUTE_KEY) === 'true'; } catch { /* no storage */ }
+// Global "mute all" overlay gate (M key / audio-master.js): silences the engine
+// without touching userMuted, so unmuting restores the pilot's mixer state.
+let masterMuted = false;
 let masterGain = null;
 let rushLevelGain = null;
 let rushFilter = null;
@@ -132,13 +139,26 @@ function build() {
   howlSrc.start();
   gustLfo.start();
 
-  document.addEventListener('visibilitychange', () => {
-    if (!ctx) return;
-    if (document.hidden) ctx.suspend();
-    else if (enabled && !paused) ctx.resume();
-  });
+  document.addEventListener('visibilitychange', applyContextState);
 
   started = true;
+}
+
+// Single source of truth for the context's running state: audible only when
+// enabled, not paused, not globally muted, and the tab is visible. Every
+// flag-setter (enable, pause, master-mute, visibility) funnels through here.
+function applyContextState() {
+  if (!ctx) return;
+  const shouldRun = enabled && !paused && !masterMuted && !document.hidden;
+  if (shouldRun) {
+    if (ctx.state === 'suspended') ctx.resume();
+  } else if (ctx.state === 'running') {
+    ctx.suspend();
+  }
+}
+
+function persistMuted() {
+  try { localStorage.setItem(MUTE_KEY, String(userMuted)); } catch { /* quota */ }
 }
 
 // ---------------------------------------------------------------- public API
@@ -147,7 +167,14 @@ export function enableWindAudio() {
   if (userMuted) return; // pilot silenced it on purpose — don't override that on arm
   if (!started) build();
   enabled = true;
-  if (ctx.state === 'suspended' && !paused) ctx.resume();
+  applyContextState();
+}
+
+/// Global "mute all" gate (M key / audio-master.js). Suspends the layer without
+/// recording mute intent, so unmuting restores the pilot's mixer state.
+export function setWindMasterMuted(m) {
+  masterMuted = !!m;
+  applyContextState();
 }
 
 /// Freeze/thaw the airflow rush with the sim's pause state, mirroring
@@ -155,12 +182,7 @@ export function enableWindAudio() {
 /// holding the last airspeed's whoosh. Idempotent — safe to call every frame.
 export function setWindAudioPaused(p) {
   paused = !!p;
-  if (!ctx) return;
-  if (paused) {
-    if (ctx.state === 'running') ctx.suspend();
-  } else if (enabled && !document.hidden && ctx.state === 'suspended') {
-    ctx.resume();
-  }
+  applyContextState();
 }
 
 export function toggleWindAudio() {
@@ -178,8 +200,9 @@ export function setWindAudioEnabled(on) {
   } else {
     enabled = false;
     userMuted = true;
-    if (ctx) ctx.suspend();
+    applyContextState();
   }
+  persistMuted();
   return enabled;
 }
 

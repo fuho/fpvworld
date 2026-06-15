@@ -19,7 +19,7 @@ export const KEY_MAP = {
   'KeyC': 'fix',                       // recharge LiPo + fit fresh props, stay put
 
   'KeyV': 'switchCamera',
-  'KeyM': 'toggleAudio',
+  'KeyM': 'toggleMasterMute',           // complete mute/unmute of ALL audio
   'KeyF': 'toggleFullscreen',
   'KeyN': 'cycleFlightMode',
   'KeyB': 'toggleAirmode',
@@ -37,7 +37,8 @@ export const KEY_MAP = {
   // all are also TX-mappable via ROLE_ACTIONS. ---
   'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
   'KeyI': 'toggleMinimap',            // corner radar / minimap
-  'Semicolon': 'toggleAmbientAudio',  // island soundscape
+  // Per-bus audio (motor / environment / wind) is set in the Audio Mixer now;
+  // the keyboard keeps only the master "mute all" on M. ";" is free again.
   'Quote': 'cycleCinePreset',         // cinematic spectator cameras
   'KeyQ': 'toggleRenderQuality',      // render-quality / post-FX panel
   'KeyO': 'togglePhotoMode',          // photo mode (pause + free camera + screenshot)

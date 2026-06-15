@@ -22,6 +22,7 @@ export const ROLE_ACTIONS = {
   flightMode: 'cycleFlightMode',
   airmode: 'toggleAirmode',
   godMode: 'toggleGodMode',
+  masterMute: 'toggleMasterMute',
   audio: 'toggleAudio',
   blackbox: 'downloadBlackbox',
   prediction: 'cyclePrediction',

@@ -43,7 +43,10 @@ const ACTION_META = {
   toggleKeymapView: { group: 'Panels', label: 'Keymap / rebind keys' },
   cycleTune: { group: 'Panels', label: 'Cycle saved tune' },
 
-  toggleAudio: { group: 'Misc', label: 'Motor sound' },
+  toggleMasterMute: { group: 'Misc', label: 'Mute / unmute all audio' },
+  toggleAudio: { group: 'Misc', label: 'Motor sound (mixer / TX)' },
+  toggleAmbientAudio: { group: 'Misc', label: 'Environment audio (mixer / TX)' },
+  toggleWindAudio: { group: 'Misc', label: 'Wind whoosh (mixer / TX)' },
   downloadBlackbox: { group: 'Misc', label: 'Download blackbox' },
 
   selectDrone0: { group: 'Drones', label: 'Select drone 1' },
