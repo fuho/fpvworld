@@ -49,6 +49,8 @@ export const ROLE_ACTIONS = {
   osd: 'toggleOsd',
   minimap: 'toggleMinimap',
   ambientAudio: 'toggleAmbientAudio',
+  windAudio: 'toggleWindAudio',
+  audioMixer: 'toggleAudioMixer',
   cineCam: 'cycleCinePreset',
   screenshot: 'screenshot',
   recordClip: 'toggleClipRecording',

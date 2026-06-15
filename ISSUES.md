@@ -5,11 +5,10 @@
  - the water level and roads are "shimmering" when the drone is moving and high enough
  - we should probably add a "fix" key/button/mapping, kind of like reset but without changing the position, just charging up LiPo and replacing propellers for new ones
 
-
 # Fixed issues ready to verify:
- - enabling/disabling motor sounds is now reflected with a ✓ checkmark in the Audio menu (menu-bar.js wired up to isMotorAudioEnabled). Verify: toggle Motor sound in the Audio menu and confirm the checkmark appears/disappears in sync.
- - audio level mixing: new "Audio mixer…" panel (Audio menu) with independent volume sliders + mute for Motor / Environment / Wind whoosh. Each channel writes the engine's existing persisted master volume. Verify: open Audio → Audio mixer…, drag each slider and confirm the level changes live; mute buttons toggle each engine on/off and the row dims when muted.
- - wind whoosh separated from environment: the ";" key / "Environment audio" now gates ONLY the island soundscape (sea/birds/breeze); the drone-airflow "Wind whoosh" layer is its own independent channel (own menu toggle + mixer slider), no longer chained in lockstep. Verify: toggle "Environment audio" and confirm the wind whoosh keeps playing; toggle "Wind whoosh (airflow)" independently; balance both via the mixer.
+ - motor sound no longer re-enables itself on arm after you mute it: motor-audio now tracks an explicit "user muted" flag (mirroring ambient/wind), and the arm keypress honours it. Verify: mute Motor sound (M or Audio menu), then arm — motor stays silent; toggle it back on and re-arm — it returns.
+ - airspeed-dependent whoosh removed from Environment: the ambient WIND voice is now a steady island breeze that lifts with altitude only (not airspeed); the airspeed "whoosh" lives solely in the Wind whoosh channel. Verify: with Environment on but Wind whoosh muted, fly fast at low altitude — no rising rush from Environment; climb high — breeze gently lifts; unmute Wind whoosh to get the speed rush back.
+ - menu/panels now reflect state toggled by hotkeys: new ui-bus.js refresh tick fires after any discrete action; an open menu dropdown re-checks and the Audio mixer re-syncs. Verify: open Audio menu + Audio mixer, press M / ";" — the checkmarks, mute buttons, and dimming all update live. (Systematic: any future panel can subscribe via onUiRefresh.)
 
 
 # Bigger issues that need a bit of developing:

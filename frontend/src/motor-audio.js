@@ -54,6 +54,11 @@ const OFFSETS = [1.0, 0.985, 1.012, 0.997];
 let ctx = null;
 let voices = [];
 let enabled = false;
+// Set when the pilot explicitly silences the motor (the "M" key / Audio menu).
+// enableMotorAudio() — which the arm keypress calls on every arm — honours it,
+// so arming after a manual mute no longer brings the motor sound back against
+// the pilot's wish. Mirrors the userMuted guard in ambient/wind audio.
+let userMuted = false;
 // Graph nodes poked by setAudioParam (built lazily in build()).
 let masterGain = null;
 let waveShaper = null;
@@ -302,7 +307,10 @@ export function setSynthMonitorGain(g) {
 }
 
 /// Start the engine sound (needs a user gesture somewhere in the session).
+/// No-ops if the pilot has muted the motor, so an arm keypress won't override
+/// an explicit mute.
 export function enableMotorAudio() {
+  if (userMuted) return;
   if (!ctx) build();
   enabled = true;
   if (ctx.state === 'suspended') ctx.resume();
@@ -311,8 +319,10 @@ export function enableMotorAudio() {
 export function toggleMotorAudio() {
   if (enabled) {
     enabled = false;
+    userMuted = true;
     if (ctx) ctx.suspend();
   } else {
+    userMuted = false;
     enableMotorAudio();
   }
   return enabled;
@@ -334,13 +344,17 @@ export function getMotorAudioState() {
   };
 }
 
-window.fpvMotorAudio = {
-  getState: getMotorAudioState,
-  toggle: toggleMotorAudio,
-  setParam: setAudioParam,
-  getParams: getAudioParamValues,
-  reset: resetAudioParams,
-};
+// Console handle, guarded so importing this module under the Node test runner
+// (no window) doesn't throw — menu-bar now imports it for the toggle state.
+if (typeof window !== 'undefined') {
+  window.fpvMotorAudio = {
+    getState: getMotorAudioState,
+    toggle: toggleMotorAudio,
+    setParam: setAudioParam,
+    getParams: getAudioParamValues,
+    reset: resetAudioParams,
+  };
+}
 
 export function updateMotorAudio(state, config) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;

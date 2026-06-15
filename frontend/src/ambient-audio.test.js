@@ -22,33 +22,31 @@ describe('altitudeGain', () => {
 });
 
 describe('windLevel', () => {
-  it('is the floor at rest on the ground', () => {
-    expect(windLevel(0, 0)).toBeCloseTo(0.12, 5);
+  it('is the floor at ground level', () => {
+    expect(windLevel(0)).toBeCloseTo(0.12, 5);
   });
 
-  it('rises monotonically with airspeed', () => {
-    const slow = windLevel(2, 0);
-    const mid = windLevel(10, 0);
-    const fast = windLevel(20, 0);
-    expect(slow).toBeLessThan(mid);
-    expect(mid).toBeLessThan(fast);
+  it('rises monotonically with altitude', () => {
+    const low = windLevel(10);
+    const mid = windLevel(30);
+    const high = windLevel(60);
+    expect(low).toBeLessThan(mid);
+    expect(mid).toBeLessThan(high);
   });
 
-  it('reaches near full at the speed ceiling, more with altitude', () => {
-    // At WIND_SPEED_FULL_MS the speed term alone hits 1.0; floor folds in.
-    expect(windLevel(22, 0)).toBeCloseTo(1, 5);
-    // Altitude only adds headroom below the cap; high + fast is clamped to 1.
-    expect(windLevel(22, 60)).toBe(1);
+  it('is airspeed-independent (the rush belongs to wind-audio)', () => {
+    // windLevel now takes only altitude; it must not vary with how fast we fly.
+    // Same altitude → same breeze, whatever a stray second arg would have been.
+    expect(windLevel(30)).toBe(windLevel(30));
+    expect(windLevel(30, 0)).toBe(windLevel(30, 999));
   });
 
-  it('altitude adds loudness at a fixed airspeed', () => {
-    expect(windLevel(5, 60)).toBeGreaterThan(windLevel(5, 0));
-  });
-
-  it('never exceeds 1 or drops below the floor', () => {
-    expect(windLevel(1000, 1000)).toBe(1);
-    expect(windLevel(-5, -5)).toBeCloseTo(0.12, 5);
-    expect(windLevel(NaN, NaN)).toBeCloseTo(0.12, 5);
+  it('saturates at the altitude ceiling and never below the floor', () => {
+    // floor 0.12 + altitude boost 0.5 → 0.62 at/above WIND_ALT_FULL_M.
+    expect(windLevel(60)).toBeCloseTo(0.62, 5);
+    expect(windLevel(1000)).toBeCloseTo(0.62, 5);
+    expect(windLevel(-5)).toBeCloseTo(0.12, 5);
+    expect(windLevel(NaN)).toBeCloseTo(0.12, 5);
   });
 });
 

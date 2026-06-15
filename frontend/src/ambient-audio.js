@@ -1,7 +1,8 @@
 // Procedural island soundscape, fully independent of motor-audio.js. Three
 // always-on Web Audio voices synthesized from noise + oscillators, no asset
-// files: WIND (filtered noise whose level rises with the drone's airspeed and
-// altitude), SEA/SURF (a slow LFO-swelled low-passed rumble for distant
+// files: WIND (filtered noise — a steady island breeze whose level rises with
+// altitude only, NOT airspeed; the airspeed rush is wind-audio's job),
+// SEA/SURF (a slow LFO-swelled low-passed rumble for distant
 // breakers), and occasional BIRDS (short chirp pairs scheduled at random
 // intervals). It mixes LOW under the motor audio via its own AudioContext and
 // master gain, so the two engines never share a graph or fight for a node.
@@ -38,14 +39,14 @@ export function altitudeGain(altitudeM) {
   return clamp(altitudeM / WIND_ALT_FULL_M, 0, 1);
 }
 
-/// Airspeed (m/s) + altitude (m) → wind voice level in [WIND_FLOOR, 1]. Speed
-/// drives the body of it; altitude adds up to WIND_ALT_BOOST on top (the air is
-/// rougher and more exposed up high). Result is clamped so it never exceeds 1.
-export function windLevel(airspeedMs, altitudeM) {
-  const speed = Number.isFinite(airspeedMs) ? Math.max(0, airspeedMs) : 0;
-  const speedTerm = clamp(speed / WIND_SPEED_FULL_MS, 0, 1);
+/// Altitude (m) → ambient wind voice level in [WIND_FLOOR, 1]. The island
+/// breeze: a faint floor everywhere, lifting with altitude (more exposed up
+/// high). Deliberately airspeed-INDEPENDENT — the airspeed-driven "whoosh" is
+/// owned by wind-audio's RUSH voice (the dedicated Wind whoosh channel), so the
+/// two engines don't double up the rush when you fly fast.
+export function windLevel(altitudeM) {
   const altTerm = altitudeGain(altitudeM) * WIND_ALT_BOOST;
-  return clamp(WIND_FLOOR + speedTerm * (1 - WIND_FLOOR) + altTerm, WIND_FLOOR, 1);
+  return clamp(WIND_FLOOR + altTerm, WIND_FLOOR, 1);
 }
 
 /// Airspeed → sea/surf level. Mostly constant (SEA_BASE); a little extra wash
@@ -267,13 +268,15 @@ export function updateAmbientAudio(state) {
   const airspeed = airspeedFromState(state);
   const altitude = altitudeFromState(state);
   const now = ctx.currentTime;
-  windLevelGain.gain.setTargetAtTime(windLevel(airspeed, altitude), now, 0.15);
+  // Ambient breeze tracks altitude only (exposure up high), never airspeed —
+  // the airspeed rush belongs to wind-audio's Wind whoosh channel.
+  windLevelGain.gain.setTargetAtTime(windLevel(altitude), now, 0.15);
   // Sea sits under the surf LFO's swell, so we set the floor and let the LFO
   // (wired to the same gain param) ride on top.
   seaLevelGain.gain.setTargetAtTime(seaLevel(airspeed), now, 0.3);
-  // Speed also brightens the wind: faster air = a higher, hissier bandpass
-  // centre. The gust LFO keeps wobbling ±220 Hz around whatever we set here.
-  const center = 380 + clamp(airspeed / WIND_SPEED_FULL_MS, 0, 1) * 900;
+  // Altitude gently brightens the breeze (more exposed, hissier up high); the
+  // gust LFO keeps wobbling ±220 Hz around whatever we set here.
+  const center = 380 + altitudeGain(altitude) * 300;
   windFilter.frequency.setTargetAtTime(center, now, 0.2);
 }
 

@@ -39,6 +39,7 @@ import { toggleSpectralView } from './spectral-view.js';
 import { enableAmbientAudio, toggleAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, toggleWindAudio } from './wind-audio.js';
 import { toggleAudioMixerPanel } from './audio-mixer.js';
+import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 
@@ -371,4 +372,10 @@ export function handleActions(mergedActions, ctx) {
       if (i < droneIds.length) selectDrone(droneIds[i]);
     }
   }
+
+  // A discrete action this frame may have flipped state that an open menu or
+  // panel is displaying (audio on/off, god mode, flight mode, …). Nudge those
+  // views to re-read it. Gated on "something actually fired" so this stays a
+  // per-event cost, not a per-frame one (the loop calls us every frame).
+  if (mergedActions && Object.values(mergedActions).some(Boolean)) emitUiRefresh();
 }

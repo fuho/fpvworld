@@ -14,6 +14,7 @@
 // window chrome, so it persists position/size like every other panel.
 
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { onUiRefresh } from './ui-bus.js';
 import {
   getAudioParamValues, setAudioParam, isMotorAudioEnabled, toggleMotorAudio,
 } from './motor-audio.js';
@@ -132,6 +133,10 @@ function buildPanel() {
   }
   const readout = panelEl.querySelector('#ax-readout');
   Object.assign(readout.style, { marginTop: '8px', opacity: '0.6', fontSize: '11px', lineHeight: '1.3' });
+
+  // Re-sync when a channel is toggled from elsewhere (the "M"/";" hotkeys, the
+  // Audio menu, a TX switch) so the panel never shows a stale mute/level.
+  onUiRefresh(() => { if (visible) syncPanel(); });
 }
 
 // Reflect each engine's live state into its widgets.

@@ -10,6 +10,7 @@ import { isAmbientAudioEnabled } from './ambient-audio.js';
 import { isMotorAudioEnabled } from './motor-audio.js';
 import { isWindAudioEnabled } from './wind-audio.js';
 import { isPhotoMode } from './photo-mode.js';
+import { onUiRefresh } from './ui-bus.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -214,4 +215,11 @@ export function initMenuBar() {
   document.body.appendChild(bar);
   document.addEventListener('click', closeAll);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
+
+  // Keep an open dropdown's checkmarks live when state is toggled from a hotkey
+  // or TX switch (not just a click on the row itself).
+  onUiRefresh(() => {
+    const open = document.querySelector('#menu-bar .menu-dropdown.open');
+    if (open) refreshChecks(open);
+  });
 }
