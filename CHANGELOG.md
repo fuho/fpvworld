@@ -10,6 +10,15 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+### Changed
+- **Trajectory ribbon start is now time-based, not distance-based** — the FPV
+  ribbon used to skip a fixed 1 m of path; it now skips a fixed *lead time*
+  (default 500 ms) and spans a *duration* (default 5000 ms). Both are exposed
+  as runtime knobs on `window.fpvLoopState` (`predictionLeadMs`,
+  `predictionDurationMs`) for live tuning. The **Y** key (and menu) now simply
+  toggles the ribbon on/off instead of cycling fixed horizons; the FPV root
+  width tracks the actual start distance so it keeps a steady on-screen size.
+
 ### Added
 - **Audio mixer panel** — per-bus faders decoupled from the wind whoosh, with a
   motor-sound checkmark and live UI refresh. Fader taper tuned from linear →
