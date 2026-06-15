@@ -52,6 +52,26 @@ const CHANNELS = [
   },
 ];
 
+// Faders read linearly in *amplitude*, but loudness is perceived ~logarithmically,
+// so a linear fader crams almost all the audible change into the bottom and feels
+// dead up top. Map the 0..1 slider position to gain on a dB taper instead: the
+// slider position is linear in decibels over a 60 dB range, so equal travel is
+// equal perceived loudness. Position 1 → unity gain, position 0 → silence.
+const FADER_DB_RANGE = 60;
+
+function faderPosToGain(pos) {
+  if (pos <= 0) return 0;
+  if (pos >= 1) return 1;
+  return Math.pow(10, ((pos - 1) * FADER_DB_RANGE) / 20);
+}
+
+function gainToFaderPos(gain) {
+  if (gain <= 0) return 0;
+  if (gain >= 1) return 1;
+  const pos = 1 + (20 * Math.log10(gain)) / FADER_DB_RANGE;
+  return Math.max(0, Math.min(1, pos));
+}
+
 let panelEl = null;
 let visible = false;
 
@@ -104,7 +124,7 @@ function buildPanel() {
   for (const c of CHANNELS) {
     const slider = panelEl.querySelector(`#ax-${c.key}-vol`);
     slider.addEventListener('input', () => {
-      c.set(parseFloat(slider.value));
+      c.set(faderPosToGain(parseFloat(slider.value)));
       syncPanel();
     });
     panelEl.querySelector(`#ax-${c.key}-mute`).addEventListener('click', () => {
@@ -145,7 +165,7 @@ function syncPanel() {
   for (const c of CHANNELS) {
     const on = c.isOn();
     const vol = c.get();
-    panelEl.querySelector(`#ax-${c.key}-vol`).value = vol;
+    panelEl.querySelector(`#ax-${c.key}-vol`).value = gainToFaderPos(vol);
     panelEl.querySelector(`#ax-${c.key}-v`).textContent = `${Math.round(vol * 100)}%`;
     const mute = panelEl.querySelector(`#ax-${c.key}-mute`);
     mute.textContent = on ? 'ON' : 'off';
