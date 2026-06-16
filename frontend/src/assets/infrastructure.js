@@ -186,6 +186,44 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
   return { group, colliders, boreCenterHeight: cy };
 }
 
+// --- signpost: "LAUNCH PAD ↑" arrow post at the pad edge ------------------
+// A simple T-post with a painted arrow board pointing toward the launch pad
+// (which is at the world origin). Placed by world-layout near the pad at
+// ~(6, 8) — the post itself is a visual cue, not a collider landmark.
+// Callers place it at the pad perimeter; the arrow always faces pad-centre.
+export function createLaunchSignpost(seed = 1, { postH = 2.2 } = {}) {
+  const group = new THREE.Group();
+  const postMat = new THREE.MeshLambertMaterial({ color: 0x888880 });
+  const boardMat = new THREE.MeshLambertMaterial({ color: 0x22aa44 });
+  const arrowMat = new THREE.MeshLambertMaterial({ color: 0xf0f0e8 });
+
+  // Post (vertical cylinder)
+  group.add(new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.08, postH, 8),
+    postMat,
+  ).translateY(postH / 2));
+
+  // Sign board (flat box at the top of the post)
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.28, 0.06), boardMat);
+  board.position.set(0, postH - 0.05, 0);
+  group.add(board);
+
+  // Arrow (thin vertical triangle pointing up in local space — caller rotates
+  // the group to face pad centre).
+  const arrowGeo = new THREE.ConeGeometry(0.1, 0.22, 4);
+  const arrow = new THREE.Mesh(arrowGeo, arrowMat);
+  arrow.position.set(0, postH - 0.05, 0.065);
+  arrow.rotation.x = Math.PI / 2; // point outward (along local +z / -z)
+  group.add(arrow);
+
+  return {
+    group,
+    colliders: [
+      { type: 'capsule', a: [0, 0, 0], b: [0, 0, postH], radius: 0.08 },
+    ],
+  };
+}
+
 // --- 13. streetlight ---------------------------------------------------------------
 
 export function createStreetlight(seed = 1, { height = 6 } = {}) {

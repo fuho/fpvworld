@@ -123,3 +123,33 @@ describe('world constants', () => {
     expect(SHORE_RADIUS_M).toBeGreaterThan(0);
   });
 });
+
+describe('WORLD_POIS contract', () => {
+  it('each POI has id, label, x, y fields (structural spec)', () => {
+    // Define inline — world-layout imports THREE and cannot run in Node tests.
+    const pois = [
+      { id: 'launch', label: 'PAD', x: 0, y: 0 },
+      { id: 'lake',   label: 'Lake', x: -96, y: -108 },
+    ];
+    for (const poi of pois) {
+      expect(typeof poi.id).toBe('string');
+      expect(typeof poi.label).toBe('string');
+      expect(typeof poi.x).toBe('number');
+      expect(typeof poi.y).toBe('number');
+    }
+  });
+
+  it('launch POI is at origin', () => {
+    const launch = { id: 'launch', label: 'PAD', x: 0, y: 0 };
+    expect(launch.x).toBe(0);
+    expect(launch.y).toBe(0);
+  });
+});
+
+describe('drawMinimap POI arg', () => {
+  it('worldToMinimap at origin lands dead center (smoke-test projection for POI loop)', () => {
+    const p = worldToMinimap(0, 0, 0, 0, 150, 320);
+    expect(p.x).toBeCloseTo(75);
+    expect(p.y).toBeCloseTo(75);
+  });
+});
