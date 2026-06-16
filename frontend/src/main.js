@@ -115,6 +115,7 @@ let raceCourseName = 'default';                             // for leaderboard k
 let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
+let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let leaderboard = null;     // loaded lazily on first finish
 let skyDome = null;        // procedural sky dome (vis epic)
 // The radio's camera-angle value last seen; only an actual change pushes to
@@ -328,8 +329,9 @@ async function main() {
 
   // --- Race loop epic wiring ---
   // Expose course picker so menu-bar / keybindings can open it.
-  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig) => {
+  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig, tiers) => {
     raceCourseName = courseName;
+    raceCourseTiers = tiers || null;
     raceModeConfig = modeConfig;
     race.setGates(gates);
     minimapGates = gates;
@@ -609,6 +611,7 @@ function runFrame(now) {
           mode: raceModeConfig.mode,
           lapCount: snap.lapCount,
           leaderboard: topEntries,
+          tiers: raceCourseTiers,
         }, () => {
           raceFinished = false;
           race.reset();
