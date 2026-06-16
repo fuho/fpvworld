@@ -454,14 +454,23 @@ export function buildWorldLayout(terrain = null) {
       const zTop = zs[i - 1]; // upstream surface level
       const zBot = zs[i];     // downstream surface level
 
-      // Four corners of the vertical waterfall quad:
-      //   top-left, top-right, bottom-left, bottom-right
-      // All at the downstream point position (pts[i]), spanning the channel.
+      // Upstream cross-section (its own position/tangent/width) so the curtain's
+      // top edge meets the upstream river ribbon exactly.
+      const [pxU, pyU] = pts[i - 1];
+      const [txU, tyU] = riverTangent(pts, i - 1);
+      const nxU = -tyU, nyU = txU;
+      const wU = widthAt(i - 1, pts.length);
+
+      // Waterfall curtain: TOP edge sits at the UPSTREAM surface (pts[i-1], zTop),
+      // BOTTOM edge at the DOWNSTREAM pool (pts[i], zBot). This slants the curtain
+      // down the drop and joins both river ribbons. (The old quad put all four
+      // corners at pts[i], so it stood straight up out of the lower water as a
+      // vertical sheet disconnected from the upstream surface.)
       const pos = [
-        px - nx * w / 2, zTop, -(py - ny * w / 2),
-        px + nx * w / 2, zTop, -(py + ny * w / 2),
-        px - nx * w / 2, zBot, -(py - ny * w / 2),
-        px + nx * w / 2, zBot, -(py + ny * w / 2),
+        pxU - nxU * wU / 2, zTop, -(pyU - nyU * wU / 2),
+        pxU + nxU * wU / 2, zTop, -(pyU + nyU * wU / 2),
+        px  - nx  * w  / 2, zBot, -(py  - ny  * w  / 2),
+        px  + nx  * w  / 2, zBot, -(py  + ny  * w  / 2),
       ];
       const edgeIdx = [0, 1, 2, 1, 3, 2];
       const geo = new THREE.BufferGeometry();
