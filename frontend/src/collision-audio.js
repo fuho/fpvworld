@@ -8,13 +8,14 @@
 // BufferSourceNode, which is the correct Web Audio pattern for one-shot sounds.
 //
 // Signal chain per impact:
-//   noiseBuffer → thudFilter (lowpass ~300Hz)  ──┐
-//                                                 ├─→ velocityGain → ctx.destination
-//   noiseBuffer → crunchFilter (highshelf 2kHz) ─┘
+//   sineBody (150→55Hz sweep) → bodyGain ──────────┐
+//                                                   ├─→ envGain → ctx.destination
+//   noiseTransient → lowpass 220Hz → transientGain ─┘
 //
-// Both branches share the same noise source; the decay envelope is baked
-// into the velocity gain via an exponentialRampToValueAtTime so the burst
-// dies away in ~150ms regardless of impact speed.
+// The low sine body (with a downward pitch sweep) is the "thud" of falling mass;
+// the short low-passed noise burst adds surface-contact texture. A single
+// velocity-scaled exponential-decay envelope (~0.38s) shapes both, so a light
+// graze is barely audible and a hard slam lands heavy.
 
 let ctx = null;
 let masterMuted = false;
@@ -83,14 +84,12 @@ export function triggerImpact(velocityMagnitude) {
   }
 
   const gain = impactGain(velocityMagnitude);
-  const DURATION = 0.15; // seconds
+  const now = ctx.currentTime;
+  const DURATION = 0.38; // seconds — long enough for the low body to bloom + decay
 
-  const noiseBuf = makeNoiseBuf(ctx, DURATION);
-
-  // Envelope gain — exponential decay from peak to near-silence over DURATION.
+  // Master envelope — exponential decay from peak to near-silence over DURATION.
   const envGain = ctx.createGain();
   const peakGain = masterMuted ? 0 : gain;
-  const now = ctx.currentTime;
   envGain.gain.setValueAtTime(peakGain, now);
   // Must not ramp to 0 exactly (exponential ramp can't reach 0).
   envGain.gain.exponentialRampToValueAtTime(
@@ -99,29 +98,36 @@ export function triggerImpact(velocityMagnitude) {
   );
   envGain.connect(ctx.destination);
 
-  // Thud branch — low-pass ~300 Hz: the physical body of the impact.
+  // --- Body: a low sine with a fast downward pitch sweep — the "thud" of a
+  // falling mass hitting the ground. Harder hits start a touch higher (more
+  // energy) but always settle into the low body. This (not noise) is what makes
+  // it read as a heavy drone dropping rather than a hi-hat tick.
+  const body = ctx.createOscillator();
+  body.type = 'sine';
+  body.frequency.setValueAtTime(150 + 40 * gain, now); // ~150–190 Hz
+  body.frequency.exponentialRampToValueAtTime(55, now + 0.18);
+  const bodyGain = ctx.createGain();
+  bodyGain.gain.value = 0.9; // body dominates the mix
+  body.connect(bodyGain).connect(envGain);
+  body.start(now);
+  body.stop(now + DURATION);
+
+  // --- Transient: a short, low-passed noise burst — the surface-contact
+  // "crunch". Kept in the body region (lowpass 220 Hz) and very short (~60 ms)
+  // so it adds impact texture without the bright top-end that sounded like a
+  // hi-hat. (The old +12 dB high-shelf at 2 kHz was the culprit; it's gone.)
+  const TRANSIENT = 0.06;
   const thudFilter = ctx.createBiquadFilter();
   thudFilter.type = 'lowpass';
-  thudFilter.frequency.value = 300;
+  thudFilter.frequency.value = 220;
   thudFilter.Q.value = 0.7;
-
-  const thudSrc = ctx.createBufferSource();
-  thudSrc.buffer = noiseBuf;
-  thudSrc.connect(thudFilter).connect(envGain);
-  thudSrc.start(now);
-  thudSrc.stop(now + DURATION);
-
-  // Crunch branch — high-shelf boost at 2 kHz: the surface scrape transient.
-  const crunchFilter = ctx.createBiquadFilter();
-  crunchFilter.type = 'highshelf';
-  crunchFilter.frequency.value = 2000;
-  crunchFilter.gain.value = 12; // dB boost — adds that crunchy top-end bite
-
-  const crunchSrc = ctx.createBufferSource();
-  crunchSrc.buffer = noiseBuf;
-  crunchSrc.connect(crunchFilter).connect(envGain);
-  crunchSrc.start(now);
-  crunchSrc.stop(now + DURATION);
+  const transientGain = ctx.createGain();
+  transientGain.gain.value = 0.5;
+  const noiseSrc = ctx.createBufferSource();
+  noiseSrc.buffer = makeNoiseBuf(ctx, TRANSIENT);
+  noiseSrc.connect(thudFilter).connect(transientGain).connect(envGain);
+  noiseSrc.start(now);
+  noiseSrc.stop(now + TRANSIENT);
 }
 
 /// Global master-mute gate (M key / audio-master.js). Mirrors the pattern in
