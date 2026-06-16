@@ -12,6 +12,8 @@ import { isWindAudioEnabled } from './wind-audio.js';
 import { isAudioMasterMuted } from './audio-master.js';
 import { isPhotoMode } from './photo-mode.js';
 import { onUiRefresh } from './ui-bus.js';
+import { getDrillSequenceStatus } from './training.js';
+import { loadProfile } from './player-profile.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -47,6 +49,26 @@ const predictionLabel = () => {
   if (!s?.predict) return 'Off';
   return `${(s.predictionDurationMs / 1000).toFixed(1)}s +${(s.predictionLeadMs / 1000).toFixed(1)}s`;
 };
+
+// Drill progression badge — shown in the `info` column of Train menu items.
+// Loads the player profile from localStorage on each call (dropdown-open frequency).
+// Returns a short string: '✓' (completed), 'NEXT' (next in sequence), '🔒' (locked).
+// Guard: if localStorage is not available (headless / SSR), returns ''.
+function _drillBadge(index) {
+  try {
+    const profile = loadProfile(
+      typeof localStorage !== 'undefined' ? localStorage : null,
+    );
+    const seq = getDrillSequenceStatus(profile);
+    const entry = seq[index];
+    if (!entry) return '';
+    if (entry.status === 'completed') return '✓';
+    if (entry.status === 'next')      return 'NEXT';
+    return '🔒';
+  } catch {
+    return '';
+  }
+}
 
 // Menu groups. `action` is the action flag (must exist in ROLE_ACTIONS or
 // KEY_MAP — pinned by menu-bar.test.js). `active` (optional) returns true when
@@ -138,10 +160,12 @@ export const MENU = [
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
   { title: 'Train', items: [
-    { label: 'Drill: Hover Hold',               action: 'startTraining0' },
-    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1' },
-    { label: 'Drill: Gate Sprint',              action: 'startTraining2' },
-    { label: 'Drill: Speed Burst',              action: 'startTraining3' },
+    // Drill items: `info` shows live progression badge (NEXT / ✓ / 🔒).
+    // Badge is computed on dropdown open so it always reflects current career state.
+    { label: 'Drill: Hover Hold',               action: 'startTraining0', info: () => _drillBadge(0) },
+    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1', info: () => _drillBadge(1) },
+    { label: 'Drill: Gate Sprint',              action: 'startTraining2', info: () => _drillBadge(2) },
+    { label: 'Drill: Speed Burst',              action: 'startTraining3', info: () => _drillBadge(3) },
     { label: 'Stop training',                   action: 'stopTraining' },
   ] },
   { title: 'Help', items: [
