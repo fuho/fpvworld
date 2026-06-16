@@ -5,6 +5,7 @@ import {
   createRocks, createContainer, createCar, createSquareGate, createGrassField,
   createWaterTower, createBridge, createPipeTunnel, createStreetlight,
   createHayBales, createFlagPylon, placeColliders, makeRng,
+  createLakeSurface,
 } from './world-assets.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
@@ -952,9 +953,33 @@ export function buildWorldLayout(terrain = null) {
     putGrass(5100 + i, { count: 600, radius: 28 }, -140 + u * 280, -120 + i * 48);
   }
 
+  // ==== inland lake (phase 1: one mountain lake) ================================
+  // A real terrain basin at physics (-96, -108) dips to ~0.08 m, surrounded by
+  // ground rising to 0.5–2 m on all sides.  The lake surface sits at 0.33 m —
+  // 0.25 m above the basin floor — to give the mesh a clean geometric gap with
+  // the terrain and avoid z-fighting.  The visual disk is slightly larger than
+  // the physics LakeRegion radius (14 m) so the water laps the shore naturally.
+  // Splash / crash detection is handled by the Rust LakeRegion — no colliders
+  // are added here.  The lake mesh is NOT merged into the static bucket because
+  // its transparent material must render after the opaque terrain.
+  const LAKE_CX = -96, LAKE_CY = -108, LAKE_SURFACE_Z = 0.33;
+  const lakeSurface = createLakeSurface({
+    cx: LAKE_CX, cy: LAKE_CY, surfaceZ: LAKE_SURFACE_Z,
+    radius: 16,   // 2 m wider than the physics disk for a natural shoreline
+    segments: 64,
+  });
+  // Physics (cx, cy, surfaceZ) -> three (cx, surfaceZ, -cy).
+  lakeSurface.group.position.set(LAKE_CX, LAKE_SURFACE_Z, -LAKE_CY);
+  // Add directly to root so it passes through mergeStaticMeshes as a keeper
+  // only if it is a Line/InstancedMesh — but it is a plain Mesh so it would
+  // be merged.  We must attach it OUTSIDE root to keep transparency working.
+  // Collect it separately and the caller (scene assembler) adds it after merge.
+  const inlandLakes = [lakeSurface];
+
   return {
     group: mergeStaticMeshes(root),
     colliders,
+    inlandLakes,
     debug: { river: river ? { pts: river.pts, zs: river.zs } : null, bridges: bridgesPlaced },
   };
 }

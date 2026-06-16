@@ -3,6 +3,18 @@
 import * as THREE from 'three';
 import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 
+// Shared water material: matches renderer's sea plane + world-layout river so
+// the lake reads as one water body.  Exported so world-layout can reuse it
+// without importing a separate colour literal.
+export const LAKE_MAT = new THREE.MeshLambertMaterial({
+  color: 0x2e6f9e,
+  transparent: true,
+  opacity: 0.82,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
+});
+
 // --- 43. palm tree (island, curved trunk + drooping frond fan) ---------------
 
 // Trunk capsule only — fronds are intentionally non-colliding so buzzing
@@ -269,5 +281,42 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
       // Gallery ledge ring approximated as a wide flat capsule at deck level.
       { type: 'capsule', a: threeToPhys(-galleryR, galleryY + 0.07, 0), b: threeToPhys(galleryR, galleryY + 0.07, 0), radius: 0.12 },
     ],
+  };
+}
+
+// --- 47. inland lake surface (flat water disk at a local elevation) -----------
+//
+// Generates a circular lake mesh sitting at a fixed height above the terrain
+// basin floor.  The disk is slightly larger than the collision radius so the
+// water visually laps against the shore without a hard geometric edge.
+// No physics colliders — the lake's splash region is handled by the Rust
+// LakeRegion in Terrain, not by a world-collider shape.
+//
+// Params:
+//   cx, cy     — lake centre in physics frame (x east, y north), metres
+//   surfaceZ   — water surface elevation, metres (above the basin floor)
+//   radius     — visual radius of the disk, metres; typically slightly larger
+//                than the physics LakeRegion radius for a natural shoreline
+//   segments   — triangle segments around the circle (default 64)
+//
+// The returned group is in three.js frame: origin at the lake centre projected
+// to the water surface (y = surfaceZ).  Caller positions it accordingly.
+export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16, segments = 64 } = {}) {
+  const geo = new THREE.CircleGeometry(radius, segments);
+  // CircleGeometry is in the x-z plane by default; rotate to be horizontal (y up).
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, LAKE_MAT);
+  // Position: three.js frame has y up, so physics (cx, cy, surfaceZ) maps to
+  // three (cx, surfaceZ, -cy).  The caller places the group via position.set,
+  // so keep the local origin at (0, 0, 0) and let world-layout position it.
+  m.receiveShadow = true;
+  const group = new THREE.Group();
+  group.add(m);
+  return {
+    group,
+    // No colliders — crash/splash is handled by LakeRegion in the Rust physics.
+    colliders: [],
+    // Metadata the caller can surface to the scene / debug panel.
+    meta: { cx, cy, surfaceZ, radius },
   };
 }
