@@ -69,6 +69,9 @@ import { createRecorder } from './replay-recorder.js';
 import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
+// --- Training mode ---
+import { getActiveTrainingSession, updateTraining, stopTraining } from './training.js';
+import { saveDrillBest } from './training.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -609,6 +612,28 @@ function runFrame(now) {
     const sectors = computeSectors(snap.splits, snap.lastSplits);
     updateSectorHud(sectors, now);
     } // end else (!inCountdown)
+  }
+
+  // --- Training mode update (hook region: additive, minimal) ----------------
+  // Tick the active drill each frame if one is running. Passes the active drone
+  // state (physics frame: z = altitude). On pass, save best completion time.
+  // On fail, let the overlay handle retry/quit — no extra work here.
+  if (activeState && getActiveTrainingSession()) {
+    const frameDtMs = Math.min(frameDt * 1000, 50); // cap at 50 ms to match MAX_FRAME_DT
+    updateTraining(
+      activeState,
+      frameDtMs,
+      // onPass — save drill best time
+      (session) => {
+        const elapsedMs = session.progress.elapsedMs;
+        saveDrillBest(session.stage.id, elapsedMs);
+        flashBanner('training-pass', `Drill complete! Time: ${(elapsedMs / 1000).toFixed(1)}s`);
+      },
+      // onFail — banner only; overlay shows the retry card
+      () => {
+        flashBanner('training-fail', 'Drill failed — press Try again');
+      },
+    );
   }
 
   updateUI(

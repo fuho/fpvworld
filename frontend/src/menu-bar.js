@@ -134,6 +134,10 @@ export const MENU = [
     { label: 'Flight mode', action: 'cycleFlightMode' },
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
+  { title: 'Train', items: [
+    { label: 'Start hover drill', action: 'startTraining' },
+    { label: 'Stop training', action: 'stopTraining' },
+  ] },
   { title: 'Help', items: [
     { label: 'Controls (all keys)', action: 'toggleHelp' },
     { label: 'Keymap / rebind keys', action: 'toggleKeymapView' },
