@@ -244,6 +244,14 @@ const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 /// Placeholder: 5.0e-9 N/(m/s·rad/s).  At hover RPM (~2650 rad/s for a
 /// 1S whoop) and 10 m/s forward speed: H ≈ 0.13 mN/motor = ~0.05% of max
 /// thrust.  Conservative pending calibration with forward-flight pitch-trim.
+///
+/// UIUC cross-check (2026-06-16, sprint/physics-calib):
+///   Fit C_T(J) = 0.169 − 0.255·J + 0.079·J² (91 files, 1186 pts, Re ~5×10⁴).
+///   Leishman blade-element bound: C_H/T ≈ μ/2 ≈ 0.03 at J=0.19 (10 m/s cruise).
+///   Implied lumped C_H ≈ 0.24 N / (2618 rad/s × 10 m/s) ≈ 9e-6 N/(rad/s·m/s).
+///   Current placeholder 5e-9 is ~1800× below this bound.
+///   BLOCKED: absolute value needs forward-flight pitch-trim blackbox logs.
+///   UIUC data used for functional-form validation only (Re mismatch: ~5×10⁴ vs ~2×10⁵).
 const C_H: f64 = 5.0e-9;
 
 /// Effective-translational-lift boost coefficient (N / (m/s)² per motor).
@@ -258,6 +266,11 @@ const C_H: f64 = 5.0e-9;
 /// Placeholder: 2.0e-5 N/(m/s)²/motor.  At 15 m/s with 4 spinning motors:
 /// TL ≈ 4 × 2e-5 × 225 = 0.018 N ≈ 3.7% of whoop hover weight — felt as
 /// a small throttle-drop in forward cruise.  Zero at hover by construction.
+///
+/// UIUC cross-check (2026-06-16, sprint/physics-calib):
+///   C_T(J) shows expected monotonic decrease with J (shape validated).
+///   K_TL ∝ dC_T/dJ² — functional form validated by UIUC shape, but absolute
+///   scaling requires matched-Re (Re ~2×10⁵) thrust-stand data. BLOCKED.
 const K_TL: f64 = 2.0e-5;
 
 /// Motor speed threshold (rad/s) below which TL is suppressed.
