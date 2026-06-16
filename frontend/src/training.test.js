@@ -11,6 +11,8 @@ import {
   saveDrillBest,
   medalFor,
   nextTierDelta,
+  getDrillSequenceStatus,
+  isDrillAvailable,
 } from './training.js';
 
 // ---------------------------------------------------------------------------
@@ -446,6 +448,110 @@ describe('DRILL_STAGES new stages', () => {
       expect(typeof stage.tiers.gold).toBe('number');
       expect(stage.tiers.gold).toBeLessThan(stage.tiers.silver);
       expect(stage.tiers.silver).toBeLessThan(stage.tiers.bronze);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getDrillSequenceStatus — drill ladder progression logic
+// ---------------------------------------------------------------------------
+
+// Helper: build a minimal profile from a list of completed drill ids.
+function makeProfile(completedIds = []) {
+  const records = {};
+  for (const id of completedIds) {
+    records[id] = { key: id, label: id, bestMs: 10000, medal: null, timestamp: 0 };
+  }
+  return { records };
+}
+
+describe('getDrillSequenceStatus', () => {
+  it('stage 0 is "next" when no drills are completed', () => {
+    const seq = getDrillSequenceStatus(makeProfile([]));
+    expect(seq[0].status).toBe('next');
+  });
+
+  it('stages 1+ are "locked" when no drills are completed', () => {
+    const seq = getDrillSequenceStatus(makeProfile([]));
+    for (let i = 1; i < seq.length; i++) {
+      expect(seq[i].status, `stage ${i} should be locked`).toBe('locked');
+    }
+  });
+
+  it('stage 0 becomes "completed" after it is recorded', () => {
+    const seq = getDrillSequenceStatus(makeProfile([DRILL_STAGES[0].id]));
+    expect(seq[0].status).toBe('completed');
+  });
+
+  it('stage 1 becomes "next" when stage 0 is completed', () => {
+    const seq = getDrillSequenceStatus(makeProfile([DRILL_STAGES[0].id]));
+    expect(seq[1].status).toBe('next');
+  });
+
+  it('stage 2 stays "locked" until stages 0 and 1 are both completed', () => {
+    const seq0 = getDrillSequenceStatus(makeProfile([DRILL_STAGES[0].id]));
+    expect(seq0[2].status).toBe('locked');
+
+    const seq01 = getDrillSequenceStatus(makeProfile([DRILL_STAGES[0].id, DRILL_STAGES[1].id]));
+    expect(seq01[2].status).toBe('next');
+  });
+
+  it('all stages are "completed" when every drill has a record', () => {
+    const allIds = DRILL_STAGES.map(s => s.id);
+    const seq = getDrillSequenceStatus(makeProfile(allIds));
+    for (const entry of seq) {
+      expect(entry.status).toBe('completed');
+    }
+  });
+
+  it('returns entries with correct id, title, and index', () => {
+    const seq = getDrillSequenceStatus(makeProfile([]));
+    for (let i = 0; i < DRILL_STAGES.length; i++) {
+      expect(seq[i].id).toBe(DRILL_STAGES[i].id);
+      expect(seq[i].title).toBe(DRILL_STAGES[i].title);
+      expect(seq[i].index).toBe(i);
+    }
+  });
+
+  it('handles an empty profile object gracefully', () => {
+    const seq = getDrillSequenceStatus({});
+    expect(seq.length).toBe(DRILL_STAGES.length);
+    expect(seq[0].status).toBe('next');
+  });
+
+  it('handles null/undefined profile gracefully', () => {
+    const seq = getDrillSequenceStatus(null);
+    expect(seq[0].status).toBe('next');
+    const seq2 = getDrillSequenceStatus(undefined);
+    expect(seq2[0].status).toBe('next');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isDrillAvailable
+// ---------------------------------------------------------------------------
+
+describe('isDrillAvailable', () => {
+  it('stage 0 is always available', () => {
+    expect(isDrillAvailable(0, makeProfile([]))).toBe(true);
+  });
+
+  it('stage 1 is NOT available when stage 0 is not completed', () => {
+    expect(isDrillAvailable(1, makeProfile([]))).toBe(false);
+  });
+
+  it('stage 1 IS available when stage 0 is completed', () => {
+    expect(isDrillAvailable(1, makeProfile([DRILL_STAGES[0].id]))).toBe(true);
+  });
+
+  it('returns false for an out-of-range index', () => {
+    expect(isDrillAvailable(999, makeProfile([]))).toBe(false);
+  });
+
+  it('completed stages are also considered available', () => {
+    const allIds = DRILL_STAGES.map(s => s.id);
+    for (let i = 0; i < DRILL_STAGES.length; i++) {
+      expect(isDrillAvailable(i, makeProfile(allIds))).toBe(true);
     }
   });
 });

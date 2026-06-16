@@ -406,6 +406,61 @@ export function saveDrillBest(drillId, completionMs, store = globalThis.localSto
 }
 
 // ---------------------------------------------------------------------------
+// Drill ladder sequence — unlock / progression logic (pure, headless-testable)
+// ---------------------------------------------------------------------------
+
+/// Stage status for the progression ladder.
+/// Returns an array parallel to DRILL_STAGES:
+///   { id, title, index, status: 'completed'|'next'|'locked' }
+///
+/// Rules:
+///   - Stage 0 is always at least 'next' (first available).
+///   - A stage is 'completed' if the player profile holds a record for it.
+///   - A stage is 'next' if all previous stages are 'completed' and this one
+///     has not yet been completed.
+///   - A stage is 'locked' if any earlier stage is still 'next' or 'locked'.
+///
+/// `profile` is a player-profile object from loadProfile() (or { records: {} }).
+/// Alternatively pass a plain `store` (localStorage-compatible) via `storeOrProfile`
+/// and the function will look up completion records by drill id.
+///
+/// To keep the logic pure and decoupled from DOM/import ordering we accept the
+/// profile object directly; the caller is responsible for loading it first.
+export function getDrillSequenceStatus(profile) {
+  const records = (profile && typeof profile.records === 'object') ? profile.records : {};
+  const result = [];
+  let allPrevCompleted = true;
+
+  for (let i = 0; i < DRILL_STAGES.length; i++) {
+    const stage = DRILL_STAGES[i];
+    const hasRecord = !!(records[stage.id] && typeof records[stage.id].bestMs === 'number' && records[stage.id].bestMs > 0);
+
+    let status;
+    if (hasRecord) {
+      status = 'completed';
+    } else if (allPrevCompleted) {
+      status = 'next';
+    } else {
+      status = 'locked';
+    }
+
+    result.push({ id: stage.id, title: stage.title, index: i, status });
+
+    if (!hasRecord) {
+      allPrevCompleted = false;
+    }
+  }
+  return result;
+}
+
+/// Convenience: is stage `index` (0-based) available to play?
+/// Available = completed or next (i.e. not locked).
+export function isDrillAvailable(index, profile) {
+  const seq = getDrillSequenceStatus(profile);
+  return seq[index] ? seq[index].status !== 'locked' : false;
+}
+
+// ---------------------------------------------------------------------------
 // DOM overlay (deferred — never executed at import time)
 // ---------------------------------------------------------------------------
 
