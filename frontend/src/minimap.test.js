@@ -3,6 +3,7 @@ import {
   worldToMinimap, headingFromQuat, isInsideMap,
   DEFAULT_WORLD_SIZE_M, SHORE_RADIUS_M,
   COLOR_LAKE, COLOR_LAKE_SHORE,
+  COLOR_RIVER, COLOR_WATERFALL,
 } from './minimap.js';
 
 // A quaternion for a pure yaw (rotation about world up, physics +z) by `rad`.
@@ -181,5 +182,41 @@ describe('lake projection on minimap', () => {
     const expectedPx = radius_m * scale;
     expect(expectedPx).toBeGreaterThan(0);
     expect(expectedPx).toBeLessThan(75); // should fit inside the map
+  });
+});
+
+describe('river minimap constants', () => {
+  it('COLOR_RIVER is a valid rgba string', () => {
+    expect(COLOR_RIVER).toMatch(/^rgba/);
+  });
+  it('COLOR_WATERFALL is a valid rgba string', () => {
+    expect(COLOR_WATERFALL).toMatch(/^rgba/);
+  });
+  it('COLOR_RIVER is distinct from COLOR_LAKE (river is lighter / more opaque)', () => {
+    expect(COLOR_RIVER).not.toBe(COLOR_LAKE);
+  });
+  it('COLOR_WATERFALL is distinct from COLOR_RIVER', () => {
+    expect(COLOR_WATERFALL).not.toBe(COLOR_RIVER);
+  });
+});
+
+describe('river projection on minimap', () => {
+  it('river centerline point north of center projects above center', () => {
+    // A river point 80 m north of drone should project above center on the map.
+    const p = worldToMinimap(0, 80, 0, 0, SIZE, HALF);
+    expect(p.y).toBeLessThan(SIZE / 2);
+  });
+
+  it('river centerline point east of center projects right of center', () => {
+    const p = worldToMinimap(60, 0, 0, 0, SIZE, HALF);
+    expect(p.x).toBeGreaterThan(SIZE / 2);
+  });
+
+  it('river origin is drone-centered (same as worldToMinimap origin test)', () => {
+    // A river point coinciding with the drone projects dead-center.
+    const droneX = 42, droneY = -17;
+    const p = worldToMinimap(droneX, droneY, droneX, droneY, SIZE, HALF);
+    expect(p.x).toBeCloseTo(SIZE / 2);
+    expect(p.y).toBeCloseTo(SIZE / 2);
   });
 });
