@@ -6,6 +6,7 @@ import { FpvFilter } from './fpv-filter.js';
 import { computeSignal, prepareColliders, SignalSmoother, DEFAULT_SIGNAL_PARAMS } from './fpv-signal.js';
 import { CineCam } from './cine-cam.js';
 import { PostFx } from './post-fx.js';
+import { initCrashParticles, updateCrashParticles } from './crash-particles.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -132,6 +133,9 @@ export class Renderer {
     // Post-processing pipeline for the cine-cam view. All effects are off by
     // default; the render-quality panel (sky.js) drives setPostOptions().
     this.postFx = new PostFx(this.renderer);
+
+    // Crash VFX: smoke/spark particle system (no-op until first crash).
+    initCrashParticles(this.scene);
     // Renderer exposure (applied via renderer.toneMappingExposure). Public so
     // the quality panel can adjust it live.
     this.exposure = 1.0;
@@ -1737,6 +1741,9 @@ export class Renderer {
       this._frameDt = Math.min((nowMs - this._lastRenderMs) / 1000, 0.1);
     }
     this._lastRenderMs = nowMs;
+
+    // Advance crash particle VFX (no-op between crashes).
+    updateCrashParticles(this._frameDt || 0);
 
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();

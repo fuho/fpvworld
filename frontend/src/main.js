@@ -68,6 +68,7 @@ import { initA11y } from './a11y.js';
 import { createRecorder } from './replay-recorder.js';
 import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
+import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -304,6 +305,7 @@ async function main() {
 
   initTelemetryChart();
   initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
+  initSignalVfx(); // sync-loss blink overlay above WebGL canvas
   // Promote the always-on HUD readouts into draggable/resizable windows.
   initHudWindows(renderer);
   initRaceHud(); // create + register the race window so the menu can toggle it
@@ -624,6 +626,7 @@ function runFrame(now) {
   }
   const linkSignal = renderer._signalSmoother?.value ?? 1;
   updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal);
+  updateSignalVfx(linkSignal, renderer.getCameraMode(), frameDt);
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
   // Sky dome: update uniforms from scene state (fog/background) + renderer sun.
   // Weather state is read from window.fpvWeatherState if available (set by
