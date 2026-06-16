@@ -275,6 +275,24 @@ impl WasmSimulation {
         Ok(count)
     }
 
+    /// Register the river segments produced by the JS river-trace so the
+    /// physics knows where the river water surface is for splash detection.
+    ///
+    /// `json` is a JSON array of objects matching `RiverSegment`:
+    ///   `[{ cx, cy, half_along, half_across, yaw_rad, surface_z }, ...]`
+    ///
+    /// This replaces any previously registered river segments. Call once after
+    /// `buildWorldLayout` has traced the river; drones spawned later inherit the
+    /// river automatically via the shared terrain reference.
+    /// Returns the number of segments registered.
+    pub fn add_river_segments(&mut self, json: &str) -> Result<usize, JsError> {
+        let segs: Vec<world::RiverSegment> = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid river segment JSON: {}", e)))?;
+        let count = segs.len();
+        self.sim.set_river_segments(segs);
+        Ok(count)
+    }
+
     /// Steady prevailing wind for the whole world (m/s, physics frame:
     /// x = right/east, y = forward/north, z = up). Pushed to every drone and
     /// inherited by drones spawned later. Couples through aerodynamic drag, so

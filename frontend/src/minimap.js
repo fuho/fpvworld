@@ -38,6 +38,8 @@ const COLOR_SEA = 'rgba(0, 80, 140, 0.30)';
 const COLOR_SHORE = 'rgba(0, 200, 255, 0.55)';
 export const COLOR_LAKE = 'rgba(30, 110, 180, 0.55)';
 export const COLOR_LAKE_SHORE = 'rgba(60, 180, 255, 0.50)';
+export const COLOR_RIVER = 'rgba(60, 140, 210, 0.70)';
+export const COLOR_WATERFALL = 'rgba(120, 200, 255, 0.90)';
 const COLOR_GATE = 'rgba(255, 170, 0, 0.9)';
 const COLOR_GATE_START = 'rgba(255, 230, 120, 1)';
 const COLOR_PAD = 'rgba(180, 180, 180, 0.9)';
@@ -208,8 +210,9 @@ function drawHeadingArrow(px, py, heading, size, color) {
  * @param {object} pad cached get_launch_pad() value (static; pass once)
  * @param {Array}  pois array of POI objects {id, label, x, y}
  * @param {Array}  lakes array of lake objects {cx, cy, radius_m} (default [])
+ * @param {object} riverData optional river data: {pts: [[x,y],...], waterfalls: [{x,y},...]}
  */
-export function drawMinimap(sim, activeId, gates, pad, pois, lakes = []) {
+export function drawMinimap(sim, activeId, gates, pad, pois, lakes = [], riverData = null) {
   if (!visible || !ctx) return;
 
   // Center on the active drone; fall back to the origin if it is gone.
@@ -261,6 +264,32 @@ export function drawMinimap(sim, activeId, gates, pad, pois, lakes = []) {
       ctx.strokeStyle = COLOR_LAKE_SHORE;
       ctx.lineWidth = 1.2;
       ctx.stroke();
+    }
+  }
+
+  // River centerline and waterfall markers.
+  if (riverData && Array.isArray(riverData.pts) && riverData.pts.length >= 2) {
+    ctx.beginPath();
+    const first = project(riverData.pts[0][0], riverData.pts[0][1]);
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < riverData.pts.length; i++) {
+      const p = project(riverData.pts[i][0], riverData.pts[i][1]);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = COLOR_RIVER;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Waterfall markers: a short perpendicular tick on the centerline.
+    if (Array.isArray(riverData.waterfalls)) {
+      for (const wf of riverData.waterfalls) {
+        const p = project(wf.x, wf.y);
+        if (!isInsideMap(p.x, p.y, MAP_SIZE_PX, 4)) continue;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = COLOR_WATERFALL;
+        ctx.fill();
+      }
     }
   }
 

@@ -117,6 +117,53 @@ impl LakeRegion {
     }
 }
 
+/// A river segment: an axis-aligned oriented bounding rectangle in the x-y
+/// plane, sitting at a local water-surface elevation. A touchdown inside the
+/// rectangle at or below `surface_z` triggers a splash (crash), exactly as
+/// inland lakes do.
+///
+/// `cx`, `cy` — centre of the segment in the physics frame (x east, y north).
+/// `half_along` — half-length along the flow direction (tangent), meters.
+/// `half_across` — half-width across the flow (normal), meters.
+/// `yaw_rad` — heading of the flow (+y = north, clockwise positive), radians.
+/// `surface_z` — water surface elevation at this segment, meters.
+///
+/// The rectangle test is in the segment's local frame, so it handles diagonal
+/// river reaches without the axis-aligned OBB gaps that an AABB would leave.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RiverSegment {
+    pub cx: f64,
+    pub cy: f64,
+    pub half_along: f64,
+    pub half_across: f64,
+    pub yaw_rad: f64,
+    pub surface_z: f64,
+}
+
+impl RiverSegment {
+    /// True when (x, y) falls inside this segment's oriented bounding rectangle.
+    ///
+    /// `yaw_rad` is the heading of the flow: 0 = north (+y), π/2 = east (+x),
+    /// clockwise positive (matching the minimap compass convention).
+    ///
+    /// The flow tangent unit vector is `(sin(yaw), cos(yaw))` in world (x, y).
+    /// The across unit vector is `(cos(yaw), -sin(yaw))`.
+    ///
+    /// We project the displacement (dx, dy) onto both axes and compare against
+    /// the respective half-extents.
+    #[inline]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        let dx = x - self.cx;
+        let dy = y - self.cy;
+        let c = self.yaw_rad.cos();
+        let s = self.yaw_rad.sin();
+        // Flow direction: (sin, cos) = (s, c). Across: (cos, -sin) = (c, -s).
+        let along  = dx * s + dy * c;
+        let across = dx * c - dy * s;
+        along.abs() <= self.half_along && across.abs() <= self.half_across
+    }
+}
+
 /// Heightfield terrain: a square grid of heights centered on the origin,
 /// sampled bilinearly. Physics and the renderer read the same grid, so the
 /// surface you see is exactly the surface you collide with.
@@ -137,6 +184,12 @@ pub struct Terrain {
     /// point inside any region triggers a splash when the contact z is below
     /// that region's surface_z, regardless of the global water_level_m.
     pub lakes: Vec<LakeRegion>,
+    /// River segments, each at their own local water-surface elevation.
+    /// A contact inside the oriented bounding rectangle at or below surface_z
+    /// triggers a splash (crash), reusing the same per-body mechanism as lakes.
+    /// Populated at runtime by the JS frontend after it traces the river mesh,
+    /// via `Terrain::set_river_segments` / the WASM `add_river_segments` API.
+    pub rivers: Vec<RiverSegment>,
 }
 
 fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
@@ -230,7 +283,7 @@ impl Terrain {
                 surface_z: 2.86,
             },
         ];
-        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M, lakes }
+        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M, lakes, rivers: Vec::new() }
     }
 
     /// Flat terrain (z = 0 everywhere): the default for engines used on
@@ -244,17 +297,30 @@ impl Terrain {
             heights: vec![0.0; 9],
             water_level_m: -100.0,
             lakes: Vec::new(),
+            rivers: Vec::new(),
         }
     }
 
+    /// Replace the river-segment list. Called by the WASM layer after the JS
+    /// frontend traces the river mesh, so the physics knows the water surface
+    /// of each reach and can trigger splash/crash on contact.
+    pub fn set_river_segments(&mut self, segs: Vec<RiverSegment>) {
+        self.rivers = segs;
+    }
+
     /// Returns the effective water surface height at (x, y) for splash
-    /// detection. Inside an inland lake region the lake's own surface_z is
-    /// returned; everywhere else the global ocean `water_level_m` applies.
+    /// detection. Lakes are checked first (exact disk test), then river
+    /// segments (oriented bounding rectangle), then the global ocean applies.
     /// A contact is a splash when the contact z is below this value.
     pub fn splash_level_at(&self, x: f64, y: f64) -> f64 {
         for lake in &self.lakes {
             if lake.contains(x, y) {
                 return lake.surface_z;
+            }
+        }
+        for seg in &self.rivers {
+            if seg.contains(x, y) {
+                return seg.surface_z;
             }
         }
         self.water_level_m
@@ -975,6 +1041,141 @@ mod tests {
         assert!(t.lakes.is_empty(), "flat() test terrain must have no lake regions");
         // And splash level everywhere equals the (very low) water table.
         assert_eq!(t.splash_level_at(0.0, 0.0), t.water_level_m);
+    }
+
+    #[test]
+    fn test_flat_terrain_has_no_rivers() {
+        let t = Terrain::flat();
+        assert!(t.rivers.is_empty(), "flat() test terrain must have no river segments");
+    }
+
+    #[test]
+    fn test_generated_terrain_starts_with_no_rivers() {
+        let t = Terrain::generate(600.0, 2.0);
+        assert!(t.rivers.is_empty(), "generated terrain has no rivers until set_river_segments is called");
+    }
+
+    // -----------------------------------------------------------------------
+    // RiverSegment tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_river_segment_contains_center() {
+        let seg = RiverSegment {
+            cx: 50.0, cy: 80.0,
+            half_along: 10.0, half_across: 3.0,
+            yaw_rad: 0.0, // flow direction = north (+y)
+            surface_z: 1.5,
+        };
+        assert!(seg.contains(50.0, 80.0), "centre must be inside");
+    }
+
+    #[test]
+    fn test_river_segment_contains_edge() {
+        let seg = RiverSegment {
+            cx: 0.0, cy: 0.0,
+            half_along: 10.0, half_across: 3.0,
+            yaw_rad: 0.0,
+            surface_z: 1.0,
+        };
+        // Exactly on the boundary (<=) counts as inside.
+        assert!(seg.contains(0.0, 10.0), "along boundary: inside (<=)");
+        assert!(seg.contains(3.0, 0.0), "across boundary: inside (<=)");
+    }
+
+    #[test]
+    fn test_river_segment_rejects_outside() {
+        let seg = RiverSegment {
+            cx: 0.0, cy: 0.0,
+            half_along: 10.0, half_across: 3.0,
+            yaw_rad: 0.0,
+            surface_z: 1.0,
+        };
+        assert!(!seg.contains(0.0, 10.01), "just beyond along-axis");
+        assert!(!seg.contains(3.01, 0.0), "just beyond across-axis");
+    }
+
+    #[test]
+    fn test_river_segment_rotated_yaw() {
+        // Segment heading 90 deg (pi/2): flow direction = +x (east).
+        // 'along' now maps to +x, 'across' to -y (south).
+        let seg = RiverSegment {
+            cx: 0.0, cy: 0.0,
+            half_along: 8.0, half_across: 2.0,
+            yaw_rad: std::f64::consts::FRAC_PI_2,
+            surface_z: 0.5,
+        };
+        // A point 7 m east should be along the flow (inside).
+        assert!(seg.contains(7.0, 0.0), "7 m east should be inside (along-axis)");
+        // A point 9 m east is beyond half_along (outside).
+        assert!(!seg.contains(9.0, 0.0), "9 m east is beyond half_along");
+        // A point 1.5 m north is across the flow (inside).
+        assert!(seg.contains(0.0, 1.5), "1.5 m north inside across-axis");
+        // A point 2.5 m north is outside across.
+        assert!(!seg.contains(0.0, 2.5), "2.5 m north outside across-axis");
+    }
+
+    #[test]
+    fn test_splash_level_at_with_river_segment() {
+        let mut t = Terrain::flat();
+        // Override water_level_m to a known low value.
+        t.water_level_m = -100.0;
+        let river_z = 3.0;
+        t.set_river_segments(vec![RiverSegment {
+            cx: 20.0, cy: 30.0,
+            half_along: 5.0, half_across: 2.0,
+            yaw_rad: 0.0,
+            surface_z: river_z,
+        }]);
+        // Inside the river segment: river surface height.
+        let inside = t.splash_level_at(20.0, 30.0);
+        assert!(
+            (inside - river_z).abs() < 1e-9,
+            "inside river: expected {river_z}, got {inside}"
+        );
+        // Outside: global ocean level.
+        let outside = t.splash_level_at(20.0, 40.0);
+        assert!(
+            (outside - t.water_level_m).abs() < 1e-9,
+            "outside river: expected {}, got {outside}", t.water_level_m
+        );
+    }
+
+    #[test]
+    fn test_splash_level_lake_takes_priority_over_river() {
+        // When a lake and a river segment overlap, the lake is checked first
+        // and wins (lakes are checked before rivers in the loop).
+        let mut t = Terrain::flat();
+        t.water_level_m = -100.0;
+        t.lakes = vec![LakeRegion {
+            cx: 0.0, cy: 0.0, radius_m: 10.0, surface_z: 5.0,
+        }];
+        t.set_river_segments(vec![RiverSegment {
+            cx: 0.0, cy: 0.0,
+            half_along: 10.0, half_across: 10.0,
+            yaw_rad: 0.0, surface_z: 2.0,
+        }]);
+        // At the origin, lake is checked first — lake surface_z wins.
+        let z = t.splash_level_at(0.0, 0.0);
+        assert!(
+            (z - 5.0).abs() < 1e-9,
+            "lake must take priority over river segment, got {z}"
+        );
+    }
+
+    #[test]
+    fn test_set_river_segments_replaces_existing() {
+        let mut t = Terrain::flat();
+        t.set_river_segments(vec![RiverSegment {
+            cx: 0.0, cy: 0.0, half_along: 5.0, half_across: 2.0, yaw_rad: 0.0, surface_z: 1.0,
+        }]);
+        assert_eq!(t.rivers.len(), 1);
+        // Replace with two segments.
+        t.set_river_segments(vec![
+            RiverSegment { cx: 10.0, cy: 0.0, half_along: 3.0, half_across: 1.5, yaw_rad: 0.0, surface_z: 0.5 },
+            RiverSegment { cx: 20.0, cy: 0.0, half_along: 3.0, half_across: 1.5, yaw_rad: 0.0, surface_z: 0.3 },
+        ]);
+        assert_eq!(t.rivers.len(), 2, "set_river_segments must replace, not append");
     }
 
 }

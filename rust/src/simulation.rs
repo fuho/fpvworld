@@ -181,6 +181,22 @@ impl Simulation {
         }
     }
 
+    /// Register river segments with the terrain so `splash_level_at` triggers
+    /// a splash (crash) when a drone contacts the river surface. Existing river
+    /// segments are replaced. Drones already in flight inherit the new terrain
+    /// via the shared `Rc<Terrain>` clone held by each engine.
+    pub fn set_river_segments(&mut self, segs: Vec<crate::world::RiverSegment>) {
+        // The Terrain is stored behind an Rc; we need to get a mutable copy,
+        // update it, and re-share it so all engine references see the new data.
+        let mut terrain = (*self.world.terrain).clone();
+        terrain.set_river_segments(segs);
+        let terrain = std::rc::Rc::new(terrain);
+        self.world.terrain = terrain.clone();
+        for drone in self.drones.values_mut() {
+            drone.engine.set_terrain(terrain.clone());
+        }
+    }
+
     pub fn remove_drone(&mut self, id: DroneId) -> Option<Drone> {
         self.bindings.retain(|b| b.drone_id != id);
         self.drones.remove(&id)
