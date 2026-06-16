@@ -108,6 +108,7 @@ let replayPlayer = null;   // session replay player (sprint/replay)
 let raceDroneName = null;  // re-seed best lap when the active drone changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
+let minimapPois = null;    // points-of-interest (island scene only; null elsewhere)
 // --- Race loop epic state ---
 let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
@@ -205,8 +206,9 @@ async function main() {
     const { buildCanyonLayout } = await import('./canyon-layout.js');
     layout = buildCanyonLayout(sim.get_terrain());
   } else {
-    const { buildWorldLayout } = await import('./world-layout.js');
+    const { buildWorldLayout, WORLD_POIS } = await import('./world-layout.js');
     layout = buildWorldLayout(sim.get_terrain());
+    minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
   }
   renderer.scene.add(layout.group);
   // Inland lake surfaces must be added directly to the scene — they are
@@ -691,7 +693,7 @@ function runFrame(now) {
   renderer.renderDebug();
   // Corner radar overlay (no-op while toggled off): centers on the active
   // drone and plots the other craft, gates, pad, and the island shore.
-  drawMinimap(sim, activeDroneId, minimapGates, minimapPad);
+  drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois);
 }
 
 // Guard the loop body so a Rust panic (RuntimeError: unreachable) or any
