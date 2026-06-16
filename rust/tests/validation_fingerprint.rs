@@ -134,11 +134,13 @@ fn check(name: &str, metric: &str, golden: f64, actual: f64, tol_frac: f64) {
 //   - helion10.json resistance_ohm 0.065→0.15 Ω (more physical for 900KV 10" motor)
 //   - mini_freestyle (preset) max_thrust 3.5→7.848 N/motor (F-03 fix, aligns with JSON)
 // drone                        mean_rpm   cur_a    vz_m/s
-// micro_whoop.json            27940.0    5.560    2.50   (re-pinned: higher thrust → more vz)
+// micro_whoop.json            31534.1    4.827    7.25   (re-pinned: PID retune ÷2.3 — calmer gains
+//                                                          desaturate the mixer less at full throttle)
 // micro_whoop (preset)        30011.6    5.374    0.277  (unchanged: preset max_thrust not in JSON)
 // cinelog35 (preset)          25032.8   90.197   10.67
 // cinelog35_v2.json           20118.0   72.782    3.68
-// mini_freestyle.json         10761.7   90.380   -0.50  (unchanged: JSON was already fixed)
+// mini_freestyle.json         16375.7  103.454    5.04  (re-pinned: PID retune ÷2.2 — the old stale
+//                                                          over-stiff tune saturated the mixer and SANK)
 // mini_freestyle (preset)     10759.7   90.379   -0.50  (re-pinned: preset now matches JSON F-03)
 // nazgul5_v3.json             18210.9  121.465   10.61
 // ft5_mkii.json               18088.9  133.189    8.53
@@ -152,9 +154,9 @@ fn fingerprint_micro_whoop_json() {
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
     // RE-PINNED 2026-06-16 (sprint/validation-calib): max_thrust 0.15→0.343 N/motor.
     // Higher thrust → lower hover current → higher vz headroom at full throttle.
-    check("micro_whoop.json",    "mean_rpm",    27940.0, fp.mean_rpm,       0.05);
-    check("micro_whoop.json",    "mean_current",    5.560, fp.mean_current_a, 0.05);
-    check("micro_whoop.json",    "mean_vz",         2.50, fp.mean_vz,        0.05);
+    check("micro_whoop.json",    "mean_rpm",    31534.1, fp.mean_rpm,       0.05);
+    check("micro_whoop.json",    "mean_current",    4.827, fp.mean_current_a, 0.05);
+    check("micro_whoop.json",    "mean_vz",         7.25, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -197,9 +199,9 @@ fn fingerprint_mini_freestyle_json() {
     // lag during the 1-s burst (drone is still accelerating at burst end).
     // NOTE: Epic 1 gyro-noise introduced H1~180Hz resonance D-term chatter; Epic 2
     // RPM-scaled damping partially cancels it → net RPM higher than Epic-1-alone.
-    check("mini_freestyle.json", "mean_rpm",    10761.7, fp.mean_rpm,       0.05);
-    check("mini_freestyle.json", "mean_current",  90.380, fp.mean_current_a, 0.05);
-    check("mini_freestyle.json", "mean_vz",        -0.50, fp.mean_vz,        0.05);
+    check("mini_freestyle.json", "mean_rpm",    16375.7, fp.mean_rpm,       0.05);
+    check("mini_freestyle.json", "mean_current", 103.454, fp.mean_current_a, 0.05);
+    check("mini_freestyle.json", "mean_vz",         5.04, fp.mean_vz,        0.05);
 }
 
 #[test]
