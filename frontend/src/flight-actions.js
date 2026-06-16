@@ -45,7 +45,8 @@ import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 import { startTraining, stopTraining } from './training.js';
 import { triggerCineCapture } from './cine-director.js';
-import { toggleRqPresetPanel, updateFpsBadge } from './render-quality.js';
+import { toggleRqPresetPanel, updateFpsBadge, cycleRenderPreset, lockAutoQuality, setAutoQualityEnabled, tickAutoQuality } from './render-quality.js';
+import { getPerf } from './perf-meter.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -295,6 +296,14 @@ export function handleActions(mergedActions, ctx) {
     }
   }
 
+  // Cycle render preset (Semicolon / cycleRenderPreset role). Cycling by key/TX
+  // engages the user-lock so auto-quality doesn't fight the choice.
+  if (mergedActions.cycleRenderPreset) {
+    const next = cycleRenderPreset();
+    lockAutoQuality(true);  // manual override → engage lock
+    flashBanner('render-quality', `Render: ${next.charAt(0).toUpperCase() + next.slice(1)}`);
+  }
+
   // Cinematic capture: replay last flight through cine cam + bloom → screenshot.
   if (mergedActions.cineCapture) {
     triggerCineCapture({
@@ -309,6 +318,11 @@ export function handleActions(mergedActions, ctx) {
   // Keep the FPS badge in the rq-preset panel up-to-date each frame a UI
   // event fires (cheap — just reads the already-computed perf snapshot).
   updateFpsBadge();
+
+  // Tick the auto-quality watcher. perf.renderFps updates ≈ once/second via
+  // perf-meter; tickAutoQuality is a no-op until auto is enabled by the user.
+  const _aqResult = tickAutoQuality(getPerf().renderFps, performance.now());
+  if (_aqResult) flashBanner('auto-quality', `Auto-quality → ${_aqResult}`);
 
   if (mergedActions.cycleWeather) {
     flashBanner('weather', `Weather: ${cycleWeather()}`);

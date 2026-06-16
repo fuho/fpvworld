@@ -238,6 +238,116 @@ export function toggleRqPresetPanel() {
   }
 }
 
+const PRESET_ORDER = ['low', 'med', 'high'];
+
+export function cycleRenderPreset() {
+  const current = loadPresetId();
+  const idx = PRESET_ORDER.indexOf(current);
+  const next = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
+  savePresetId(next);
+  setActivePresetId(next);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Auto-quality (FPS watcher)
+// ---------------------------------------------------------------------------
+
+export const LS_KEY_AUTO     = 'fpvsim.autoQuality';      // 'true'/'false'
+export const LS_KEY_LOCKED   = 'fpvsim.renderQualityLock'; // 'true'/'false'
+
+// Thresholds with hysteresis: drop below DROP_FPS for DROP_HOLD_MS → step down.
+// Rise above RAISE_FPS for RAISE_HOLD_MS → step up.
+const PRESET_ORDER_AQ  = ['low', 'med', 'high'];
+const DROP_FPS         = 45;
+const RAISE_FPS        = 55;
+const DROP_HOLD_MS     = 2000;
+const RAISE_HOLD_MS    = 2000;
+
+let _autoEnabled   = false;  // user opted in
+let _locked        = false;  // manual override in effect
+let _dropSince     = 0;      // timestamp when FPS first dipped below DROP_FPS
+let _raiseSince    = 0;      // timestamp when FPS first rose above RAISE_FPS
+
+export function loadAutoQualityPrefs(storage) {
+  const s = resolveStorage(storage);
+  if (!s) return;
+  _autoEnabled = s.getItem(LS_KEY_AUTO)   === 'true';
+  _locked      = s.getItem(LS_KEY_LOCKED) === 'true';
+}
+
+export function setAutoQualityEnabled(on, storage) {
+  _autoEnabled = !!on;
+  const s = resolveStorage(storage);
+  if (s) s.setItem(LS_KEY_AUTO, String(_autoEnabled));
+}
+
+// Engage or disengage the user lock (manual preset override).
+export function lockAutoQuality(on, storage) {
+  _locked = !!on;
+  const s = resolveStorage(storage);
+  if (s) s.setItem(LS_KEY_LOCKED, String(_locked));
+}
+
+export function getAutoQualityState() {
+  return { enabled: _autoEnabled, locked: _locked };
+}
+
+// Call from the game loop (or from recordFrame tick) each time perf-meter
+// updates (≈ once/second). `fps` is perf.renderFps; `nowMs` is Date.now() or
+// performance.now() — just needs to be monotonic ms.
+// `storage` is optional; omit (or pass undefined) in production — tests pass
+// a stub so loadPresetId/savePresetId use the same injected map.
+// Returns the new preset id if a switch happened, else null.
+export function tickAutoQuality(fps, nowMs, storage) {
+  if (!_autoEnabled || _locked || fps <= 0) return null;
+
+  const current = loadPresetId(storage);
+  const idx = PRESET_ORDER_AQ.indexOf(current);
+
+  // Check for drop
+  if (fps < DROP_FPS) {
+    if (_dropSince === 0) _dropSince = nowMs;
+    if (idx > 0 && nowMs - _dropSince >= DROP_HOLD_MS) {
+      const next = PRESET_ORDER_AQ[idx - 1];
+      savePresetId(next, storage);
+      setActivePresetId(next);
+      _dropSince = 0;
+      _raiseSince = 0;
+      return next;
+    }
+  } else {
+    _dropSince = 0;
+  }
+
+  // Check for raise
+  if (fps > RAISE_FPS) {
+    if (_raiseSince === 0) _raiseSince = nowMs;
+    if (idx < PRESET_ORDER_AQ.length - 1 && nowMs - _raiseSince >= RAISE_HOLD_MS) {
+      const next = PRESET_ORDER_AQ[idx + 1];
+      savePresetId(next, storage);
+      setActivePresetId(next);
+      _raiseSince = 0;
+      _dropSince = 0;
+      return next;
+    }
+  } else {
+    _raiseSince = 0;
+  }
+
+  return null;
+}
+
+// Test-only escape hatch — reset internal timer state between test runs.
+export function _resetAutoQualityTimers() {
+  _dropSince = 0;
+  _raiseSince = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Panel DOM
+// ---------------------------------------------------------------------------
+
 // Set which preset button appears active (call after loadPresetId at boot).
 export function setActivePresetId(id) {
   _activeId = id;
