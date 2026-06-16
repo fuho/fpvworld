@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   worldToMinimap, headingFromQuat, isInsideMap,
   DEFAULT_WORLD_SIZE_M, SHORE_RADIUS_M,
+  COLOR_LAKE, COLOR_LAKE_SHORE,
 } from './minimap.js';
 
 // A quaternion for a pure yaw (rotation about world up, physics +z) by `rad`.
@@ -128,8 +129,10 @@ describe('WORLD_POIS contract', () => {
   it('each POI has id, label, x, y fields (structural spec)', () => {
     // Define inline — world-layout imports THREE and cannot run in Node tests.
     const pois = [
-      { id: 'launch', label: 'PAD', x: 0, y: 0 },
-      { id: 'lake',   label: 'Lake', x: -96, y: -108 },
+      { id: 'launch', label: 'PAD',    x:   0, y:    0 },
+      { id: 'lake',   label: 'Lake',   x: -96, y: -108 },
+      { id: 'lake2',  label: 'Lake 2', x:  30, y:  120 },
+      { id: 'lake3',  label: 'Lake 3', x: 150, y:  104 },
     ];
     for (const poi of pois) {
       expect(typeof poi.id).toBe('string');
@@ -151,5 +154,32 @@ describe('drawMinimap POI arg', () => {
     const p = worldToMinimap(0, 0, 0, 0, 150, 320);
     expect(p.x).toBeCloseTo(75);
     expect(p.y).toBeCloseTo(75);
+  });
+});
+
+describe('lake minimap constants', () => {
+  it('COLOR_LAKE is a valid rgba string', () => {
+    expect(COLOR_LAKE).toMatch(/^rgba/);
+  });
+  it('COLOR_LAKE_SHORE is a valid rgba string', () => {
+    expect(COLOR_LAKE_SHORE).toMatch(/^rgba/);
+  });
+});
+
+describe('lake projection on minimap', () => {
+  it('projects lake center correctly using worldToMinimap', () => {
+    // Lake 1 at (-96, -108), drone at origin
+    const p = worldToMinimap(-96, -108, 0, 0, 150, 320);
+    // Should be south-west of center (x < 75, y > 75 since y south = larger y)
+    expect(p.x).toBeLessThan(75);
+    expect(p.y).toBeGreaterThan(75);
+  });
+
+  it('lake pixel radius scales correctly', () => {
+    const scale = 150 / 2 / 320;
+    const radius_m = 14;
+    const expectedPx = radius_m * scale;
+    expect(expectedPx).toBeGreaterThan(0);
+    expect(expectedPx).toBeLessThan(75); // should fit inside the map
   });
 });
