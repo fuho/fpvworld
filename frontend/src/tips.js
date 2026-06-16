@@ -45,6 +45,33 @@ export function buildTips() {
       trigger: 'idle',
       cooldownMs: 60000,
     },
+    // --- First-use coachmarks for unadvertised panels (Wave 6) ---------------
+    // These fire once on a contextual event so pilots discover panels that only
+    // appear in the ? overlay. One-time only (cooldownMs: 0, seen after first show).
+    {
+      id: 'tip_gate_editor',
+      text: 'Tip: press I to open the Gate / Course Editor — build custom courses and race your own gates.',
+      trigger: 'first_flight',
+      cooldownMs: 0,
+    },
+    {
+      id: 'tip_player_profile',
+      text: 'Tip: your best times and medals are saved automatically. Open your Player Profile via the View menu.',
+      trigger: 'first_pass',
+      cooldownMs: 0,
+    },
+    {
+      id: 'tip_render_panel',
+      text: 'Tip: press ; (semicolon) to open the Render Quality panel — tune presets and enable auto-quality.',
+      trigger: 'first_flight',
+      cooldownMs: 0,
+    },
+    {
+      id: 'tip_course_picker',
+      text: 'Tip: open the Course Picker (Race menu) to choose a challenge course and start a timed race.',
+      trigger: 'first_pass',
+      cooldownMs: 0,
+    },
   ];
 }
 
