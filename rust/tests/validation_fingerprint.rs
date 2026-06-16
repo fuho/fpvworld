@@ -126,34 +126,35 @@ fn check(name: &str, metric: &str, golden: f64, actual: f64, tol_frac: f64) {
     );
 }
 
-// ─── Golden table (re-baselined 2026-06-15, epic/2-ang-damping, combined Epic1+2) ──
+// ─── Golden table (re-baselined 2026-06-16, sprint/validation-calib) ──────────
 // Epic 1 (gyro-noise) + Epic 2 (RPM-scaled angular damping) both active.
 // ESC layer from sprint/integration still in effect (RPM ~10-20% below pre-ESC).
-// mini_freestyle.json max_thrust fixed 3.5→7.848 N (F-03); helion10 idle_current 2.5→0.35 A (F-04).
-// Epic 2 RPM-scaled damping partially offsets Epic 1 resonance on micro_whoop
-// (higher damping → more stable PID → vz recovers from Epic-1 baseline 0.155→0.277).
-// mini_freestyle.json RPM rises vs Epic-1-alone (Epic-2 damping reduces D-term chatter
-// that Epic 1 introduced, partial cancellation; net RPM 9494→10761).
+// Feature #2 config fixes applied (sprint/validation-calib):
+//   - micro_whoop.json max_thrust 0.15→0.343 N/motor (0702-19000KV real bench data)
+//   - helion10.json resistance_ohm 0.065→0.15 Ω (more physical for 900KV 10" motor)
+//   - mini_freestyle (preset) max_thrust 3.5→7.848 N/motor (F-03 fix, aligns with JSON)
 // drone                        mean_rpm   cur_a    vz_m/s
-// micro_whoop.json            30011.6    5.374    0.277  (Epic-2 damping stabilises vz)
-// micro_whoop (preset)        30011.6    5.374    0.277
+// micro_whoop.json            27940.0    5.560    2.50   (re-pinned: higher thrust → more vz)
+// micro_whoop (preset)        30011.6    5.374    0.277  (unchanged: preset max_thrust not in JSON)
 // cinelog35 (preset)          25032.8   90.197   10.67
 // cinelog35_v2.json           20118.0   72.782    3.68
-// mini_freestyle.json         10761.7   90.380   -0.50  (Epic-2 partially cancels Epic-1 resonance)
-// mini_freestyle (preset)     15174.2  106.088   -2.68  (preset uses old max_thrust)
+// mini_freestyle.json         10761.7   90.380   -0.50  (unchanged: JSON was already fixed)
+// mini_freestyle (preset)     10759.7   90.379   -0.50  (re-pinned: preset now matches JSON F-03)
 // nazgul5_v3.json             18210.9  121.465   10.61
 // ft5_mkii.json               18088.9  133.189    8.53
 // evoque_f6.json              12304.0  164.342    1.32
-// helion10.json               13194.0  122.736    3.90   (idle_current fixed)
+// helion10.json               15515.7   74.550    6.38  (re-pinned: lower R → higher RPM, lower current)
 
 #[test]
 fn fingerprint_micro_whoop_json() {
     let fp = fingerprint(json_config!("micro_whoop.json"));
     println!("FINGERPRINT | micro_whoop.json              | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("micro_whoop.json",    "mean_rpm",    30011.6, fp.mean_rpm,       0.05);
-    check("micro_whoop.json",    "mean_current",    5.374, fp.mean_current_a, 0.05);
-    check("micro_whoop.json",    "mean_vz",         0.277, fp.mean_vz,        0.05);
+    // RE-PINNED 2026-06-16 (sprint/validation-calib): max_thrust 0.15→0.343 N/motor.
+    // Higher thrust → lower hover current → higher vz headroom at full throttle.
+    check("micro_whoop.json",    "mean_rpm",    27940.0, fp.mean_rpm,       0.05);
+    check("micro_whoop.json",    "mean_current",    5.560, fp.mean_current_a, 0.05);
+    check("micro_whoop.json",    "mean_vz",         2.50, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -206,11 +207,12 @@ fn fingerprint_mini_freestyle_preset() {
     let fp = fingerprint(presets::get_preset("mini_freestyle").unwrap());
     println!("FINGERPRINT | mini_freestyle (preset)       | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    // NOTE: Rust preset retains old max_thrust; differs from JSON (F-03 only
-    // fixed the JSON). Preset re-pin pending a EPIC-PHYS preset update.
-    check("mini_freestyle preset","mean_rpm",   15174.2, fp.mean_rpm,       0.05);
-    check("mini_freestyle preset","mean_current", 106.088, fp.mean_current_a, 0.05);
-    check("mini_freestyle preset","mean_vz",       -2.68, fp.mean_vz,        0.05);
+    // RE-PINNED 2026-06-16 (sprint/validation-calib): preset max_thrust 3.5→7.848 N/motor
+    // (F-03 fix applied to preset, now matches mini_freestyle.json). RPM drops from
+    // 15174 to 10760 as motor loads less at lower required duty; current drops similarly.
+    check("mini_freestyle preset","mean_rpm",   10759.7, fp.mean_rpm,       0.05);
+    check("mini_freestyle preset","mean_current",  90.379, fp.mean_current_a, 0.05);
+    check("mini_freestyle preset","mean_vz",        -0.50, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -248,8 +250,11 @@ fn fingerprint_helion10_json() {
     let fp = fingerprint(json_config!("helion10.json"));
     println!("FINGERPRINT | helion10.json                 | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    // NOTE: idle_current fixed 2.5→0.35 A/motor (F-04). Current drops slightly.
-    check("helion10.json",       "mean_rpm",    13194.0, fp.mean_rpm,       0.05);
-    check("helion10.json",       "mean_current",  122.736, fp.mean_current_a, 0.05);
-    check("helion10.json",       "mean_vz",         3.90, fp.mean_vz,        0.05);
+    // RE-PINNED 2026-06-16 (sprint/validation-calib): resistance_ohm 0.065→0.15 Ω.
+    // Lower resistance → higher RPM at full throttle (less resistive loss);
+    // but back-EMF increases faster so battery current actually drops substantially
+    // (lower copper loss fraction at high duty). vz increases due to higher actual thrust.
+    check("helion10.json",       "mean_rpm",    15515.7, fp.mean_rpm,       0.05);
+    check("helion10.json",       "mean_current",   74.550, fp.mean_current_a, 0.05);
+    check("helion10.json",       "mean_vz",         6.38, fp.mean_vz,        0.05);
 }

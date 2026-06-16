@@ -13,7 +13,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             kv: 2450.0,
             position: DVec3::new(angle_45.cos() * arm_length, angle_45.sin() * arm_length, 0.0),
             direction: 1,
-            max_thrust: 3.5,
+            max_thrust: 7.848,
             weight_g: 55.0,
             resistance_ohm: 0.10,
             rotor_inertia_kg_m2: 6e-6,
@@ -23,7 +23,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             kv: 2450.0,
             position: DVec3::new(-angle_45.cos() * arm_length, angle_45.sin() * arm_length, 0.0),
             direction: -1,
-            max_thrust: 3.5,
+            max_thrust: 7.848,
             weight_g: 55.0,
             resistance_ohm: 0.10,
             rotor_inertia_kg_m2: 6e-6,
@@ -33,7 +33,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             kv: 2450.0,
             position: DVec3::new(-angle_45.cos() * arm_length, -angle_45.sin() * arm_length, 0.0),
             direction: 1,
-            max_thrust: 3.5,
+            max_thrust: 7.848,
             weight_g: 55.0,
             resistance_ohm: 0.10,
             rotor_inertia_kg_m2: 6e-6,
@@ -43,7 +43,7 @@ pub fn create_mini_freestyle_config() -> DroneConfig {
             kv: 2450.0,
             position: DVec3::new(angle_45.cos() * arm_length, -angle_45.sin() * arm_length, 0.0),
             direction: -1,
-            max_thrust: 3.5,
+            max_thrust: 7.848,
             weight_g: 55.0,
             resistance_ohm: 0.10,
             rotor_inertia_kg_m2: 6e-6,
@@ -132,6 +132,7 @@ mod tests {
         let weight = config.total_mass_kg() * 9.81;
         let twr = total_thrust / weight;
 
-        assert!(twr > 2.0, "TWR should be > 2 for freestyle");
+        // After F-03 fix: max_thrust 3.5→7.848 N/motor. TWR = 4×7.848/(0.65×9.81) ≈ 4.92.
+        assert!(twr > 3.5, "TWR should be > 3.5 for freestyle (was > 2.0 before F-03 fix)");
     }
 }

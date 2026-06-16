@@ -12,7 +12,7 @@
       "direction": 1,
       "max_thrust": 14.715,
       "weight_g": 62.0,
-      "resistance_ohm": 0.065,
+      "resistance_ohm": 0.15,
       "rotor_inertia_kg_m2": 4.5e-5,
       "idle_current_a": 0.35
     },
@@ -22,7 +22,7 @@
       "direction": -1,
       "max_thrust": 14.715,
       "weight_g": 62.0,
-      "resistance_ohm": 0.065,
+      "resistance_ohm": 0.15,
       "rotor_inertia_kg_m2": 4.5e-5,
       "idle_current_a": 0.35
     },
@@ -32,7 +32,7 @@
       "direction": 1,
       "max_thrust": 14.715,
       "weight_g": 62.0,
-      "resistance_ohm": 0.065,
+      "resistance_ohm": 0.15,
       "rotor_inertia_kg_m2": 4.5e-5,
       "idle_current_a": 0.35
     },
@@ -42,7 +42,7 @@
       "direction": -1,
       "max_thrust": 14.715,
       "weight_g": 62.0,
-      "resistance_ohm": 0.065,
+      "resistance_ohm": 0.15,
       "rotor_inertia_kg_m2": 4.5e-5,
       "idle_current_a": 0.35
     }

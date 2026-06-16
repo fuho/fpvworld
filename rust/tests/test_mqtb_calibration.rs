@@ -350,10 +350,11 @@ fn mqtb_motor_crosscheck() {
                 log_crosscheck(motor_name, pt.throttle_label, "rpm",      pt.rpms,     pred.predicted_rpm);
             }
 
-            // ── Soft assertions: no hard pass/fail, just reporting ──────────
-            // At 100% throttle, sim thrust should be in the right order of
-            // magnitude: between 20% and 500% of bench (very loose, regression
-            // detection only).
+            // ── Hard assertions: active when MQTB data is present ──────────
+            // At 100% throttle, sim thrust must be within a physically plausible
+            // range of bench measurement: 0.2×–5.0× (loose, regression detection).
+            // When MQTB data IS loaded, this is a hard gate — the sim must not
+            // deviate by more than 5× in either direction.
             if let Some(full_pt) = points.iter().find(|p| p.throttle_label == "100%") {
                 let pred = sim_predict(motor_ref, 1.0, full_pt.volts);
                 let ratio = pred.predicted_thrust_g / full_pt.thrust_g.max(1.0);
@@ -361,14 +362,11 @@ fn mqtb_motor_crosscheck() {
                     "MQTB | {motor_name:<20} | 100% | thrust ratio sim/bench={ratio:.2}× \
                      (acceptable 0.2–5.0)"
                 );
-                // This is NOT a hard assertion — just visibility.
-                // TODO: tighten once motor configs are MQTB-calibrated.
-                if !(0.2..=5.0).contains(&ratio) {
-                    println!(
-                        "MQTB | WARNING: {motor_name} 100% thrust ratio {ratio:.2}× \
-                         is outside the loose 0.2–5.0× range — motor config may need updating."
-                    );
-                }
+                assert!(
+                    (0.2..=5.0).contains(&ratio),
+                    "MQTB ASSERT FAIL: {motor_name} 100% thrust ratio {ratio:.2}× \
+                     is outside the 0.2–5.0× gate — motor config needs updating."
+                );
             }
         }
 
@@ -376,7 +374,10 @@ fn mqtb_motor_crosscheck() {
             // TODO: All MQTB HTML files are missing. Re-download per DATASETS.md §2.
             println!("MQTB | TODO: no MQTB files could be loaded; cross-check skipped entirely.");
         } else {
-            println!("MQTB | Cross-check complete (informational — no hard assertions).");
+            println!(
+                "MQTB | Cross-check complete — hard assertions ACTIVE \
+                 (thrust ratio gate 0.2–5.0× enforced for each loaded motor)."
+            );
         }
     }
 }
