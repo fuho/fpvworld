@@ -1117,40 +1117,22 @@ export function buildWorldLayout(terrain = null) {
   // Splash / crash detection is handled by the Rust LakeRegion — no colliders
   // are added here.  The lake mesh is NOT merged into the static bucket because
   // its transparent material must render after the opaque terrain.
-  const LAKE_CX = -96, LAKE_CY = -108, LAKE_SURFACE_Z = 0.33;
-  const lakeSurface = createLakeSurface({
-    cx: LAKE_CX, cy: LAKE_CY, surfaceZ: LAKE_SURFACE_Z,
-    radius: 16,   // 2 m wider than the physics disk for a natural shoreline
-    segments: 64,
-  });
+  // Data-driven so adding a lake is a single array entry. Each lake's visual
+  // mesh radius is 2 m wider than its Rust LakeRegion physics disk for a natural
+  // shoreline. These meshes are collected separately (not merged into the static
+  // bucket): their transparent material must render after the opaque terrain, so
+  // the scene assembler attaches them after mergeStaticMeshes.
   // Physics (cx, cy, surfaceZ) -> three (cx, surfaceZ, -cy).
-  lakeSurface.group.position.set(LAKE_CX, LAKE_SURFACE_Z, -LAKE_CY);
-  // Add directly to root so it passes through mergeStaticMeshes as a keeper
-  // only if it is a Line/InstancedMesh — but it is a plain Mesh so it would
-  // be merged.  We must attach it OUTSIDE root to keep transparency working.
-  // Collect it separately and the caller (scene assembler) adds it after merge.
-
-  // Lake 2: north-interior basin at (30, 120). Floor ~0.31 m, surface 0.61 m.
-  // Radius 14 m (2 m wider than the 12 m physics disk) for a natural shoreline.
-  const LAKE2_CX = 30, LAKE2_CY = 120, LAKE2_SURFACE_Z = 0.61;
-  const lake2Surface = createLakeSurface({
-    cx: LAKE2_CX, cy: LAKE2_CY, surfaceZ: LAKE2_SURFACE_Z,
-    radius: 14,   // 2 m wider than physics disk
-    segments: 64,
+  const LAKE_DEFS = [
+    { cx: -96, cy: -108, surfaceZ: 0.33, radius: 16 }, // SW coastal — physics disk 14 m
+    { cx: 30,  cy: 120,  surfaceZ: 0.61, radius: 14 }, // north-interior basin — disk 12 m
+    { cx: 150, cy: 104,  surfaceZ: 2.86, radius: 12 }, // east highland lake — disk 10 m
+  ];
+  const inlandLakes = LAKE_DEFS.map(({ cx, cy, surfaceZ, radius }) => {
+    const surface = createLakeSurface({ cx, cy, surfaceZ, radius, segments: 64 });
+    surface.group.position.set(cx, surfaceZ, -cy);
+    return surface;
   });
-  lake2Surface.group.position.set(LAKE2_CX, LAKE2_SURFACE_Z, -LAKE2_CY);
-
-  // Lake 3: east-interior highland lake at (150, 104). Floor ~2.56 m, surface 2.86 m.
-  // Radius 12 m (2 m wider than the 10 m physics disk) for a natural shoreline.
-  const LAKE3_CX = 150, LAKE3_CY = 104, LAKE3_SURFACE_Z = 2.86;
-  const lake3Surface = createLakeSurface({
-    cx: LAKE3_CX, cy: LAKE3_CY, surfaceZ: LAKE3_SURFACE_Z,
-    radius: 12,   // 2 m wider than physics disk
-    segments: 64,
-  });
-  lake3Surface.group.position.set(LAKE3_CX, LAKE3_SURFACE_Z, -LAKE3_CY);
-
-  const inlandLakes = [lakeSurface, lake2Surface, lake3Surface];
 
   return {
     group: mergeStaticMeshes(root),
