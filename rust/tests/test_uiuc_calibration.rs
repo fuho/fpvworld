@@ -324,6 +324,11 @@ fn uiuc_fit_ct_cp_polynomials() {
              Use shape only, not absolute coefficients."
         );
 
+        let cp_at_zero = poly_eval(&cp_coeffs, 0.0);
+        println!(
+            "UIUC_CAL | C_P at J=0.0: {cp_at_zero:.4}"
+        );
+
         // ── Aerodynamic sanity assertions ──────────────────────────────────────
 
         // 1. Static thrust coefficient must be positive (prop produces thrust
@@ -340,8 +345,23 @@ fn uiuc_fit_ct_cp_polynomials() {
             "C_T must decrease with J: C_T(0)={ct_at_zero:.4}, C_T(0.8)={ct_at_high:.4}"
         );
 
+        // 3. C_T at J=0 must be within the physically plausible range for typical
+        //    quad props [0.05, 0.35]. Values outside this indicate a bad fit or
+        //    non-prop data in the dataset.
+        assert!(
+            (0.05..=0.35).contains(&ct_at_zero),
+            "C_T at J=0 = {ct_at_zero:.4} is outside plausible quad-prop range [0.05, 0.35]"
+        );
+
+        // 4. C_P at J=0 must be positive (prop consumes power at zero advance ratio).
+        assert!(
+            cp_at_zero > 0.0,
+            "C_P at J=0 must be positive (got {cp_at_zero:.4})"
+        );
+
         println!(
-            "UIUC_CAL | PASS — C_T(0)={ct_at_zero:.4} > C_T(0.8)={ct_at_high:.4}"
+            "UIUC_CAL | PASS — C_T(0)={ct_at_zero:.4} in [0.05, 0.35]; \
+             C_T(0.8)={ct_at_high:.4} < C_T(0); C_P(0)={cp_at_zero:.4} > 0"
         );
     }
 }
