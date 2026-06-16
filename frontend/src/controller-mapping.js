@@ -74,6 +74,9 @@ export const ROLE_ACTIONS = {
   spectralView: 'toggleSpectralView',
   coursePicker: 'openCoursePicker',
   replayPanel: 'toggleReplayPanel',
+  // --- Training mode ----------------------------------------------------------
+  training: 'startTraining',
+  stopTraining: 'stopTraining',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',

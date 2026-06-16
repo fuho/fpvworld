@@ -1,0 +1,569 @@
+// training.js — Structured Training Mode: a data-driven skill-ladder framework
+// where each drill is a plain JS object (the stage list). Only the hover-hold
+// drill (stage 1) is fully implemented; later stages are pure data placeholders
+// added at zero code cost once this engine exists.
+//
+// Architecture:
+//   DRILL_STAGES  — the data-driven stage list (add new drills here, no code changes)
+//   evaluateDrillObjective()  — pure function; game-loop calls this every frame
+//   TrainingSession  — mutable state machine for one drill attempt
+//   startTraining()   — DOM entry point: shows overlay, returns session
+//   stopTraining()    — teardown
+//
+// Guard: no top-level window/document access — this module must import cleanly
+// in headless vitest. DOM work is deferred until startTraining() is called.
+
+// ---------------------------------------------------------------------------
+// Stage list (DATA-DRIVEN — add stages here, never write new evaluator code
+// for basic objective types; extend EvalType if a genuinely new mechanic arrives)
+// ---------------------------------------------------------------------------
+
+export const EvalType = {
+  HOVER_HOLD: 'hover_hold',    // stay inside an altitude band for N seconds
+  // Future drill types go here — each needs a matching branch in evaluateDrillObjective()
+  // GATE_PASS: 'gate_pass',
+  // SPEED_BURST: 'speed_burst',
+};
+
+/// The complete ordered stage list. Each stage is self-contained data.
+/// Fields:
+///   id        {string}   — unique key, used for persistence
+///   title     {string}   — display name
+///   brief     {string}   — one-line instruction shown to the pilot
+///   evalType  {string}   — EvalType constant
+///   params    {object}   — eval-type-specific parameters
+///   tips      {string[]} — up to 3 short tips shown during the drill
+export const DRILL_STAGES = [
+  {
+    id: 'hover_hold_1',
+    title: 'Hover Hold',
+    brief: 'Keep the drone inside the target box at hover altitude for 5 seconds.',
+    evalType: EvalType.HOVER_HOLD,
+    params: {
+      targetAltM: 2.0,       // centre of the altitude band in metres (world Y up)
+      bandHalfM: 0.5,        // half-width of the pass band (±0.5 m → 1 m total)
+      holdDurationMs: 5000,  // how long the pilot must stay in-band
+      timeLimitMs: 60000,    // hard time limit (failure if not completed)
+    },
+    tips: [
+      'Use Angle mode (aux1) — the drone self-levels, making hover much easier.',
+      'Raise throttle gently until the drone lifts, then find the hover point.',
+      'Small corrections beat big ones — hover is 90% throttle control.',
+    ],
+  },
+  // ---- future stages (data-only placeholders; engine already understands them) ----
+  // {
+  //   id: 'hover_hold_2',
+  //   title: 'Hover Hold — tighter band',
+  //   brief: 'Hold inside a ±0.25 m band at 2 m for 8 seconds.',
+  //   evalType: EvalType.HOVER_HOLD,
+  //   params: { targetAltM: 2.0, bandHalfM: 0.25, holdDurationMs: 8000, timeLimitMs: 90000 },
+  //   tips: ['Tiny throttle nudges only.', 'Watch the altitude readout.', 'Breathe.'],
+  // },
+];
+
+// ---------------------------------------------------------------------------
+// Pure objective evaluator — no side effects, fully unit-testable
+// ---------------------------------------------------------------------------
+
+/// Evaluate one frame of a hover-hold drill.
+///
+/// @param {object} state     — drone state snapshot { position: {x,y,z}, crashed }
+///                             (physics frame: x east, y north, z up / altitude)
+/// @param {object} params    — drill params from DRILL_STAGES[n].params
+/// @param {object} progress  — mutable progress object (modified in-place):
+///                               { inBand: boolean, holdMs: number, elapsedMs: number }
+/// @param {number} dtMs      — frame delta in milliseconds
+/// @returns {{ status: 'active'|'pass'|'fail', holdMs, elapsedMs, inBand, fraction }}
+///   status:  'active' while the drill is running
+///            'pass'   when holdDurationMs is met
+///            'fail'   on crash or time-limit expiry
+///   holdMs:    cumulative ms the pilot has spent in-band this attempt
+///   elapsedMs: total attempt time so far
+///   inBand:    whether the drone is currently inside the altitude band
+///   fraction:  0..1 progress toward holdDurationMs
+export function evaluateHoverHold(state, params, progress, dtMs) {
+  const { targetAltM, bandHalfM, holdDurationMs, timeLimitMs } = params;
+
+  progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+
+  // Crash → immediate failure.
+  if (state.crashed) {
+    return {
+      status: 'fail',
+      holdMs: progress.holdMs || 0,
+      elapsedMs: progress.elapsedMs,
+      inBand: false,
+      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+    };
+  }
+
+  // Time limit → failure.
+  if (progress.elapsedMs >= timeLimitMs) {
+    return {
+      status: 'fail',
+      holdMs: progress.holdMs || 0,
+      elapsedMs: progress.elapsedMs,
+      inBand: false,
+      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+    };
+  }
+
+  // Altitude check: physics uses z for altitude (z up).
+  const alt = (state.position && typeof state.position.z === 'number')
+    ? state.position.z
+    : 0;
+  const inBand = Math.abs(alt - targetAltM) <= bandHalfM;
+  progress.inBand = inBand;
+
+  if (inBand) {
+    progress.holdMs = (progress.holdMs || 0) + dtMs;
+  }
+
+  // Pass condition.
+  if ((progress.holdMs || 0) >= holdDurationMs) {
+    return {
+      status: 'pass',
+      holdMs: progress.holdMs,
+      elapsedMs: progress.elapsedMs,
+      inBand,
+      fraction: 1,
+    };
+  }
+
+  return {
+    status: 'active',
+    holdMs: progress.holdMs || 0,
+    elapsedMs: progress.elapsedMs,
+    inBand,
+    fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+  };
+}
+
+/// Top-level dispatch — call this from the game loop.
+/// Dispatches to the right evaluator by evalType.
+/// Returns the same shape as evaluateHoverHold (extended per-type if needed).
+export function evaluateDrillObjective(evalType, state, params, progress, dtMs) {
+  switch (evalType) {
+    case EvalType.HOVER_HOLD:
+      return evaluateHoverHold(state, params, progress, dtMs);
+    default:
+      // Unknown eval type — treat as always-active (safe default for placeholders).
+      return { status: 'active', holdMs: 0, elapsedMs: 0, inBand: false, fraction: 0 };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// TrainingSession — mutable state machine for one drill attempt
+// ---------------------------------------------------------------------------
+
+export class TrainingSession {
+  /// @param {object} stage — one entry from DRILL_STAGES
+  constructor(stage) {
+    this.stage = stage;
+    this.progress = { inBand: false, holdMs: 0, elapsedMs: 0 };
+    this.result = null;       // null | 'pass' | 'fail'
+    this.evalResult = null;   // last evaluateDrillObjective return value
+  }
+
+  /// Call once per rendered frame while the session is active.
+  /// @param {object} droneState  — physics drone state
+  /// @param {number} dtMs        — frame delta (ms)
+  /// @returns {object}           — evaluateDrillObjective result
+  tick(droneState, dtMs) {
+    if (this.result !== null) return this.evalResult; // already done
+    const r = evaluateDrillObjective(
+      this.stage.evalType,
+      droneState,
+      this.stage.params,
+      this.progress,
+      dtMs,
+    );
+    this.evalResult = r;
+    if (r.status === 'pass' || r.status === 'fail') {
+      this.result = r.status;
+    }
+    return r;
+  }
+
+  get isDone() { return this.result !== null; }
+  get passed()  { return this.result === 'pass'; }
+}
+
+// ---------------------------------------------------------------------------
+// Persistence — best drill times (parallel to course-store.js)
+// ---------------------------------------------------------------------------
+
+const TRAINING_STORAGE_PREFIX = 'fpvsim_training_';
+
+/// Load the best completion time (ms) for a drill id, or null.
+export function loadDrillBest(drillId, store = globalThis.localStorage) {
+  try {
+    const raw = store && store.getItem(TRAINING_STORAGE_PREFIX + drillId);
+    if (!raw) return null;
+    const v = JSON.parse(raw);
+    return typeof v.bestMs === 'number' && Number.isFinite(v.bestMs) && v.bestMs > 0
+      ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/// Save completion time; only persists if it is a new record.
+/// @returns {boolean} true if a new record was set
+export function saveDrillBest(drillId, completionMs, store = globalThis.localStorage) {
+  if (!drillId || typeof completionMs !== 'number' || !Number.isFinite(completionMs) || completionMs <= 0) {
+    return false;
+  }
+  const current = loadDrillBest(drillId, store);
+  if (current && completionMs >= current.bestMs) return false;
+  try {
+    store.setItem(TRAINING_STORAGE_PREFIX + drillId, JSON.stringify({ bestMs: completionMs, timestamp: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DOM overlay (deferred — never executed at import time)
+// ---------------------------------------------------------------------------
+
+let _overlayEl = null;
+let _activeSession = null;
+let _onStopCallback = null;
+
+/// Start the training mode for a given stage index (default 0).
+/// @param {number} stageIndex   — index into DRILL_STAGES
+/// @param {Function} onStop     — called when the session ends (pass/fail/quit)
+/// @returns {TrainingSession}
+export function startTraining(stageIndex = 0, onStop = null) {
+  stopTraining(); // tear down any previous session
+
+  const stage = DRILL_STAGES[stageIndex] || DRILL_STAGES[0];
+  _activeSession = new TrainingSession(stage);
+  _onStopCallback = onStop;
+  _buildOverlay(stage);
+  return _activeSession;
+}
+
+/// Stop and tear down the current training session (no-op if none active).
+export function stopTraining() {
+  _activeSession = null;
+  _destroyOverlay();
+  const cb = _onStopCallback;
+  _onStopCallback = null;
+  if (typeof cb === 'function') cb();
+}
+
+/// Returns the currently active TrainingSession, or null.
+export function getActiveTrainingSession() {
+  return _activeSession;
+}
+
+/// Called by the game loop each frame to tick the drill and update the HUD.
+/// @param {object} droneState  — physics drone state
+/// @param {number} dtMs        — frame delta in milliseconds
+/// @param {Function} [onPass]  — optional callback(session) when drill passes
+/// @param {Function} [onFail]  — optional callback(session) when drill fails
+export function updateTraining(droneState, dtMs, onPass, onFail) {
+  if (!_activeSession || _activeSession.isDone) return;
+  const r = _activeSession.tick(droneState, dtMs);
+  _updateHud(r, _activeSession.stage.params);
+  if (_activeSession.isDone) {
+    if (_activeSession.passed && typeof onPass === 'function') onPass(_activeSession);
+    if (!_activeSession.passed && typeof onFail === 'function') onFail(_activeSession);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DOM helpers (all lazy — deferred until startTraining() is called)
+// ---------------------------------------------------------------------------
+
+function _destroyOverlay() {
+  if (_overlayEl && _overlayEl.parentNode) {
+    _overlayEl.parentNode.removeChild(_overlayEl);
+  }
+  _overlayEl = null;
+}
+
+function _buildOverlay(stage) {
+  _injectStyles();
+
+  const el = document.createElement('div');
+  el.id = 'training-overlay';
+  el.innerHTML = `
+    <div class="tr-card">
+      <div class="tr-header">
+        <span class="tr-badge">TRAINING</span>
+        <span class="tr-title" id="tr-title"></span>
+        <button class="tr-quit" title="Quit drill" aria-label="Quit drill">✕</button>
+      </div>
+      <div class="tr-brief" id="tr-brief"></div>
+      <div class="tr-target-box" id="tr-target-box">
+        <div class="tr-target-label">TARGET ZONE</div>
+        <div class="tr-indicator" id="tr-indicator"></div>
+      </div>
+      <div class="tr-meter-wrap">
+        <div class="tr-meter-bg">
+          <div class="tr-meter-fill" id="tr-meter-fill"></div>
+        </div>
+        <div class="tr-meter-label" id="tr-meter-label">0.0 / 5.0 s</div>
+      </div>
+      <div class="tr-tips" id="tr-tips"></div>
+    </div>
+  `;
+
+  el.querySelector('#tr-title').textContent = stage.title;
+  el.querySelector('#tr-brief').textContent = stage.brief;
+
+  // Tips cycle — show one at a time, static for now.
+  const tipsEl = el.querySelector('#tr-tips');
+  if (stage.tips && stage.tips.length > 0) {
+    tipsEl.textContent = stage.tips[0];
+  }
+
+  el.querySelector('.tr-quit').addEventListener('click', () => {
+    stopTraining();
+  });
+
+  const container = document.getElementById('ui-overlay') || document.body;
+  container.appendChild(el);
+  _overlayEl = el;
+}
+
+/// Update the in-flight HUD elements each frame.
+function _updateHud(evalResult, params) {
+  if (!_overlayEl) return;
+  const { fraction, inBand, holdMs, status } = evalResult;
+  const holdSec = (holdMs / 1000).toFixed(1);
+  const targetSec = (params.holdDurationMs / 1000).toFixed(1);
+
+  const fill = _overlayEl.querySelector('#tr-meter-fill');
+  const label = _overlayEl.querySelector('#tr-meter-label');
+  const indicator = _overlayEl.querySelector('#tr-indicator');
+  const targetBox = _overlayEl.querySelector('#tr-target-box');
+
+  if (fill) fill.style.width = `${Math.round(fraction * 100)}%`;
+  if (label) label.textContent = `${holdSec} / ${targetSec} s`;
+
+  if (indicator) {
+    indicator.className = `tr-indicator${inBand ? ' tr-indicator-in' : ''}`;
+  }
+  if (targetBox) {
+    targetBox.className = `tr-target-box${inBand ? ' tr-target-in' : ''}`;
+  }
+
+  if (status === 'pass' || status === 'fail') {
+    _showResult(status, evalResult);
+  }
+}
+
+function _showResult(status, evalResult) {
+  if (!_overlayEl) return;
+  const card = _overlayEl.querySelector('.tr-card');
+  if (!card) return;
+
+  const holdsec = (evalResult.holdMs / 1000).toFixed(1);
+  const elapsed = (evalResult.elapsedMs / 1000).toFixed(1);
+  const isPass = status === 'pass';
+
+  card.innerHTML = `
+    <div class="tr-result-badge ${isPass ? 'tr-pass' : 'tr-fail'}">
+      ${isPass ? 'PASS' : 'FAIL'}
+    </div>
+    <div class="tr-result-line">
+      ${isPass
+    ? `Held for ${holdsec}s in ${elapsed}s`
+    : `Only held ${holdsec}s — keep practicing`}
+    </div>
+    <button class="tr-retry" id="tr-retry">Try again</button>
+    <button class="tr-quit-result" id="tr-quit-result">Exit training</button>
+  `;
+
+  card.querySelector('#tr-retry').addEventListener('click', () => {
+    const stageIndex = DRILL_STAGES.findIndex((s) => s.id === (_activeSession?.stage?.id));
+    const cb = _onStopCallback;
+    _onStopCallback = null; // don't fire on teardown
+    _activeSession = null;
+    _destroyOverlay();
+    startTraining(stageIndex >= 0 ? stageIndex : 0, cb);
+  });
+
+  card.querySelector('#tr-quit-result').addEventListener('click', () => {
+    stopTraining();
+  });
+}
+
+let _stylesInjected = false;
+function _injectStyles() {
+  if (_stylesInjected) return;
+  _stylesInjected = true;
+
+  const style = document.createElement('style');
+  style.id = 'training-styles';
+  style.textContent = `
+    #training-overlay {
+      position: fixed;
+      top: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 180;
+      pointer-events: auto;
+      font-family: 'Courier New', monospace;
+    }
+    #training-overlay .tr-card {
+      background: rgba(12, 12, 30, 0.94);
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      border-radius: 8px;
+      padding: 14px 18px 12px;
+      min-width: 320px;
+      max-width: 400px;
+      color: #cfe;
+      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+    }
+    #training-overlay .tr-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    #training-overlay .tr-badge {
+      background: rgba(0, 255, 136, 0.15);
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      border-radius: 4px;
+      color: #00ff88;
+      font-size: 10px;
+      font-weight: bold;
+      letter-spacing: 0.12em;
+      padding: 2px 7px;
+    }
+    #training-overlay .tr-title {
+      color: #e8f0ff;
+      font-size: 14px;
+      font-weight: bold;
+      flex: 1;
+    }
+    #training-overlay .tr-quit {
+      background: none;
+      border: none;
+      color: #778;
+      font-size: 15px;
+      cursor: pointer;
+      padding: 2px 4px;
+      line-height: 1;
+    }
+    #training-overlay .tr-quit:hover { color: #ff5566; }
+    #training-overlay .tr-brief {
+      font-size: 12px;
+      color: #9ab;
+      margin-bottom: 10px;
+      line-height: 1.5;
+    }
+    #training-overlay .tr-target-box {
+      border: 2px dashed rgba(0, 200, 255, 0.4);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    #training-overlay .tr-target-box.tr-target-in {
+      border-color: rgba(0, 255, 136, 0.7);
+      background: rgba(0, 255, 136, 0.07);
+    }
+    #training-overlay .tr-target-label {
+      font-size: 10px;
+      color: #7aa;
+      letter-spacing: 0.1em;
+      flex: 1;
+    }
+    #training-overlay .tr-indicator {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: rgba(255, 80, 80, 0.7);
+      border: 2px solid rgba(255, 80, 80, 0.9);
+      transition: background 0.12s, border-color 0.12s;
+    }
+    #training-overlay .tr-indicator.tr-indicator-in {
+      background: rgba(0, 255, 136, 0.8);
+      border-color: rgba(0, 255, 136, 1);
+    }
+    #training-overlay .tr-meter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    #training-overlay .tr-meter-bg {
+      flex: 1;
+      height: 8px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    #training-overlay .tr-meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #00aa55, #00ff88);
+      border-radius: 4px;
+      transition: width 0.12s;
+    }
+    #training-overlay .tr-meter-label {
+      font-size: 11px;
+      color: #9ab;
+      min-width: 72px;
+      text-align: right;
+    }
+    #training-overlay .tr-tips {
+      font-size: 11px;
+      color: #7a9cc2;
+      font-style: italic;
+      line-height: 1.4;
+    }
+    /* Result screen */
+    #training-overlay .tr-result-badge {
+      font-size: 36px;
+      font-weight: bold;
+      text-align: center;
+      letter-spacing: 0.15em;
+      padding: 12px 0 6px;
+    }
+    #training-overlay .tr-result-badge.tr-pass { color: #00ff88; }
+    #training-overlay .tr-result-badge.tr-fail { color: #ff4455; }
+    #training-overlay .tr-result-line {
+      text-align: center;
+      font-size: 13px;
+      color: #9ab;
+      margin-bottom: 16px;
+    }
+    #training-overlay #tr-retry,
+    #training-overlay #tr-quit-result {
+      display: block;
+      width: 100%;
+      margin-bottom: 6px;
+      padding: 8px;
+      border-radius: 5px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    #training-overlay #tr-retry {
+      background: rgba(0, 255, 136, 0.8);
+      color: #04130b;
+      border: none;
+      font-weight: bold;
+    }
+    #training-overlay #tr-quit-result {
+      background: #1a1a38;
+      color: #9ab;
+      border: 1px solid #2a2a50;
+    }
+    #training-overlay #tr-retry:hover,
+    #training-overlay #tr-quit-result:hover { filter: brightness(1.12); }
+  `;
+  document.head.appendChild(style);
+}

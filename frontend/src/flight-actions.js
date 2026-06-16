@@ -43,6 +43,7 @@ import { toggleAudioMaster } from './audio-master.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
+import { startTraining, stopTraining } from './training.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -395,6 +396,19 @@ export function handleActions(mergedActions, ctx) {
       const droneIds = sortedDroneIds();
       if (i < droneIds.length) selectDrone(droneIds[i]);
     }
+  }
+
+  // --- Training mode ---------------------------------------------------------
+  // startTraining begins stage 0 (hover-hold). The update tick is handled in
+  // main.js's game loop via updateTraining(). stopTraining tears it down.
+  if (mergedActions.startTraining) {
+    startTraining(0);
+    flashBanner('training', 'Training: hover hold — keep the drone in the target zone!');
+  }
+
+  if (mergedActions.stopTraining) {
+    stopTraining();
+    flashBanner('training-stop', 'Training stopped');
   }
 
   // A discrete action this frame may have flipped state that an open menu or
