@@ -6,15 +6,20 @@
 //   showCoursePicker(onStart)
 //   hideCoursePicker()
 //
-// onStart(courseName, gates, modeConfig) is called when the pilot clicks
-// "Start Race".  modeConfig: { mode: RaceMode, laps: number }
+// onStart(courseName, gates, modeConfig[, tiers]) is called when the pilot
+// clicks "Start Race" or a challenge "Start" button.
+// modeConfig: { mode: RaceMode, laps: number }
+// tiers (optional): { gold: ms, silver: ms, bronze: ms }
 
 import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
+
+let activeTab = 'challenges';
 
 // ---------------------------------------------------------------------------
 // Mode configuration options shown in the UI
@@ -34,8 +39,9 @@ const MODE_OPTIONS = [
 /**
  * Show the course picker panel.
  *
- * @param {Function} onStart  Called with (courseName, gates, modeConfig) when
- *                            the pilot clicks "Start Race".
+ * @param {Function} onStart  Called with (courseName, gates, modeConfig[, tiers])
+ *                            when the pilot clicks "Start Race" or a challenge
+ *                            "Start" button.
  */
 export function showCoursePicker(onStart) {
   if (!panelEl) _buildPanel();
@@ -47,6 +53,7 @@ export function showCoursePicker(onStart) {
     onClose: hideCoursePicker,
   });
 
+  activeTab = 'challenges';
   _render(onStart);
   openWindow(PANEL_ID);
 }
@@ -86,12 +93,94 @@ function _buildPanel() {
 function _render(onStart) {
   if (!panelEl) return;
 
+  // Tab bar markup
+  const tabBarHTML = `
+    <div style="display:flex;gap:4px;margin-bottom:10px">
+      <button id="cp-tab-challenges" style="flex:1;${activeTab === 'challenges' ? 'border-color:#00e0ff;color:#00e0ff' : ''}">Challenges</button>
+      <button id="cp-tab-mycourses" style="flex:1;${activeTab === 'mycourses' ? 'border-color:#00e0ff;color:#00e0ff' : ''}">My Courses</button>
+    </div>
+  `;
+
+  if (activeTab === 'challenges') {
+    _renderChallenges(onStart, tabBarHTML);
+  } else {
+    _renderMyCourses(onStart, tabBarHTML);
+  }
+
+  _styleInputs(panelEl);
+
+  // Wire tab buttons
+  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
+    activeTab = 'challenges';
+    _render(onStart);
+  });
+  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
+    activeTab = 'mycourses';
+    _render(onStart);
+  });
+}
+
+/** Render the Challenges tab. */
+function _renderChallenges(onStart, tabBarHTML) {
+  const challengeItems = BUNDLED_CHALLENGES.map((c) => {
+    const { gold, silver, bronze } = c.tiers;
+    const tiersStr = `🥇 ${(gold / 1000).toFixed(1)}s  🥈 ${(silver / 1000).toFixed(1)}s  🥉 ${(bronze / 1000).toFixed(1)}s`;
+    return `
+      <div style="padding:6px 0;border-bottom:1px solid #2a2a4a">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <span style="font-weight:bold">${c.course.name}</span>
+            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>
+          </div>
+          <button class="cp-challenge-start" data-id="${c.id}" style="white-space:nowrap">Start</button>
+        </div>
+        <div style="font-size:10px;color:#aac;margin:3px 0">${c.description}</div>
+        <div style="font-size:10px;color:#7a9cc2">${tiersStr}</div>
+      </div>
+    `;
+  }).join('');
+
+  panelEl.innerHTML = `
+    <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
+      SELECT COURSE
+    </div>
+    ${tabBarHTML}
+    <div style="max-height:60vh;overflow-y:auto">
+      ${challengeItems}
+    </div>
+    <div style="margin-top:8px">
+      <button id="cp-cancel">Close</button>
+    </div>
+  `;
+
+  panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
+
+  for (const btn of panelEl.querySelectorAll('.cp-challenge-start')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      const challenge = BUNDLED_CHALLENGES.find(c => c.id === id);
+      if (!challenge) return;
+      hideCoursePicker();
+      if (typeof onStart === 'function') {
+        onStart(
+          challenge.course.name,
+          challenge.course.gates,
+          { mode: RaceMode.TIME_TRIAL, laps: 1 },
+          challenge.tiers,
+        );
+      }
+    });
+  }
+}
+
+/** Render the My Courses tab. */
+function _renderMyCourses(onStart, tabBarHTML) {
   const store = window.localStorage;
   const coursesMap = loadCourses(store);
   const courseNames = Object.keys(coursesMap).sort();
 
   if (courseNames.length === 0) {
-    _renderEmpty();
+    _renderEmpty(tabBarHTML, onStart);
     return;
   }
 
@@ -115,6 +204,7 @@ function _render(onStart) {
     <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
       SELECT COURSE
     </div>
+    ${tabBarHTML}
 
     <div style="margin-bottom:10px">
       <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">COURSE</div>
@@ -133,8 +223,6 @@ function _render(onStart) {
       <button id="cp-cancel">Cancel</button>
     </div>
   `;
-
-  _styleInputs(panelEl);
 
   // Wire events.
   panelEl.querySelector('#cp-start').addEventListener('click', () => {
@@ -174,12 +262,13 @@ function _render(onStart) {
   panelEl.appendChild(errLine);
 }
 
-/** Render the empty-state (no saved courses). */
-function _renderEmpty() {
+/** Render the empty-state (no saved courses), with tab bar. */
+function _renderEmpty(tabBarHTML, onStart) {
   panelEl.innerHTML = `
     <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
       SELECT COURSE
     </div>
+    ${tabBarHTML}
     <div style="color:#7a9cc2;line-height:1.6;margin-bottom:14px">
       No saved courses.<br>
       Use the Gate Editor <kbd style="
@@ -191,6 +280,16 @@ function _renderEmpty() {
   `;
   _styleInputs(panelEl);
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
+
+  // Re-wire tab buttons since innerHTML was replaced
+  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
+    activeTab = 'challenges';
+    _render(onStart);
+  });
+  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
+    activeTab = 'mycourses';
+    _render(onStart);
+  });
 }
 
 /** Apply shared input/button/select styles (matches gate-editor.js look). */
