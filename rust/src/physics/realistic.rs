@@ -1637,6 +1637,14 @@ impl PhysicsEngine for RealisticPhysics {
     fn arm(&mut self) {
         self.state.armed = true;
         self.state.crashed = false;
+        // Each arm starts a fresh flight on a fresh pack — like plugging in a new
+        // LiPo IRL. Without this the pack drains across the whole session and a
+        // re-arm shows a "battery critical" warning on what the pilot believes is
+        // a fresh battery. (R / reset and repair() also refill; this makes arm do
+        // the intuitive thing for repeated short flights.)
+        self.state.battery_remaining_mah = self.config.battery.capacity_mah;
+        self.state.battery_voltage =
+            self.battery.open_circuit_voltage(self.config.battery.capacity_mah);
         self.reset_fc();
         self.blackbox.start();
     }
