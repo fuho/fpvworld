@@ -114,3 +114,73 @@ describe('markTipSeen', () => {
     expect(seen.size).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Wave-6 coachmarks — discovery tips for unadvertised panels
+// ---------------------------------------------------------------------------
+
+describe('coachmark tips', () => {
+  const COACHMARK_IDS = [
+    'tip_gate_editor',
+    'tip_player_profile',
+    'tip_render_panel',
+    'tip_course_picker',
+  ];
+
+  it('all four coachmark tip ids exist in buildTips()', () => {
+    const ids = buildTips().map(t => t.id);
+    for (const id of COACHMARK_IDS) {
+      expect(ids, `${id} should be in buildTips()`).toContain(id);
+    }
+  });
+
+  it('each coachmark has a cooldownMs of 0 (one-time only)', () => {
+    const tips = buildTips();
+    for (const id of COACHMARK_IDS) {
+      const tip = tips.find(t => t.id === id);
+      expect(tip, `${id} should exist`).toBeDefined();
+      expect(tip.cooldownMs, `${id} should be one-time (cooldownMs 0)`).toBe(0);
+    }
+  });
+
+  it('coachmarks with first_flight trigger fire on that event', () => {
+    const tips = buildTips();
+    const firstFlightIds = COACHMARK_IDS.filter(
+      id => tips.find(t => t.id === id)?.trigger === 'first_flight',
+    );
+    expect(firstFlightIds.length).toBeGreaterThan(0);
+    const seen = new Set();
+    for (const id of firstFlightIds) {
+      const tip = selectTip(tips, 'first_flight', seen, 0, 0, 0);
+      expect(tip).not.toBeNull();
+      expect(tip.id).toBe(id);
+      markTipSeen(id, seen);
+    }
+  });
+
+  it('coachmarks with first_pass trigger fire on that event', () => {
+    const tips = buildTips();
+    const firstPassIds = COACHMARK_IDS.filter(
+      id => tips.find(t => t.id === id)?.trigger === 'first_pass',
+    );
+    expect(firstPassIds.length).toBeGreaterThan(0);
+    const seen = new Set();
+    for (const id of firstPassIds) {
+      const tip = selectTip(tips, 'first_pass', seen, 0, 0, 0);
+      expect(tip).not.toBeNull();
+      expect(tip.id).toBe(id);
+      markTipSeen(id, seen);
+    }
+  });
+
+  it('tip_render_panel does NOT fire on first_arm (must not share trigger with tip_arm)', () => {
+    const tips = buildTips();
+    const renderTip = tips.find(t => t.id === 'tip_render_panel');
+    expect(renderTip.trigger).not.toBe('first_arm');
+  });
+
+  it('coachmark ids are globally unique among all tips', () => {
+    const allIds = buildTips().map(t => t.id);
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+});

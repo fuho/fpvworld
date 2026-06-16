@@ -177,6 +177,30 @@ function _buildPanel(onPresetChange) {
   fpsRow.appendChild(fpsVal);
   el.appendChild(fpsRow);
 
+  // Auto-quality toggle checkbox — activates the FPS watcher (dormant subsystem).
+  // Checking this enables the watcher; unchecking disables it and the pilot
+  // retains full manual preset control. Manual cycling always re-engages the
+  // user lock (existing lockAutoQuality semantics are unchanged).
+  const aqRow = document.createElement('label');
+  aqRow.id = 'rq-auto-quality-row';
+  aqRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #334;cursor:pointer;user-select:none;';
+  const aqCheckbox = document.createElement('input');
+  aqCheckbox.type = 'checkbox';
+  aqCheckbox.id = 'rq-auto-quality-checkbox';
+  aqCheckbox.checked = _autoEnabled;
+  aqCheckbox.style.cssText = 'accent-color:#4af;width:14px;height:14px;cursor:pointer;';
+  aqCheckbox.addEventListener('change', () => {
+    setAutoQualityEnabled(aqCheckbox.checked);
+    // Changing the toggle clears the user lock so auto can act immediately.
+    lockAutoQuality(false);
+  });
+  const aqLabel = document.createElement('span');
+  aqLabel.textContent = 'Auto-adjust quality to FPS';
+  aqLabel.style.color = '#8899aa';
+  aqRow.appendChild(aqCheckbox);
+  aqRow.appendChild(aqLabel);
+  el.appendChild(aqRow);
+
   function _refreshButtons() {
     for (const [id, btn] of Object.entries(buttonEls)) {
       const active = id === _activeId;
@@ -199,6 +223,13 @@ export function updateFpsBadge() {
   if (!badge) return;
   const perf = getPerf();
   badge.textContent = perf.renderFps > 0 ? `${Math.round(perf.renderFps)}` : '—';
+}
+
+// Sync the auto-quality checkbox to reflect the current _autoEnabled state.
+// Call after loadAutoQualityPrefs() so the UI stays in step with persisted prefs.
+export function syncAutoQualityCheckbox() {
+  const cb = typeof document !== 'undefined' && document.getElementById('rq-auto-quality-checkbox');
+  if (cb) cb.checked = _autoEnabled;
 }
 
 // ---------------------------------------------------------------------------

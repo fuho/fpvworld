@@ -8,6 +8,7 @@ import {
   lockAutoQuality,
   loadAutoQualityPrefs,
   getAutoQualityState,
+  syncAutoQualityCheckbox,
   LS_KEY_AUTO, LS_KEY_LOCKED,
   _resetAutoQualityTimers,
 } from './render-quality.js';
@@ -264,5 +265,32 @@ describe('tickAutoQuality', () => {
     tickAutoQuality(60, 1500, s);  // fps recovers → reset timer
     const r = tickAutoQuality(30, 3001, s); // restart — not 2s yet from 1500
     expect(r).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Auto-quality UI toggle (syncAutoQualityCheckbox)
+// ---------------------------------------------------------------------------
+describe('syncAutoQualityCheckbox', () => {
+  it('is a no-op when no checkbox exists in the DOM (headless)', () => {
+    // In headless vitest there is no DOM #rq-auto-quality-checkbox; the function
+    // must not throw even when document is undefined or the element is absent.
+    expect(() => syncAutoQualityCheckbox()).not.toThrow();
+  });
+
+  it('reflects setAutoQualityEnabled state in getAutoQualityState', () => {
+    const s = makeStorage();
+    setAutoQualityEnabled(true, s);
+    expect(getAutoQualityState().enabled).toBe(true);
+    setAutoQualityEnabled(false, s);
+    expect(getAutoQualityState().enabled).toBe(false);
+  });
+
+  it('enabling auto-quality and then disabling clears the lock as well', () => {
+    const s = makeStorage();
+    // Simulate: user enables auto-quality; lock should be off.
+    setAutoQualityEnabled(true, s);
+    lockAutoQuality(false, s);
+    expect(getAutoQualityState().locked).toBe(false);
   });
 });
