@@ -61,7 +61,7 @@
     "deadband": 0.03,
     "min_throttle": 0.05,
     "max_throttle": 1.0,
-    "throttle_curve": 2.0,
+    "throttle_curve": 1.0,
     "response_time": 0.003,
     "braking": 0.0
   },
