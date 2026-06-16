@@ -11,6 +11,7 @@ import {
   makeGate, cloneGates, addGate, deleteGate, updateGate, moveGate,
   reorderGate, recomputeYaws,
   serializeCourse, deserializeCourse, loadCourses, saveCourse, deleteCourse,
+  courseToShareString, courseFromShareString,
 } from './gate-editor.js';
 
 // ---------------------------------------------------------------------------
@@ -297,5 +298,105 @@ describe('course storage', () => {
   it('tolerates corrupt stored JSON (returns empty map)', () => {
     store.setItem(STORAGE_KEY, '{not valid json');
     expect(loadCourses(store)).toEqual({});
+  });
+});
+
+// ---------------------------------------------------------------------------
+// courseToShareString / courseFromShareString (base64 copy-paste sharing)
+// ---------------------------------------------------------------------------
+
+describe('courseToShareString', () => {
+  it('returns a non-empty string', () => {
+    const gates = [g([1, 2, 3], 0.5, 1.5, 0.08)];
+    const str = courseToShareString('Test', gates);
+    expect(typeof str).toBe('string');
+    expect(str.length).toBeGreaterThan(0);
+  });
+
+  it('produces a valid base64 string (no whitespace, valid charset)', () => {
+    const gates = [g([0, 0, 0])];
+    const str = courseToShareString('x', gates);
+    // Base64 chars: A-Z a-z 0-9 + / =
+    expect(str).toMatch(/^[A-Za-z0-9+/=]+$/);
+  });
+
+  it('encodes the course name and gate data', () => {
+    const gates = [g([7, 8, 9], 1.1, 2.5, 0.12)];
+    const str = courseToShareString('LoopTrack', gates);
+    // Decode and verify the envelope is present
+    const json = Buffer.from(str, 'base64').toString('utf8');
+    const obj = JSON.parse(json);
+    expect(obj.name).toBe('LoopTrack');
+    expect(obj.schema).toBe(SCHEMA_VERSION);
+    expect(obj.gates).toHaveLength(1);
+  });
+});
+
+describe('courseFromShareString', () => {
+  it('round-trips a single gate perfectly', () => {
+    const gates = [g([1, 2, 3], 0.5, 2.5, 0.12)];
+    const str = courseToShareString('RoundTrip', gates);
+    const { name, gates: decoded } = courseFromShareString(str);
+    expect(name).toBe('RoundTrip');
+    expect(decoded).toHaveLength(1);
+    expect(decoded[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12 });
+  });
+
+  it('round-trips a multi-gate course without loss', () => {
+    const gates = [
+      g([0, 0, 5], 0, 1.5, 0.08),
+      g([10, 0, 5], Math.PI / 2, 0.9, 0.06),
+      g([10, 10, 3], Math.PI, 2.5, 0.12),
+    ];
+    const str = courseToShareString('Multi', gates);
+    const { name, gates: decoded } = courseFromShareString(str);
+    expect(name).toBe('Multi');
+    expect(decoded).toHaveLength(3);
+    expect(decoded[1].center).toEqual([10, 0, 5]);
+    expect(decoded[1].radius_m).toBeCloseTo(0.9);
+  });
+
+  it('trims leading/trailing whitespace from the share string', () => {
+    const str = courseToShareString('Trimmed', [g([0, 0, 0])]);
+    const { name } = courseFromShareString(`  ${str}  \n`);
+    expect(name).toBe('Trimmed');
+  });
+
+  it('throws a descriptive error on completely invalid input', () => {
+    expect(() => courseFromShareString('!!!notbase64!!!'))
+      .toThrow(/invalid share string/i);
+  });
+
+  it('throws on valid base64 that decodes to invalid JSON', () => {
+    const notJson = Buffer.from('this is not json', 'utf8').toString('base64');
+    expect(() => courseFromShareString(notJson)).toThrow(/invalid share string/i);
+  });
+
+  it('throws on valid JSON that fails schema validation (wrong schema)', () => {
+    const badSchema = JSON.stringify({ schema: 999, name: 'x', gates: [] });
+    const encoded = Buffer.from(badSchema, 'utf8').toString('base64');
+    expect(() => courseFromShareString(encoded)).toThrow(/schema/i);
+  });
+
+  it('throws on valid JSON that fails gate validation (bad center)', () => {
+    const badGate = JSON.stringify({
+      schema: SCHEMA_VERSION, name: 'x',
+      gates: [{ center: [0, 'oops', 0] }],
+    });
+    const encoded = Buffer.from(badGate, 'utf8').toString('base64');
+    expect(() => courseFromShareString(encoded)).toThrow(/invalid center/i);
+  });
+});
+
+describe('courseToShareString / courseFromShareString cross-compatibility', () => {
+  it('a share string encoded from serializeCourse is also decodable', () => {
+    // Verify that the share string is just a base64 of the exact serializeCourse envelope
+    const gates = [g([5, 5, 5], 0.3)];
+    const envelope = serializeCourse('Manual', gates);
+    const json = JSON.stringify(envelope);
+    const manualEncoded = Buffer.from(json, 'utf8').toString('base64');
+    const { name, gates: decoded } = courseFromShareString(manualEncoded);
+    expect(name).toBe('Manual');
+    expect(decoded[0].center).toEqual([5, 5, 5]);
   });
 });

@@ -181,6 +181,45 @@ export function deleteCourse(store, name) {
   return courses;
 }
 
+/**
+ * Encode a course to a base64 share string.
+ * Uses the same serializeCourse envelope so it round-trips through deserializeCourse.
+ * Works in both browser (btoa) and Node (Buffer) environments.
+ */
+export function courseToShareString(name, gates) {
+  const envelope = serializeCourse(name, gates);
+  const json = JSON.stringify(envelope);
+  // Browser: btoa; Node (tests): Buffer.from
+  if (typeof btoa === 'function') {
+    return btoa(unescape(encodeURIComponent(json)));
+  }
+  return Buffer.from(json, 'utf8').toString('base64');
+}
+
+/**
+ * Decode a base64 share string back to { name, gates }.
+ * Throws (propagated from deserializeCourse) on malformed or wrong-schema input.
+ */
+export function courseFromShareString(str) {
+  let json;
+  try {
+    if (typeof atob === 'function') {
+      json = decodeURIComponent(escape(atob(str.trim())));
+    } else {
+      json = Buffer.from(str.trim(), 'base64').toString('utf8');
+    }
+  } catch {
+    throw new Error('Invalid share string (not valid base64)');
+  }
+  let obj;
+  try {
+    obj = JSON.parse(json);
+  } catch {
+    throw new Error('Invalid share string (not valid JSON after decode)');
+  }
+  return deserializeCourse(obj);
+}
+
 // ---------------------------------------------------------------------------
 // Panel UI + key/role wiring (browser-only; not exercised by the unit tests)
 // ---------------------------------------------------------------------------
@@ -358,6 +397,10 @@ function render() {
       <button id="ge-import">Import JSON</button>
       <input id="ge-file" type="file" accept="application/json" style="display:none">
     </div>
+    <div class="ge-row" style="display:flex;gap:4px">
+      <button id="ge-copy-str">Copy share string</button>
+      <button id="ge-paste-str">Paste share string</button>
+    </div>
   `;
   renderEditRow();
   styleButtons(panelEl);
@@ -492,5 +535,31 @@ function wireEvents() {
       } catch (err) { alert(`Import failed: ${err.message}`); }
     };
     reader.readAsText(file);
+  });
+
+  $('#ge-copy-str').addEventListener('click', () => {
+    const name = $('#ge-name').value || 'course';
+    try {
+      const str = courseToShareString(name, gates);
+      navigator.clipboard.writeText(str).catch(() => {
+        prompt('Copy this share string:', str);
+      });
+    } catch (e) { alert(`Copy failed: ${e.message}`); }
+  });
+
+  $('#ge-paste-str').addEventListener('click', async () => {
+    let str;
+    try {
+      str = await navigator.clipboard.readText();
+    } catch {
+      str = prompt('Paste share string here:') || '';
+    }
+    if (!str) return;
+    try {
+      const { name: n, gates: g } = courseFromShareString(str);
+      gates = g; selected = -1;
+      if (n && panelEl) panelEl.querySelector('#ge-name').value = n;
+      applyAndRender();
+    } catch (err) { alert(`Import failed: ${err.message}`); }
   });
 }
