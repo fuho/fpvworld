@@ -61,6 +61,25 @@ export const KEY_MAP = {
   'Digit9': 'selectDrone8',
 };
 
+/**
+ * Detect the current input mode. Returns 'gamepad' if any gamepad is currently
+ * connected and reporting, 'keyboard' otherwise.
+ * Safe to call from any context — falls back gracefully if the Gamepad API
+ * is unavailable (test environment, older browser).
+ * Not in the hot readInput path.
+ */
+export function detectInputMode() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
+      const gpads = navigator.getGamepads();
+      for (const gp of gpads) {
+        if (gp && gp.connected) return 'gamepad';
+      }
+    }
+  } catch (_) { /* API unavailable */ }
+  return 'keyboard';
+}
+
 // Actions injected by the menu bar / UI (not the keyboard). Merged into the
 // next consumeJustPressed() so they flow through the same handleActions path
 // with full ctx — no duplicate wiring.
