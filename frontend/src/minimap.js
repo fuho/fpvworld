@@ -36,6 +36,8 @@ const VIEW_HALF_EXTENT_M = 320;
 const COLOR_BG = 'rgba(0, 10, 6, 0.55)';
 const COLOR_SEA = 'rgba(0, 80, 140, 0.30)';
 const COLOR_SHORE = 'rgba(0, 200, 255, 0.55)';
+export const COLOR_LAKE = 'rgba(30, 110, 180, 0.55)';
+export const COLOR_LAKE_SHORE = 'rgba(60, 180, 255, 0.50)';
 const COLOR_GATE = 'rgba(255, 170, 0, 0.9)';
 const COLOR_GATE_START = 'rgba(255, 230, 120, 1)';
 const COLOR_PAD = 'rgba(180, 180, 180, 0.9)';
@@ -204,8 +206,10 @@ function drawHeadingArrow(px, py, heading, size, color) {
  * @param {number} activeId active drone id (centered)
  * @param {Array}  gates cached get_gates() value (static; pass once)
  * @param {object} pad cached get_launch_pad() value (static; pass once)
+ * @param {Array}  pois array of POI objects {id, label, x, y}
+ * @param {Array}  lakes array of lake objects {cx, cy, radius_m} (default [])
  */
-export function drawMinimap(sim, activeId, gates, pad, pois) {
+export function drawMinimap(sim, activeId, gates, pad, pois, lakes = []) {
   if (!visible || !ctx) return;
 
   // Center on the active drone; fall back to the origin if it is gone.
@@ -243,6 +247,22 @@ export function drawMinimap(sim, activeId, gates, pad, pois) {
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = COLOR_SHORE;
   ctx.stroke();
+
+  // Inland lakes: filled disks in water palette, distinct from sea.
+  if (Array.isArray(lakes)) {
+    for (const lake of lakes) {
+      const lp = project(lake.cx, lake.cy);
+      const lrPx = lake.radius_m * scale;
+      if (!isInsideMap(lp.x, lp.y, MAP_SIZE_PX, lrPx)) continue;
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y, lrPx, 0, Math.PI * 2);
+      ctx.fillStyle = COLOR_LAKE;
+      ctx.fill();
+      ctx.strokeStyle = COLOR_LAKE_SHORE;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
 
   // Gates: small rings. The start gate (index 0) is brightened as a course
   // anchor so the loop's beginning is easy to find.

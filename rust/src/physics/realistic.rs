@@ -4002,7 +4002,7 @@ mod tests {
         // still crash when it happens inside the inland lake region, because
         // the terrain under the lake is below the lake's own surface_z.
         let terrain = std::rc::Rc::new(Terrain::generate(600.0, 2.0));
-        assert_eq!(terrain.lakes.len(), 1, "generated terrain must have one lake");
+        assert!(terrain.lakes.len() >= 1, "generated terrain must have at least one lake");
         let lake = &terrain.lakes[0];
 
         // Drop gently into the lake centre.  The terrain floor there is ~0.08 m,

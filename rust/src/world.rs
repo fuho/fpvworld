@@ -200,19 +200,36 @@ impl Terrain {
                 heights.push(Self::analytic_height(x, y) as f32);
             }
         }
-        // One inland mountain lake sits in the real basin at (-96, -108) where
-        // the terrain floor dips to ~0.08 m — well above the ocean but still a
-        // closed bowl surrounded by higher ground. Surface is 0.25 m above the
-        // floor to give the lake mesh a clear geometric gap with the ground
-        // underneath (avoids z-fighting). Radius 14 m covers the contiguous
-        // sub-0.5 m basin area; the rim is at 0.5–2 m so the shoreline reads
-        // naturally without the water plane spilling onto dryland.
-        let lakes = vec![LakeRegion {
-            cx: -96.0,
-            cy: -108.0,
-            radius_m: 14.0,
-            surface_z: 0.33,
-        }];
+        // Three inland lakes in confirmed terrain basins, each well above sea level.
+        //
+        // Lake 1 (-96, -108): original mountain lake — floor ~0.08 m, surface 0.33 m,
+        //   radius 14 m covers the sub-0.5 m bowl.
+        //
+        // Lake 2 (30, 120): north-interior basin — floor ~0.31 m, surface 0.61 m,
+        //   radius 12 m covers the bowl up to the ~0.81 m contour.
+        //
+        // Lake 3 (150, 104): east-interior highland lake — floor ~2.56 m,
+        //   surface 2.86 m, radius 10 m covers the bowl up to the ~3.06 m contour.
+        let lakes = vec![
+            LakeRegion {
+                cx: -96.0,
+                cy: -108.0,
+                radius_m: 14.0,
+                surface_z: 0.33,
+            },
+            LakeRegion {
+                cx: 30.0,
+                cy: 120.0,
+                radius_m: 12.0,
+                surface_z: 0.61,
+            },
+            LakeRegion {
+                cx: 150.0,
+                cy: 104.0,
+                radius_m: 10.0,
+                surface_z: 2.86,
+            },
+        ];
         Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M, lakes }
     }
 
@@ -871,8 +888,8 @@ mod tests {
     #[test]
     fn test_splash_level_at_returns_lake_surface_inside() {
         let t = Terrain::generate(600.0, 2.0);
-        // The single lake is at (-96, -108) with surface_z = 0.33.
-        assert_eq!(t.lakes.len(), 1, "generated terrain must have exactly one inland lake");
+        // Three inland lakes: (-96,-108), (30,120), (150,104).
+        assert!(t.lakes.len() >= 3, "generated terrain must have at least 3 inland lakes");
         let lake = &t.lakes[0];
         let inside_z = t.splash_level_at(lake.cx, lake.cy);
         assert!(
@@ -885,6 +902,34 @@ mod tests {
         assert!(
             (outside_z - t.water_level_m).abs() < 1e-9,
             "splash level just outside lake must be ocean level, got {outside_z}"
+        );
+    }
+
+    #[test]
+    fn test_splash_level_lake2_inside() {
+        let t = Terrain::generate(600.0, 2.0);
+        // Lake 2 is at (30, 120) with surface_z = 0.61.
+        let lake = t.lakes.iter().find(|l| (l.cx - 30.0).abs() < 1.0 && (l.cy - 120.0).abs() < 1.0)
+            .expect("lake 2 at (30,120) must exist in generated terrain");
+        let inside_z = t.splash_level_at(lake.cx, lake.cy);
+        assert!(
+            (inside_z - lake.surface_z).abs() < 1e-9,
+            "splash level at lake 2 centre must be lake surface {}, got {inside_z}",
+            lake.surface_z
+        );
+    }
+
+    #[test]
+    fn test_splash_level_lake3_inside() {
+        let t = Terrain::generate(600.0, 2.0);
+        // Lake 3 is at (150, 104) with surface_z = 2.86.
+        let lake = t.lakes.iter().find(|l| (l.cx - 150.0).abs() < 1.0 && (l.cy - 104.0).abs() < 1.0)
+            .expect("lake 3 at (150,104) must exist in generated terrain");
+        let inside_z = t.splash_level_at(lake.cx, lake.cy);
+        assert!(
+            (inside_z - lake.surface_z).abs() < 1e-9,
+            "splash level at lake 3 centre must be lake surface {}, got {inside_z}",
+            lake.surface_z
         );
     }
 
@@ -931,4 +976,5 @@ mod tests {
         // And splash level everywhere equals the (very low) water table.
         assert_eq!(t.splash_level_at(0.0, 0.0), t.water_level_m);
     }
+
 }
