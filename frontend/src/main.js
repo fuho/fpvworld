@@ -203,7 +203,9 @@ async function main() {
   minimapGates = gates;
   minimapPad = sim.get_launch_pad();
   const terrain = sim.get_terrain();
-  minimapLakes = terrain.lakes ?? [];  // inland lakes for the radar (empty if none)
+  minimapLakes = [];  // island-only; assigned in the island scene branch below
+                      // (the shared Rust terrain carries the island lakes on every
+                      // scene, so gate the radar display to the island like POIs/river)
   initMinimap(terrain);
   // The island lives in real time by default; the sun panel (K) changes it.
   renderer.setSunDate(new Date());
@@ -224,6 +226,7 @@ async function main() {
     const { buildWorldLayout, WORLD_POIS } = await import('./world-layout.js');
     layout = buildWorldLayout(sim.get_terrain());
     minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
+    minimapLakes = terrain.lakes ?? [];  // island inland lakes on the radar
   }
   // River centerline for the radar: segment centres make a robust [[x,y]] poly.
   if (layout.riverSegments && layout.riverSegments.length) {
@@ -241,8 +244,15 @@ async function main() {
       renderer.scene.add(lake.group);
     }
   }
-  const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
-  console.log(`World layout: ${colliderCount} colliders live in the physics`);
+  // Guarded like add_river_segments below: a stale wasm without this export
+  // should degrade (no colliders) rather than abort the whole async world setup
+  // — which would also lose rivers, drone init, and leave the scene half-built.
+  if (typeof sim.set_world_colliders === 'function') {
+    const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
+    console.log(`World layout: ${colliderCount} colliders live in the physics`);
+  } else {
+    console.warn('set_world_colliders missing from wasm (stale build?) — world colliders not installed. Rebuild: cd rust && wasm-pack build --target web');
+  }
   // Register river splash bodies with the sim (guarded: needs the rebuilt wasm
   // exposing add_river_segments; a stale wasm just skips river splash).
   if (layout.riverSegments && layout.riverSegments.length
