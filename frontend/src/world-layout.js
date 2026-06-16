@@ -101,6 +101,8 @@ export const WORLD_POIS = [
   { id: 'hamlet_a', label: 'East',   x:   95, y:  -60 },
   { id: 'hamlet_b', label: 'Farm',   x:  -80, y:  -50 },
   { id: 'lake',     label: 'Lake',   x:  -96, y: -108 },
+  { id: 'lake2',    label: 'Lake 2', x:   30, y:  120 },
+  { id: 'lake3',    label: 'Lake 3', x:  150, y:  104 },
   { id: 'depot',    label: 'Yard',   x:  110, y:   24 },
 ];
 
@@ -989,7 +991,28 @@ export function buildWorldLayout(terrain = null) {
   // only if it is a Line/InstancedMesh — but it is a plain Mesh so it would
   // be merged.  We must attach it OUTSIDE root to keep transparency working.
   // Collect it separately and the caller (scene assembler) adds it after merge.
-  const inlandLakes = [lakeSurface];
+
+  // Lake 2: north-interior basin at (30, 120). Floor ~0.31 m, surface 0.61 m.
+  // Radius 14 m (2 m wider than the 12 m physics disk) for a natural shoreline.
+  const LAKE2_CX = 30, LAKE2_CY = 120, LAKE2_SURFACE_Z = 0.61;
+  const lake2Surface = createLakeSurface({
+    cx: LAKE2_CX, cy: LAKE2_CY, surfaceZ: LAKE2_SURFACE_Z,
+    radius: 14,   // 2 m wider than physics disk
+    segments: 64,
+  });
+  lake2Surface.group.position.set(LAKE2_CX, LAKE2_SURFACE_Z, -LAKE2_CY);
+
+  // Lake 3: east-interior highland lake at (150, 104). Floor ~2.56 m, surface 2.86 m.
+  // Radius 12 m (2 m wider than the 10 m physics disk) for a natural shoreline.
+  const LAKE3_CX = 150, LAKE3_CY = 104, LAKE3_SURFACE_Z = 2.86;
+  const lake3Surface = createLakeSurface({
+    cx: LAKE3_CX, cy: LAKE3_CY, surfaceZ: LAKE3_SURFACE_Z,
+    radius: 12,   // 2 m wider than physics disk
+    segments: 64,
+  });
+  lake3Surface.group.position.set(LAKE3_CX, LAKE3_SURFACE_Z, -LAKE3_CY);
+
+  const inlandLakes = [lakeSurface, lake2Surface, lake3Surface];
 
   return {
     group: mergeStaticMeshes(root),
