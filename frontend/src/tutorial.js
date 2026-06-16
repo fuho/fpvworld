@@ -13,6 +13,7 @@
 // training.js is already in the main bundle (statically imported by flight-actions.js
 // and main.js), so a direct import here is safe — no circular dependency.
 import { startTraining } from './training.js';
+import { detectInputMode } from './input.js';
 
 const SEEN_KEY = 'fpv_tutorial_seen';
 
@@ -292,7 +293,7 @@ export function toggleTutorial() {
 // reachable via the Help menu at any time.
 export function maybeShowFirstRun() {
   if (hasSeenTutorial()) return false;
-  _showLandingCard();
+  _showLandingCard(detectInputMode());
   return true;
 }
 
@@ -302,15 +303,28 @@ export function maybeShowFirstRun() {
 
 let _landingEl = null;
 
-function _showLandingCard() {
+function _showLandingCard(inputMode = 'keyboard') {
   _injectLandingStyles();
   const el = document.createElement('div');
   el.id = 'landing-card-overlay';
+  const isKeyboard = inputMode !== 'gamepad';
+  const subText = isKeyboard
+    ? 'No radio needed — keyboard controls work out of the box!'
+    : 'Radio detected — how do you want to start?';
+  const keyboardHint = isKeyboard
+    ? `<div class="lc-keyboard-hint">
+        <kbd class="lc-kbd">W/S</kbd> throttle &nbsp;·&nbsp;
+        <kbd class="lc-kbd">Arrows</kbd> pitch/roll &nbsp;·&nbsp;
+        <kbd class="lc-kbd">A/D</kbd> yaw &nbsp;·&nbsp;
+        <kbd class="lc-kbd">Space</kbd> arm
+      </div>`
+    : '';
   el.innerHTML = `
     <div class="lc-card" role="dialog" aria-modal="true" aria-label="Welcome">
       <div class="lc-logo">FPV SIM</div>
       <div class="lc-heading">Welcome aboard</div>
-      <div class="lc-sub">How do you want to start?</div>
+      <div class="lc-sub">${subText}</div>
+      ${keyboardHint}
       <div class="lc-choices">
         <button class="lc-btn lc-btn-learn" id="lc-learn">
           <span class="lc-btn-title">Learn to Fly</span>
@@ -409,6 +423,17 @@ function _injectLandingStyles() {
     #landing-card-overlay .lc-btn-free .lc-btn-title { color: #cfe3ff; }
     #landing-card-overlay .lc-btn-desc {
       font-size: 11px; color: #7a9cc2;
+    }
+    #landing-card-overlay .lc-keyboard-hint {
+      font-size: 11px; color: #6af09a; margin-bottom: 18px;
+      background: rgba(0,255,136,0.07); border-radius: 6px;
+      padding: 8px 12px; line-height: 1.9;
+    }
+    #landing-card-overlay .lc-kbd {
+      display: inline-block; background: rgba(0,255,136,0.15);
+      border: 1px solid rgba(0,255,136,0.35); border-bottom-width: 2px;
+      border-radius: 3px; padding: 1px 5px; font-size: 10px;
+      color: #00ff88; font-family: inherit;
     }
   `;
   document.head.appendChild(style);

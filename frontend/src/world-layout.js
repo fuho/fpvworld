@@ -5,7 +5,7 @@ import {
   createRocks, createContainer, createCar, createSquareGate, createGrassField,
   createWaterTower, createBridge, createPipeTunnel, createStreetlight,
   createHayBales, createFlagPylon, placeColliders, makeRng,
-  createLakeSurface,
+  createLakeSurface, createLaunchSignpost,
 } from './world-assets.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
@@ -92,6 +92,17 @@ const ROAD_EDGE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xe8e8d
 // Matches the renderer's sea plane so river and lakes read as one water body.
 const RIVER_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 }));
 const PLINTH_MAT = new THREE.MeshLambertMaterial({ color: 0x9a958b });
+
+// POI registry for the minimap — export so callers don't re-parse the map.
+// Positions are physics frame (x east, y north). The launch pad is at origin.
+export const WORLD_POIS = [
+  { id: 'launch',   label: 'PAD',    x:    0, y:    0 },
+  { id: 'settle',   label: 'Town',   x:    0, y:   40 },
+  { id: 'hamlet_a', label: 'East',   x:   95, y:  -60 },
+  { id: 'hamlet_b', label: 'Farm',   x:  -80, y:  -50 },
+  { id: 'lake',     label: 'Lake',   x:  -96, y: -108 },
+  { id: 'depot',    label: 'Yard',   x:  110, y:   24 },
+];
 
 export function buildWorldLayout(terrain = null) {
   const root = new THREE.Group();
@@ -887,6 +898,10 @@ export function buildWorldLayout(terrain = null) {
   const gateSpots = [[-40, 100, 1.2], [24, -60, 0.2], [120, 40, -0.8], [-6, -164, 0], [-90, 162, 2.0], [82, 114, 1.57]];
   gateSpots.forEach(([gx, gy, gyaw], i) => put(createSquareGate(4700 + i, { inner: 2.8 }), gx, gy, gyaw));
   for (let i = 0; i < 8; i++) put(createFlagPylon(4800 + i), -100 + i * 9, 60 + Math.sin(i) * 10);
+
+  // Launch-pad signpost: a small arrow post at the pad perimeter pointing to the
+  // pad centre, visible from pilot height as an orientation cue.
+  put(createLaunchSignpost(1), 6, 8, Math.atan2(-8, -6)); // faces origin (0,0)
 
   // --- forests: big patches in the empty quadrants ---------------------------
   forest(1000, -120, 20, 35, 26);

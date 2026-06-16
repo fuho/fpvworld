@@ -42,6 +42,9 @@ const COLOR_PAD = 'rgba(180, 180, 180, 0.9)';
 const COLOR_OTHER = 'rgba(0, 255, 136, 0.55)';
 const COLOR_ACTIVE = 'rgba(0, 255, 136, 1)';
 const COLOR_NORTH = 'rgba(255, 80, 80, 0.9)';
+const COLOR_POI        = 'rgba(255, 200, 60, 0.85)';
+const COLOR_POI_LAUNCH = 'rgba(0, 255, 136, 1)';
+const COLOR_POI_LABEL  = 'rgba(255, 220, 100, 0.9)';
 
 // ---------------------------------------------------------------------------
 // Pure projection math (unit-tested). All inputs/outputs are plain numbers so
@@ -202,7 +205,7 @@ function drawHeadingArrow(px, py, heading, size, color) {
  * @param {Array}  gates cached get_gates() value (static; pass once)
  * @param {object} pad cached get_launch_pad() value (static; pass once)
  */
-export function drawMinimap(sim, activeId, gates, pad) {
+export function drawMinimap(sim, activeId, gates, pad, pois) {
   if (!visible || !ctx) return;
 
   // Center on the active drone; fall back to the origin if it is gone.
@@ -261,6 +264,25 @@ export function drawMinimap(sim, activeId, gates, pad) {
     const padPx = Math.max(3, pad.half_extent_m * 2 * scale);
     ctx.fillStyle = COLOR_PAD;
     ctx.fillRect(origin.x - padPx / 2, origin.y - padPx / 2, padPx, padPx);
+  }
+
+  // POIs: labeled dots on the minimap.
+  if (Array.isArray(pois)) {
+    ctx.font = '6px monospace';
+    ctx.textAlign = 'center';
+    for (const poi of pois) {
+      const p = project(poi.x, poi.y);
+      if (!isInsideMap(p.x, p.y, MAP_SIZE_PX, 8)) continue;
+      const isLaunch = poi.id === 'launch';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isLaunch ? 3.5 : 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = isLaunch ? COLOR_POI_LAUNCH : COLOR_POI;
+      ctx.fill();
+      if (poi.label) {
+        ctx.fillStyle = COLOR_POI_LABEL;
+        ctx.fillText(poi.label, p.x, p.y - 5);
+      }
+    }
   }
 
   // Other drones: small dots. The active one gets the heading arrow last so

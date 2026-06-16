@@ -539,7 +539,13 @@ export function showNoController() {
     panel.id = 'controller-panel';
     document.getElementById('ui-overlay').appendChild(panel);
   }
-  panel.innerHTML = '<div class="panel-header">No controller detected</div><div class="panel-section">Connect a gamepad and press any button.</div>';
+  panel.innerHTML = '<div class="panel-header">No controller detected</div>'
+    + '<div class="panel-section">Connect a gamepad and press any button.</div>'
+    + '<div class="panel-section" style="color:#6af09a;font-size:11px;">'
+    + 'Flying without a radio? The keyboard works — '
+    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">W/S</kbd> throttle, '
+    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">Arrows</kbd> pitch/roll, '
+    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">Space</kbd> arm.</div>';
   panelEl = panel;
   chromeControllerPanel(panel);
 }

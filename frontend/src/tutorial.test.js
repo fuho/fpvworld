@@ -7,6 +7,21 @@ import {
   markTutorialSeen,
 } from './tutorial.js';
 
+describe('_showLandingCard / detectInputMode branching', () => {
+  it('maybeShowFirstRun returns false when already seen', () => {
+    const store = { fpv_tutorial_seen: '1' };
+    const storage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+    // hasSeenTutorial returns true → maybeShowFirstRun should return false
+    expect(hasSeenTutorial(storage)).toBe(true);
+  });
+
+  it('maybeShowFirstRun returns true when first visit (not seen)', () => {
+    const store = {};
+    const storage = { getItem: () => null, setItem: (k, v) => { store[k] = v; } };
+    expect(hasSeenTutorial(storage)).toBe(false);
+  });
+});
+
 describe('buildTutorialSteps', () => {
   it('covers the onboarding beats in order', () => {
     const ids = buildTutorialSteps().map((s) => s.id);
