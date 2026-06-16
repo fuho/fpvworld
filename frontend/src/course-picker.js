@@ -94,7 +94,12 @@ export function showCoursePicker(onStart) {
     id: PANEL_ID,
     title: 'Select Course',
     defaultSize: { width: 300 },
-    onClose: hideCoursePicker,
+    // NOTE: do NOT set onClose: hideCoursePicker here. window-chrome's setOpen
+    // fires onClose when the window closes, and hideCoursePicker calls
+    // closeWindow → setOpen(false) → onClose → … infinite recursion
+    // ("Maximum call stack size exceeded" when selecting/closing a course).
+    // The X button + programmatic hideCoursePicker already hide the window via
+    // setOpen; no extra onClose teardown is needed.
   });
 
   activeTab = 'challenges';

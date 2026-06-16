@@ -111,10 +111,19 @@ export function toggleWindow(id) {
 // --- internal ---------------------------------------------------------------
 
 function setOpen(record, open) {
-  record.el.style.display = open ? '' : 'none';
-  if (record.opts.persistOpen) saveState(record.id, { open });
-  if (open && record.opts.onOpen) record.opts.onOpen();
-  if (!open && record.opts.onClose) record.opts.onClose();
+  // Re-entrancy guard: a misbehaving onOpen/onClose handler that calls
+  // open/close/toggleWindow on the same window would recurse infinitely
+  // (Maximum call stack size exceeded). Ignore nested setOpen on the same record.
+  if (record._setOpenBusy) return;
+  record._setOpenBusy = true;
+  try {
+    record.el.style.display = open ? '' : 'none';
+    if (record.opts.persistOpen) saveState(record.id, { open });
+    if (open && record.opts.onOpen) record.opts.onOpen();
+    if (!open && record.opts.onClose) record.opts.onClose();
+  } finally {
+    record._setOpenBusy = false;
+  }
 }
 
 function applyBg(win, bg) {
