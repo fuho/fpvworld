@@ -1196,6 +1196,18 @@ export class Renderer {
     return this.cameraMode;
   }
 
+  // World position of the audio listener in PHYSICS frame (x east, y north,
+  // z up), used for active-drone Doppler. Returns null in fpv/spv where the
+  // listener rides the drone (no self-Doppler), and the camera position in the
+  // spectator views (global/cine) where a flyby has real relative motion.
+  // three (x, y=up, z=-north) -> physics (x, y=north, z=up).
+  getListenerPositionPhysics() {
+    if (this.cameraMode !== 'global' && this.cameraMode !== 'cine') return null;
+    const p = this._listenerTmp || (this._listenerTmp = new THREE.Vector3());
+    this.activeCamera.getWorldPosition(p);
+    return { x: p.x, y: -p.z, z: p.y };
+  }
+
   // Apply render-quality settings from the quality panel. Safe to call each
   // time a control changes — each setter is idempotent.
   // opts: { pixelRatio, shadows, exposure, cineDoF, cineBlur, cineBloom }

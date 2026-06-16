@@ -23,7 +23,10 @@ const SPEED_OF_SOUND = 343; // m/s
 /// @param sourceVel    {x, y, z}  source linear velocity  (m/s)
 /// @returns  factor > 1 when approaching (pitch up), < 1 when receding (down)
 ///           Clamped to [0.5, 2.0] so extreme values don't crack audio.
-export function dopplerFactor(listenerPos, sourcePos, sourceVel) {
+// `exaggeration` (default 1 = physically exact) scales the radial velocity so a
+// flyby reads more dramatically than the true ~4-5% shift at typical model
+// speeds. Optional so existing callers / unit tests stay exact.
+export function dopplerFactor(listenerPos, sourcePos, sourceVel, exaggeration = 1) {
   if (!listenerPos || !sourcePos || !sourceVel) return 1;
   const dx = (sourcePos.x ?? 0) - (listenerPos.x ?? 0);
   const dy = (sourcePos.y ?? 0) - (listenerPos.y ?? 0);
@@ -37,7 +40,7 @@ export function dopplerFactor(listenerPos, sourcePos, sourceVel) {
   const uz = dz / dist;
 
   // Radial velocity of the source along listener→source (positive = receding).
-  const vr = (sourceVel.x ?? 0) * ux + (sourceVel.y ?? 0) * uy + (sourceVel.z ?? 0) * uz;
+  const vr = ((sourceVel.x ?? 0) * ux + (sourceVel.y ?? 0) * uy + (sourceVel.z ?? 0) * uz) * exaggeration;
 
   // Classic Doppler formula: f' = f × c / (c + vr).
   // vr > 0 → source recedes → denominator > c → factor < 1 (lower pitch).

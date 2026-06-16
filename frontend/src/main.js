@@ -46,7 +46,10 @@ import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
 import { triggerImpact } from './collision-audio.js';
 import { spawnCrashBurst } from './crash-particles.js';
-import { computeDopplerFactors, setDopplerFactor, getDopplerFactor } from './doppler.js';
+import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFactor } from './doppler.js';
+// How much to exaggerate flyby Doppler over physically-exact (1.0). At model
+// speeds the true shift is only ~5%; ~2.4× makes a pass clearly audible. Tunable.
+const FLYBY_DOPPLER_DRAMA = 2.4;
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
 import { registerWindow, toggleWindow } from './window-chrome.js';
@@ -801,7 +804,20 @@ function runFrame(now) {
       : null,
   );
   updateTelemetryChart(activeState, activeConfig, now);
-  updateMotorAudio(activeState, activeConfig, getDopplerFactor(activeDroneId));
+  // Doppler on the ACTIVE drone's own motor audio. In fpv/spv the listener rides
+  // the drone (getListenerPositionPhysics → null) so there's no self-Doppler; in
+  // the spectator views (global/cine) a flyby past the static camera produces a
+  // real pitch shift. Exaggerated ~2.4× so a pass is clearly audible (the true
+  // ~5% shift at model speeds is too subtle). Previously the active drone never
+  // got a factor at all — it was hard-coded to 1.0, so flybys had no Doppler.
+  let activeDoppler = getDopplerFactor(activeDroneId);
+  if (activeState) {
+    const listener = renderer.getListenerPositionPhysics();
+    if (listener) {
+      activeDoppler = dopplerFactor(listener, activeState.position, activeState.linear_velocity, FLYBY_DOPPLER_DRAMA);
+    }
+  }
+  updateMotorAudio(activeState, activeConfig, activeDoppler);
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
   // Wind-rush audio: close-mic airflow on the active drone + weather howl.
   if (activeState) {
