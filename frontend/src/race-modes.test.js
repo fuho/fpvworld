@@ -4,6 +4,7 @@ import {
   CountdownTimer,
   createModeConfig,
   checkRaceFinish,
+  checkRaceDnf,
   formatSplitDelta,
   computeSectors,
 } from './race-modes.js';
@@ -290,5 +291,35 @@ describe('computeSectors', () => {
   it('sector 0 equals currentSplits[0] (time from start to first gate)', () => {
     const sectors = computeSectors([1234, 2000], null);
     expect(sectors[0].sectorMs).toBe(1234);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// checkRaceDnf
+// ---------------------------------------------------------------------------
+
+describe('checkRaceDnf', () => {
+  it('returns null when not crashed (running race)', () => {
+    expect(checkRaceDnf({ running: true }, false)).toBe(null);
+  });
+
+  it('returns null when crashed but race not running (lap not started)', () => {
+    expect(checkRaceDnf({ running: false }, true)).toBe(null);
+  });
+
+  it('returns { reason } when crashed and running', () => {
+    const result = checkRaceDnf({ running: true }, true);
+    expect(result).not.toBe(null);
+    expect(typeof result.reason).toBe('string');
+  });
+
+  it('reason string contains DNF', () => {
+    const result = checkRaceDnf({ running: true }, true);
+    expect(result.reason).toContain('DNF');
+  });
+
+  it('reason string contains crashed', () => {
+    const result = checkRaceDnf({ running: true }, true);
+    expect(result.reason).toContain('crashed');
   });
 });
