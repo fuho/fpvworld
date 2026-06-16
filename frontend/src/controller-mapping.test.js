@@ -77,6 +77,35 @@ describe('ROLE_ACTIONS lookup table', () => {
 });
 
 // ---------------------------------------------------------------------------
+// ROLE_ACTIONS completeness — 6 sprint-feature roles
+// ---------------------------------------------------------------------------
+
+describe('ROLE_ACTIONS completeness — view panels & modes', () => {
+  const expectedRoles = [
+    ['photoMode', 'togglePhotoMode'],
+    ['renderQuality', 'toggleRenderQuality'],
+    ['stepResponseView', 'toggleStepResponseView'],
+    ['spectralView', 'toggleSpectralView'],
+    ['coursePicker', 'openCoursePicker'],
+    ['replayPanel', 'toggleReplayPanel'],
+  ];
+
+  for (const [role, action] of expectedRoles) {
+    it(`ROLE_ACTIONS.${role} === '${action}'`, () => {
+      expect(ROLE_ACTIONS[role]).toBe(action);
+    });
+
+    it(`${role} is present in BUTTON_ROLES`, () => {
+      expect(BUTTON_ROLES).toContain(role);
+    });
+
+    it(`${role} is present in AXIS_ROLES`, () => {
+      expect(AXIS_ROLES).toContain(role);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Role set/save/load round-trip
 // ---------------------------------------------------------------------------
 

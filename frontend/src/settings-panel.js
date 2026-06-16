@@ -39,6 +39,8 @@ export const SETTINGS_SCHEMA = [
   { id: 'a11yPalette',   kind: 'exact', key: LS_KEY_PALETTE, label: 'Colorblind palette', owner: 'a11y.js', safe: true },
   // --- FPV camera -------------------------------------------------------------
   { id: 'fpvFilter', kind: 'exact', key: 'fpv_filter_mode', label: 'FPV camera filter mode', owner: 'fpv-filter.js', safe: true },
+  // --- Keyboard --------------------------------------------------------------
+  { id: 'keybindings', kind: 'exact', key: 'fpvsim.keybindings', label: 'Custom key bindings', owner: 'keymap-view.js', safe: true },
   // --- Controller -------------------------------------------------------------
   { id: 'controllerMapping', kind: 'prefix', key: 'controller_mapping_', label: 'Controller mappings', owner: 'controller-mapping.js', safe: true },
   // --- Tuning -----------------------------------------------------------------

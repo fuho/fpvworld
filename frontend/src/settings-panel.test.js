@@ -208,3 +208,39 @@ describe('export -> import round-trip', () => {
     expect(r.error).toMatch(/json/i);
   });
 });
+
+describe('keybindings round-trip', () => {
+  const KB_KEY = 'fpvsim.keybindings';
+  const KB_VALUE = '{"KeyA":"toggleArm"}';
+
+  it('buildExport captures fpvsim.keybindings', () => {
+    const s = makeStorage({ [KB_KEY]: KB_VALUE });
+    const payload = buildExport(s);
+    expect(payload.data[KB_KEY]).toBe(KB_VALUE);
+  });
+
+  it('applyImport restores fpvsim.keybindings into a fresh store', () => {
+    const src = makeStorage({ [KB_KEY]: KB_VALUE });
+    const exported = buildExport(src);
+    const dest = makeStorage();
+    const parsed = validateImport(exported);
+    expect(parsed.ok).toBe(true);
+    applyImport(parsed, dest);
+    expect(dest.getItem(KB_KEY)).toBe(KB_VALUE);
+  });
+
+  it('resetAllSettings removes fpvsim.keybindings', () => {
+    const s = makeStorage({ [KB_KEY]: KB_VALUE });
+    resetAllSettings(s);
+    expect(s.getItem(KB_KEY)).toBeNull();
+  });
+
+  it('collectSettings includes a group with id "keybindings" when the key is present', () => {
+    const s = makeStorage({ [KB_KEY]: KB_VALUE });
+    const groups = collectSettings(s);
+    const kbGroup = groups.find(g => g.id === 'keybindings');
+    expect(kbGroup).toBeDefined();
+    expect(kbGroup.count).toBe(1);
+    expect(kbGroup.keys).toContain(KB_KEY);
+  });
+});
