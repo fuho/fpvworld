@@ -434,6 +434,11 @@ async function boot() {
 
   const layout = buildWorldLayout(sim.get_terrain());
   renderer.scene.add(layout.group);
+  if (layout.inlandLakes) {
+    for (const lake of layout.inlandLakes) {
+      renderer.scene.add(lake.group);
+    }
+  }
   renderer.setLinkWorld({
     station: { x: 0, y: 0, z: sim.get_launch_pad().top_m },
     colliders: layout.colliders,

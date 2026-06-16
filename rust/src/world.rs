@@ -92,6 +92,31 @@ impl LaunchPad {
     }
 }
 
+/// An inland lake sitting at its own surface height, independent of the global
+/// ocean level. The lake occupies a circular disk in the x-y plane; the
+/// physics engine checks these regions per contact point so a touchdown inside
+/// the disk at or below the lake surface triggers a splash (crash) even when
+/// the terrain height is above the global `water_level_m`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LakeRegion {
+    /// Lake centre, physics frame (x east, y north).
+    pub cx: f64,
+    pub cy: f64,
+    /// Horizontal radius of the lake disk, meters.
+    pub radius_m: f64,
+    /// Water surface elevation, meters. Set slightly above the terrain basin
+    /// floor to avoid z-fighting between the lake mesh and the ground.
+    pub surface_z: f64,
+}
+
+impl LakeRegion {
+    /// True when the point (x, y) falls within the lake disk.
+    #[inline]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        (x - self.cx).hypot(y - self.cy) <= self.radius_m
+    }
+}
+
 /// Heightfield terrain: a square grid of heights centered on the origin,
 /// sampled bilinearly. Physics and the renderer read the same grid, so the
 /// surface you see is exactly the surface you collide with.
@@ -105,9 +130,13 @@ pub struct Terrain {
     pub samples: usize,
     /// Row-major heights: index iy * samples + ix; x and y from -size/2.
     pub heights: Vec<f32>,
-    /// Sea surface height: the renderer draws the water plane here and a
-    /// touchdown on terrain below it counts as a splash.
+    /// Global ocean surface height: the renderer draws the world water plane
+    /// here and a touchdown on terrain below it counts as a splash.
     pub water_level_m: f64,
+    /// Inland lake regions, each at their own local surface height. A contact
+    /// point inside any region triggers a splash when the contact z is below
+    /// that region's surface_z, regardless of the global water_level_m.
+    pub lakes: Vec<LakeRegion>,
 }
 
 fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
@@ -171,14 +200,47 @@ impl Terrain {
                 heights.push(Self::analytic_height(x, y) as f32);
             }
         }
-        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M }
+        // One inland mountain lake sits in the real basin at (-96, -108) where
+        // the terrain floor dips to ~0.08 m — well above the ocean but still a
+        // closed bowl surrounded by higher ground. Surface is 0.25 m above the
+        // floor to give the lake mesh a clear geometric gap with the ground
+        // underneath (avoids z-fighting). Radius 14 m covers the contiguous
+        // sub-0.5 m basin area; the rim is at 0.5–2 m so the shoreline reads
+        // naturally without the water plane spilling onto dryland.
+        let lakes = vec![LakeRegion {
+            cx: -96.0,
+            cy: -108.0,
+            radius_m: 14.0,
+            surface_z: 0.33,
+        }];
+        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M, lakes }
     }
 
     /// Flat terrain (z = 0 everywhere): the default for engines used on
     /// their own, and identical to the pre-terrain ground plane. The water
     /// table sits far below so nothing ever splashes.
     pub fn flat() -> Self {
-        Self { size_m: 2.0, spacing_m: 1.0, samples: 3, heights: vec![0.0; 9], water_level_m: -100.0 }
+        Self {
+            size_m: 2.0,
+            spacing_m: 1.0,
+            samples: 3,
+            heights: vec![0.0; 9],
+            water_level_m: -100.0,
+            lakes: Vec::new(),
+        }
+    }
+
+    /// Returns the effective water surface height at (x, y) for splash
+    /// detection. Inside an inland lake region the lake's own surface_z is
+    /// returned; everywhere else the global ocean `water_level_m` applies.
+    /// A contact is a splash when the contact z is below this value.
+    pub fn splash_level_at(&self, x: f64, y: f64) -> f64 {
+        for lake in &self.lakes {
+            if lake.contains(x, y) {
+                return lake.surface_z;
+            }
+        }
+        self.water_level_m
     }
 
     /// Bilinear surface height; coordinates clamp to the terrain edge.
@@ -772,5 +834,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Inland lake region tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_lake_region_contains() {
+        let lake = LakeRegion { cx: 10.0, cy: 20.0, radius_m: 5.0, surface_z: 1.0 };
+        // Centre is inside.
+        assert!(lake.contains(10.0, 20.0));
+        // Point exactly on the edge is inside (<=).
+        assert!(lake.contains(15.0, 20.0));
+        // Just outside is not.
+        assert!(!lake.contains(15.01, 20.0));
+        // Diagonal at sqrt(25+25) ≈ 7.07 > 5 is outside.
+        assert!(!lake.contains(15.0, 25.0));
+    }
+
+    #[test]
+    fn test_splash_level_at_returns_ocean_outside_lake() {
+        let t = Terrain::generate(600.0, 2.0);
+        // The spawn pad at (0, 0) is well away from any lake.
+        assert!(
+            (t.splash_level_at(0.0, 0.0) - t.water_level_m).abs() < 1e-9,
+            "splash level outside a lake must equal the global ocean level"
+        );
+        // Open sea (clamped) also uses the global level.
+        assert!(
+            (t.splash_level_at(400.0, 0.0) - t.water_level_m).abs() < 1e-9,
+            "splash level over open sea must equal global water level"
+        );
+    }
+
+    #[test]
+    fn test_splash_level_at_returns_lake_surface_inside() {
+        let t = Terrain::generate(600.0, 2.0);
+        // The single lake is at (-96, -108) with surface_z = 0.33.
+        assert_eq!(t.lakes.len(), 1, "generated terrain must have exactly one inland lake");
+        let lake = &t.lakes[0];
+        let inside_z = t.splash_level_at(lake.cx, lake.cy);
+        assert!(
+            (inside_z - lake.surface_z).abs() < 1e-9,
+            "splash level at lake centre must be the lake surface, got {inside_z}"
+        );
+        // A point just outside the radius reverts to the global ocean level.
+        let just_outside_x = lake.cx + lake.radius_m + 0.1;
+        let outside_z = t.splash_level_at(just_outside_x, lake.cy);
+        assert!(
+            (outside_z - t.water_level_m).abs() < 1e-9,
+            "splash level just outside lake must be ocean level, got {outside_z}"
+        );
+    }
+
+    #[test]
+    fn test_lake_surface_above_basin_floor() {
+        // The lake surface must sit above (or at) the terrain floor at the
+        // lake centre — it should never be lower than the ground it floats on.
+        let t = Terrain::generate(600.0, 2.0);
+        for lake in &t.lakes {
+            let floor = t.height_at(lake.cx, lake.cy);
+            assert!(
+                lake.surface_z > floor,
+                "lake surface ({:.3}) must be above terrain floor ({:.3}) at ({:.0},{:.0})",
+                lake.surface_z, floor, lake.cx, lake.cy
+            );
+        }
+    }
+
+    #[test]
+    fn test_lake_is_inland_not_open_sea() {
+        // The lake centre must be inside the island rim (r < SHORE_START_M)
+        // and above the global ocean floor (not part of the clamp band).
+        let t = Terrain::generate(600.0, 2.0);
+        for lake in &t.lakes {
+            let r = lake.cx.hypot(lake.cy);
+            assert!(
+                r < SHORE_START_M,
+                "lake at ({:.0},{:.0}) is outside the island rim at r={:.0}",
+                lake.cx, lake.cy, r
+            );
+            // The terrain at the lake centre must be above the deep sea floor.
+            let floor = t.height_at(lake.cx, lake.cy);
+            assert!(
+                floor > SEA_FLOOR_M + 5.0,
+                "lake centre is on the deep seafloor, not an inland basin: h={floor}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_flat_terrain_has_no_lakes() {
+        let t = Terrain::flat();
+        assert!(t.lakes.is_empty(), "flat() test terrain must have no lake regions");
+        // And splash level everywhere equals the (very low) water table.
+        assert_eq!(t.splash_level_at(0.0, 0.0), t.water_level_m);
     }
 }

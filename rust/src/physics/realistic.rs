@@ -1288,11 +1288,16 @@ impl RealisticPhysics {
             let depth = ground - world.z;
             if depth > 0.0 {
                 max_depth = max_depth.max(depth);
+                // Splash when the contact hits terrain that is under the
+                // effective water surface at this (x, y): either the global
+                // ocean (ground < water_level_m) or an inland lake whose own
+                // surface_z is above the terrain floor at that point.
+                let splash_level = self.terrain.splash_level_at(world.x, world.y);
                 contacts.push(Contact {
                     r,
                     n: self.terrain.normal_at(world.x, world.y),
                     prop: p.prop,
-                    splash: ground < self.terrain.water_level_m,
+                    splash: ground < splash_level,
                 });
             }
             if let Some(hit) =
@@ -3985,5 +3990,67 @@ mod tests {
             roll_rate_deg_s > 100.0,
             "acro full roll should produce high roll rate, got {roll_rate_deg_s:.1} deg/s"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Inland lake splash tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_inland_lake_soft_touch_crashes() {
+        // A very gentle touch-down (soft enough to survive on dry land) must
+        // still crash when it happens inside the inland lake region, because
+        // the terrain under the lake is below the lake's own surface_z.
+        let terrain = std::rc::Rc::new(Terrain::generate(600.0, 2.0));
+        assert_eq!(terrain.lakes.len(), 1, "generated terrain must have one lake");
+        let lake = &terrain.lakes[0];
+
+        // Drop gently into the lake centre.  The terrain floor there is ~0.08 m,
+        // the lake surface is 0.33 m; the craft starts just above the surface.
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.set_terrain(terrain.clone());
+        p.state.position = DVec3::new(lake.cx, lake.cy, lake.surface_z + 0.3);
+        p.state.linear_velocity = DVec3::new(0.0, 0.0, -0.5); // soft landing
+        let idle = ControllerInput::default();
+        for _ in 0..2000 {
+            p.step(0.001, &idle);
+        }
+        assert!(p.get_state().crashed, "a touch-down inside the inland lake must crash");
+    }
+
+    #[test]
+    fn test_outside_lake_soft_touch_survives() {
+        // The exact same soft landing well away from the lake (on dry land)
+        // must NOT crash — verifying the lake check is localised, not global.
+        let terrain = std::rc::Rc::new(Terrain::generate(600.0, 2.0));
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.set_terrain(terrain.clone());
+        // Spawn pad at origin: flat, dry, guaranteed safe.
+        let ground = terrain.height_at(0.0, 0.0);
+        p.state.position = DVec3::new(0.0, 0.0, ground + 0.3);
+        p.state.linear_velocity = DVec3::new(0.0, 0.0, -0.5);
+        let idle = ControllerInput::default();
+        for _ in 0..2000 {
+            p.step(0.001, &idle);
+        }
+        assert!(!p.get_state().crashed, "a soft landing on the spawn pad must not crash");
+    }
+
+    #[test]
+    fn test_ocean_splash_still_crashes() {
+        // Regression: the existing open-sea crash must still work after the
+        // per-lake change.
+        let terrain = std::rc::Rc::new(Terrain::generate(600.0, 2.0));
+        let sea_ground = terrain.height_at(0.0, 295.0);
+        assert!(sea_ground < terrain.water_level_m, "sanity: (0,295) should be open sea");
+        let mut p = RealisticPhysics::new(create_micro_whoop_config());
+        p.set_terrain(terrain.clone());
+        p.state.position = DVec3::new(0.0, 295.0, sea_ground + 0.3);
+        p.state.linear_velocity = DVec3::new(0.0, 0.0, -0.5);
+        let idle = ControllerInput::default();
+        for _ in 0..2000 {
+            p.step(0.001, &idle);
+        }
+        assert!(p.get_state().crashed, "open-sea splashdown must still crash (regression)");
     }
 }

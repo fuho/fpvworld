@@ -206,6 +206,14 @@ async function main() {
     layout = buildWorldLayout(sim.get_terrain());
   }
   renderer.scene.add(layout.group);
+  // Inland lake surfaces must be added directly to the scene — they are
+  // transparent meshes that must render after the opaque terrain, so they
+  // cannot be merged into the static draw-call bucket.
+  if (layout.inlandLakes) {
+    for (const lake of layout.inlandLakes) {
+      renderer.scene.add(lake.group);
+    }
+  }
   const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
   console.log(`World layout: ${colliderCount} colliders live in the physics`);
   window.fpvShowcaseColliders = layout.colliders;
