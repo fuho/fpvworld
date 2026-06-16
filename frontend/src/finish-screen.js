@@ -13,6 +13,7 @@
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
 import { medalFor, nextTierDelta } from './training.js';
+import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 
 let overlayEl = null;
 let _dismissTimer = null;
@@ -35,7 +36,10 @@ const MAX_LB_ROWS = 3;
  *   mode       {string}          RaceMode value ('time_trial'|'n_laps'|'gate_rush').
  *   lapCount   {number}          Number of laps completed.
  *   leaderboard {Array<{name:string, lapMs:number}>}  Optional leaderboard entries.
- * @param {Function} onDismiss  Called once when the overlay is dismissed.
+ *   courseCtx  {object|undefined} Course context for Retry/Next buttons:
+ *                                 { courseName, gates, modeConfig, tiers }
+ *                                 If omitted, Retry/Next buttons are not shown.
+ * @param {Function} onDismiss  Called once when the overlay is dismissed (Continue path).
  */
 export function showFinishScreen(result, onDismiss) {
   hideFinishScreen(); // clean up any previous instance
@@ -107,7 +111,7 @@ function _modeLabel(mode, lapCount) {
  * @returns {HTMLElement}
  */
 function _buildOverlay(result, onDismiss) {
-  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null } = result;
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx } = result;
 
   const el = document.createElement('div');
   el.id = 'finish-screen';
@@ -268,22 +272,64 @@ function _buildOverlay(result, onDismiss) {
     });
   }
 
-  // --- Continue button ---
+  // --- Action buttons (Continue, Retry, Next course) ---
   const btnDiv = document.createElement('div');
-  const btn = document.createElement('button');
-  btn.textContent = 'Continue';
-  Object.assign(btn.style, {
-    background: '#22224a',
-    color: '#cfe3ff',
-    border: '1px solid #3a3a6a',
-    borderRadius: '6px',
-    padding: '8px 28px',
-    fontSize: '14px',
-    fontFamily: 'inherit',
-    cursor: 'pointer',
+  Object.assign(btnDiv.style, {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '6px',
     marginBottom: '10px',
-    letterSpacing: '0.08em',
   });
+
+  const _makeBtn = (text, primary = false) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    Object.assign(b.style, {
+      background: primary ? '#1a3a5c' : '#22224a',
+      color: primary ? '#00e0ff' : '#cfe3ff',
+      border: `1px solid ${primary ? '#00e0ff' : '#3a3a6a'}`,
+      borderRadius: '6px',
+      padding: '8px 28px',
+      fontSize: '14px',
+      fontFamily: 'inherit',
+      cursor: 'pointer',
+      letterSpacing: '0.08em',
+      minWidth: '180px',
+    });
+    return b;
+  };
+
+  // Retry this course (re-arm exact same course + mode).
+  if (!dnf && courseCtx) {
+    const retryBtn = _makeBtn('Retry this course', true);
+    retryBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      _cleanup(null); // dismiss without calling onDismiss (we're re-arming, not freeing)
+      const armRace = typeof window !== 'undefined' && window.fpvArmRace;
+      if (armRace) {
+        armRace(courseCtx.courseName, courseCtx.gates, courseCtx.modeConfig, courseCtx.tiers);
+      }
+    });
+    btnDiv.appendChild(retryBtn);
+  }
+
+  // Next course (open the course picker).
+  if (!dnf && courseCtx) {
+    const nextBtn = _makeBtn('Next course…');
+    nextBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      _cleanup(null);
+      // Open picker — this is always available as a global; avoids circular import.
+      if (typeof window !== 'undefined' && typeof window.fpvOpenCoursePicker === 'function') {
+        window.fpvOpenCoursePicker();
+      }
+    });
+    btnDiv.appendChild(nextBtn);
+  }
+
+  // Continue → free flight (always present).
+  const btn = _makeBtn('Continue');
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     onDismiss();
