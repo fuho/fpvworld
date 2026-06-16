@@ -7,6 +7,19 @@ export class WasmSimulation {
     add_controller(): number;
     add_drone(preset_name: string): number;
     add_drone_from_json(json: string): number;
+    /**
+     * Register the river segments produced by the JS river-trace so the
+     * physics knows where the river water surface is for splash detection.
+     *
+     * `json` is a JSON array of objects matching `RiverSegment`:
+     *   `[{ cx, cy, half_along, half_across, yaw_rad, surface_z }, ...]`
+     *
+     * This replaces any previously registered river segments. Call once after
+     * `buildWorldLayout` has traced the river; drones spawned later inherit the
+     * river automatically via the shared terrain reference.
+     * Returns the number of segments registered.
+     */
+    add_river_segments(json: string): number;
     arm_drone(drone_id: number): void;
     bind_controller(controller_id: number, drone_id: number): boolean;
     disarm_drone(drone_id: number): void;
@@ -119,6 +132,7 @@ export interface InitOutput {
     readonly wasmsimulation_add_controller: (a: number) => number;
     readonly wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmsimulation_add_river_segments: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_arm_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];

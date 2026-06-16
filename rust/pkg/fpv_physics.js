@@ -45,6 +45,29 @@ export class WasmSimulation {
         return ret[0] >>> 0;
     }
     /**
+     * Register the river segments produced by the JS river-trace so the
+     * physics knows where the river water surface is for splash detection.
+     *
+     * `json` is a JSON array of objects matching `RiverSegment`:
+     *   `[{ cx, cy, half_along, half_across, yaw_rad, surface_z }, ...]`
+     *
+     * This replaces any previously registered river segments. Call once after
+     * `buildWorldLayout` has traced the river; drones spawned later inherit the
+     * river automatically via the shared terrain reference.
+     * Returns the number of segments registered.
+     * @param {string} json
+     * @returns {number}
+     */
+    add_river_segments(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_add_river_segments(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * @param {number} drone_id
      */
     arm_drone(drone_id) {

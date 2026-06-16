@@ -112,6 +112,7 @@ let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
 let minimapPois = null;    // points-of-interest (island scene only; null elsewhere)
 let minimapLakes = null;   // inland lakes {cx,cy,radius_m} drawn on the radar
+let minimapRiver = null;   // {pts,waterfalls} river centerline for the radar
 // --- Race loop epic state ---
 let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
@@ -217,6 +218,13 @@ async function main() {
     layout = buildWorldLayout(sim.get_terrain());
     minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
   }
+  // River centerline for the radar: segment centres make a robust [[x,y]] poly.
+  if (layout.riverSegments && layout.riverSegments.length) {
+    minimapRiver = {
+      pts: layout.riverSegments.map((s) => [s.cx, s.cy]),
+      waterfalls: layout.waterfalls || [],
+    };
+  }
   renderer.scene.add(layout.group);
   // Inland lake surfaces must be added directly to the scene — they are
   // transparent meshes that must render after the opaque terrain, so they
@@ -228,6 +236,13 @@ async function main() {
   }
   const colliderCount = sim.set_world_colliders(JSON.stringify(layout.colliders));
   console.log(`World layout: ${colliderCount} colliders live in the physics`);
+  // Register river splash bodies with the sim (guarded: needs the rebuilt wasm
+  // exposing add_river_segments; a stale wasm just skips river splash).
+  if (layout.riverSegments && layout.riverSegments.length
+      && typeof sim.add_river_segments === 'function') {
+    sim.add_river_segments(JSON.stringify(layout.riverSegments));
+    console.log(`Rivers: ${layout.riverSegments.length} splash segments live`);
+  }
   window.fpvShowcaseColliders = layout.colliders;
   window.fpvWorldDebug = layout.debug;
 
@@ -492,8 +507,9 @@ function runFrame(now) {
       setArmed(false);
     }
     if (!isArmed() && activeState.armed) {
-      // Just became armed: first-arm tip
+      // Just became armed: first-arm tip + first-flight coachmarks (panels)
       triggerTipsEvent('first_arm');
+      triggerTipsEvent('first_flight');
     }
     if (activeState.crashed && !getWasCrashed()) {
       flashCrash();
@@ -695,6 +711,7 @@ function runFrame(now) {
       (session) => {
         const elapsedMs = session.progress.elapsedMs;
         saveDrillBest(session.stage.id, elapsedMs);
+        triggerTipsEvent('first_pass'); // first drill pass: profile/course-picker coachmarks
         flashBanner('training-pass', `Drill complete! Time: ${(elapsedMs / 1000).toFixed(1)}s`);
         // Record in career profile
         if (!playerProfile) playerProfile = loadProfile();
@@ -755,7 +772,7 @@ function runFrame(now) {
   renderer.renderDebug();
   // Corner radar overlay (no-op while toggled off): centers on the active
   // drone and plots the other craft, gates, pad, and the island shore.
-  drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois, minimapLakes);
+  drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois, minimapLakes, minimapRiver);
 }
 
 // Guard the loop body so a Rust panic (RuntimeError: unreachable) or any

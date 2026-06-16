@@ -7,6 +7,7 @@ export const parse_blackbox: (a: number, b: number) => [number, number, number];
 export const wasmsimulation_add_controller: (a: number) => number;
 export const wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
 export const wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];
+export const wasmsimulation_add_river_segments: (a: number, b: number, c: number) => [number, number, number];
 export const wasmsimulation_arm_drone: (a: number, b: number) => [number, number];
 export const wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
 export const wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
