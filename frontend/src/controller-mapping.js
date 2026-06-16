@@ -67,6 +67,8 @@ export const ROLE_ACTIONS = {
   help: 'toggleHelp',
   tutorial: 'toggleTutorial',
   keymapView: 'toggleKeymapView',
+  // --- Cinematic director + render quality -----------------------------------
+  cineCapture: 'cineCapture',
   // --- View panels & modes ---------------------------------------------------
   photoMode: 'togglePhotoMode',
   renderQuality: 'toggleRenderQuality',

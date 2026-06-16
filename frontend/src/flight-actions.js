@@ -43,6 +43,8 @@ import { toggleAudioMaster } from './audio-master.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
+import { triggerCineCapture } from './cine-director.js';
+import { toggleRqPresetPanel, updateFpsBadge } from './render-quality.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -281,12 +283,31 @@ export function handleActions(mergedActions, ctx) {
     toggleWeatherPanel();
   }
 
-  // Render-quality / post-FX panel (Q key).
+  // Render-quality preset panel (Q key). The new render-quality.js panel
+  // replaces the old sky.js panel exposure in window.fpvRqPanel; both are
+  // toggled so a warm upgrade with the old panel still open just re-toggles it.
   if (mergedActions.toggleRenderQuality) {
+    toggleRqPresetPanel();
+    // Legacy fallback (wave-1 sky panel still mounted in some boot paths).
     if (typeof window !== 'undefined' && window.fpvRqPanel) {
       window.fpvRqPanel.toggle();
     }
   }
+
+  // Cinematic capture: replay last flight through cine cam + bloom → screenshot.
+  if (mergedActions.cineCapture) {
+    triggerCineCapture({
+      renderer,
+      replayPlayer:   ctx.replayPlayer,
+      replayRecorder: ctx.replayRecorder,
+      getLabel: () => droneManagerCtx.getDroneName(activeDroneId),
+      loopState,
+    });
+  }
+
+  // Keep the FPS badge in the rq-preset panel up-to-date each frame a UI
+  // event fires (cheap — just reads the already-computed perf snapshot).
+  updateFpsBadge();
 
   if (mergedActions.cycleWeather) {
     flashBanner('weather', `Weather: ${cycleWeather()}`);

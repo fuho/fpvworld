@@ -57,6 +57,8 @@ export const SETTINGS_SCHEMA = [
   { id: 'audiolabSnapshots', kind: 'exact', key: 'fpvsim.audiolab.snapshots', label: 'AudioLab snapshots', owner: 'audiolab/main.js', safe: true },
   { id: 'audiolabPresets', kind: 'exact', key: 'fpvsim.audiolab.presets', label: 'AudioLab presets', owner: 'audiolab/main.js', safe: true },
   { id: 'audiolabTakeover', kind: 'exact', key: 'fpvsim.audiolab.takeover', label: 'AudioLab soft-takeover', owner: 'audiolab/main.js', safe: true },
+  // --- Render quality --------------------------------------------------------
+  { id: 'renderQualityPreset', kind: 'exact', key: 'fpvsim.renderQualityPreset', label: 'Render quality preset (Low/Med/High)', owner: 'render-quality.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.
