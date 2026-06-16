@@ -12,6 +12,7 @@
 
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
+import { medalFor, nextTierDelta } from './training.js';
 
 let overlayEl = null;
 let _dismissTimer = null;
@@ -199,6 +200,40 @@ function _buildOverlay(result, onDismiss) {
     });
   }
 
+  // --- Medal display (optional, requires result.tiers + result.lapMs) ---
+  const medalDiv = document.createElement('div');
+  if (!dnf && result.tiers) {
+    const medal = medalFor(lapMs, result.tiers);
+    const MEDAL_LABEL = { gold: '🥇 GOLD', silver: '🥈 SILVER', bronze: '🥉 BRONZE' };
+    const MEDAL_COLOR = { gold: '#ffd700', silver: '#c0c0c0', bronze: '#cd7f32' };
+    if (medal) {
+      medalDiv.textContent = MEDAL_LABEL[medal];
+      Object.assign(medalDiv.style, {
+        fontSize: '22px',
+        fontWeight: 'bold',
+        color: MEDAL_COLOR[medal],
+        letterSpacing: '0.1em',
+        marginBottom: '8px',
+      });
+    }
+    const next = nextTierDelta(lapMs, result.tiers);
+    if (next) {
+      const subDiv = document.createElement('div');
+      const deltaSec = (next.delta / 1000).toFixed(2);
+      subDiv.textContent = `${deltaSec}s off ${next.nextMedal}`;
+      Object.assign(subDiv.style, {
+        fontSize: '13px',
+        color: '#8a9cc0',
+        marginBottom: medal ? '6px' : '14px',
+        fontStyle: 'italic',
+      });
+      medalDiv.appendChild(subDiv);
+    }
+    if (medal) {
+      Object.assign(medalDiv.style, { marginBottom: '14px' });
+    }
+  }
+
   // --- Leaderboard (up to MAX_LB_ROWS rows) ---
   const lbSection = document.createElement('div');
   const rows = leaderboard.slice(0, MAX_LB_ROWS);
@@ -273,6 +308,7 @@ function _buildOverlay(result, onDismiss) {
   el.appendChild(modeDiv);
   el.appendChild(timeDiv);
   el.appendChild(deltaDiv);
+  if (medalDiv.childNodes.length > 0 || medalDiv.textContent) el.appendChild(medalDiv);
   if (rows.length > 0) el.appendChild(lbSection);
   el.appendChild(btnDiv);
   el.appendChild(hintDiv);

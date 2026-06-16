@@ -14,15 +14,44 @@
 // in headless vitest. DOM work is deferred until startTraining() is called.
 
 // ---------------------------------------------------------------------------
+// Medal helpers — pure, exported, fully headless-testable
+// ---------------------------------------------------------------------------
+
+/// Medal thresholds. Each tier has a `max` value (inclusive upper bound).
+/// For time-based drills (lower is better): bronze/silver/gold thresholds are
+/// completion times in ms — a lower time earns a higher medal.
+/// Convention: { bronze: maxMs, silver: maxMs, gold: maxMs }
+/// Returns 'gold'|'silver'|'bronze'|null.
+export function medalFor(value, tiers) {
+  if (!tiers || typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (typeof tiers.gold === 'number' && value <= tiers.gold) return 'gold';
+  if (typeof tiers.silver === 'number' && value <= tiers.silver) return 'silver';
+  if (typeof tiers.bronze === 'number' && value <= tiers.bronze) return 'bronze';
+  return null;
+}
+
+/// Next-tier info: what medal is next and how far away?
+/// Returns { nextMedal: string, delta: number } or null if already gold or no tiers.
+export function nextTierDelta(value, tiers) {
+  if (!tiers || typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const current = medalFor(value, tiers);
+  if (current === 'gold') return null;
+  if (current === 'silver') return { nextMedal: 'gold', delta: value - tiers.gold };
+  if (current === 'bronze') return { nextMedal: 'silver', delta: value - tiers.silver };
+  // no medal yet
+  if (typeof tiers.bronze === 'number') return { nextMedal: 'bronze', delta: value - tiers.bronze };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Stage list (DATA-DRIVEN — add stages here, never write new evaluator code
 // for basic objective types; extend EvalType if a genuinely new mechanic arrives)
 // ---------------------------------------------------------------------------
 
 export const EvalType = {
   HOVER_HOLD: 'hover_hold',    // stay inside an altitude band for N seconds
-  // Future drill types go here — each needs a matching branch in evaluateDrillObjective()
-  // GATE_PASS: 'gate_pass',
-  // SPEED_BURST: 'speed_burst',
+  GATE_PASS: 'gate_pass',      // fly through N gates within a time limit
+  SPEED_BURST: 'speed_burst',  // sustain speed above threshold for N seconds
 };
 
 /// The complete ordered stage list. Each stage is self-contained data.
@@ -45,21 +74,52 @@ export const DRILL_STAGES = [
       holdDurationMs: 5000,  // how long the pilot must stay in-band
       timeLimitMs: 60000,    // hard time limit (failure if not completed)
     },
+    tiers: { gold: 8000, silver: 15000, bronze: 30000 },  // ms to complete
     tips: [
       'Use Angle mode (aux1) — the drone self-levels, making hover much easier.',
       'Raise throttle gently until the drone lifts, then find the hover point.',
       'Small corrections beat big ones — hover is 90% throttle control.',
     ],
   },
-  // ---- future stages (data-only placeholders; engine already understands them) ----
-  // {
-  //   id: 'hover_hold_2',
-  //   title: 'Hover Hold — tighter band',
-  //   brief: 'Hold inside a ±0.25 m band at 2 m for 8 seconds.',
-  //   evalType: EvalType.HOVER_HOLD,
-  //   params: { targetAltM: 2.0, bandHalfM: 0.25, holdDurationMs: 8000, timeLimitMs: 90000 },
-  //   tips: ['Tiny throttle nudges only.', 'Watch the altitude readout.', 'Breathe.'],
-  // },
+  {
+    id: 'hover_hold_2',
+    title: 'Hover Hold — Precision',
+    brief: 'Hold inside a tight ±0.25 m band at 2 m for 8 seconds.',
+    evalType: EvalType.HOVER_HOLD,
+    params: { targetAltM: 2.0, bandHalfM: 0.25, holdDurationMs: 8000, timeLimitMs: 90000 },
+    tiers: { gold: 12000, silver: 25000, bronze: 50000 },
+    tips: [
+      'Tiny throttle nudges only — overshoot and you restart the hold timer.',
+      'Watch the altitude readout in the corner, not the drone itself.',
+      'Breathe — tension makes your inputs jerky.',
+    ],
+  },
+  {
+    id: 'gate_pass_1',
+    title: 'Gate Sprint',
+    brief: 'Fly through 5 gates within 30 seconds.',
+    evalType: EvalType.GATE_PASS,
+    params: { requiredGates: 5, timeLimitMs: 30000 },
+    tiers: { gold: 10000, silver: 18000, bronze: 28000 },
+    tips: [
+      'Aim for the center of each gate — clipping an edge counts as a miss.',
+      'Maintain momentum between gates rather than stopping to re-aim.',
+      'Look ahead to the next gate before you clear the current one.',
+    ],
+  },
+  {
+    id: 'speed_burst_1',
+    title: 'Speed Burst',
+    brief: 'Sustain 8 m/s airspeed for 3 seconds.',
+    evalType: EvalType.SPEED_BURST,
+    params: { minSpeedMs: 8.0, holdDurationMs: 3000, timeLimitMs: 30000 },
+    tiers: { gold: 5000, silver: 10000, bronze: 20000 },
+    tips: [
+      'Push forward stick in Acro mode for maximum acceleration.',
+      'Pick a long straight line — turns bleed speed.',
+      'Full throttle into the wind gives less airspeed than flying with it.',
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -140,6 +200,122 @@ export function evaluateHoverHold(state, params, progress, dtMs) {
   };
 }
 
+/// Evaluate a gate-pass drill: pilot must accumulate N gate passes within timeLimitMs.
+/// State must include state.gatesPassedThisFrame (number, 0 or more, set by physics/render layer).
+/// Since the drill is headless-testable, gatesPassedThisFrame defaults to 0 if absent.
+///
+/// params: { requiredGates: number, timeLimitMs: number }
+/// progress: { elapsedMs, gatesPassed }
+/// returns: { status, gatesPassed, requiredGates, elapsedMs, fraction }
+export function evaluateGatePass(state, params, progress, dtMs) {
+  const { requiredGates, timeLimitMs } = params;
+
+  progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+  progress.gatesPassed = (progress.gatesPassed || 0);
+
+  if (state.crashed) {
+    return {
+      status: 'fail',
+      gatesPassed: progress.gatesPassed,
+      requiredGates,
+      elapsedMs: progress.elapsedMs,
+      fraction: Math.min(1, progress.gatesPassed / requiredGates),
+    };
+  }
+
+  if (progress.elapsedMs >= timeLimitMs) {
+    return {
+      status: 'fail',
+      gatesPassed: progress.gatesPassed,
+      requiredGates,
+      elapsedMs: progress.elapsedMs,
+      fraction: Math.min(1, progress.gatesPassed / requiredGates),
+    };
+  }
+
+  // Count gates passed this frame (provided by physics/rendering layer).
+  const newPasses = (typeof state.gatesPassedThisFrame === 'number' && state.gatesPassedThisFrame > 0)
+    ? state.gatesPassedThisFrame
+    : 0;
+  progress.gatesPassed += newPasses;
+
+  if (progress.gatesPassed >= requiredGates) {
+    return {
+      status: 'pass',
+      gatesPassed: progress.gatesPassed,
+      requiredGates,
+      elapsedMs: progress.elapsedMs,
+      fraction: 1,
+    };
+  }
+
+  return {
+    status: 'active',
+    gatesPassed: progress.gatesPassed,
+    requiredGates,
+    elapsedMs: progress.elapsedMs,
+    fraction: Math.min(1, progress.gatesPassed / requiredGates),
+  };
+}
+
+/// Evaluate a speed-burst drill: sustain airspeed >= minSpeedMs for holdDurationMs.
+/// state.airspeedMs must be provided (m/s). Computed from linear_velocity by the caller.
+///
+/// params: { minSpeedMs: number, holdDurationMs: number, timeLimitMs: number }
+/// progress: { elapsedMs, holdMs, inBurst }
+/// returns: { status, holdMs, elapsedMs, inBurst, fraction }
+export function evaluateSpeedBurst(state, params, progress, dtMs) {
+  const { minSpeedMs, holdDurationMs, timeLimitMs } = params;
+
+  progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+
+  if (state.crashed) {
+    return {
+      status: 'fail',
+      holdMs: progress.holdMs || 0,
+      elapsedMs: progress.elapsedMs,
+      inBurst: false,
+      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+    };
+  }
+
+  if (progress.elapsedMs >= timeLimitMs) {
+    return {
+      status: 'fail',
+      holdMs: progress.holdMs || 0,
+      elapsedMs: progress.elapsedMs,
+      inBurst: false,
+      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+    };
+  }
+
+  const speed = typeof state.airspeedMs === 'number' ? state.airspeedMs : 0;
+  const inBurst = speed >= minSpeedMs;
+  progress.inBurst = inBurst;
+
+  if (inBurst) {
+    progress.holdMs = (progress.holdMs || 0) + dtMs;
+  }
+
+  if ((progress.holdMs || 0) >= holdDurationMs) {
+    return {
+      status: 'pass',
+      holdMs: progress.holdMs,
+      elapsedMs: progress.elapsedMs,
+      inBurst,
+      fraction: 1,
+    };
+  }
+
+  return {
+    status: 'active',
+    holdMs: progress.holdMs || 0,
+    elapsedMs: progress.elapsedMs,
+    inBurst,
+    fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+  };
+}
+
 /// Top-level dispatch — call this from the game loop.
 /// Dispatches to the right evaluator by evalType.
 /// Returns the same shape as evaluateHoverHold (extended per-type if needed).
@@ -147,6 +323,10 @@ export function evaluateDrillObjective(evalType, state, params, progress, dtMs) 
   switch (evalType) {
     case EvalType.HOVER_HOLD:
       return evaluateHoverHold(state, params, progress, dtMs);
+    case EvalType.GATE_PASS:
+      return evaluateGatePass(state, params, progress, dtMs);
+    case EvalType.SPEED_BURST:
+      return evaluateSpeedBurst(state, params, progress, dtMs);
     default:
       // Unknown eval type — treat as always-active (safe default for placeholders).
       return { status: 'active', holdMs: 0, elapsedMs: 0, inBand: false, fraction: 0 };
@@ -368,10 +548,31 @@ function _showResult(status, evalResult) {
   const elapsed = (evalResult.elapsedMs / 1000).toFixed(1);
   const isPass = status === 'pass';
 
+  // Medal computation (only on pass, use elapsedMs as the timed value).
+  const stage = _activeSession?.stage;
+  const tiers = stage?.tiers;
+  let medalHtml = '';
+  if (isPass && tiers) {
+    const medal = medalFor(evalResult.elapsedMs, tiers);
+    const MEDAL_EMOJI = { gold: '🥇', silver: '🥈', bronze: '🥉' };
+    if (medal) {
+      medalHtml = `<div class="tr-medal tr-medal-${medal}">${MEDAL_EMOJI[medal]} ${medal.toUpperCase()}</div>`;
+    }
+    const next = nextTierDelta(evalResult.elapsedMs, tiers);
+    if (next && !medal) {
+      const deltaSec = (next.delta / 1000).toFixed(1);
+      medalHtml = `<div class="tr-next-tier">${deltaSec}s off ${next.nextMedal}</div>`;
+    } else if (next && medal !== 'gold') {
+      const deltaSec = (next.delta / 1000).toFixed(1);
+      medalHtml += `<div class="tr-next-tier">${deltaSec}s off ${next.nextMedal}</div>`;
+    }
+  }
+
   card.innerHTML = `
     <div class="tr-result-badge ${isPass ? 'tr-pass' : 'tr-fail'}">
       ${isPass ? 'PASS' : 'FAIL'}
     </div>
+    ${medalHtml}
     <div class="tr-result-line">
       ${isPass
     ? `Held for ${holdsec}s in ${elapsed}s`
@@ -564,6 +765,23 @@ function _injectStyles() {
     }
     #training-overlay #tr-retry:hover,
     #training-overlay #tr-quit-result:hover { filter: brightness(1.12); }
+    #training-overlay .tr-medal {
+      text-align: center;
+      font-size: 28px;
+      font-weight: bold;
+      letter-spacing: 0.1em;
+      margin: 6px 0;
+    }
+    #training-overlay .tr-medal-gold   { color: #ffd700; }
+    #training-overlay .tr-medal-silver { color: #c0c0c0; }
+    #training-overlay .tr-medal-bronze { color: #cd7f32; }
+    #training-overlay .tr-next-tier {
+      text-align: center;
+      font-size: 11px;
+      color: #8a9cc0;
+      margin-bottom: 6px;
+      font-style: italic;
+    }
   `;
   document.head.appendChild(style);
 }
