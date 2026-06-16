@@ -378,6 +378,8 @@ function runFrame(now) {
   const currentTime = now / 1000;
   let frameDt = currentTime - lastTime;
   lastTime = currentTime;
+  // Drill evaluators read gatesPassedThisFrame; set inside the race block, read in training block.
+  let _drillGatePassThisFrame = 0;
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -566,6 +568,7 @@ function runFrame(now) {
 
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
+    if (event.passedGate !== null) _drillGatePassThisFrame = 1;
     if (event.lapCompleted && !raceFinished) {
       if (event.isBest) saveBestLap(droneName, event.lapMs);
       flashLap(event.lapMs, event.isBest);
@@ -633,8 +636,18 @@ function runFrame(now) {
   // On fail, let the overlay handle retry/quit — no extra work here.
   if (activeState && getActiveTrainingSession()) {
     const frameDtMs = Math.min(frameDt * 1000, 50); // cap at 50 ms to match MAX_FRAME_DT
+    // Augment state for drill evaluators (gate-pass count + airspeed not on raw physics state).
+    const drillAirspeedMs = (() => {
+      const v = activeState.linear_velocity;
+      return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
+    })();
+    const trainingState = {
+      ...activeState,
+      gatesPassedThisFrame: _drillGatePassThisFrame,
+      airspeedMs: drillAirspeedMs,
+    };
     updateTraining(
-      activeState,
+      trainingState,
       frameDtMs,
       // onPass — save drill best time
       (session) => {

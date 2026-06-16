@@ -137,8 +137,11 @@ export const MENU = [
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
   { title: 'Train', items: [
-    { label: 'Start hover drill', action: 'startTraining' },
-    { label: 'Stop training', action: 'stopTraining' },
+    { label: 'Drill: Hover Hold',               action: 'startTraining0' },
+    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1' },
+    { label: 'Drill: Gate Sprint',              action: 'startTraining2' },
+    { label: 'Drill: Speed Burst',              action: 'startTraining3' },
+    { label: 'Stop training',                   action: 'stopTraining' },
   ] },
   { title: 'Help', items: [
     { label: 'Controls (all keys)', action: 'toggleHelp' },

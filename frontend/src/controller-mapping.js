@@ -79,6 +79,10 @@ export const ROLE_ACTIONS = {
   // --- Training mode ----------------------------------------------------------
   training: 'startTraining',
   stopTraining: 'stopTraining',
+  startTraining0: 'startTraining0',
+  startTraining1: 'startTraining1',
+  startTraining2: 'startTraining2',
+  startTraining3: 'startTraining3',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',

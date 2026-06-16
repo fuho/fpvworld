@@ -426,6 +426,22 @@ export function handleActions(mergedActions, ctx) {
     startTraining(0);
     flashBanner('training', 'Training: hover hold — keep the drone in the target zone!');
   }
+  if (mergedActions.startTraining0) {
+    startTraining(0);
+    flashBanner('training', 'Drill: Hover Hold');
+  }
+  if (mergedActions.startTraining1) {
+    startTraining(1);
+    flashBanner('training', 'Drill: Hover Hold — Precision');
+  }
+  if (mergedActions.startTraining2) {
+    startTraining(2);
+    flashBanner('training', 'Drill: Gate Sprint');
+  }
+  if (mergedActions.startTraining3) {
+    startTraining(3);
+    flashBanner('training', 'Drill: Speed Burst');
+  }
 
   if (mergedActions.stopTraining) {
     stopTraining();
