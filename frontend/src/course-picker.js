@@ -15,9 +15,52 @@ import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
+import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
+
+// ---------------------------------------------------------------------------
+// Ghost-leaderboard helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Return true if any leaderboard entry for (courseName × mode × *any drone*)
+ * has a ghost array.
+ */
+function _boardHasGhostForCourse(board, courseName, mode) {
+  if (!board || !board.entries) return false;
+  const prefix = `${courseName}::${mode}::`;
+  for (const key of Object.keys(board.entries)) {
+    if (!key.startsWith(prefix)) continue;
+    const list = board.entries[key];
+    if (Array.isArray(list) && list.some(e => Array.isArray(e.ghost) && e.ghost.length >= 2)) return true;
+  }
+  return false;
+}
+
+/**
+ * Return the ghost samples from the fastest leaderboard entry that has them,
+ * across all drones, for (courseName × mode). Returns null if none found.
+ */
+function _getBestGhostSamples(board, courseName, mode) {
+  if (!board || !board.entries) return null;
+  const prefix = `${courseName}::${mode}::`;
+  let bestMs = Infinity;
+  let bestSamples = null;
+  for (const key of Object.keys(board.entries)) {
+    if (!key.startsWith(prefix)) continue;
+    const list = board.entries[key];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (Array.isArray(entry.ghost) && entry.ghost.length >= 2 && entry.lapMs < bestMs) {
+        bestMs = entry.lapMs;
+        bestSamples = entry.ghost;
+      }
+    }
+  }
+  return bestSamples;
+}
 
 let activeTab = 'challenges';
 
@@ -122,9 +165,20 @@ function _render(onStart) {
 
 /** Render the Challenges tab. */
 function _renderChallenges(onStart, tabBarHTML) {
+  // Load leaderboard once for ghost affordance detection.
+  let board;
+  try { board = loadLeaderboard(); } catch { board = { entries: {} }; }
+
   const challengeItems = BUNDLED_CHALLENGES.map((c) => {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `🥇 ${(gold / 1000).toFixed(1)}s  🥈 ${(silver / 1000).toFixed(1)}s  🥉 ${(bronze / 1000).toFixed(1)}s`;
+    // Check if the PB entry for this challenge has a ghost array.
+    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    // PB may be keyed to any drone — scan all keys for this course.
+    const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
+    const ghostBtn = hasGhost
+      ? `<button class="cp-race-ghost" data-id="${c.id}" style="white-space:nowrap;font-size:10px;padding:3px 8px" title="Race your best ghost">Race ghost</button>`
+      : '';
     return `
       <div style="padding:6px 0;border-bottom:1px solid #2a2a4a">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -132,7 +186,10 @@ function _renderChallenges(onStart, tabBarHTML) {
             <span style="font-weight:bold">${c.course.name}</span>
             <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>
           </div>
-          <button class="cp-challenge-start" data-id="${c.id}" style="white-space:nowrap">Start</button>
+          <div style="display:flex;gap:4px;align-items:center">
+            ${ghostBtn}
+            <button class="cp-challenge-start" data-id="${c.id}" style="white-space:nowrap">Start</button>
+          </div>
         </div>
         <div style="font-size:10px;color:#aac;margin:3px 0">${c.description}</div>
         <div style="font-size:10px;color:#7a9cc2">${tiersStr}</div>
@@ -171,11 +228,26 @@ function _renderChallenges(onStart, tabBarHTML) {
       }
     });
   }
+
+  // Wire ghost-race buttons: load the ghost samples from the leaderboard PB and
+  // hand them to the GhostController via the window.fpvGhost handle.
+  for (const btn of panelEl.querySelectorAll('.cp-race-ghost')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      const challenge = BUNDLED_CHALLENGES.find(c => c.id === id);
+      if (!challenge) return;
+      const samples = _getBestGhostSamples(board, challenge.course.name, RaceMode.TIME_TRIAL);
+      if (samples && typeof window !== 'undefined' && window.fpvGhost) {
+        hideCoursePicker();
+        window.fpvGhost.loadGhost(samples);
+      }
+    });
+  }
 }
 
 /** Render the My Courses tab. */
 function _renderMyCourses(onStart, tabBarHTML) {
-  const store = window.localStorage;
+  const store = (typeof window !== 'undefined' && window.localStorage) || undefined;
   const coursesMap = loadCourses(store);
   const courseNames = Object.keys(coursesMap).sort();
 
@@ -218,11 +290,34 @@ function _renderMyCourses(onStart, tabBarHTML) {
       <div id="cp-modes">${modeRadios}</div>
     </div>
 
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="cp-start" style="flex:1">Start Race</button>
+      <button id="cp-ghost" style="flex:1">Race ghost</button>
       <button id="cp-cancel">Cancel</button>
     </div>
   `;
+
+  // Load board once for ghost detection.
+  let board2;
+  try { board2 = loadLeaderboard(); } catch { board2 = { entries: {} }; }
+
+  // Show/hide ghost button based on whether we have ghost data for the current course.
+  const courseSelect = panelEl.querySelector('#cp-course');
+  const ghostBtn = panelEl.querySelector('#cp-ghost');
+
+  function _updateGhostBtnVisibility() {
+    const cn = courseSelect ? courseSelect.value : '';
+    const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
+    const [modeKey] = modeVal.split(':');
+    const has = cn && modeKey && _boardHasGhostForCourse(board2, cn, modeKey);
+    if (ghostBtn) ghostBtn.style.display = has ? '' : 'none';
+  }
+
+  _updateGhostBtnVisibility();
+  if (courseSelect) courseSelect.addEventListener('change', _updateGhostBtnVisibility);
+  for (const radio of panelEl.querySelectorAll('input[name="cp-mode"]')) {
+    radio.addEventListener('change', _updateGhostBtnVisibility);
+  }
 
   // Wire events.
   panelEl.querySelector('#cp-start').addEventListener('click', () => {
@@ -247,6 +342,21 @@ function _renderMyCourses(onStart, tabBarHTML) {
     hideCoursePicker();
     if (typeof onStart === 'function') onStart(courseName, gates, modeConfig);
   });
+
+  // Race ghost: load ghost samples from leaderboard PB and hand to GhostController.
+  if (ghostBtn) {
+    ghostBtn.addEventListener('click', () => {
+      const courseName = panelEl.querySelector('#cp-course').value;
+      const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
+      const [modeKey] = modeVal.split(':');
+      if (!courseName || !modeKey) return;
+      const samples = _getBestGhostSamples(board2, courseName, modeKey);
+      if (samples && typeof window !== 'undefined' && window.fpvGhost) {
+        hideCoursePicker();
+        window.fpvGhost.loadGhost(samples);
+      }
+    });
+  }
 
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
 
