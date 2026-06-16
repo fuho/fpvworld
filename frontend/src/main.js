@@ -77,7 +77,7 @@ import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
-import { getActiveTrainingSession, updateTraining, stopTraining } from './training.js';
+import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox } from './training.js';
 import { saveDrillBest } from './training.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
@@ -115,6 +115,8 @@ let race = null;           // lap-timing engine, built after the world loads
 let _drillRace = null;     // dedicated gate tracker for an active gate-pass drill
                            // (decoupled from `race` so drills don't drive world-track
                            // lap scoring / PB saves — see runFrame training block)
+let _hoverCenter = null;   // captured spawn XY (physics frame) for the active
+                           // hover drill's target box; null when no hover drill
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
 let raceDroneName = null;  // re-seed best lap when the active drone changes
@@ -454,7 +456,7 @@ function runFrame(now) {
   let _drillGatePassThisFrame = 0;
   // Tear down the drill tracker whenever no drill is running so the next drill
   // starts its gate count fresh.
-  if (!getActiveTrainingSession()) _drillRace = null;
+  if (!getActiveTrainingSession()) { _drillRace = null; _hoverCenter = null; renderer.hideHoverTarget(); }
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -759,7 +761,29 @@ function runFrame(now) {
       const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
       if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
     }
-    // Augment state for drill evaluators (gate-pass count + airspeed not on raw physics state).
+    // Hover drills: derive the per-frame on-target flag from a target box and
+    // render that box as a green ghost volume. The box is anchored at the spawn
+    // XY (captured on the first drill frame) and the configured altitude, so it
+    // sits right where the pilot lifts off. No collider is added — purely visual.
+    let _hoverOnTarget = false;
+    const _session = getActiveTrainingSession();
+    if (_session && _session.stage.evalType === 'hover_hold') {
+      const hp = _session.stage.params;
+      const pos = activeState.position;
+      if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
+      const box = {
+        cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
+        hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
+      };
+      _hoverOnTarget = isInsideHoverBox(pos, box);
+      renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+    } else {
+      // A non-hover drill is active — make sure no stale box is showing.
+      _hoverCenter = null;
+      renderer.hideHoverTarget();
+    }
+    // Augment state for drill evaluators (gate-pass count + airspeed + hover
+    // on-target are not on the raw physics state).
     const drillAirspeedMs = (() => {
       const v = activeState.linear_velocity;
       return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
@@ -768,6 +792,7 @@ function runFrame(now) {
       ...activeState,
       gatesPassedThisFrame: _drillGatePassThisFrame,
       airspeedMs: drillAirspeedMs,
+      onTarget: _hoverOnTarget,
     };
     updateTraining(
       trainingState,

@@ -3,6 +3,7 @@ import {
   DRILL_STAGES,
   EvalType,
   evaluateHoverHold,
+  isInsideHoverBox,
   evaluateGatePass,
   evaluateSpeedBurst,
   evaluateDrillObjective,
@@ -48,12 +49,36 @@ describe('DRILL_STAGES', () => {
   it('hover_hold stage params include required fields', () => {
     const p = DRILL_STAGES[0].params;
     expect(typeof p.targetAltM).toBe('number');
-    expect(typeof p.bandHalfM).toBe('number');
+    expect(typeof p.boxHalfM.x).toBe('number');
+    expect(typeof p.boxHalfM.y).toBe('number');
+    expect(typeof p.boxHalfM.z).toBe('number');
     expect(typeof p.holdDurationMs).toBe('number');
     expect(typeof p.timeLimitMs).toBe('number');
-    expect(p.bandHalfM).toBeGreaterThan(0);
+    expect(p.boxHalfM.x).toBeGreaterThan(0);
     expect(p.holdDurationMs).toBeGreaterThan(0);
     expect(p.timeLimitMs).toBeGreaterThan(p.holdDurationMs);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isInsideHoverBox — pure geometry
+// ---------------------------------------------------------------------------
+describe('isInsideHoverBox', () => {
+  const box = { cx: 0, cy: 0, cz: 2, hx: 1.5, hy: 1.5, hz: 1.0 };
+
+  it('is true at the box centre', () => {
+    expect(isInsideHoverBox({ x: 0, y: 0, z: 2 }, box)).toBe(true);
+  });
+  it('is true at an edge (inclusive)', () => {
+    expect(isInsideHoverBox({ x: 1.5, y: -1.5, z: 3.0 }, box)).toBe(true);
+  });
+  it('is false just outside on any axis', () => {
+    expect(isInsideHoverBox({ x: 1.51, y: 0, z: 2 }, box)).toBe(false);
+    expect(isInsideHoverBox({ x: 0, y: 0, z: 3.01 }, box)).toBe(false);
+  });
+  it('is false for missing args', () => {
+    expect(isInsideHoverBox(null, box)).toBe(false);
+    expect(isInsideHoverBox({ x: 0, y: 0, z: 2 }, null)).toBe(false);
   });
 });
 
@@ -61,14 +86,17 @@ describe('DRILL_STAGES', () => {
 // evaluateHoverHold — pure function
 // ---------------------------------------------------------------------------
 
-function makeState(z, crashed = false) {
-  return { position: { x: 0, y: 0, z }, crashed };
+// onTarget is injected by the caller (from isInsideHoverBox); the evaluator
+// reads it rather than recomputing geometry.
+function makeState(onTarget, crashed = false) {
+  return { onTarget, crashed };
 }
 
 const BASE_PARAMS = {
   targetAltM: 2.0,
-  bandHalfM: 0.5,
+  boxHalfM: { x: 1.5, y: 1.5, z: 1.0 },
   holdDurationMs: 5000,
+  decayFactor: 0.5,
   timeLimitMs: 60000,
 };
 
@@ -76,62 +104,54 @@ describe('evaluateHoverHold', () => {
   let prog;
   beforeEach(() => { prog = { inBand: false, holdMs: 0, elapsedMs: 0 }; });
 
-  it('returns active when drone is in band but hold not yet met', () => {
-    const r = evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 100);
+  it('returns active and counts inBand while on target', () => {
+    const r = evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 100);
     expect(r.status).toBe('active');
     expect(r.inBand).toBe(true);
     expect(r.holdMs).toBe(100);
     expect(r.fraction).toBeCloseTo(100 / 5000);
   });
 
-  it('accumulates holdMs across multiple frames in band', () => {
-    evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 1000);
-    evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 1000);
-    const r = evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 1000);
+  it('accumulates holdMs across multiple on-target frames', () => {
+    evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 1000);
+    evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 1000);
+    const r = evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 1000);
     expect(r.holdMs).toBe(3000);
     expect(r.fraction).toBeCloseTo(3000 / 5000);
   });
 
-  it('does NOT accumulate holdMs when drone is out of band', () => {
-    evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 1000);
-    evaluateHoverHold(makeState(10.0), BASE_PARAMS, prog, 1000); // way out of band
-    const r = evaluateHoverHold(makeState(10.0), BASE_PARAMS, prog, 1000);
-    expect(r.holdMs).toBe(1000); // only the first frame counted
+  it('bleeds holdMs back (not reset) when off target, at decayFactor', () => {
+    evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 2000); // +2000 → 2000
+    const r = evaluateHoverHold(makeState(false), BASE_PARAMS, prog, 1000); // -1000*0.5
     expect(r.inBand).toBe(false);
+    expect(r.holdMs).toBe(1500); // decayed, NOT reset to 0
+  });
+
+  it('never decays holdMs below zero', () => {
+    const r = evaluateHoverHold(makeState(false), BASE_PARAMS, prog, 10000);
+    expect(r.holdMs).toBe(0);
+    expect(r.status).toBe('active');
   });
 
   it('returns pass when holdDurationMs is reached', () => {
-    // Accumulate 5000 ms in-band in one shot
-    const r = evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 5000);
+    const r = evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 5000);
     expect(r.status).toBe('pass');
     expect(r.fraction).toBe(1);
   });
 
   it('returns fail immediately on crash', () => {
-    const r = evaluateHoverHold(makeState(2.0, true), BASE_PARAMS, prog, 100);
+    const r = evaluateHoverHold(makeState(true, true), BASE_PARAMS, prog, 100);
     expect(r.status).toBe('fail');
   });
 
   it('returns fail when time limit is exceeded', () => {
-    const r = evaluateHoverHold(makeState(0.0), BASE_PARAMS, prog, 60001);
+    const r = evaluateHoverHold(makeState(false), BASE_PARAMS, prog, 60001);
     expect(r.status).toBe('fail');
   });
 
-  it('accepts drone at exactly the band edge (inclusive)', () => {
-    // 2.0 - 0.5 = 1.5 → still in band
-    const r = evaluateHoverHold(makeState(1.5), BASE_PARAMS, prog, 100);
-    expect(r.inBand).toBe(true);
-
-    // Slightly outside: 1.499
-    const prog2 = { inBand: false, holdMs: 0, elapsedMs: 0 };
-    const r2 = evaluateHoverHold(makeState(1.499), BASE_PARAMS, prog2, 100);
-    expect(r2.inBand).toBe(false);
-  });
-
   it('fraction clamps to 1 even if holdMs > holdDurationMs', () => {
-    evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 5000);
-    // status is already pass; fraction should be 1
-    const r = evaluateHoverHold(makeState(2.0), BASE_PARAMS, prog, 5000);
+    evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 5000);
+    const r = evaluateHoverHold(makeState(true), BASE_PARAMS, prog, 5000);
     expect(r.fraction).toBeLessThanOrEqual(1);
   });
 });

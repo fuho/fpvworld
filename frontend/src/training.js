@@ -56,7 +56,7 @@ export function nextTierDelta(value, tiers) {
 // ---------------------------------------------------------------------------
 
 export const EvalType = {
-  HOVER_HOLD: 'hover_hold',    // stay inside an altitude band for N seconds
+  HOVER_HOLD: 'hover_hold',    // keep the drone inside a target box for N seconds
   GATE_PASS: 'gate_pass',      // fly through N gates within a time limit
   SPEED_BURST: 'speed_burst',  // sustain speed above threshold for N seconds
 };
@@ -73,12 +73,13 @@ export const DRILL_STAGES = [
   {
     id: 'hover_hold_1',
     title: 'Hover Hold',
-    brief: 'Keep the drone inside the target box at hover altitude for 5 seconds.',
+    brief: 'Fly into the green box at hover height and keep the drone inside it for 5 seconds.',
     evalType: EvalType.HOVER_HOLD,
     params: {
-      targetAltM: 2.0,       // centre of the altitude band in metres (world Y up)
-      bandHalfM: 0.5,        // half-width of the pass band (±0.5 m → 1 m total)
-      holdDurationMs: 5000,  // how long the pilot must stay in-band
+      targetAltM: 2.0,       // centre altitude of the target box (m, world up)
+      boxHalfM: { x: 1.5, y: 1.5, z: 1.0 }, // half-extents → 3×3 m wide, 2 m tall
+      holdDurationMs: 5000,  // total time-on-target needed to pass
+      decayFactor: 0.5,      // off-target, hold drains at half the fill rate (forgiving)
       timeLimitMs: 60000,    // hard time limit (failure if not completed)
     },
     tiers: { gold: 8000, silver: 15000, bronze: 30000 },  // ms to complete
@@ -91,9 +92,15 @@ export const DRILL_STAGES = [
   {
     id: 'hover_hold_2',
     title: 'Hover Hold — Precision',
-    brief: 'Hold inside a tight ±0.25 m band at 2 m for 8 seconds.',
+    brief: 'Hold inside the tighter green box at 2 m for 8 seconds.',
     evalType: EvalType.HOVER_HOLD,
-    params: { targetAltM: 2.0, bandHalfM: 0.25, holdDurationMs: 8000, timeLimitMs: 90000 },
+    params: {
+      targetAltM: 2.0,
+      boxHalfM: { x: 0.8, y: 0.8, z: 0.5 }, // tighter: 1.6×1.6 m wide, 1 m tall
+      holdDurationMs: 8000,
+      decayFactor: 0.5,
+      timeLimitMs: 90000,
+    },
     tiers: { gold: 12000, silver: 25000, bronze: 50000 },
     tips: [
       'Tiny throttle nudges only — overshoot and you restart the hold timer.',
@@ -133,77 +140,70 @@ export const DRILL_STAGES = [
 // Pure objective evaluator — no side effects, fully unit-testable
 // ---------------------------------------------------------------------------
 
+/// True if a position (physics frame, z up) is inside an axis-aligned target
+/// box. `box` = { cx, cy, cz, hx, hy, hz } — centre + half-extents in metres.
+/// Pure + headless-testable; the render/main layer uses it to derive the
+/// per-frame `onTarget` flag it injects into the drone state.
+export function isInsideHoverBox(pos, box) {
+  if (!pos || !box) return false;
+  return Math.abs((pos.x ?? 0) - box.cx) <= box.hx
+      && Math.abs((pos.y ?? 0) - box.cy) <= box.hy
+      && Math.abs((pos.z ?? 0) - box.cz) <= box.hz;
+}
+
 /// Evaluate one frame of a hover-hold drill.
 ///
-/// @param {object} state     — drone state snapshot { position: {x,y,z}, crashed }
-///                             (physics frame: x east, y north, z up / altitude)
-/// @param {object} params    — drill params from DRILL_STAGES[n].params
-/// @param {object} progress  — mutable progress object (modified in-place):
-///                               { inBand: boolean, holdMs: number, elapsedMs: number }
+/// The drone must sit inside a target volume (a green box rendered at the spawn
+/// XY and the configured altitude). `state.onTarget` (a boolean the caller sets
+/// via isInsideHoverBox) says whether the drone's COG is inside it this frame.
+/// Time-on-target accumulates while inside and BLEEDS BACK at `decayFactor` (a
+/// fraction < 1) while outside — so drifting out doesn't wipe your progress, you
+/// just fly back in. This is far more forgiving than the old strict altitude band.
+///
+/// @param {object} state     — { onTarget: boolean, crashed: boolean }
+/// @param {object} params    — { holdDurationMs, timeLimitMs, decayFactor }
+/// @param {object} progress  — mutable: { inBand, holdMs, elapsedMs }
 /// @param {number} dtMs      — frame delta in milliseconds
-/// @returns {{ status: 'active'|'pass'|'fail', holdMs, elapsedMs, inBand, fraction }}
-///   status:  'active' while the drill is running
-///            'pass'   when holdDurationMs is met
-///            'fail'   on crash or time-limit expiry
-///   holdMs:    cumulative ms the pilot has spent in-band this attempt
-///   elapsedMs: total attempt time so far
-///   inBand:    whether the drone is currently inside the altitude band
-///   fraction:  0..1 progress toward holdDurationMs
+/// @returns {{ status:'active'|'pass'|'fail', holdMs, elapsedMs, inBand, fraction }}
+///   inBand: whether the drone is currently inside the target box (drives the HUD)
+///   holdMs: accumulated time-on-target this attempt (can decrease off-target)
 export function evaluateHoverHold(state, params, progress, dtMs) {
-  const { targetAltM, bandHalfM, holdDurationMs, timeLimitMs } = params;
+  const { holdDurationMs, timeLimitMs, decayFactor = 0.5 } = params;
 
   progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+  progress.holdMs = progress.holdMs || 0;
 
-  // Crash → immediate failure.
-  if (state.crashed) {
-    return {
-      status: 'fail',
-      holdMs: progress.holdMs || 0,
-      elapsedMs: progress.elapsedMs,
-      inBand: false,
-      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
-    };
-  }
+  const failResult = () => ({
+    status: 'fail',
+    holdMs: progress.holdMs,
+    elapsedMs: progress.elapsedMs,
+    inBand: false,
+    fraction: Math.min(1, progress.holdMs / holdDurationMs),
+  });
 
-  // Time limit → failure.
-  if (progress.elapsedMs >= timeLimitMs) {
-    return {
-      status: 'fail',
-      holdMs: progress.holdMs || 0,
-      elapsedMs: progress.elapsedMs,
-      inBand: false,
-      fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
-    };
-  }
+  if (state.crashed) return failResult();          // crash → fail
+  if (progress.elapsedMs >= timeLimitMs) return failResult(); // ran out of time
 
-  // Altitude check: physics uses z for altitude (z up).
-  const alt = (state.position && typeof state.position.z === 'number')
-    ? state.position.z
-    : 0;
-  const inBand = Math.abs(alt - targetAltM) <= bandHalfM;
+  const inBand = !!state.onTarget;
   progress.inBand = inBand;
 
   if (inBand) {
-    progress.holdMs = (progress.holdMs || 0) + dtMs;
+    progress.holdMs += dtMs;
+  } else {
+    // Off-target: bleed accumulated time at a fraction of the fill rate so
+    // leaving the box is recoverable rather than a hard reset.
+    progress.holdMs = Math.max(0, progress.holdMs - dtMs * decayFactor);
   }
 
-  // Pass condition.
-  if ((progress.holdMs || 0) >= holdDurationMs) {
-    return {
-      status: 'pass',
-      holdMs: progress.holdMs,
-      elapsedMs: progress.elapsedMs,
-      inBand,
-      fraction: 1,
-    };
+  if (progress.holdMs >= holdDurationMs) {
+    return { status: 'pass', holdMs: progress.holdMs, elapsedMs: progress.elapsedMs, inBand, fraction: 1 };
   }
-
   return {
     status: 'active',
-    holdMs: progress.holdMs || 0,
+    holdMs: progress.holdMs,
     elapsedMs: progress.elapsedMs,
     inBand,
-    fraction: Math.min(1, (progress.holdMs || 0) / holdDurationMs),
+    fraction: Math.min(1, progress.holdMs / holdDurationMs),
   };
 }
 

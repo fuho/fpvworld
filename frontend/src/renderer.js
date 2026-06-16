@@ -1196,6 +1196,36 @@ export class Renderer {
     return this.cameraMode;
   }
 
+  // Show/position the hover-drill target volume: a semi-transparent green box
+  // with bright edges, NO physics collider (purely a visual goal). Args are in
+  // PHYSICS frame (cx east, cy north, cz up) + half-extents. physics (x,y,z) ->
+  // three (x, z, -y); box size is (2hx, 2hz, 2hy) in three's axes.
+  showHoverTarget(cx, cy, cz, hx, hy, hz) {
+    if (!this._hoverTarget) {
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x33ff66, transparent: true, opacity: 0.16,
+        depthWrite: false, side: THREE.DoubleSide,
+      });
+      const box = new THREE.Mesh(geo, mat);
+      box.renderOrder = 5;
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: 0x66ff99, transparent: true, opacity: 0.7 }),
+      );
+      box.add(edges);
+      this._hoverTarget = box;
+      this.scene.add(box);
+    }
+    this._hoverTarget.position.set(cx, cz, -cy);
+    this._hoverTarget.scale.set(2 * hx, 2 * hz, 2 * hy);
+    this._hoverTarget.visible = true;
+  }
+
+  hideHoverTarget() {
+    if (this._hoverTarget) this._hoverTarget.visible = false;
+  }
+
   // World position of the audio listener in PHYSICS frame (x east, y north,
   // z up), used for active-drone Doppler. Returns null in fpv/spv where the
   // listener rides the drone (no self-Doppler), and the camera position in the
