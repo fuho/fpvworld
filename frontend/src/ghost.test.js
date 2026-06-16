@@ -2,11 +2,14 @@ import { describe, it, expect } from 'vitest';
 import {
   poseFromState, appendSample, newBuffer, runDuration, runDistance,
   slerp, findSampleIndex, sampleAt, isBetterRun,
-  serializeRun, deserializeRun, loadRuns, saveRuns,
+  serializeRun, deserializeRun, loadRuns, saveRuns, decimateRun,
+  LEADERBOARD_GHOST_MAX_SAMPLES,
 } from './ghost.js';
 
 // Identity quaternion helper.
 const Q0 = { x: 0, y: 0, z: 0, w: 1 };
+// Sanity sentinel for the max-samples constant.
+const MAX_SAMPLES_SENTINEL = 30000;
 
 function state(x, y, z, q = Q0) {
   return { position: { x, y, z }, orientation: q };
@@ -222,35 +225,98 @@ describe('serialize / deserialize', () => {
 });
 
 describe('loadRuns / saveRuns', () => {
-  function memStore() {
-    const m = {};
+  function memStore(initial = {}) {
+    const m = { ...initial };
     return {
       getItem: (k) => (k in m ? m[k] : null),
       setItem: (k, v) => { m[k] = String(v); },
+      removeItem: (k) => { delete m[k]; },
     };
   }
 
-  it('persists and reloads last + best', () => {
+  it('persists and reloads last + best for a named course', () => {
     const store = memStore();
     const run = { droneName: 'x', samples: lineRun(3, 0.02, 10) };
-    expect(saveRuns({ last: run, best: run }, store)).toBe(true);
-    const loaded = loadRuns(store);
+    expect(saveRuns('Azores Loop', { last: run, best: run }, store)).toBe(true);
+    const loaded = loadRuns('Azores Loop', store);
     expect(loaded.last.samples).toHaveLength(3);
     expect(loaded.best.samples).toHaveLength(3);
   });
 
+  it('keeps different courses isolated (per-course keying)', () => {
+    const store = memStore();
+    const run = { droneName: 'x', samples: lineRun(3, 0.02, 10) };
+    saveRuns('Course A', { last: run, best: null }, store);
+    saveRuns('Course B', { last: null, best: run }, store);
+    const a = loadRuns('Course A', store);
+    const b = loadRuns('Course B', store);
+    expect(a.last).not.toBeNull();
+    expect(a.best).toBeNull();
+    expect(b.last).toBeNull();
+    expect(b.best).not.toBeNull();
+  });
+
   it('returns nulls when nothing stored', () => {
-    expect(loadRuns(memStore())).toEqual({ last: null, best: null });
+    expect(loadRuns('any', memStore())).toEqual({ last: null, best: null });
   });
 
   it('survives a corrupt store entry', () => {
-    const store = memStore();
-    store.setItem('ghost_runs_v1', '{{bad');
-    expect(loadRuns(store)).toEqual({ last: null, best: null });
+    const store = memStore({ 'ghost_runs_v2:MyTrack': '{{bad' });
+    expect(loadRuns('MyTrack', store)).toEqual({ last: null, best: null });
   });
 
   it('saveRuns reports failure when storage throws', () => {
-    const throwing = { setItem: () => { throw new Error('quota'); } };
-    expect(saveRuns({ last: null, best: null }, throwing)).toBe(false);
+    const throwing = {
+      getItem: () => null,
+      setItem: () => { throw new Error('quota'); },
+      removeItem: () => {},
+    };
+    expect(saveRuns('x', { last: null, best: null }, throwing)).toBe(false);
+  });
+
+  it('migrates v1 data to v2 under the "default" key on first load', () => {
+    const store = memStore();
+    // Simulate a v1 entry.
+    const run = { droneName: 'x', samples: lineRun(3, 0.02, 10) };
+    store.setItem('ghost_runs_v1', JSON.stringify({ last: run, best: run }));
+
+    // loadRuns for any course triggers migration.
+    const loaded = loadRuns('default', store);
+    expect(loaded.last).not.toBeNull(); // migrated v1 data available under "default"
+    expect(store.getItem('ghost_runs_v1')).toBeNull(); // v1 key removed after migration
+  });
+});
+
+describe('decimateRun', () => {
+  it('returns the same array (copy) when already below the cap', () => {
+    const buf = lineRun(10, 0.02, 1);
+    const out = decimateRun(buf, 20);
+    expect(out).toHaveLength(10);
+    expect(out).not.toBe(buf); // new array
+  });
+
+  it('returns empty array for null/empty input', () => {
+    expect(decimateRun(null, 10)).toEqual([]);
+    expect(decimateRun([], 10)).toEqual([]);
+  });
+
+  it('reduces a large run to at most maxSamples', () => {
+    const buf = lineRun(1000, 0.02, 1);
+    const out = decimateRun(buf, 100);
+    expect(out.length).toBeLessThanOrEqual(100);
+    expect(out.length).toBe(100);
+  });
+
+  it('always keeps first and last samples', () => {
+    const buf = lineRun(500, 0.02, 1);
+    const out = decimateRun(buf, 50);
+    expect(out[0]).toEqual(buf[0]);
+    expect(out[out.length - 1]).toEqual(buf[buf.length - 1]);
+  });
+
+  it('LEADERBOARD_GHOST_MAX_SAMPLES is exported and reasonable', () => {
+    expect(typeof LEADERBOARD_GHOST_MAX_SAMPLES).toBe('number');
+    expect(LEADERBOARD_GHOST_MAX_SAMPLES).toBeGreaterThan(0);
+    expect(LEADERBOARD_GHOST_MAX_SAMPLES).toBeLessThanOrEqual(MAX_SAMPLES_SENTINEL);
   });
 });

@@ -15,7 +15,18 @@
 
 import { flashBanner } from './status-banner.js';
 
-const STORAGE_KEY = 'ghost_runs_v1';
+// Base storage key. Per-course storage uses `ghost_runs_v2:<courseName>`.
+// v1 used a single global key (wrong — ghosts bled across courses). v2 keys
+// by course name so each course has its own best/last run.
+const STORAGE_KEY_V2_PREFIX = 'ghost_runs_v2:';
+// Legacy key — left here only for migration: on first v2 load we move any
+// existing v1 data under the special sentinel key "default" and delete v1.
+const STORAGE_KEY_V1 = 'ghost_runs_v1';
+
+// Max samples persisted into a leaderboard ghost entry (localStorage budget).
+// At 50 Hz a 60-second lap = 3000 samples; we cap + decimate to 600 so each
+// ghost entry stays under ~100 KB (600 × ~160 bytes serialized).
+export const LEADERBOARD_GHOST_MAX_SAMPLES = 600;
 // Cap recording length so a forgotten recorder can't grow unbounded. At ~50 Hz
 // (see SAMPLE_MIN_DT) this is ~10 minutes of flight.
 const MAX_SAMPLES = 30000;
@@ -207,9 +218,56 @@ export function deserializeRun(raw) {
   }
 }
 
-export function loadRuns(storage = globalThis.localStorage) {
+// Decimate a samples array down to at most `maxSamples` by uniformly dropping
+// every Nth sample. First and last samples are always kept. Pure; returns a
+// new array (original is unchanged).
+export function decimateRun(samples, maxSamples = LEADERBOARD_GHOST_MAX_SAMPLES) {
+  if (!samples || samples.length <= maxSamples) return samples ? samples.slice() : [];
+  const out = [];
+  const step = (samples.length - 1) / (maxSamples - 1);
+  for (let i = 0; i < maxSamples; i++) {
+    const idx = Math.round(i * step);
+    out.push(samples[idx]);
+  }
+  // Guarantee both endpoints are exact (rounding may have missed them).
+  out[0] = samples[0];
+  out[out.length - 1] = samples[samples.length - 1];
+  return out;
+}
+
+// Build the per-course v2 storage key.
+function _v2Key(courseName) {
+  return STORAGE_KEY_V2_PREFIX + (courseName || 'default');
+}
+
+// Migrate a v1 entry (global, no course) into v2 under key "default" once,
+// then delete the v1 key so it only happens once per browser session.
+function _migrateV1IfNeeded(storage) {
   try {
-    const raw = storage && storage.getItem(STORAGE_KEY);
+    if (!storage) return;
+    const v1 = storage.getItem(STORAGE_KEY_V1);
+    if (!v1) return;
+    const defaultKey = _v2Key('default');
+    // Only migrate if v2 "default" doesn't already exist (don't overwrite).
+    if (!storage.getItem(defaultKey)) {
+      storage.setItem(defaultKey, v1);
+    }
+    storage.removeItem(STORAGE_KEY_V1);
+  } catch {
+    // Ignore migration errors — v1 data is cosmetic, not safety-critical.
+  }
+}
+
+/**
+ * Load ghost runs for a specific course from per-course v2 storage.
+ *
+ * @param {string} courseName  The course whose ghost to load ('default' for free-flight).
+ * @param {Storage} [storage]  Injectable for testing.
+ */
+export function loadRuns(courseName = 'default', storage = globalThis.localStorage) {
+  _migrateV1IfNeeded(storage);
+  try {
+    const raw = storage && storage.getItem(_v2Key(courseName));
     if (!raw) return { last: null, best: null };
     const data = JSON.parse(raw);
     return {
@@ -221,9 +279,16 @@ export function loadRuns(storage = globalThis.localStorage) {
   }
 }
 
-export function saveRuns(runs, storage = globalThis.localStorage) {
+/**
+ * Persist ghost runs for a specific course.
+ *
+ * @param {string} courseName  The course to key these runs under.
+ * @param {object} runs        { last, best } run objects.
+ * @param {Storage} [storage]  Injectable for testing.
+ */
+export function saveRuns(courseName = 'default', runs, storage = globalThis.localStorage) {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(runs));
+    storage.setItem(_v2Key(courseName), JSON.stringify(runs));
     return true;
   } catch {
     return false;
@@ -250,8 +315,25 @@ export class GhostController {
     this.playing = false;
     this.buffer = null;          // active recording buffer
     this.playStartMs = 0;        // wall-clock when playback began
-    this.lastSavedRuns = loadRuns(); // { last, best }
+    this._courseName = 'default';
+    this.lastSavedRuns = loadRuns(this._courseName); // { last, best }
   }
+
+  /**
+   * Switch the active course. Immediately reloads ghost runs for the new
+   * course from storage so recordings and playback are always course-local.
+   */
+  setCourseName(name) {
+    const next = name || 'default';
+    if (next === this._courseName) return;
+    this._courseName = next;
+    this.lastSavedRuns = loadRuns(this._courseName);
+    // Stop any in-progress playback so the wrong-course ghost isn't shown.
+    if (this.playing) this._stopPlayback();
+  }
+
+  /** Current course name (read-only). */
+  get courseName() { return this._courseName; }
 
   // Best-run samples, or null. Exposed for the HUD / debugging.
   bestRun() {
@@ -289,7 +371,34 @@ export class GhostController {
     } else {
       flashBanner('ghost', `Ghost: run saved (${runDuration(samples).toFixed(1)} s)`);
     }
-    saveRuns(this.lastSavedRuns);
+    saveRuns(this._courseName, this.lastSavedRuns);
+  }
+
+  /**
+   * Load and immediately start playing a specific set of ghost samples (e.g.
+   * from a leaderboard entry). Stops any current playback first, then spawns
+   * the translucent drone and begins replaying `samples`.
+   *
+   * @param {Array} samples  Array of pose objects ({t, position, orientation}).
+   * @returns {boolean}      True if playback started successfully.
+   */
+  loadGhost(samples) {
+    if (!samples || samples.length < 2) {
+      flashBanner('ghost', 'Ghost: no replay data in this entry');
+      return false;
+    }
+    if (this.playing) this._stopPlayback();
+    this.playRun = samples;
+    const srcId = this.deps.getActiveDroneId();
+    const ok = this.deps.renderer.addGhostDrone(srcId);
+    if (!ok) {
+      flashBanner('ghost', 'Ghost: could not spawn (no active drone)');
+      return false;
+    }
+    this.playing = true;
+    this.playStartMs = performance.now();
+    flashBanner('ghost', `Ghost: racing leaderboard entry (${runDuration(samples).toFixed(1)} s)`);
+    return true;
   }
 
   // Toggle the translucent replay. Plays the BEST run if there is one, else the
