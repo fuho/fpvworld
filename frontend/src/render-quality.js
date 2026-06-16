@@ -230,11 +230,23 @@ function _buildPanel(onPresetChange) {
 // Update the FPS badge from perf-meter. Called from the game loop or from a
 // rAF ticker inside the panel — called externally so this module stays free of
 // any tick import.
+let _fpsBadgeEl = null;
+let _lastFpsShown = -1;
 export function updateFpsBadge() {
-  const badge = typeof document !== 'undefined' && document.getElementById('rq-fps-badge');
-  if (!badge) return;
-  const perf = getPerf();
-  badge.textContent = perf.renderFps > 0 ? `${Math.round(perf.renderFps)}` : '—';
+  if (typeof document === 'undefined') return;
+  // Cache the element ref instead of getElementById every frame; re-resolve only
+  // if the cached node is gone (panel rebuilt/closed). Skip the DOM write when the
+  // rounded FPS hasn't changed — the readout only moves ≈ once/second.
+  if (!_fpsBadgeEl || !_fpsBadgeEl.isConnected) {
+    _fpsBadgeEl = document.getElementById('rq-fps-badge');
+    _lastFpsShown = -1; // force a write into the (re)found element
+  }
+  if (!_fpsBadgeEl) return;
+  const fps = getPerf().renderFps;
+  const v = fps > 0 ? Math.round(fps) : -1;
+  if (v === _lastFpsShown) return;
+  _lastFpsShown = v;
+  _fpsBadgeEl.textContent = v > 0 ? `${v}` : '—';
 }
 
 // Sync the auto-quality checkbox to reflect the current _autoEnabled state.
@@ -347,7 +359,11 @@ export function getAutoQualityState() {
 export function tickAutoQuality(fps, nowMs, storage) {
   if (!_autoEnabled || _locked || fps <= 0) return null;
 
-  const current = loadPresetId(storage);
+  // In production (no injected storage) read the in-memory active preset rather
+  // than hitting localStorage every frame — `_activeId` is kept authoritative by
+  // setActivePresetId (boot, cycle, panel, and this watcher all go through it).
+  // Tests inject a storage stub and rely on it as the source of truth.
+  const current = storage !== undefined ? loadPresetId(storage) : _activeId;
   const idx = PRESET_ORDER_AQ.indexOf(current);
 
   // Check for drop

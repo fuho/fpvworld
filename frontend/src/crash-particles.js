@@ -248,7 +248,12 @@ export function updateCrashParticles(dt) {
     _sparkColor[bi + 2] = 0.0;
   }
 
-  _markNeedsUpdate();
+  // Only re-upload the position/color buffers to the GPU when something actually
+  // moved this frame. The vast majority of frames have no active particles (no
+  // recent crash); skipping the upload then avoids four needless bufferData
+  // transfers every frame. The frame a particle dies still uploads (smokeAny/
+  // sparkAny is set before the death check), so its parked position persists.
+  if (smokeAny || sparkAny) _markNeedsUpdate();
 }
 
 function _markNeedsUpdate() {
