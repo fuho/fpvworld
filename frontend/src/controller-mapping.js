@@ -72,6 +72,7 @@ export const ROLE_ACTIONS = {
   // --- View panels & modes ---------------------------------------------------
   photoMode: 'togglePhotoMode',
   renderQuality: 'toggleRenderQuality',
+  cycleRenderPreset: 'cycleRenderPreset', // --- adaptive-perf: cycle Low→Med→High→Low
   stepResponseView: 'toggleStepResponseView',
   spectralView: 'toggleSpectralView',
   coursePicker: 'openCoursePicker',

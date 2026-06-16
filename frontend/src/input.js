@@ -41,6 +41,7 @@ export const KEY_MAP = {
   // the keyboard keeps only the master "mute all" on M. ";" is free again.
   'Quote': 'cycleCinePreset',         // cinematic spectator cameras
   'KeyQ': 'toggleRenderQuality',      // render-quality / post-FX panel
+  'Semicolon': 'cycleRenderPreset',   // cycle render preset Low→Med→High (adaptive-perf)
   'KeyO': 'togglePhotoMode',          // photo mode (pause + free camera + screenshot)
   'Comma': 'screenshot',              // PNG screenshot
   'Period': 'toggleClipRecording',    // webm clip record

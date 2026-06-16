@@ -59,6 +59,8 @@ export const SETTINGS_SCHEMA = [
   { id: 'audiolabTakeover', kind: 'exact', key: 'fpvsim.audiolab.takeover', label: 'AudioLab soft-takeover', owner: 'audiolab/main.js', safe: true },
   // --- Render quality --------------------------------------------------------
   { id: 'renderQualityPreset', kind: 'exact', key: 'fpvsim.renderQualityPreset', label: 'Render quality preset (Low/Med/High)', owner: 'render-quality.js', safe: true },
+  { id: 'autoQuality',        kind: 'exact', key: 'fpvsim.autoQuality',       label: 'Auto-quality (FPS-driven preset switching)', owner: 'render-quality.js', safe: true },
+  { id: 'renderQualityLock',  kind: 'exact', key: 'fpvsim.renderQualityLock', label: 'Render quality user lock (disables auto-quality)', owner: 'render-quality.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.
