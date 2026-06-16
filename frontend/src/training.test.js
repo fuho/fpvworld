@@ -3,10 +3,14 @@ import {
   DRILL_STAGES,
   EvalType,
   evaluateHoverHold,
+  evaluateGatePass,
+  evaluateSpeedBurst,
   evaluateDrillObjective,
   TrainingSession,
   loadDrillBest,
   saveDrillBest,
+  medalFor,
+  nextTierDelta,
 } from './training.js';
 
 // ---------------------------------------------------------------------------
@@ -235,5 +239,213 @@ describe('drill persistence', () => {
     expect(saveDrillBest('', 5000, store)).toBe(false);
     expect(saveDrillBest('x', -1, store)).toBe(false);
     expect(saveDrillBest('x', NaN, store)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// medalFor + nextTierDelta
+// ---------------------------------------------------------------------------
+
+describe('medalFor', () => {
+  const tiers = { gold: 8000, silver: 15000, bronze: 30000 };
+
+  it('returns gold when value <= gold threshold', () => {
+    expect(medalFor(8000, tiers)).toBe('gold');
+    expect(medalFor(5000, tiers)).toBe('gold');
+  });
+
+  it('returns silver when value <= silver but > gold', () => {
+    expect(medalFor(8001, tiers)).toBe('silver');
+    expect(medalFor(15000, tiers)).toBe('silver');
+  });
+
+  it('returns bronze when value <= bronze but > silver', () => {
+    expect(medalFor(15001, tiers)).toBe('bronze');
+    expect(medalFor(30000, tiers)).toBe('bronze');
+  });
+
+  it('returns null when value > bronze', () => {
+    expect(medalFor(30001, tiers)).toBe(null);
+    expect(medalFor(99999, tiers)).toBe(null);
+  });
+
+  it('returns null when tiers is null/undefined', () => {
+    expect(medalFor(5000, null)).toBe(null);
+    expect(medalFor(5000, undefined)).toBe(null);
+  });
+
+  it('returns null when value is not a finite number', () => {
+    expect(medalFor(NaN, tiers)).toBe(null);
+    expect(medalFor(Infinity, tiers)).toBe(null);
+  });
+});
+
+describe('nextTierDelta', () => {
+  const tiers = { gold: 8000, silver: 15000, bronze: 30000 };
+
+  it('returns null when already gold', () => {
+    expect(nextTierDelta(7000, tiers)).toBe(null);
+  });
+
+  it('returns next=gold delta when silver', () => {
+    const r = nextTierDelta(10000, tiers);
+    expect(r.nextMedal).toBe('gold');
+    expect(r.delta).toBe(10000 - 8000);
+  });
+
+  it('returns next=silver delta when bronze', () => {
+    const r = nextTierDelta(20000, tiers);
+    expect(r.nextMedal).toBe('silver');
+    expect(r.delta).toBe(20000 - 15000);
+  });
+
+  it('returns next=bronze delta when no medal', () => {
+    const r = nextTierDelta(40000, tiers);
+    expect(r.nextMedal).toBe('bronze');
+    expect(r.delta).toBe(40000 - 30000);
+  });
+
+  it('returns null for no tiers', () => {
+    expect(nextTierDelta(5000, null)).toBe(null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// evaluateGatePass
+// ---------------------------------------------------------------------------
+
+const GATE_PARAMS = { requiredGates: 5, timeLimitMs: 30000 };
+
+describe('evaluateGatePass', () => {
+  let prog;
+  beforeEach(() => { prog = { elapsedMs: 0, gatesPassed: 0 }; });
+
+  it('returns active when not enough gates passed', () => {
+    const r = evaluateGatePass({ crashed: false }, GATE_PARAMS, prog, 100);
+    expect(r.status).toBe('active');
+    expect(r.gatesPassed).toBe(0);
+  });
+
+  it('counts gates from state.gatesPassedThisFrame', () => {
+    const r = evaluateGatePass({ crashed: false, gatesPassedThisFrame: 2 }, GATE_PARAMS, prog, 100);
+    expect(r.gatesPassed).toBe(2);
+    expect(r.fraction).toBeCloseTo(2 / 5);
+  });
+
+  it('returns pass when requiredGates reached', () => {
+    evaluateGatePass({ crashed: false, gatesPassedThisFrame: 3 }, GATE_PARAMS, prog, 100);
+    const r = evaluateGatePass({ crashed: false, gatesPassedThisFrame: 2 }, GATE_PARAMS, prog, 100);
+    expect(r.status).toBe('pass');
+    expect(r.fraction).toBe(1);
+  });
+
+  it('returns fail on crash', () => {
+    const r = evaluateGatePass({ crashed: true }, GATE_PARAMS, prog, 100);
+    expect(r.status).toBe('fail');
+  });
+
+  it('returns fail on time limit exceeded', () => {
+    const r = evaluateGatePass({ crashed: false }, GATE_PARAMS, prog, 31000);
+    expect(r.status).toBe('fail');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// evaluateSpeedBurst
+// ---------------------------------------------------------------------------
+
+const SPEED_PARAMS = { minSpeedMs: 8.0, holdDurationMs: 3000, timeLimitMs: 30000 };
+
+describe('evaluateSpeedBurst', () => {
+  let prog;
+  beforeEach(() => { prog = { elapsedMs: 0, holdMs: 0, inBurst: false }; });
+
+  it('returns active when speed below threshold', () => {
+    const r = evaluateSpeedBurst({ crashed: false, airspeedMs: 5 }, SPEED_PARAMS, prog, 100);
+    expect(r.status).toBe('active');
+    expect(r.inBurst).toBe(false);
+    expect(r.holdMs).toBe(0);
+  });
+
+  it('accumulates holdMs when above threshold', () => {
+    evaluateSpeedBurst({ crashed: false, airspeedMs: 10 }, SPEED_PARAMS, prog, 1000);
+    const r = evaluateSpeedBurst({ crashed: false, airspeedMs: 10 }, SPEED_PARAMS, prog, 1000);
+    expect(r.holdMs).toBe(2000);
+    expect(r.inBurst).toBe(true);
+  });
+
+  it('does NOT accumulate holdMs when below threshold', () => {
+    evaluateSpeedBurst({ crashed: false, airspeedMs: 10 }, SPEED_PARAMS, prog, 1000);
+    const r = evaluateSpeedBurst({ crashed: false, airspeedMs: 3 }, SPEED_PARAMS, prog, 1000);
+    expect(r.holdMs).toBe(1000);
+    expect(r.inBurst).toBe(false);
+  });
+
+  it('returns pass when holdDurationMs reached', () => {
+    const r = evaluateSpeedBurst({ crashed: false, airspeedMs: 12 }, SPEED_PARAMS, prog, 3000);
+    expect(r.status).toBe('pass');
+    expect(r.fraction).toBe(1);
+  });
+
+  it('returns fail on crash', () => {
+    const r = evaluateSpeedBurst({ crashed: true, airspeedMs: 15 }, SPEED_PARAMS, prog, 100);
+    expect(r.status).toBe('fail');
+  });
+
+  it('returns fail on time limit', () => {
+    const r = evaluateSpeedBurst({ crashed: false, airspeedMs: 0 }, SPEED_PARAMS, prog, 31000);
+    expect(r.status).toBe('fail');
+  });
+
+  it('treats missing airspeedMs as 0', () => {
+    const r = evaluateSpeedBurst({ crashed: false }, SPEED_PARAMS, prog, 1000);
+    expect(r.inBurst).toBe(false);
+    expect(r.holdMs).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DRILL_STAGES: new stages validation
+// ---------------------------------------------------------------------------
+
+describe('DRILL_STAGES new stages', () => {
+  it('has at least 4 stages now', () => {
+    expect(DRILL_STAGES.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('gate_pass_1 stage has correct evalType and params', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'gate_pass_1');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.GATE_PASS);
+    expect(typeof stage.params.requiredGates).toBe('number');
+    expect(typeof stage.params.timeLimitMs).toBe('number');
+    expect(stage.tiers).toBeDefined();
+  });
+
+  it('speed_burst_1 stage has correct evalType and params', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'speed_burst_1');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.SPEED_BURST);
+    expect(typeof stage.params.minSpeedMs).toBe('number');
+    expect(typeof stage.params.holdDurationMs).toBe('number');
+    expect(stage.tiers).toBeDefined();
+  });
+
+  it('hover_hold_2 stage exists', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'hover_hold_2');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.HOVER_HOLD);
+    expect(stage.tiers).toBeDefined();
+  });
+
+  it('all stages with tiers have bronze/silver/gold keys', () => {
+    for (const stage of DRILL_STAGES) {
+      if (!stage.tiers) continue;
+      expect(typeof stage.tiers.bronze).toBe('number');
+      expect(typeof stage.tiers.silver).toBe('number');
+      expect(typeof stage.tiers.gold).toBe('number');
+      expect(stage.tiers.gold).toBeLessThan(stage.tiers.silver);
+      expect(stage.tiers.silver).toBeLessThan(stage.tiers.bronze);
+    }
   });
 });
