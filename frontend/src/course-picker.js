@@ -16,6 +16,7 @@ import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
+import { MEDAL_GLYPH } from './training.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
@@ -171,7 +172,7 @@ function _renderChallenges(onStart, tabBarHTML) {
 
   const challengeItems = BUNDLED_CHALLENGES.map((c) => {
     const { gold, silver, bronze } = c.tiers;
-    const tiersStr = `🥇 ${(gold / 1000).toFixed(1)}s  🥈 ${(silver / 1000).toFixed(1)}s  🥉 ${(bronze / 1000).toFixed(1)}s`;
+    const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
     const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
     // PB may be keyed to any drone — scan all keys for this course.

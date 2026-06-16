@@ -17,6 +17,13 @@
 // Medal helpers — pure, exported, fully headless-testable
 // ---------------------------------------------------------------------------
 
+/// Medal presentation — single source of truth for the medal emoji + tier
+/// colours, shared by every screen that renders a medal (finish-screen,
+/// player-profile, course-picker, and the drill banner below). Keep these here
+/// next to medalFor so a re-skin or a new tier touches exactly one place.
+export const MEDAL_GLYPH = { gold: '🥇', silver: '🥈', bronze: '🥉' };
+export const MEDAL_COLOR = { gold: '#ffd700', silver: '#c0c0c0', bronze: '#cd7f32' };
+
 /// Medal thresholds. Each tier has a `max` value (inclusive upper bound).
 /// For time-based drills (lower is better): bronze/silver/gold thresholds are
 /// completion times in ms — a lower time earns a higher medal.
@@ -609,9 +616,8 @@ function _showResult(status, evalResult) {
   let medalHtml = '';
   if (isPass && tiers) {
     const medal = medalFor(evalResult.elapsedMs, tiers);
-    const MEDAL_EMOJI = { gold: '🥇', silver: '🥈', bronze: '🥉' };
     if (medal) {
-      medalHtml = `<div class="tr-medal tr-medal-${medal}">${MEDAL_EMOJI[medal]} ${medal.toUpperCase()}</div>`;
+      medalHtml = `<div class="tr-medal tr-medal-${medal}">${MEDAL_GLYPH[medal]} ${medal.toUpperCase()}</div>`;
     }
     const next = nextTierDelta(evalResult.elapsedMs, tiers);
     if (next && !medal) {

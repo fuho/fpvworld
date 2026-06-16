@@ -2,7 +2,7 @@
 // challenge course. Parallel to leaderboard.js / course-store.js.
 // No top-level window/DOM access — safe to import in headless tests.
 
-import { medalFor } from './training.js';
+import { medalFor, MEDAL_GLYPH } from './training.js';
 
 const STORAGE_KEY = 'fpvsim_player_profile_v1';
 
@@ -113,8 +113,6 @@ export function showPlayerProfile(store = globalThis.localStorage) {
     zIndex: '9500',
     pointerEvents: 'auto',
   });
-
-  const MEDAL_GLYPH = { gold: '🥇', silver: '🥈', bronze: '🥉' };
 
   const rows = records.length === 0
     ? '<div style="color:#7a9cc2;padding:10px 0">No records yet — complete a drill or challenge to start your career stats.</div>'

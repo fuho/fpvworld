@@ -12,7 +12,7 @@
 
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
-import { medalFor, nextTierDelta } from './training.js';
+import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 
 let overlayEl = null;
@@ -208,10 +208,8 @@ function _buildOverlay(result, onDismiss) {
   const medalDiv = document.createElement('div');
   if (!dnf && result.tiers) {
     const medal = medalFor(lapMs, result.tiers);
-    const MEDAL_LABEL = { gold: '🥇 GOLD', silver: '🥈 SILVER', bronze: '🥉 BRONZE' };
-    const MEDAL_COLOR = { gold: '#ffd700', silver: '#c0c0c0', bronze: '#cd7f32' };
     if (medal) {
-      medalDiv.textContent = MEDAL_LABEL[medal];
+      medalDiv.textContent = `${MEDAL_GLYPH[medal]} ${medal.toUpperCase()}`;
       Object.assign(medalDiv.style, {
         fontSize: '22px',
         fontWeight: 'bold',
