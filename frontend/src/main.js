@@ -109,6 +109,9 @@ let lastTime = 0;
 let lastPredictionMs = 0;
 let ghost = null;          // race-your-ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
+let _drillRace = null;     // dedicated gate tracker for an active gate-pass drill
+                           // (decoupled from `race` so drills don't drive world-track
+                           // lap scoring / PB saves — see runFrame training block)
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
 let raceDroneName = null;  // re-seed best lap when the active drone changes
@@ -433,8 +436,12 @@ function runFrame(now) {
   const currentTime = now / 1000;
   let frameDt = currentTime - lastTime;
   lastTime = currentTime;
-  // Drill evaluators read gatesPassedThisFrame; set inside the race block, read in training block.
+  // Gate-pass drills count crossings via a dedicated tracker (set + read in the
+  // training block below), independent of the world `race` tracker.
   let _drillGatePassThisFrame = 0;
+  // Tear down the drill tracker whenever no drill is running so the next drill
+  // starts its gate count fresh.
+  if (!getActiveTrainingSession()) _drillRace = null;
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -562,8 +569,11 @@ function runFrame(now) {
 
   // Race / lap timing. Switching the active drone re-seeds the best lap from
   // that drone's record and clears the live run (physics frame: x east, y
-  // north, z up).
-  if (race && activeState) {
+  // north, z up). Suppressed while a training drill owns the session: the world
+  // gates double as an always-on time-trial track, so without this guard a
+  // gate-pass drill would silently drive lap scoring in the background (spurious
+  // "lap complete" banners + world-track PB saves mid-drill).
+  if (race && activeState && !getActiveTrainingSession()) {
     const droneName = activeConfig?.name || null;
     if (droneName !== raceDroneName) {
       raceDroneName = droneName;
@@ -624,7 +634,6 @@ function runFrame(now) {
 
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
-    if (event.passedGate !== null) _drillGatePassThisFrame = 1;
     if (event.lapCompleted && !raceFinished) {
       if (event.isBest) saveBestLap(droneName, event.lapMs);
       flashLap(event.lapMs, event.isBest);
@@ -717,6 +726,17 @@ function runFrame(now) {
   // On fail, let the overlay handle retry/quit — no extra work here.
   if (activeState && getActiveTrainingSession()) {
     const frameDtMs = Math.min(frameDt * 1000, 50); // cap at 50 ms to match MAX_FRAME_DT
+    // Gate-pass count: detect gate crossings with a DEDICATED RaceTracker seeded
+    // from the current gate set. Using a private tracker (not the world `race`)
+    // keeps drill scoring independent of the world track's chase/lap state — no
+    // shared `nextGate` carry-over, no background lap events. Lazily created on
+    // the first drill frame and torn down at runFrame top when the drill ends.
+    if (race && race.gates && race.gates.length) {
+      if (!_drillRace) _drillRace = new RaceTracker(race.gates, null);
+      const gp = activeState.position;
+      const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
+      if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
+    }
     // Augment state for drill evaluators (gate-pass count + airspeed not on raw physics state).
     const drillAirspeedMs = (() => {
       const v = activeState.linear_velocity;
