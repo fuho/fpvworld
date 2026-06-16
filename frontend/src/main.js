@@ -111,6 +111,7 @@ let raceDroneName = null;  // re-seed best lap when the active drone changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
 let minimapPois = null;    // points-of-interest (island scene only; null elsewhere)
+let minimapLakes = null;   // inland lakes {cx,cy,radius_m} drawn on the radar
 // --- Race loop epic state ---
 let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
@@ -193,7 +194,9 @@ async function main() {
   // Corner radar/minimap: cache the immovable gates + pad; init from terrain.
   minimapGates = gates;
   minimapPad = sim.get_launch_pad();
-  initMinimap(sim.get_terrain());
+  const terrain = sim.get_terrain();
+  minimapLakes = terrain.lakes ?? [];  // inland lakes for the radar (empty if none)
+  initMinimap(terrain);
   // The island lives in real time by default; the sun panel (K) changes it.
   renderer.setSunDate(new Date());
 
@@ -722,7 +725,7 @@ function runFrame(now) {
   renderer.renderDebug();
   // Corner radar overlay (no-op while toggled off): centers on the active
   // drone and plots the other craft, gates, pad, and the island shore.
-  drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois);
+  drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois, minimapLakes);
 }
 
 // Guard the loop body so a Rust panic (RuntimeError: unreachable) or any
