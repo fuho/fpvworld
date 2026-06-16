@@ -41,6 +41,7 @@ import {
 import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
 import { triggerImpact } from './collision-audio.js';
+import { spawnCrashBurst } from './crash-particles.js';
 import { computeDopplerFactors, setDopplerFactor, getDopplerFactor } from './doppler.js';
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
@@ -463,6 +464,9 @@ function runFrame(now) {
       triggerTipsEvent('first_crash');
       const v = activeState.linear_velocity || { x: 0, y: 0, z: 0 };
       triggerImpact(Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2));
+      // VFX: smoke/spark burst at crash site (physics → Three.js coords)
+      const pos = activeState.position || { x: 0, y: 0, z: 0 };
+      spawnCrashBurst({ x: pos.x, y: pos.z, z: -pos.y }, Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2));
     }
     setWasCrashed(activeState.crashed);
   }
@@ -618,7 +622,8 @@ function runFrame(now) {
       setDopplerFactor(id, factor);
     });
   }
-  updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode());
+  const linkSignal = renderer._signalSmoother?.value ?? 1;
+  updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal);
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
   // Sky dome: update uniforms from scene state (fog/background) + renderer sun.
   // Weather state is read from window.fpvWeatherState if available (set by

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   quatToPitchRoll, mahUsed, batteryFraction, formatTimer,
-  throttlePercent, batteryWarning,
+  throttlePercent, batteryWarning, rssiFromSignal,
 } from './osd.js';
 
 describe('quatToPitchRoll', () => {
@@ -106,5 +106,32 @@ describe('batteryWarning', () => {
   it('defaults to 1 cell when count is missing', () => {
     expect(batteryWarning(3.2, 0)).toBe('critical');
     expect(batteryWarning(3.2, undefined)).toBe('critical');
+  });
+});
+
+describe('rssiFromSignal', () => {
+  it('full signal → 4 bars, -50 dBm', () => {
+    expect(rssiFromSignal(1.0)).toEqual({ bars: 4, dbm: -50 });
+  });
+  it('0.75 → 4 bars, -62 dBm (JS rounds -62.5 toward +inf)', () => {
+    expect(rssiFromSignal(0.75)).toEqual({ bars: 4, dbm: -62 });
+  });
+  it('0.5 → 3 bars, -75 dBm', () => {
+    expect(rssiFromSignal(0.5)).toEqual({ bars: 3, dbm: -75 });
+  });
+  it('0.25 → 2 bars, -87 dBm (JS rounds -87.5 toward +inf)', () => {
+    expect(rssiFromSignal(0.25)).toEqual({ bars: 2, dbm: -87 });
+  });
+  it('0.1 → 1 bar, -95 dBm', () => {
+    expect(rssiFromSignal(0.1)).toEqual({ bars: 1, dbm: -95 });
+  });
+  it('0.0 → 0 bars, -100 dBm', () => {
+    expect(rssiFromSignal(0.0)).toEqual({ bars: 0, dbm: -100 });
+  });
+  it('undefined defaults to signal=1 → 4 bars, -50 dBm', () => {
+    expect(rssiFromSignal(undefined)).toEqual({ bars: 4, dbm: -50 });
+  });
+  it('negative values clamp to 0 → 0 bars, -100 dBm', () => {
+    expect(rssiFromSignal(-0.5)).toEqual({ bars: 0, dbm: -100 });
   });
 });

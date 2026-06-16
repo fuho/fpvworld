@@ -69,6 +69,16 @@ export function batteryWarning(voltage, cellCount) {
   return 'ok';
 }
 
+// Convert signal [0,1] to RSSI bars count (0–4) and a rough dBm.
+// 4 bars: signal >= 0.75, 3 bars: >= 0.50, 2 bars: >= 0.25, 1 bar: > 0.05, 0 bars: <= 0.05
+// Fake dBm: maps [0,1] → [-100, -50] dBm linearly, rounded to int.
+export function rssiFromSignal(signal) {
+  const s = Math.max(0, Math.min(1, signal ?? 1));
+  const bars = s >= 0.75 ? 4 : s >= 0.50 ? 3 : s >= 0.25 ? 2 : s > 0.05 ? 1 : 0;
+  const dbm = Math.round(-100 + s * 50); // -100 dBm (dead) to -50 dBm (full)
+  return { bars, dbm };
+}
+
 // --- Live overlay ------------------------------------------------------------
 
 import { getHudColors } from './hud-colors.js';
@@ -200,10 +210,23 @@ function blinkOn() {
   return Math.floor(performance.now() / 250) % 2 === 0;
 }
 
+// Draw analog-FPV RSSI icon: 4 vertical bars of increasing height, filled to `bars`.
+function drawRssiBars(x, y, bars, color, dimColor) {
+  // 4 bars, each 5px wide, 2px gap, heights 6/9/12/15px, right-aligned from x
+  const BAR_W = 5, GAP = 2;
+  const HEIGHTS = [6, 9, 12, 15];
+  for (let i = 0; i < 4; i++) {
+    const bx = x - (4 - i) * (BAR_W + GAP);
+    const bh = HEIGHTS[i];
+    ctx.fillStyle = i < bars ? color : dimColor;
+    ctx.fillRect(bx, y - bh, BAR_W, bh);
+  }
+}
+
 // Draw a full OSD frame from the active drone's state. `config` supplies the
 // battery capacity / cell count the state object doesn't carry; `armed` is the
 // loop's arm flag (kept in sync with the FC, which self-disarms on a crash).
-export function updateOsd(state, config, armed, cameraMode) {
+export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   if (!ctx || !canvas) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!enabled || !state || !state.position) return;
@@ -265,6 +288,16 @@ export function updateOsd(state, config, armed, cameraMode) {
   // Top-right: pitch/roll attitude readout to pair with the ladder.
   label(`P${pitch >= 0 ? '+' : ''}${pitch.toFixed(0)}  R${roll >= 0 ? '+' : ''}${roll.toFixed(0)}`,
     w - 16, 30, COLOR_DIM, 'right', 16);
+
+  // Top-right: RSSI bars + dBm readout below pitch/roll.
+  const { bars, dbm } = rssiFromSignal(signal);
+  const rssiColor = bars >= 4 ? COLOR_OK : bars >= 2 ? COLOR_WARN : COLOR_CRIT;
+  if (bars === 0) {
+    if (blinkOn()) label('NO SIGNAL', w - 16, 54, COLOR_CRIT, 'right', 14);
+  } else {
+    label(`${dbm}dBm`, w - 16, 54, rssiColor, 'right', 14);
+    drawRssiBars(w - 80, 54, bars, rssiColor, COLOR_DIM);
+  }
 
   // Warnings — centred under the horizon, blinking, in priority order.
   let wy = h / 2 + Math.min(w, h) * 0.22 + 40;
