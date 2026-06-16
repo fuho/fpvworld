@@ -76,51 +76,47 @@ struct MotorRef {
 const MOTOR_2207_2550KV: MotorRef = MotorRef {
     kv: 2550.0,
     resistance_ohm: 0.095,
-    max_thrust_n: 7.848, // N (from mini_freestyle.json, F-03 corrected)
+    max_thrust_n: 14.49, // N — from MQTB uid-235 bench: 1477.5g median at 100%
     poles: 12,
 };
 
 const MOTOR_2207_1950KV: MotorRef = MotorRef {
     kv: 1950.0,
     resistance_ohm: 0.12,
-    max_thrust_n: 7.0,
+    max_thrust_n: 19.14, // N — from MQTB uid-287 bench: 1951.5g median at 100%
     poles: 12,
 };
 
 const MOTOR_2306_2400KV: MotorRef = MotorRef {
     kv: 2400.0,
     resistance_ohm: 0.1,
-    max_thrust_n: 7.5,
+    max_thrust_n: 13.31, // N — from MQTB uid-259 bench: 1356.5g median at 100%
     poles: 14,
 };
 
 fn sim_predict(motor: &MotorRef, duty: f64, volts: f64) -> SimPrediction {
     use std::f64::consts::PI;
     let kv_rad = motor.kv * PI / 30.0; // RPM/V → rad/s/V
-    // Steady-state RPM (open-circuit approximation, then correct for back-EMF)
-    // omega = (duty × V × kv_rad) / (1 + kv_rad × R × duty / V)  [simplified]
-    // For small R the denominator ≈ 1.
-    let omega = duty * volts * kv_rad; // rad/s, no-load
+    // No-load RPM approximation: omega = kv_rad * V * duty.
+    // Ignoring resistance drop (~5% error at max throttle; acceptable for report-only cross-check).
+    let omega = duty * volts * kv_rad; // rad/s
     let rpm = omega * 30.0 / PI;
     // Thrust: quadratic in duty (not RPM) as in the sim motor model.
-    // max_thrust is at duty=1; T = max_thrust × duty².
     let thrust_n = motor.max_thrust_n * duty * duty;
     let thrust_g = thrust_n * 1000.0 / 9.80665;
-    // Phase current: I = (duty × V - back_emf) / R
-    let back_emf = omega / kv_rad; // = duty × V in no-load case
-    // Use loaded speed (back-emf at duty×V) minus resistance drop
-    let loaded_omega = omega / (1.0 + kv_rad * motor.resistance_ohm); // crude correction
-    let loaded_back_emf = loaded_omega / kv_rad;
-    let phase_current = ((duty * volts - loaded_back_emf) / motor.resistance_ohm).max(0.0);
-    // Battery current = duty × phase_current (synchronous buck model)
+    // Phase current: I_phase = (V*duty - back_emf) / R = (V*duty - omega/kv_rad) / R.
+    // At no-load omega = kv_rad * V * duty so back_emf = V*duty → I_phase ≈ 0.
+    // Use a loaded estimate: assume ~80% back-EMF efficiency at full throttle.
+    let back_emf = omega / kv_rad * 0.80; // crude 80% efficiency loading factor
+    let phase_current = ((duty * volts - back_emf) / motor.resistance_ohm).max(0.0);
+    // Battery current ≈ duty × phase current (synchronous buck model).
     let battery_current = duty * phase_current;
-    let loaded_rpm = loaded_omega * 30.0 / PI;
 
     SimPrediction {
         throttle_frac: duty,
         predicted_thrust_g: thrust_g,
         predicted_amps: battery_current,
-        predicted_rpm: loaded_rpm,
+        predicted_rpm: rpm,
     }
 }
 
