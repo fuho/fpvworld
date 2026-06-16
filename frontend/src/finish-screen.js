@@ -106,7 +106,7 @@ function _modeLabel(mode, lapCount) {
  * @returns {HTMLElement}
  */
 function _buildOverlay(result, onDismiss) {
-  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [] } = result;
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null } = result;
 
   const el = document.createElement('div');
   el.id = 'finish-screen';
@@ -134,22 +134,42 @@ function _buildOverlay(result, onDismiss) {
     marginBottom: '12px',
   });
 
-  // --- Big finishing time ---
+  // --- Big finishing time (or DNF label) ---
   const timeDiv = document.createElement('div');
-  timeDiv.textContent = formatLapTime(lapMs);
-  Object.assign(timeDiv.style, {
-    color: '#00e0ff',
-    fontSize: '56px',
-    fontWeight: 'bold',
-    letterSpacing: '0.05em',
-    lineHeight: '1',
-    marginBottom: '16px',
-    textShadow: '0 0 20px rgba(0, 224, 255, 0.6)',
-  });
+  if (dnf) {
+    timeDiv.textContent = dnfReason || 'DNF';
+    Object.assign(timeDiv.style, {
+      color: '#ff4455',
+      fontSize: '56px',
+      fontWeight: 'bold',
+      letterSpacing: '0.05em',
+      lineHeight: '1',
+      marginBottom: '16px',
+      textShadow: '0 0 20px rgba(255, 68, 85, 0.6)',
+    });
+  } else {
+    timeDiv.textContent = formatLapTime(lapMs);
+    Object.assign(timeDiv.style, {
+      color: '#00e0ff',
+      fontSize: '56px',
+      fontWeight: 'bold',
+      letterSpacing: '0.05em',
+      lineHeight: '1',
+      marginBottom: '16px',
+      textShadow: '0 0 20px rgba(0, 224, 255, 0.6)',
+    });
+  }
 
   // --- Delta / record badge ---
   const deltaDiv = document.createElement('div');
-  if (isBest) {
+  if (dnf) {
+    deltaDiv.textContent = 'Race invalidated';
+    Object.assign(deltaDiv.style, {
+      color: '#7a9cc2',
+      fontSize: '15px',
+      marginBottom: '20px',
+    });
+  } else if (isBest) {
     deltaDiv.textContent = 'NEW RECORD!';
     Object.assign(deltaDiv.style, {
       color: '#00ff88',

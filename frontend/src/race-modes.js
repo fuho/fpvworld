@@ -115,6 +115,23 @@ export function checkRaceFinish(snap, modeConfig) {
 }
 
 // ---------------------------------------------------------------------------
+// checkRaceDnf
+// ---------------------------------------------------------------------------
+
+/// Check whether a crash while the lap clock is live should result in a DNF.
+///
+/// @param {object}  snap     — RaceTracker.snapshot() (must have `running`)
+/// @param {boolean} crashed  — true when the physics state reports a crash
+/// @returns {null | { reason: string }}
+///   null means no DNF; an object means the run is invalid.
+export function checkRaceDnf(snap, crashed) {
+  if (crashed && snap.running) {
+    return { reason: 'DNF — crashed' };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // formatSplitDelta
 // ---------------------------------------------------------------------------
 

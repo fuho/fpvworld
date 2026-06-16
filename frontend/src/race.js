@@ -96,6 +96,7 @@ export class RaceTracker {
     this.lastSplits = [];         // per-gate splits of that lap
     this.lapCount = 0;            // completed laps this session
     this._prevPos = null;         // last frame's position (for segment test)
+    this.dnfReason = null;        // non-null string when the run is invalid
   }
 
   get gateCount() {
@@ -105,6 +106,20 @@ export class RaceTracker {
   /// True once the first gate is hit and the lap clock is running.
   get running() {
     return this.lapStartMs !== null;
+  }
+
+  /// True when the run has been marked invalid by a DNF event.
+  get isDnf() {
+    return this.dnfReason !== null;
+  }
+
+  /// Mark the current run as a DNF (e.g. crash while a lap is live).
+  /// Stops the lap clock; preserves lapCount / bestLapMs / lastLapMs.
+  /// Returns { reason }.
+  dnf() {
+    this.dnfReason = 'DNF — crashed';
+    this.lapStartMs = null;
+    return { reason: this.dnfReason };
   }
 
   /// Live elapsed time of the in-progress lap in ms (0 if not running).
@@ -118,6 +133,7 @@ export class RaceTracker {
   ///     isBest: bool }
   update(pos, nowMs) {
     const event = { passedGate: null, lapCompleted: false, lapMs: null, isBest: false };
+    if (this.isDnf) return event; // no gate scoring after DNF
     if (this.gateCount === 0) return event;
 
     const prev = this._prevPos;
@@ -189,6 +205,8 @@ export class RaceTracker {
       lapCount: this.lapCount,
       splits: this.splits.slice(),
       lastSplits: this.lastSplits.slice(),
+      isDnf: this.isDnf,
+      dnfReason: this.dnfReason,
     };
   }
 }

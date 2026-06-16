@@ -21,7 +21,7 @@ import { showFatalError, isFatalErrorShown } from './error-overlay.js';
 // main entry chunk stays slim. The scene is known at startup via ?scene=…
 // and the app is already awaiting WASM init before calling buildXLayout(),
 // so the extra async hop is invisible to the user.
-import { showBanner, clearBanner } from './status-banner.js';
+import { showBanner, clearBanner, flashBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
 import { initOsd, updateOsd } from './osd.js';
@@ -491,6 +491,26 @@ function runFrame(now) {
       const best = loadBestLap(droneName);
       race.bestLapMs = best ? best.bestLapMs : null;
       race.reset();
+    }
+
+    // DNF: crash while a lap is live stops the run immediately.
+    if (activeState.crashed && race.running && !race.isDnf && !raceFinished) {
+      race.dnf();
+      flashBanner('race-dnf', 'DNF — crashed');
+      showFinishScreen({
+        lapMs: null,
+        isBest: false,
+        deltaMs: null,
+        mode: raceModeConfig.mode,
+        lapCount: race.lapCount,
+        leaderboard: [],
+        dnf: true,
+        dnfReason: 'DNF — crashed',
+      }, () => {
+        race.reset();
+        raceFinished = false;
+      });
+      raceFinished = true;
     }
 
     // --- Countdown gating ---

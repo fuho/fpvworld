@@ -94,13 +94,26 @@ export function updateRaceHud(snap, nowMs) {
   const cur = formatLapTime(snap.currentMs);
   const last = snap.lastLapMs !== null ? formatLapTime(snap.lastLapMs) : '--:--';
   const best = snap.bestLapMs !== null ? formatLapTime(snap.bestLapMs) : '--:--';
-  const gateLabel = `${snap.nextGate + 1}/${snap.gateCount}`;
-  const status = snap.running ? '' : ' (cross gate 1 to start)';
-  const modePrefix = raceModeLabel ? `${raceModeLabel} — ` : '';
 
   const { COLOR_OK, COLOR_WARN } = getHudColors();
+
+  // Mode name row (shown when a mode is active).
+  const modeRow = raceModeLabel
+    ? `<div style="color:#ffffff;font-weight:bold;letter-spacing:0.08em">${raceModeLabel.toUpperCase()}</div>`
+    : '';
+
+  // Gate status row — show how to start if not yet running, or next gate if running.
+  let gateRow;
+  if (!snap.running) {
+    gateRow = `<div style="color:${COLOR_WARN}">RACE — <span style="color:#ffcc00">fly through gate 1 to start</span></div>`;
+  } else {
+    const gateNum = `<span style="color:#00e0ff">${snap.nextGate + 1} of ${snap.gateCount}</span>`;
+    gateRow = `<div style="color:${COLOR_WARN}">RACE — next gate: ${gateNum}</div>`;
+  }
+
   node.innerHTML = [
-    `<div style="color:${COLOR_WARN}">${modePrefix}RACE — gate ${gateLabel}${status}</div>`,
+    modeRow,
+    gateRow,
     `<div>CUR : ${cur}</div>`,
     `<div>LAST: ${last}</div>`,
     `<div>BEST: ${best}  (laps ${snap.lapCount})</div>`,
@@ -127,7 +140,8 @@ export function updateCountdownHud(phase, remaining) {
     node.textContent = String(digit);
   } else if (phase === 'go') {
     node.style.fontSize = '48px';
-    node.textContent = 'GO!';
+    const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${raceModeLabel}</div>` : '';
+    node.innerHTML = `GO!${subtitle}`;
   }
 }
 
