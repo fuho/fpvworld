@@ -75,6 +75,7 @@ export const MENU = [
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
+    { label: 'Player profile', action: 'togglePlayerProfile', active: () => !!document.getElementById('player-profile-panel') },
   ] },
   { title: 'Tools', items: [
     { label: 'Tuning', action: 'toggleTuning', active: () => isWindowOpen('tuning-panel') },

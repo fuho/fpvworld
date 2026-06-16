@@ -44,6 +44,7 @@ import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 import { startTraining, stopTraining } from './training.js';
+import { showPlayerProfile } from './player-profile.js';
 import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge } from './render-quality.js';
 
@@ -446,6 +447,10 @@ export function handleActions(mergedActions, ctx) {
   if (mergedActions.stopTraining) {
     stopTraining();
     flashBanner('training-stop', 'Training stopped');
+  }
+
+  if (mergedActions.togglePlayerProfile) {
+    showPlayerProfile();
   }
 
   // A discrete action this frame may have flipped state that an open menu or

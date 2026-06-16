@@ -72,6 +72,8 @@ import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining } from './training.js';
 import { saveDrillBest } from './training.js';
+// --- Player profile ---
+import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -117,6 +119,7 @@ let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-tri
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let leaderboard = null;     // loaded lazily on first finish
+let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
@@ -604,6 +607,12 @@ function runFrame(now) {
           timestamp: Date.now(),
         });
         if (added) saveLeaderboard(leaderboard);
+        // Record challenge course result in career profile
+        if (raceCourseTiers) {
+          if (!playerProfile) playerProfile = loadProfile();
+          const profileChanged = recordCompletion(playerProfile, raceCourseName, raceCourseName, event.lapMs, raceCourseTiers);
+          if (profileChanged) saveProfile(playerProfile);
+        }
         const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
         const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
         const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
@@ -649,11 +658,15 @@ function runFrame(now) {
     updateTraining(
       trainingState,
       frameDtMs,
-      // onPass — save drill best time
+      // onPass — save drill best time + career profile
       (session) => {
         const elapsedMs = session.progress.elapsedMs;
         saveDrillBest(session.stage.id, elapsedMs);
         flashBanner('training-pass', `Drill complete! Time: ${(elapsedMs / 1000).toFixed(1)}s`);
+        // Record in career profile
+        if (!playerProfile) playerProfile = loadProfile();
+        const changed = recordCompletion(playerProfile, session.stage.id, session.stage.title, elapsedMs, session.stage.tiers);
+        if (changed) saveProfile(playerProfile);
       },
       // onFail — banner only; overlay shows the retry card
       () => {
