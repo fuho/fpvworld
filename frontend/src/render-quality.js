@@ -102,6 +102,18 @@ export function applyPreset(id, renderer, weatherApply) {
   }
 }
 
+// Apply hook — the single bridge from a preset id to the renderer/weather.
+// Boot registers it (`setPresetApplyHook((id) => applyPreset(id, renderer))`)
+// and EVERY path that changes the active preset — manual cycling, the
+// auto-quality watcher, and panel-button clicks — funnels through it so the
+// chosen preset actually reaches the renderer. Without this, switching presets
+// only updated internal state + the button highlight and never re-rendered.
+let _applyHook = null;
+export function setPresetApplyHook(fn) { _applyHook = fn; }
+function _runApplyHook(id) {
+  if (typeof _applyHook === 'function') _applyHook(id);
+}
+
 // ---------------------------------------------------------------------------
 // Panel DOM
 // ---------------------------------------------------------------------------
@@ -244,6 +256,7 @@ export function initRqPresetPanel(onPresetChange) {
   _onPresetChange = onPresetChange;
   const el = _buildPanel((id) => {
     savePresetId(id);
+    _runApplyHook(id);  // apply the clicked preset to the renderer
     if (typeof _onPresetChange === 'function') _onPresetChange(id);
   });
 
@@ -277,6 +290,7 @@ export function cycleRenderPreset() {
   const next = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
   savePresetId(next);
   setActivePresetId(next);
+  _runApplyHook(next);  // actually apply the new preset to the renderer
   return next;
 }
 
@@ -343,6 +357,7 @@ export function tickAutoQuality(fps, nowMs, storage) {
       const next = PRESET_ORDER_AQ[idx - 1];
       savePresetId(next, storage);
       setActivePresetId(next);
+      _runApplyHook(next);  // apply the downgraded preset to the renderer
       _dropSince = 0;
       _raiseSince = 0;
       return next;
@@ -358,6 +373,7 @@ export function tickAutoQuality(fps, nowMs, storage) {
       const next = PRESET_ORDER_AQ[idx + 1];
       savePresetId(next, storage);
       setActivePresetId(next);
+      _runApplyHook(next);  // apply the upgraded preset to the renderer
       _raiseSince = 0;
       _dropSince = 0;
       return next;

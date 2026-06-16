@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   PRESETS, PRESET_DEFAULT, LS_KEY_PRESET,
   loadPresetId, savePresetId, applyPreset,
+  setPresetApplyHook,
   cycleRenderPreset,
   tickAutoQuality,
   setAutoQualityEnabled,
@@ -161,6 +162,40 @@ describe('cycleRenderPreset', () => {
       // Can't call cycleRenderPreset with storage injection, so verify PRESET_ORDER logic:
       expect(order[(order.indexOf(order[i]) + 1) % order.length]).toBe(next);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Preset apply hook — regression guard for B1: switching presets must actually
+// reach the renderer. Before the fix, cycleRenderPreset / tickAutoQuality only
+// updated internal state + the button highlight and never applied the preset.
+// ---------------------------------------------------------------------------
+describe('preset apply hook', () => {
+  afterEach(() => setPresetApplyHook(null)); // don't leak the hook across tests
+
+  it('cycleRenderPreset invokes the apply hook with the new preset id', () => {
+    const applied = [];
+    setPresetApplyHook((id) => applied.push(id));
+    const next = cycleRenderPreset(); // Node storage is null → med→high
+    expect(applied).toEqual([next]);
+  });
+
+  it('tickAutoQuality invokes the apply hook when it drops a preset', () => {
+    const s = makeStorage({ [LS_KEY_AUTO]: 'true', [LS_KEY_LOCKED]: 'false', [LS_KEY_PRESET]: 'high' });
+    loadAutoQualityPrefs(s);
+    _resetAutoQualityTimers();
+    savePresetId('high', s);
+    const applied = [];
+    setPresetApplyHook((id) => applied.push(id));
+    tickAutoQuality(30, 1000, s);          // start the drop timer (no switch yet)
+    const dropped = tickAutoQuality(30, 3001, s); // held 2s → drop to med
+    expect(dropped).toBe('med');
+    expect(applied).toEqual(['med']);
+  });
+
+  it('does not throw when no hook is registered', () => {
+    setPresetApplyHook(null);
+    expect(() => cycleRenderPreset()).not.toThrow();
   });
 });
 

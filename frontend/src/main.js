@@ -31,6 +31,10 @@ import { initHelpOverlay } from './help-overlay.js';
 import { maybeShowFirstRun } from './tutorial.js';
 import { initWeather, updateWeather } from './weather.js';
 import { SkyDome, buildRenderQualityPanel } from './sky.js';
+import {
+  initRqPresetPanel, setPresetApplyHook, applyPreset,
+  loadPresetId, setActivePresetId, loadAutoQualityPrefs, syncAutoQualityCheckbox,
+} from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
@@ -296,6 +300,25 @@ async function main() {
     toggle() { toggleWindow('render-quality-panel'); },
     el: rqEl,
   };
+
+  // Render-quality PRESET panel (Low/Med/High + live FPS + auto-quality toggle).
+  // This is the adaptive-perf subsystem. Until now it was never wired at boot:
+  // the preset module shipped self-contained but main.js never registered its
+  // panel or bridged a preset id to the renderer, so cycling presets (`;`) and
+  // the FPS watcher changed only internal state — never the actual render. We
+  // register the single apply hook FIRST so every change path (hotkey cycle,
+  // auto-quality, panel clicks) routes a preset through to renderer.setRenderQuality.
+  setPresetApplyHook((id) => applyPreset(id, renderer));
+  // Restore the persisted auto-quality opt-in before building the panel so the
+  // checkbox renders in the right state.
+  loadAutoQualityPrefs();
+  initRqPresetPanel();          // registers the 'rq-preset-panel' window
+  syncAutoQualityCheckbox();
+  // Apply the persisted preset once at boot so a reload reflects the saved choice
+  // (and the default 'med' establishes a known render-quality baseline).
+  const _bootPreset = loadPresetId();
+  applyPreset(_bootPreset, renderer);
+  setActivePresetId(_bootPreset);
 
   // Ghost replay ("race your ghost"): records the active drone's pose stream
   // and replays the best/last run as a translucent clone.

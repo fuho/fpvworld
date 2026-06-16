@@ -286,15 +286,12 @@ export function handleActions(mergedActions, ctx) {
     toggleWeatherPanel();
   }
 
-  // Render-quality preset panel (Q key). The new render-quality.js panel
-  // replaces the old sky.js panel exposure in window.fpvRqPanel; both are
-  // toggled so a warm upgrade with the old panel still open just re-toggles it.
+  // Render-quality preset panel (Q key). Opens the adaptive-perf preset panel
+  // (Low/Med/High + FPS + auto-quality). The separate wave-1 post-FX panel is
+  // reachable via its own "Render quality / post-FX" menu item (window.fpvRqPanel),
+  // so this action no longer double-toggles both.
   if (mergedActions.toggleRenderQuality) {
     toggleRqPresetPanel();
-    // Legacy fallback (wave-1 sky panel still mounted in some boot paths).
-    if (typeof window !== 'undefined' && window.fpvRqPanel) {
-      window.fpvRqPanel.toggle();
-    }
   }
 
   // Cycle render preset (Semicolon / cycleRenderPreset role). Cycling by key/TX
