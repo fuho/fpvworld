@@ -401,13 +401,12 @@ export function buildWorldLayout(terrain = null) {
     }
     return { pts: sm, zs };
   }
-  function widthAt(i, n) { return 4.5 + 6.5 * (i / Math.max(1, n - 1)); }
-  function riverTangent(pts, i) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-    const dx = b[0] - a[0], dy = b[1] - a[1];
-    const l = Math.hypot(dx, dy) || 1;
-    return [dx / l, dy / l];
-  }
+  // Single source of truth: the exported riverWidthAt/riverTangentAt also feed
+  // the Rust physics OBB splash segments (buildRiverSegmentsFromTrace, above), so
+  // the visual mesh below MUST use the same formulas — otherwise the splash hull
+  // silently drifts from the rendered water. Alias rather than re-declare.
+  const widthAt = riverWidthAt;
+  const riverTangent = riverTangentAt;
 
   function renderRiver(river) {
     const { pts, zs } = river;
