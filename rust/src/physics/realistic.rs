@@ -1288,11 +1288,16 @@ impl RealisticPhysics {
             let depth = ground - world.z;
             if depth > 0.0 {
                 max_depth = max_depth.max(depth);
+                // Splash when the contact hits terrain that is under the
+                // effective water surface at this (x, y): either the global
+                // ocean (ground < water_level_m) or an inland lake whose own
+                // surface_z is above the terrain floor at that point.
+                let splash_level = self.terrain.splash_level_at(world.x, world.y);
                 contacts.push(Contact {
                     r,
                     n: self.terrain.normal_at(world.x, world.y),
                     prop: p.prop,
-                    splash: ground < self.terrain.water_level_m,
+                    splash: ground < splash_level,
                 });
             }
             if let Some(hit) =
