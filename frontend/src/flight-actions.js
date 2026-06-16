@@ -44,6 +44,7 @@ import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 import { startTraining, stopTraining } from './training.js';
+import { showPlayerProfile } from './player-profile.js';
 import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge } from './render-quality.js';
 
@@ -426,10 +427,30 @@ export function handleActions(mergedActions, ctx) {
     startTraining(0);
     flashBanner('training', 'Training: hover hold — keep the drone in the target zone!');
   }
+  if (mergedActions.startTraining0) {
+    startTraining(0);
+    flashBanner('training', 'Drill: Hover Hold');
+  }
+  if (mergedActions.startTraining1) {
+    startTraining(1);
+    flashBanner('training', 'Drill: Hover Hold — Precision');
+  }
+  if (mergedActions.startTraining2) {
+    startTraining(2);
+    flashBanner('training', 'Drill: Gate Sprint');
+  }
+  if (mergedActions.startTraining3) {
+    startTraining(3);
+    flashBanner('training', 'Drill: Speed Burst');
+  }
 
   if (mergedActions.stopTraining) {
     stopTraining();
     flashBanner('training-stop', 'Training stopped');
+  }
+
+  if (mergedActions.togglePlayerProfile) {
+    showPlayerProfile();
   }
 
   // A discrete action this frame may have flipped state that an open menu or

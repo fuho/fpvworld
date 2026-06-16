@@ -75,6 +75,7 @@ export const MENU = [
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
+    { label: 'Player profile', action: 'togglePlayerProfile', active: () => !!document.getElementById('player-profile-panel') },
   ] },
   { title: 'Tools', items: [
     { label: 'Tuning', action: 'toggleTuning', active: () => isWindowOpen('tuning-panel') },
@@ -137,8 +138,11 @@ export const MENU = [
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
   { title: 'Train', items: [
-    { label: 'Start hover drill', action: 'startTraining' },
-    { label: 'Stop training', action: 'stopTraining' },
+    { label: 'Drill: Hover Hold',               action: 'startTraining0' },
+    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1' },
+    { label: 'Drill: Gate Sprint',              action: 'startTraining2' },
+    { label: 'Drill: Speed Burst',              action: 'startTraining3' },
+    { label: 'Stop training',                   action: 'stopTraining' },
   ] },
   { title: 'Help', items: [
     { label: 'Controls (all keys)', action: 'toggleHelp' },

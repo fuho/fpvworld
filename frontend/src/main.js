@@ -72,6 +72,8 @@ import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining } from './training.js';
 import { saveDrillBest } from './training.js';
+// --- Player profile ---
+import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -115,7 +117,9 @@ let raceCourseName = 'default';                             // for leaderboard k
 let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
+let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let leaderboard = null;     // loaded lazily on first finish
+let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
@@ -328,8 +332,9 @@ async function main() {
 
   // --- Race loop epic wiring ---
   // Expose course picker so menu-bar / keybindings can open it.
-  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig) => {
+  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig, tiers) => {
     raceCourseName = courseName;
+    raceCourseTiers = tiers || null;
     raceModeConfig = modeConfig;
     race.setGates(gates);
     minimapGates = gates;
@@ -376,6 +381,8 @@ function runFrame(now) {
   const currentTime = now / 1000;
   let frameDt = currentTime - lastTime;
   lastTime = currentTime;
+  // Drill evaluators read gatesPassedThisFrame; set inside the race block, read in training block.
+  let _drillGatePassThisFrame = 0;
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -564,6 +571,7 @@ function runFrame(now) {
 
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
+    if (event.passedGate !== null) _drillGatePassThisFrame = 1;
     if (event.lapCompleted && !raceFinished) {
       if (event.isBest) saveBestLap(droneName, event.lapMs);
       flashLap(event.lapMs, event.isBest);
@@ -599,6 +607,12 @@ function runFrame(now) {
           timestamp: Date.now(),
         });
         if (added) saveLeaderboard(leaderboard);
+        // Record challenge course result in career profile
+        if (raceCourseTiers) {
+          if (!playerProfile) playerProfile = loadProfile();
+          const profileChanged = recordCompletion(playerProfile, raceCourseName, raceCourseName, event.lapMs, raceCourseTiers);
+          if (profileChanged) saveProfile(playerProfile);
+        }
         const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
         const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
         const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
@@ -609,6 +623,7 @@ function runFrame(now) {
           mode: raceModeConfig.mode,
           lapCount: snap.lapCount,
           leaderboard: topEntries,
+          tiers: raceCourseTiers,
         }, () => {
           raceFinished = false;
           race.reset();
@@ -630,14 +645,28 @@ function runFrame(now) {
   // On fail, let the overlay handle retry/quit — no extra work here.
   if (activeState && getActiveTrainingSession()) {
     const frameDtMs = Math.min(frameDt * 1000, 50); // cap at 50 ms to match MAX_FRAME_DT
+    // Augment state for drill evaluators (gate-pass count + airspeed not on raw physics state).
+    const drillAirspeedMs = (() => {
+      const v = activeState.linear_velocity;
+      return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
+    })();
+    const trainingState = {
+      ...activeState,
+      gatesPassedThisFrame: _drillGatePassThisFrame,
+      airspeedMs: drillAirspeedMs,
+    };
     updateTraining(
-      activeState,
+      trainingState,
       frameDtMs,
-      // onPass — save drill best time
+      // onPass — save drill best time + career profile
       (session) => {
         const elapsedMs = session.progress.elapsedMs;
         saveDrillBest(session.stage.id, elapsedMs);
         flashBanner('training-pass', `Drill complete! Time: ${(elapsedMs / 1000).toFixed(1)}s`);
+        // Record in career profile
+        if (!playerProfile) playerProfile = loadProfile();
+        const changed = recordCompletion(playerProfile, session.stage.id, session.stage.title, elapsedMs, session.stage.tiers);
+        if (changed) saveProfile(playerProfile);
       },
       // onFail — banner only; overlay shows the retry card
       () => {
