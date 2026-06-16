@@ -163,7 +163,7 @@ class MotorVoice {
     this.voiceGain.connect(dest);
   }
 
-  update(rpm, reqRpm, maxRpm, blades, polePairs) {
+  update(rpm, reqRpm, maxRpm, blades, polePairs, dopplerFactor = 1.0) {
     const now = this.ctx.currentTime;
     const norm = Math.max(0, Math.min(1, rpm / Math.max(maxRpm, 1)));
     if (rpm < 200) {
@@ -177,7 +177,10 @@ class MotorVoice {
     const det = (this.offset - 1) * (P.detune / 0.015);
     const effRpm = Math.max(0, rpm * (1 + jit + det));
     const rotHz = effRpm / 60;
-    const bpf = rotHz * blades;
+    // Apply Doppler shift at the blade-passing frequency so all derived
+    // frequencies (harmonics, noise BP, AM chop, ESC whine) are shifted
+    // coherently.  dopplerFactor > 1 = source approaching (pitch up).
+    const bpf = rotHz * blades * dopplerFactor;
 
     this.osc.forEach((o, i) => {
       const f = bpf * (i + 1);
@@ -196,7 +199,7 @@ class MotorVoice {
     this.amBase.gain.setTargetAtTime(chopFloor, now, 0.05);
     this.amDepth.gain.setTargetAtTime(P.chop, now, 0.05);
 
-    const eHz = rotHz * polePairs;
+    const eHz = rotHz * polePairs * dopplerFactor;
     this.whineOsc.frequency.setTargetAtTime(Math.min(eHz, this.ctx.sampleRate / 2 - 100), now, 0.02);
     this.whineHP.frequency.setTargetAtTime(P.whineHz, now, 0.05);
     // Effort: how hard the ESC pushes beyond the current RPM (12.5% of max
@@ -402,7 +405,7 @@ if (typeof window !== 'undefined') {
   };
 }
 
-export function updateMotorAudio(state, config) {
+export function updateMotorAudio(state, config, dopplerFactor = 1.0) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;
   // Achievable RPM right now: terminal voltage * kv. Sag lowers the ceiling,
   // which both the loudness norm and the ESC effort term feel.
@@ -413,6 +416,6 @@ export function updateMotorAudio(state, config) {
   const polePairs = config.props.diameter_m < 0.06 ? 6 : 7;
   for (let i = 0; i < voices.length; i++) {
     const m = state.motors[i];
-    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs);
+    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs, dopplerFactor);
   }
 }
