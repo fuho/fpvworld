@@ -58,7 +58,7 @@ import {
 } from './leaderboard.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
 import { showCoursePicker } from './course-picker.js';
-import { newBuffer, appendSample, poseFromState } from './ghost.js';
+import { newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES } from './ghost.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
@@ -334,8 +334,8 @@ async function main() {
   initA11y();
 
   // --- Race loop epic wiring ---
-  // Expose course picker so menu-bar / keybindings can open it.
-  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig, tiers) => {
+  // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
+  function _armRace(courseName, gates, modeConfig, tiers) {
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
     raceModeConfig = modeConfig;
@@ -346,6 +346,8 @@ async function main() {
     raceFinished = false;
     raceGhostBuffer = null;
     hideFinishScreen();
+    // Tell the ghost controller which course we're on so it loads the right PB.
+    ghost.setCourseName(courseName);
     // Start countdown immediately.
     raceCountdown = new CountdownTimer(performance.now());
     const modeLabels = {
@@ -354,7 +356,16 @@ async function main() {
       [RaceMode.GATE_RUSH]: 'Gate Rush',
     };
     setRaceModeLabel(modeLabels[modeConfig.mode] || modeConfig.mode);
+  }
+
+  // Expose course picker so menu-bar / keybindings can open it.
+  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig, tiers) => {
+    _armRace(courseName, gates, modeConfig, tiers);
   });
+
+  // Expose arm-race so finish-screen buttons can re-arm without going through
+  // the picker modal (used by Retry and Next-course affordances).
+  window.fpvArmRace = _armRace;
 
   document.getElementById('loading').style.display = 'none';
 
@@ -601,13 +612,22 @@ function runFrame(now) {
       if (finish) {
         raceFinished = true;
         if (!leaderboard) leaderboard = loadLeaderboard();
-        const { added, rank } = addLeaderboardEntry(leaderboard, {
+
+        // On a new PB, include a decimated ghost array in the leaderboard entry
+        // so "race this ghost" can replay it later. Cap to keep localStorage sane.
+        let ghostSamples;
+        if (event.isBest && ghost.bestRun() && ghost.bestRun().length >= 2) {
+          ghostSamples = decimateRun(ghost.bestRun(), LEADERBOARD_GHOST_MAX_SAMPLES);
+        }
+
+        const { added } = addLeaderboardEntry(leaderboard, {
           lapMs: event.lapMs,
           splits: snap.lastSplits.slice(),
           droneName: droneName || 'drone',
           courseName: raceCourseName,
           mode: raceModeConfig.mode,
           timestamp: Date.now(),
+          ...(ghostSamples ? { ghost: ghostSamples } : {}),
         });
         if (added) saveLeaderboard(leaderboard);
         // Record challenge course result in career profile
@@ -619,6 +639,15 @@ function runFrame(now) {
         const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
         const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
         const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
+
+        // Snapshot the course context so finish-screen buttons can re-arm.
+        const finishCourseCtx = {
+          courseName: raceCourseName,
+          gates: race.gates ? race.gates.slice() : [],
+          modeConfig: { ...raceModeConfig },
+          tiers: raceCourseTiers,
+        };
+
         showFinishScreen({
           lapMs: event.lapMs,
           isBest: event.isBest,
@@ -627,6 +656,7 @@ function runFrame(now) {
           lapCount: snap.lapCount,
           leaderboard: topEntries,
           tiers: raceCourseTiers,
+          courseCtx: finishCourseCtx,
         }, () => {
           raceFinished = false;
           race.reset();
