@@ -70,7 +70,7 @@ export const MENU = [
     { label: 'Drone debug view', action: 'toggleDebugView', active: () => isWindowOpen('debug-view') },
     { label: 'Status (top-right)', action: 'toggleStatusWindow', active: () => isWindowOpen('right-stack') },
     { label: 'Battery / power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
-    { label: 'Race info', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
+    { label: 'Race HUD', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
@@ -117,7 +117,7 @@ export const MENU = [
     { label: 'Wind whoosh (airflow)', action: 'toggleWindAudio', active: isWindAudioEnabled },
   ] },
   { title: 'Race', items: [
-    { label: 'Select course', action: 'openCoursePicker' },
+    { label: 'Select course & mode…', action: 'openCoursePicker' },
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
