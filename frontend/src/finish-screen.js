@@ -300,8 +300,9 @@ function _buildOverlay(result, onDismiss) {
     return b;
   };
 
-  // Retry this course (re-arm exact same course + mode).
-  if (!dnf && courseCtx) {
+  // Retry this course (re-arm exact same course + mode). Offered on a normal
+  // finish AND on a DNF — retrying is the most common post-crash action.
+  if (courseCtx) {
     const retryBtn = _makeBtn('Retry this course', true);
     retryBtn.addEventListener('click', (e) => {
       e.stopPropagation();

@@ -605,6 +605,15 @@ function runFrame(now) {
         leaderboard: [],
         dnf: true,
         dnfReason: 'DNF — crashed',
+        // Course context so the DNF screen can offer "Retry this course" — the
+        // most common thing a pilot wants after crashing. (Next-course stays
+        // hidden on a DNF: you didn't finish it.)
+        courseCtx: {
+          courseName: raceCourseName,
+          gates: race.gates ? race.gates.slice() : [],
+          modeConfig: { ...raceModeConfig },
+          tiers: raceCourseTiers,
+        },
       }, () => {
         race.reset();
         raceFinished = false;
