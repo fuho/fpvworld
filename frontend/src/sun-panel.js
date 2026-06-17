@@ -136,6 +136,7 @@ export function toggleSunPanel(renderer) {
   }
   registerWindow(panelEl, {
     id: 'sun-panel', title: 'Sun & time', defaultSize: { width: 300 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
   openWindow('sun-panel');

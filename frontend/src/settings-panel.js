@@ -465,6 +465,7 @@ export function toggleSettingsPanel() {
   }
   registerWindow(panelEl, {
     id: 'settings-panel', title: 'Settings', defaultSize: { width: 280 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
   if (visible) openWindow('settings-panel'); else closeWindow('settings-panel');

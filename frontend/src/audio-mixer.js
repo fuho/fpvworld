@@ -87,6 +87,7 @@ export function toggleAudioMixerPanel() {
   if (!panelEl) buildPanel();
   registerWindow(panelEl, {
     id: 'audio-mixer-panel', title: 'Audio Mixer', defaultSize: { width: 240 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
   openWindow('audio-mixer-panel');

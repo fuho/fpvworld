@@ -82,6 +82,7 @@ function ensurePanel() {
     id: 'spectral-view',
     title: 'Spectral Analysis',
     defaultSize: { width: 400, height: 520 },
+    persistOpen: true,
     onClose() { visible = false; },
   });
 

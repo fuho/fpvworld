@@ -71,6 +71,7 @@ export function toggleConfiguratorPanel(getConfig, applyConfig, getBaseline) {
     document.getElementById('right-stack').appendChild(panelEl);
     registerWindow(panelEl, {
       id: 'config-panel', title: 'Configurator', defaultSize: { width: 250 },
+      persistOpen: true,
       onClose: () => { visible = false; },
     });
   }

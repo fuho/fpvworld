@@ -66,6 +66,13 @@ function saveState(id, partial) {
   try { storage.setItem(keyFor(id), serializeState(next)); } catch { /* quota / blocked */ }
 }
 
+/** Returns true if `id`'s last-saved state has open === true.
+ * Used at boot to decide which tool panels to re-open without requiring the
+ * panel to have already registered its window (lazy panels never have). */
+export function wasPersistedOpen(id) {
+  return loadState(id)?.open === true;
+}
+
 // --- registry (survives HMR by living on window) ---------------------------
 
 function registry() {

@@ -157,6 +157,7 @@ export function initMinimap(terrain) {
 
   registerWindow(host, {
     id: 'minimap', title: 'Radar', onClose: () => { visible = false; },
+    persistOpen: true,
     defaultPos: { left: 340, bottom: 10 }, // clear of the bottom-left controller panel
     defaultSize: { width: MAP_SIZE_PX + 18, height: MAP_SIZE_PX + 36 },
   });

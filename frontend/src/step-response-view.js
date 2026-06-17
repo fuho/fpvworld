@@ -132,6 +132,7 @@ function ensurePanel() {
     id: 'step-response-view',
     title: 'Step Response',
     defaultSize: { width: 400, height: 580 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
 }

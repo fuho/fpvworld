@@ -32,6 +32,7 @@ export function toggleAutotunePanel(context) {
     document.getElementById('right-stack').appendChild(panelEl);
     registerWindow(panelEl, {
       id: 'autotune-panel', title: 'Autotune', defaultSize: { width: 340 },
+      persistOpen: true,
       onClose: () => { visible = false; },
     });
   }

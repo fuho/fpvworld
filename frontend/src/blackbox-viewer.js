@@ -165,6 +165,7 @@ function ensurePanel() {
   document.getElementById('right-stack').appendChild(panelEl);
   registerWindow(panelEl, {
     id: 'blackbox-viewer', title: 'Blackbox', defaultSize: { width: 380, height: 500 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
 }

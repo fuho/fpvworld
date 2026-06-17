@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { nextBg, clampRect, serializeState, parseState } from './window-chrome.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { nextBg, clampRect, serializeState, parseState, wasPersistedOpen, setWindowStorage } from './window-chrome.js';
 
 describe('nextBg', () => {
   it('cycles solid -> dim -> transparent -> solid', () => {
@@ -30,6 +30,34 @@ describe('clampRect', () => {
     const r = clampRect({ left: 100, top: 100, width: 200, height: 100 }, 1000, 800, 26);
     expect(r.left).toBe(100);
     expect(r.top).toBe(100);
+  });
+});
+
+describe('wasPersistedOpen', () => {
+  // Use a fresh in-memory Map as localStorage for each test.
+  let store;
+  beforeEach(() => {
+    store = new Map();
+    setWindowStorage({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) });
+  });
+
+  it('returns true when the saved state has open: true', () => {
+    store.set('fpvwin_my-panel', JSON.stringify({ open: true, bg: 'solid' }));
+    expect(wasPersistedOpen('my-panel')).toBe(true);
+  });
+
+  it('returns false when the saved state has open: false', () => {
+    store.set('fpvwin_my-panel', JSON.stringify({ open: false }));
+    expect(wasPersistedOpen('my-panel')).toBe(false);
+  });
+
+  it('returns false when there is no saved state (panel never opened)', () => {
+    expect(wasPersistedOpen('never-opened')).toBe(false);
+  });
+
+  it('returns false when the stored value is malformed JSON', () => {
+    store.set('fpvwin_bad', 'not-json');
+    expect(wasPersistedOpen('bad')).toBe(false);
   });
 });
 

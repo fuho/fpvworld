@@ -52,7 +52,7 @@ import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFacto
 const FLYBY_DOPPLER_DRAMA = 2.4;
 import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
-import { registerWindow, toggleWindow } from './window-chrome.js';
+import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
 // --- Race loop epic ---
 import {
@@ -345,6 +345,7 @@ async function main() {
   registerWindow(rqEl, {
     id: 'render-quality-panel', title: 'Render quality', defaultBg: 'solid',
     defaultPos: { right: 8, top: 60 }, defaultSize: { width: 240 },
+    persistOpen: true,
   });
   // Expose on window so the menu / Q key can open it (window.fpvRqPanel).
   window.fpvRqPanel = {
@@ -470,6 +471,43 @@ async function main() {
   // First-ever visit: pop the onboarding guide once (localStorage flag); later
   // visits stay quiet (reopen via the 'tutorial' role / TX switch).
   maybeShowFirstRun();
+
+  // --- Restore previously-open tool panels ----------------------------------
+  // Each toggle panel saves its open/closed state via persistOpen: true, but
+  // because most register lazily (first open), they can't self-restore at boot.
+  // We call the same wired action handler that hotkeys / menu buttons use, so
+  // every panel gets its real dependencies (sim, renderer, droneManagerCtx…).
+  // Panels start closed, so one toggle call = open. Only call for saved-open
+  // state. Each invocation is individually try/caught so one bad panel can't
+  // break boot or block the others.
+  {
+    const loopStateRef = loopState; // already defined above
+    const bootCtx = { renderer, mapping: getControllerMapping(), loopState: loopStateRef, ghost, race };
+    const panelRestoreMap = [
+      ['tuning-panel',        'toggleTuning'],
+      ['autotune-panel',      'toggleAutotune'],
+      ['config-panel',        'toggleConfigurator'],
+      ['drone-manager-panel', 'toggleDroneManager'],
+      ['sun-panel',           'toggleSunPanel'],
+      ['minimap',             'toggleMinimap'],
+      ['weather-panel',       'toggleWeatherPanel'],
+      ['rq-preset-panel',     'toggleRenderQuality'],
+      ['settings-panel',      'toggleSettings'],
+      ['blackbox-viewer',     'toggleBlackboxViewer'],
+      ['step-response-view',  'toggleStepResponseView'],
+      ['spectral-view',       'toggleSpectralView'],
+      ['audio-mixer-panel',   'toggleAudioMixer'],
+      ['replay-panel',        'toggleReplayPanel'],
+    ];
+    for (const [winId, actionKey] of panelRestoreMap) {
+      if (!wasPersistedOpen(winId)) continue;
+      try {
+        handleActions({ [actionKey]: true }, bootCtx);
+      } catch (e) {
+        console.warn(`[boot-restore] failed to reopen ${winId}:`, e);
+      }
+    }
+  }
 
   lastTime = performance.now() / 1000;
   requestAnimationFrame(gameLoop);

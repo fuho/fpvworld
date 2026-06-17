@@ -27,6 +27,7 @@ export function toggleDroneManagerPanel(ctx) {
     document.getElementById('right-stack').appendChild(panelEl);
     registerWindow(panelEl, {
       id: 'drone-manager-panel', title: 'Drone manager', defaultSize: { width: 250 },
+      persistOpen: true,
       onClose: () => { visible = false; },
     });
   }

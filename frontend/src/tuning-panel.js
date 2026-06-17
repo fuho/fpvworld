@@ -85,6 +85,7 @@ export function toggleTuningPanel(getConfig, applyConfig) {
     document.getElementById('right-stack').appendChild(panelEl);
     registerWindow(panelEl, {
       id: 'tuning-panel', title: 'Tuning', defaultSize: { width: 340 },
+      persistOpen: true,
       onClose: () => { visible = false; },
     });
   }

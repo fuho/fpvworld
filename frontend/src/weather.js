@@ -484,6 +484,7 @@ export function toggleWeatherPanel() {
   if (!panelEl) buildPanel();
   registerWindow(panelEl, {
     id: 'weather-panel', title: 'Weather', defaultSize: { width: 260 },
+    persistOpen: true,
     onClose: () => { visible = false; },
   });
   openWindow('weather-panel');
