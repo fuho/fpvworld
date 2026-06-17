@@ -39,6 +39,15 @@ export function zoneColor(zone) {
 let _terrainMesh = null;  // THREE.Mesh
 let _waterPlane  = null;  // THREE.Mesh
 
+/**
+ * Return the current terrain mesh (null until first rebuild call).
+ * Used by the interaction layer for raycasting.
+ * @returns {THREE.Mesh | null}
+ */
+export function getTerrainMesh() {
+  return _terrainMesh;
+}
+
 // ---------------------------------------------------------------------------
 // Internal: build color buffer from zones
 // ---------------------------------------------------------------------------
