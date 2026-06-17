@@ -24,6 +24,20 @@ use wasm_bindgen::prelude::*;
 use controller::ControllerInput;
 use simulation::{DroneId, Simulation};
 
+/// JSON input shape for set_terrain_from_json — mirrors the JS TerrainSpec.
+#[derive(serde::Deserialize)]
+struct TerrainSpec {
+    size_m: f64,
+    spacing_m: f64,
+    samples: usize,
+    heights: Vec<f32>,
+    water_level_m: f64,
+    #[serde(default)]
+    lakes: Vec<crate::world::LakeRegion>,
+    #[serde(default)]
+    rivers: Vec<crate::world::RiverSegment>,
+}
+
 /// Decode a .bbl exported by this sim into per-frame replay arrays
 /// (time, per-motor RPM/duty, throttle, vbat) for the /audiolab page.
 #[wasm_bindgen]
@@ -328,6 +342,27 @@ impl WasmSimulation {
     pub fn get_terrain(&self) -> Result<JsValue, JsError> {
         serde_wasm_bindgen::to_value(self.sim.world().terrain.as_ref())
             .map_err(|e| JsError::new(&format!("Failed to serialize terrain: {}", e)))
+    }
+
+    /// Replace the world terrain with one built from a TerrainSpec JSON produced
+    /// by the map editor's `toTerrainSpec(doc)`.  The new terrain is fanned out
+    /// to every live drone engine immediately, exactly as `set_river_segments` does.
+    /// HARD RULE: does NOT call Terrain::generate or alter any physics constant.
+    pub fn set_terrain_from_json(&mut self, spec_json: &str) -> Result<(), JsValue> {
+        let spec: TerrainSpec = serde_json::from_str(spec_json)
+            .map_err(|e| JsValue::from_str(&format!("set_terrain_from_json: {}", e)))?;
+        let terrain = crate::world::Terrain {
+            size_m: spec.size_m,
+            spacing_m: spec.spacing_m,
+            samples: spec.samples,
+            heights: spec.heights,
+            water_level_m: spec.water_level_m,
+            lakes: spec.lakes,
+            rivers: spec.rivers,
+        };
+        let terrain = std::rc::Rc::new(terrain);
+        self.sim.set_terrain(terrain);
+        Ok(())
     }
 
     /// Launch pad dimensions (origin-centered) so the renderer can draw the

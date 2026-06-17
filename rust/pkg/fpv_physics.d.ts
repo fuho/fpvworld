@@ -82,6 +82,13 @@ export class WasmSimulation {
      */
     set_god_mode(drone_id: number, enabled: boolean): void;
     /**
+     * Replace the world terrain with one built from a TerrainSpec JSON produced
+     * by the map editor's `toTerrainSpec(doc)`.  The new terrain is fanned out
+     * to every live drone engine immediately, exactly as `set_river_segments` does.
+     * HARD RULE: does NOT call Terrain::generate or alter any physics constant.
+     */
+    set_terrain_from_json(spec_json: string): void;
+    /**
      * Turtle (flip-over-after-crash) mode: while armed, stick deflection
      * spins the motor pair on that side in reverse to flip the craft back
      * upright. Toggle off and re-arm to fly away.
@@ -156,6 +163,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
+    readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_wind: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_wind_turbulence: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

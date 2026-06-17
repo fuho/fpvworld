@@ -1,0 +1,154 @@
+/**
+ * palette.js — Object palette panel for the Map Editor.
+ *
+ * Renders a list of generator buttons in a floating panel.
+ * Tracks which generator is currently active.
+ */
+
+import { createTree, createRocks } from '../assets/nature.js';
+import { createBuilding, createContainer } from '../assets/structures.js';
+import { createSquareGate, createHoopGate, createFlagPylon } from '../assets/race.js';
+
+// ---------------------------------------------------------------------------
+// Generator registry
+// ---------------------------------------------------------------------------
+
+const GENERATORS = [
+  { id: 'tree',        fn: createTree,        label: 'Tree'         },
+  { id: 'rocks',       fn: createRocks,       label: 'Rocks'        },
+  { id: 'building',    fn: createBuilding,    label: 'Building'     },
+  { id: 'container',   fn: createContainer,   label: 'Container'    },
+  { id: 'square_gate', fn: createSquareGate,  label: 'Square Gate'  },
+  { id: 'hoop_gate',   fn: createHoopGate,    label: 'Hoop Gate'    },
+  { id: 'flag_pylon',  fn: createFlagPylon,   label: 'Flag Pylon'   },
+];
+
+// ---------------------------------------------------------------------------
+// Module state
+// ---------------------------------------------------------------------------
+
+let _panel = null;
+let _activeIndex = -1;   // index into GENERATORS, or -1 for none
+
+// ---------------------------------------------------------------------------
+// Public: buildPalette
+// ---------------------------------------------------------------------------
+
+/**
+ * Inject the palette panel into `container`.
+ * @param {HTMLElement} container
+ */
+export function buildPalette(container) {
+  if (_panel) dispose();
+
+  _panel = document.createElement('div');
+  Object.assign(_panel.style, {
+    position: 'absolute',
+    right: '8px',
+    top: '8px',
+    background: 'rgba(20,23,28,0.92)',
+    border: '1px solid #2a2f38',
+    borderRadius: '6px',
+    padding: '8px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    zIndex: '10',
+    minWidth: '120px',
+    fontFamily: "'SF Mono', 'Menlo', monospace",
+    fontSize: '12px',
+    color: '#c9d1d9',
+  });
+
+  const title = document.createElement('div');
+  Object.assign(title.style, {
+    fontSize: '10px',
+    color: '#6e7681',
+    textTransform: 'uppercase',
+    letterSpacing: '1.5px',
+    paddingBottom: '4px',
+    borderBottom: '1px solid #2a2f38',
+    marginBottom: '2px',
+  });
+  title.textContent = 'Objects';
+  _panel.appendChild(title);
+
+  GENERATORS.forEach((gen, i) => {
+    const btn = document.createElement('button');
+    Object.assign(btn.style, {
+      background: 'transparent',
+      border: '1px solid #2a2f38',
+      borderRadius: '4px',
+      color: '#c9d1d9',
+      padding: '4px 8px',
+      cursor: 'pointer',
+      textAlign: 'left',
+      fontFamily: 'inherit',
+      fontSize: 'inherit',
+      transition: 'background 0.1s',
+    });
+    btn.textContent = gen.label;
+    btn.dataset.genIndex = String(i);
+
+    btn.addEventListener('click', () => {
+      _activeIndex = i;
+      _updateButtonStyles();
+    });
+
+    btn.addEventListener('mouseenter', () => {
+      if (_activeIndex !== i) btn.style.borderColor = '#19f0a5';
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (_activeIndex !== i) btn.style.borderColor = '#2a2f38';
+    });
+
+    _panel.appendChild(btn);
+  });
+
+  container.appendChild(_panel);
+}
+
+// ---------------------------------------------------------------------------
+// Public: getActiveGenerator
+// ---------------------------------------------------------------------------
+
+/**
+ * @returns {{ id: string, fn: Function } | null}
+ */
+export function getActiveGenerator() {
+  if (_activeIndex < 0 || _activeIndex >= GENERATORS.length) return null;
+  return GENERATORS[_activeIndex];
+}
+
+// ---------------------------------------------------------------------------
+// Public: dispose
+// ---------------------------------------------------------------------------
+
+export function dispose() {
+  if (_panel && _panel.parentElement) {
+    _panel.parentElement.removeChild(_panel);
+  }
+  _panel = null;
+  _activeIndex = -1;
+}
+
+// ---------------------------------------------------------------------------
+// Private: update button styles to reflect active selection
+// ---------------------------------------------------------------------------
+
+function _updateButtonStyles() {
+  if (!_panel) return;
+  const buttons = _panel.querySelectorAll('button[data-gen-index]');
+  buttons.forEach(btn => {
+    const i = Number(btn.dataset.genIndex);
+    if (i === _activeIndex) {
+      btn.style.background = '#19f0a5';
+      btn.style.color = '#07140f';
+      btn.style.borderColor = '#19f0a5';
+    } else {
+      btn.style.background = 'transparent';
+      btn.style.color = '#c9d1d9';
+      btn.style.borderColor = '#2a2f38';
+    }
+  });
+}

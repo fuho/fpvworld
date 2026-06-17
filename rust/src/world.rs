@@ -1178,4 +1178,24 @@ mod tests {
         assert_eq!(t.rivers.len(), 2, "set_river_segments must replace, not append");
     }
 
+    #[test]
+    fn height_at_known_heightfield() {
+        // 3x3 flat terrain at height 5.0
+        let t = Terrain {
+            size_m: 2.0,
+            spacing_m: 1.0,
+            samples: 3,
+            heights: vec![5.0_f32; 9],
+            water_level_m: 0.0,
+            lakes: vec![],
+            rivers: vec![],
+        };
+        // Centre should be exactly 5.0
+        let h = t.height_at(0.0, 0.0);
+        assert!((h - 5.0).abs() < 1e-6, "expected 5.0, got {h}");
+        // Corner should also be 5.0 (constant field)
+        let hc = t.height_at(-1.0, -1.0);
+        assert!((hc - 5.0).abs() < 1e-6, "expected 5.0 at corner, got {hc}");
+    }
+
 }

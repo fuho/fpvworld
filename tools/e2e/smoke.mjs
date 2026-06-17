@@ -453,6 +453,43 @@ async function runSmoke(chromium, baseUrl) {
     );
     log(`/builder: OK (${partBtnCount} parts, no errors)`);
     await builderPage.close();
+    // ── Map Editor smoke ─────────────────────────────────────────────────────
+    // Open a fresh page so editor console errors are isolated from the sim page.
+    {
+      const editorConsoleErrors = [];
+      const editorPage = await ctx.newPage();
+      editorPage.on('console', msg => {
+        if (msg.type() === 'error') editorConsoleErrors.push(msg.text());
+      });
+      editorPage.on('pageerror', err => editorConsoleErrors.push(err.message));
+
+      await editorPage.goto(`${baseUrl}/maps/editor`, { timeout: 10000 });
+
+      // Wait up to 10 s for the viewport div to exist
+      await editorPage.waitForFunction(
+        () => !!document.getElementById('viewport'),
+        { timeout: 10000 },
+      );
+
+      assert(
+        editorConsoleErrors.length === 0,
+        `map editor: no console errors on load${
+          editorConsoleErrors.length
+            ? ' (' + editorConsoleErrors.join(' | ') + ')'
+            : ''
+        }`,
+      );
+
+      mkdirSync(ARTIFACT_DIR, { recursive: true });
+      const editorShot = resolve(ARTIFACT_DIR, 'editor-smoke.png');
+      await editorPage.screenshot({ path: editorShot, fullPage: false });
+      ok(`map editor screenshot saved -> ${editorShot}`);
+
+      await editorPage.close();
+    }
+
+    // Navigate back to main sim page before the next check.
+    await page.goto(baseUrl, { timeout: 10000 });
 
     await ctx.close();
   } finally {
