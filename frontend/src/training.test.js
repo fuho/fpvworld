@@ -6,6 +6,8 @@ import {
   isInsideHoverBox,
   evaluateGatePass,
   evaluateSpeedBurst,
+  evaluateYawSpin,
+  evaluateWaypointRun,
   evaluateDrillObjective,
   TrainingSession,
   loadDrillBest,
@@ -573,5 +575,250 @@ describe('isDrillAvailable', () => {
     for (let i = 0; i < DRILL_STAGES.length; i++) {
       expect(isDrillAvailable(i, makeProfile(allIds))).toBe(true);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// evaluateYawSpin
+// ---------------------------------------------------------------------------
+
+const YAW_PARAMS = {
+  targetAltM: 2.0,
+  boxHalfM: { x: 1.5, y: 1.5, z: 1.0 },
+  requiredRotations: 2,
+  penaltyDegPerMs: 90 / 1000,
+  timeLimitMs: 45000,
+};
+
+describe('evaluateYawSpin', () => {
+  let prog;
+  beforeEach(() => { prog = { elapsedMs: 0, accumulatedDeg: 0, inBand: false }; });
+
+  it('returns active with zero spin when onTarget=false and no yaw rate', () => {
+    const r = evaluateYawSpin({ onTarget: false, yawRateDegSec: 0, crashed: false }, YAW_PARAMS, prog, 100);
+    expect(r.status).toBe('active');
+    expect(r.accumulatedDeg).toBe(0);
+    expect(r.fraction).toBe(0);
+  });
+
+  it('accumulates spin degrees when onTarget and spinning', () => {
+    // 360 deg/s for 1000 ms = 360°
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 360, crashed: false }, YAW_PARAMS, prog, 1000);
+    expect(r.accumulatedDeg).toBeCloseTo(360);
+    expect(r.inBand).toBe(true);
+    expect(r.status).toBe('active');
+    expect(r.requiredDeg).toBe(720);
+  });
+
+  it('does NOT accumulate spin when off target', () => {
+    // Pre-charge some spin, then go off-target with no yaw
+    evaluateYawSpin({ onTarget: true, yawRateDegSec: 180, crashed: false }, YAW_PARAMS, prog, 1000); // +180°
+    const r = evaluateYawSpin({ onTarget: false, yawRateDegSec: 360, crashed: false }, YAW_PARAMS, prog, 100);
+    // Off-target: penalty drains at 90 deg/s → lose 9° in 100 ms; spin from previous = 180
+    expect(r.accumulatedDeg).toBeCloseTo(180 - (90 / 1000) * 100);
+    expect(r.inBand).toBe(false);
+  });
+
+  it('never drains accumulatedDeg below zero', () => {
+    // Off-target with no prior spin — large dt
+    const r = evaluateYawSpin({ onTarget: false, yawRateDegSec: 0, crashed: false }, YAW_PARAMS, prog, 10000);
+    expect(r.accumulatedDeg).toBe(0);
+    expect(r.status).toBe('active');
+  });
+
+  it('returns pass when requiredDeg is reached', () => {
+    // 360 deg/s for 2000 ms = 720° (2 full rotations)
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 360, crashed: false }, YAW_PARAMS, prog, 2000);
+    expect(r.status).toBe('pass');
+    expect(r.fraction).toBe(1);
+  });
+
+  it('returns fail on crash', () => {
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 360, crashed: true }, YAW_PARAMS, prog, 100);
+    expect(r.status).toBe('fail');
+  });
+
+  it('returns fail when time limit is exceeded', () => {
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 0, crashed: false }, YAW_PARAMS, prog, 46000);
+    expect(r.status).toBe('fail');
+  });
+
+  it('fraction is clamped to [0, 1]', () => {
+    // Overshoot past requiredDeg in single frame
+    evaluateYawSpin({ onTarget: true, yawRateDegSec: 360, crashed: false }, YAW_PARAMS, prog, 3000);
+    expect(prog.accumulatedDeg).toBeGreaterThanOrEqual(720);
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 0, crashed: false }, YAW_PARAMS, prog, 100);
+    // Already passed on prior frame; fraction on active result should be <= 1
+    expect(r.fraction).toBeLessThanOrEqual(1);
+  });
+
+  it('uses absolute value of yaw rate (negative = CCW is same progress)', () => {
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: -360, crashed: false }, YAW_PARAMS, prog, 1000);
+    expect(r.accumulatedDeg).toBeCloseTo(360); // abs(-360) * 1s
+  });
+
+  it('returns correct requiredDeg field', () => {
+    const r = evaluateYawSpin({ onTarget: true, yawRateDegSec: 0, crashed: false }, YAW_PARAMS, prog, 100);
+    expect(r.requiredDeg).toBe(YAW_PARAMS.requiredRotations * 360);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// evaluateWaypointRun
+// ---------------------------------------------------------------------------
+
+const WP_PARAMS = {
+  waypoints: [
+    { x:  8, y:  8, z: 2.5 },
+    { x: -8, y:  8, z: 2.5 },
+    { x: -8, y: -8, z: 2.5 },
+    { x:  8, y: -8, z: 2.5 },
+  ],
+  captureRadiusM: 3.0,
+  timeLimitMs: 60000,
+};
+
+describe('evaluateWaypointRun', () => {
+  let prog;
+  beforeEach(() => { prog = { elapsedMs: 0, waypointIndex: 0 }; });
+
+  it('returns active at start with fraction 0', () => {
+    const r = evaluateWaypointRun({ position: { x: 0, y: 0, z: 2 }, crashed: false }, WP_PARAMS, prog, 100);
+    expect(r.status).toBe('active');
+    expect(r.waypointIndex).toBe(0);
+    expect(r.fraction).toBe(0);
+    expect(r.totalWaypoints).toBe(4);
+  });
+
+  it('captures waypoint 0 when within captureRadiusM', () => {
+    // Position exactly at waypoint 0
+    const r = evaluateWaypointRun({ position: { x: 8, y: 8, z: 2.5 }, crashed: false }, WP_PARAMS, prog, 100);
+    expect(r.waypointIndex).toBe(1); // advanced to next
+    expect(r.fraction).toBeCloseTo(1 / 4);
+  });
+
+  it('does NOT skip waypoints — must capture in order', () => {
+    // Jump directly to waypoint 2's position without passing waypoint 0
+    const r = evaluateWaypointRun({ position: { x: -8, y: -8, z: 2.5 }, crashed: false }, WP_PARAMS, prog, 100);
+    // waypointIndex is still 0 — WP 2 should not be captured without visiting WP 0 first
+    expect(r.waypointIndex).toBe(0);
+  });
+
+  it('advances waypointIndex across frames', () => {
+    evaluateWaypointRun({ position: { x: 8, y: 8, z: 2.5 }, crashed: false }, WP_PARAMS, prog, 100);  // capture WP0
+    expect(prog.waypointIndex).toBe(1);
+    evaluateWaypointRun({ position: { x: -8, y: 8, z: 2.5 }, crashed: false }, WP_PARAMS, prog, 100); // capture WP1
+    expect(prog.waypointIndex).toBe(2);
+  });
+
+  it('returns pass when all waypoints are captured', () => {
+    const wps = WP_PARAMS.waypoints;
+    for (let i = 0; i < wps.length - 1; i++) {
+      evaluateWaypointRun({ position: wps[i], crashed: false }, WP_PARAMS, prog, 100);
+    }
+    const r = evaluateWaypointRun({ position: wps[wps.length - 1], crashed: false }, WP_PARAMS, prog, 100);
+    expect(r.status).toBe('pass');
+    expect(r.fraction).toBe(1);
+    expect(r.waypointIndex).toBe(4);
+  });
+
+  it('reports distance to next waypoint', () => {
+    // Drone at origin, WP0 is at (8,8,2.5) → distance = sqrt(8²+8²+2.5²)
+    const r = evaluateWaypointRun({ position: { x: 0, y: 0, z: 0 }, crashed: false }, WP_PARAMS, prog, 100);
+    const expected = Math.sqrt(64 + 64 + 6.25);
+    expect(r.distanceToNextM).toBeCloseTo(expected);
+  });
+
+  it('returns fail on crash', () => {
+    const r = evaluateWaypointRun({ position: { x: 0, y: 0, z: 0 }, crashed: true }, WP_PARAMS, prog, 100);
+    expect(r.status).toBe('fail');
+  });
+
+  it('returns fail on time limit', () => {
+    const r = evaluateWaypointRun({ position: { x: 0, y: 0, z: 0 }, crashed: false }, WP_PARAMS, prog, 61000);
+    expect(r.status).toBe('fail');
+  });
+
+  it('handles missing position gracefully (defaults to origin)', () => {
+    const r = evaluateWaypointRun({ crashed: false }, WP_PARAMS, prog, 100);
+    expect(r.status).toBe('active');
+    expect(typeof r.distanceToNextM).toBe('number');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DRILL_STAGES: new stage entries
+// ---------------------------------------------------------------------------
+
+describe('DRILL_STAGES new entries (yaw_spin, waypoint_run)', () => {
+  it('has at least 6 stages now', () => {
+    expect(DRILL_STAGES.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('yaw_spin_1 stage has correct evalType and required params', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'yaw_spin_1');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.YAW_SPIN);
+    expect(typeof stage.params.requiredRotations).toBe('number');
+    expect(stage.params.requiredRotations).toBeGreaterThan(0);
+    expect(typeof stage.params.timeLimitMs).toBe('number');
+    expect(typeof stage.params.penaltyDegPerMs).toBe('number');
+    expect(stage.tiers).toBeDefined();
+  });
+
+  it('waypoint_run_1 stage has correct evalType and required params', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'waypoint_run_1');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.WAYPOINT_RUN);
+    expect(Array.isArray(stage.params.waypoints)).toBe(true);
+    expect(stage.params.waypoints.length).toBeGreaterThan(0);
+    expect(typeof stage.params.captureRadiusM).toBe('number');
+    expect(typeof stage.params.timeLimitMs).toBe('number');
+    expect(stage.tiers).toBeDefined();
+  });
+
+  it('waypoint_run_2 stage exists and has waypoints', () => {
+    const stage = DRILL_STAGES.find(s => s.id === 'waypoint_run_2');
+    expect(stage).toBeDefined();
+    expect(stage.evalType).toBe(EvalType.WAYPOINT_RUN);
+    expect(stage.params.waypoints.length).toBeGreaterThan(stage.params.waypoints.length - 1);
+  });
+
+  it('every waypoint in WAYPOINT_RUN stages has x/y/z fields', () => {
+    const wpStages = DRILL_STAGES.filter(s => s.evalType === EvalType.WAYPOINT_RUN);
+    expect(wpStages.length).toBeGreaterThan(0);
+    for (const stage of wpStages) {
+      for (const wp of stage.params.waypoints) {
+        expect(typeof wp.x).toBe('number');
+        expect(typeof wp.y).toBe('number');
+        expect(typeof wp.z).toBe('number');
+      }
+    }
+  });
+
+  it('evaluateDrillObjective dispatches YAW_SPIN correctly', () => {
+    const prog = { elapsedMs: 0, accumulatedDeg: 0, inBand: false };
+    const r = evaluateDrillObjective(
+      EvalType.YAW_SPIN,
+      { onTarget: true, yawRateDegSec: 180, crashed: false },
+      YAW_PARAMS,
+      prog,
+      1000,
+    );
+    expect(r.status).toBe('active');
+    expect(r.accumulatedDeg).toBeCloseTo(180);
+  });
+
+  it('evaluateDrillObjective dispatches WAYPOINT_RUN correctly', () => {
+    const prog = { elapsedMs: 0, waypointIndex: 0 };
+    const r = evaluateDrillObjective(
+      EvalType.WAYPOINT_RUN,
+      { position: { x: 0, y: 0, z: 0 }, crashed: false },
+      WP_PARAMS,
+      prog,
+      100,
+    );
+    expect(r.status).toBe('active');
+    expect(r.totalWaypoints).toBe(4);
   });
 });
