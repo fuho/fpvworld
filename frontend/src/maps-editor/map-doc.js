@@ -4,7 +4,12 @@
  * Pure JS, no THREE dependency.  This module is the canonical data model for
  * the Map Editor (src/maps-editor) and the terrain handoff to the Rust sim.
  *
- * INTERFACE FROZEN on feature/world-editors — see WORLD-EDITORS-INTERFACE.md.
+ * INTERFACE FROZEN on feature/editor-datamodel — see WORLD-EDITORS-INTERFACE.md.
+ *
+ * NON-SQUARE support: width_m and height_m may differ.
+ * cols = Math.round(width_m / spacing_m) + 1  (X / east axis)
+ * rows = Math.round(height_m / spacing_m) + 1 (Z / north axis)
+ * idx(doc, col, row) = row * cols + col
  */
 
 // ---------------------------------------------------------------------------
@@ -28,6 +33,11 @@ function clampInt(v, lo, hi) {
   return Math.max(lo, Math.min(hi, Math.floor(v)));
 }
 
+/** Default origin metadata — all zeros / nulls. */
+function defaultOrigin() {
+  return { lat: null, lon: null, alt_m: 0, x_m: 0, y_m: 0 };
+}
+
 // ---------------------------------------------------------------------------
 // createMap — MapDoc factory
 // ---------------------------------------------------------------------------
@@ -36,37 +46,51 @@ function clampInt(v, lo, hi) {
  * Create a new MapDoc.
  *
  * @param {Object} [opts]
- * @param {string} [opts.name]          map name (default 'Untitled')
- * @param {number} [opts.size_m]        total map width/depth in metres (default 512)
- * @param {number} [opts.spacing_m]     spacing between heightfield samples (default 2)
- * @param {number} [opts.water_level_m] water plane altitude in metres (default 0)
+ * @param {string} [opts.name]           map name (default 'Untitled')
+ * @param {number} [opts.width_m]        map width in metres, X/east axis (default 512)
+ * @param {number} [opts.height_m]       map depth in metres, Z/north axis (default 512)
+ * @param {number} [opts.spacing_m]      spacing between heightfield samples (default 2)
+ * @param {number} [opts.water_level_m]  water plane altitude in metres (default 0)
+ * @param {Object} [opts.origin]         geo/local origin metadata (default all zero/null)
+ *   @param {number|null} [opts.origin.lat]
+ *   @param {number|null} [opts.origin.lon]
+ *   @param {number}      [opts.origin.alt_m]
+ *   @param {number}      [opts.origin.x_m]
+ *   @param {number}      [opts.origin.y_m]
  * @returns {MapDoc}
  *
- * MapDoc shape:
- *   name         {string}
- *   size_m       {number}   total extent (square)
- *   spacing_m    {number}   grid spacing
- *   samples      {number}   grid dimension: Math.round(size_m / spacing_m) + 1
- *   heights      {Float32Array}  row-major [samples × samples], origin at centre
- *   zones        {Uint8Array}    same length as heights, ZONE values
+ * MapDoc shape (LOCKED — see WORLD-EDITORS-INTERFACE.md):
+ *   name          {string}
+ *   origin        {Object}         geo / local-frame origin
+ *   width_m       {number}         map width in metres (X / east)
+ *   height_m      {number}         map depth in metres (Z / north)
+ *   spacing_m     {number}         grid spacing in metres
+ *   cols          {number}         grid columns: Math.round(width_m/spacing_m)+1
+ *   rows          {number}         grid rows:    Math.round(height_m/spacing_m)+1
+ *   heights       {Float32Array}   row-major [cols × rows], metre altitudes
+ *   zones         {Uint8Array}     same length as heights, ZONE values
  *   water_level_m {number}
- *   objects      {Object[]}  world objects: { generator, seed, params, x, y, z, yaw, scale }
+ *   objects       {Object[]}       world objects
  */
 export function createMap(opts = {}) {
   const name = opts.name ?? 'Untitled';
-  const size_m = opts.size_m ?? 512;
+  const width_m  = opts.width_m  ?? 512;
+  const height_m = opts.height_m ?? 512;
   const spacing_m = opts.spacing_m ?? 2;
   const water_level_m = opts.water_level_m ?? 0;
+  const origin = opts.origin
+    ? { ...defaultOrigin(), ...opts.origin }
+    : defaultOrigin();
 
-  // samples = number of grid points along one axis (grid is samples × samples)
-  const samples = Math.round(size_m / spacing_m) + 1;
-  const count = samples * samples;
+  const cols = Math.round(width_m  / spacing_m) + 1;
+  const rows = Math.round(height_m / spacing_m) + 1;
+  const count = cols * rows;
 
-  const heights = new Float32Array(count);      // all zeros
-  const zones = new Uint8Array(count);          // all GRASS (0)
+  const heights = new Float32Array(count);   // all zeros
+  const zones   = new Uint8Array(count);     // all GRASS (0)
   const objects = [];
 
-  return { name, size_m, spacing_m, samples, heights, zones, water_level_m, objects };
+  return { name, origin, width_m, height_m, spacing_m, cols, rows, heights, zones, water_level_m, objects };
 }
 
 // ---------------------------------------------------------------------------
@@ -81,12 +105,12 @@ export function createMap(opts = {}) {
  * Matches the Rust Terrain heightfield grid layout.
  *
  * @param {MapDoc} doc
- * @param {number} col  0 … samples-1
- * @param {number} row  0 … samples-1
+ * @param {number} col  0 … cols-1
+ * @param {number} row  0 … rows-1
  * @returns {number}
  */
 export function idx(doc, col, row) {
-  return row * doc.samples + col;
+  return row * doc.cols + col;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,14 +212,17 @@ export function updateObject(doc, index, patch) {
  */
 export function toJSON(doc) {
   return {
-    version: 1,
+    version: 2,
     name: doc.name,
-    size_m: doc.size_m,
+    origin: { ...doc.origin },
+    width_m:  doc.width_m,
+    height_m: doc.height_m,
     spacing_m: doc.spacing_m,
-    samples: doc.samples,
+    cols: doc.cols,
+    rows: doc.rows,
     water_level_m: doc.water_level_m,
     heights: Array.from(doc.heights),
-    zones: Array.from(doc.zones),
+    zones:   Array.from(doc.zones),
     objects: doc.objects.map(o => ({ ...o })),
   };
 }
@@ -204,28 +231,57 @@ export function toJSON(doc) {
  * Deserialise a MapDoc from a plain object (as produced by toJSON or
  * JSON.parse on a saved file).
  *
+ * BACKWARD-COMPAT: version-1 documents (square, size_m/samples) are migrated
+ * to the v2 schema: width_m = height_m = size_m, cols = rows = samples,
+ * default origin.
+ *
  * @param {Object} raw
  * @returns {MapDoc}
  */
 export function fromJSON(raw) {
-  if (raw.version !== 1) {
+  // ── v1 → v2 migration ────────────────────────────────────────────────────
+  if (raw.version === 1) {
+    // Old square docs carry size_m + samples; promote to width_m/height_m/cols/rows.
+    const size_m   = raw.size_m   ?? 512;
+    const samples  = raw.samples  ?? (Math.round(size_m / (raw.spacing_m ?? 2)) + 1);
+    return fromJSON({
+      version:       2,
+      name:          raw.name,
+      origin:        defaultOrigin(),
+      width_m:       size_m,
+      height_m:      size_m,
+      spacing_m:     raw.spacing_m ?? 2,
+      cols:          samples,
+      rows:          samples,
+      water_level_m: raw.water_level_m ?? 0,
+      heights:       raw.heights,
+      zones:         raw.zones,
+      objects:       raw.objects,
+    });
+  }
+
+  if (raw.version !== 2) {
     throw new Error(`MapDoc: unsupported version ${raw.version}`);
   }
+
   const doc = createMap({
-    name: raw.name,
-    size_m: raw.size_m,
-    spacing_m: raw.spacing_m,
+    name:          raw.name,
+    width_m:       raw.width_m,
+    height_m:      raw.height_m,
+    spacing_m:     raw.spacing_m,
     water_level_m: raw.water_level_m,
+    origin:        raw.origin,
   });
+
   // Override the typed arrays with the stored data (length must match)
-  const expectedLen = doc.samples * doc.samples;
+  const expectedLen = doc.cols * doc.rows;
   if (raw.heights.length !== expectedLen) {
     throw new Error(
       `MapDoc: heights length mismatch — expected ${expectedLen}, got ${raw.heights.length}`,
     );
   }
   doc.heights.set(raw.heights);
-  doc.zones.set(raw.zones);
+  doc.zones.set(raw.zones ?? new Array(expectedLen).fill(0));
   doc.objects = (raw.objects ?? []).map(o => ({ ...o }));
   return doc;
 }
@@ -311,13 +367,16 @@ export function fromFile(file) {
  *
  * TerrainSpec shape (matches WORLD-EDITORS-INTERFACE.md):
  * {
- *   size_m:       number,    // total map extent (square)
- *   spacing_m:    number,    // metres between samples
- *   samples:      number,    // grid dimension (one axis)
- *   heights:      number[],  // samples² values, row-major, metre altitudes
- *   water_level_m: number,   // water plane altitude
- *   lakes:        [],        // reserved — empty on initial terrain
- *   rivers:       [],        // reserved — empty on initial terrain
+ *   width_m:       number,    // map width (X / east), metres
+ *   height_m:      number,    // map depth (Z / north), metres
+ *   spacing_m:     number,    // metres between samples
+ *   cols:          number,    // grid columns
+ *   rows:          number,    // grid rows
+ *   heights:       number[],  // cols*rows values, row-major, metre altitudes
+ *   water_level_m: number,    // water plane altitude
+ *   origin: { lat, lon, alt_m, x_m, y_m },
+ *   lakes:         [],        // reserved
+ *   rivers:        [],        // reserved
  * }
  *
  * @param {MapDoc} doc
@@ -325,12 +384,15 @@ export function fromFile(file) {
  */
 export function toTerrainSpec(doc) {
   return {
-    size_m: doc.size_m,
-    spacing_m: doc.spacing_m,
-    samples: doc.samples,
-    heights: Array.from(doc.heights),
+    width_m:       doc.width_m,
+    height_m:      doc.height_m,
+    spacing_m:     doc.spacing_m,
+    cols:          doc.cols,
+    rows:          doc.rows,
+    heights:       Array.from(doc.heights),
     water_level_m: doc.water_level_m,
-    lakes: [],
-    rivers: [],
+    origin:        { ...doc.origin },
+    lakes:         [],
+    rivers:        [],
   };
 }
