@@ -206,6 +206,44 @@ export function mountRail(container) {
   zWrap.appendChild(zSel);
   _rail.appendChild(zWrap);
 
+  // ── Snap toggle ────────────────────────────────────────────────────────────
+  const snapSep = document.createElement('hr');
+  snapSep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
+  _rail.appendChild(snapSep);
+
+  const snapBtn = document.createElement('button');
+  snapBtn.dataset.editorUi = '1';
+  snapBtn.title = 'Snap to grid  [G]';
+  snapBtn.style.cssText = [
+    'display:flex',
+    'flex-direction:column',
+    'align-items:center',
+    'justify-content:center',
+    'gap:2px',
+    'background:transparent',
+    'border:1px solid #2a2f38',
+    'border-radius:5px',
+    'color:#c9d1d9',
+    'padding:6px 4px',
+    'cursor:pointer',
+    'font-size:14px',
+    'line-height:1',
+    'transition:background 0.1s, border-color 0.1s',
+    'width:48px',
+  ].join(';');
+
+  const snapIcon = document.createElement('span');
+  snapIcon.textContent = '⊞';
+  const snapLabel = document.createElement('span');
+  snapLabel.style.cssText = 'font-size:9px;letter-spacing:0.5px;color:#6e7681;margin-top:1px;';
+  snapLabel.textContent = 'SNAP';
+  snapBtn.appendChild(snapIcon);
+  snapBtn.appendChild(snapLabel);
+  snapBtn.addEventListener('click', () => {
+    setState({ snap: !getState().snap });
+  });
+  _rail.appendChild(snapBtn);
+
   // ── Sync rail to state changes ────────────────────────────────────────────
   _unsub = subscribe(state => {
     // Update tool button active styles
@@ -230,6 +268,18 @@ export function mountRail(container) {
     if (document.activeElement !== tInput && Number(tInput.value) !== state.brushTargetHeight) {
       tInput.value = String(state.brushTargetHeight);
     }
+    // Reflect snap toggle state
+    if (state.snap) {
+      snapBtn.style.background = '#19f0a5';
+      snapBtn.style.borderColor = '#19f0a5';
+      snapBtn.style.color = '#07140f';
+      snapLabel.style.color = '#07140f';
+    } else {
+      snapBtn.style.background = 'transparent';
+      snapBtn.style.borderColor = '#2a2f38';
+      snapBtn.style.color = '#c9d1d9';
+      snapLabel.style.color = '#6e7681';
+    }
   });
 
   // Trigger initial render
@@ -251,6 +301,12 @@ export function mountRail(container) {
     // Don't hijack browser/editor shortcuts (Ctrl+S save, etc.)
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toUpperCase();
+    // G toggles snap
+    if (key === 'G') {
+      setState({ snap: !getState().snap });
+      e.stopPropagation();
+      return;
+    }
     const tool = TOOLS.find(t => t.key === key);
     if (tool) {
       setState({ tool: tool.id });

@@ -181,7 +181,7 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   _listen(el, 'pointerleave',  onPointerLeave);
   _listen(el, 'contextmenu',   onContextMenu);
 
-  // Watch for snap changes (no-op for now; snap affects object placement in Phase 2b)
+  // Subscribe to state changes (snap is applied inline at placement time via getState()).
   _unsub = subscribe(() => { /* state drives paint logic inline */ });
 
   return {
@@ -222,6 +222,36 @@ export function unmountInteraction() {
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests — no DOM dependency)
 // ---------------------------------------------------------------------------
+
+/**
+ * Snap a world-space X or Z coordinate to the nearest grid-spacing multiple,
+ * relative to the map origin.
+ *
+ * @param {number} value       world-space coordinate (X or Z)
+ * @param {number} origin      map origin on that axis (origin_x or origin_z)
+ * @param {number} spacing_m   doc.spacing_m
+ * @returns {number}           snapped world coordinate
+ */
+export function snapAxis(value, origin, spacing_m) {
+  if (!spacing_m || spacing_m <= 0) return value;
+  return Math.round((value - origin) / spacing_m) * spacing_m + origin;
+}
+
+/**
+ * Snap a world-space XZ point to the nearest grid node.
+ * Y (height) is intentionally not modified — callers sample terrain after snapping.
+ *
+ * @param {THREE.Vector3} point   world-space hit point (mutated in-place)
+ * @param {object}        doc     MapDoc (needs spacing_m, origin_x?, origin_z?)
+ * @returns {THREE.Vector3}       the same (mutated) vector
+ */
+export function snapToGrid(point, doc) {
+  const ox = doc.origin_x ?? 0;
+  const oz = doc.origin_z ?? 0;
+  point.x = snapAxis(point.x, ox, doc.spacing_m);
+  point.z = snapAxis(point.z, oz, doc.spacing_m);
+  return point;
+}
 
 /**
  * Convert an NDC {x,y} + terrain-mesh hit into a grid (col, row).
@@ -362,7 +392,10 @@ function _handlePointer(e, cachedHit) {
     if (tool === 'object') {
       // Object tool: only fire on initial click (pointerdown), not drag
       if (_painting && _onObjectPlace) {
-        _onObjectPlace(hit.point);
+        const { snap } = getState();
+        const pt = hit.point.clone();
+        if (snap && _doc) snapToGrid(pt, _doc);
+        _onObjectPlace(pt);
         // Prevent repeat fires while dragging after click
         _painting = false;
       }
