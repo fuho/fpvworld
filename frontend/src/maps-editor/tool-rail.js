@@ -6,8 +6,18 @@
  *   - main.js's dead [data-tool] CSS-only wiring
  *
  * All buttons read/write editor-state.js exclusively.
- * The rail also exposes sliders for brushRadius, brushStrength, and the zone
- * selector — all synced to editor-state.
+ * The rail also exposes sliders for brushRadius, brushStrength, brushFalloff,
+ * the plateau target height, and the zone selector — all synced to editor-state.
+ *
+ * Tool groups (visual separators between each):
+ *   SELECT   — cursor / selection
+ *   SCULPT   — Raise, Lower, Flatten, Smooth, Plateau (brush params apply here)
+ *   PAINT    — Zone Paint
+ *              ↑ SCATTER INSERTION POINT: add 'scatter' tool after Zone Paint
+ *   PLACE    — Objects
+ *
+ * Brush-param sliders carry data-rail-param attributes so the Edit menu
+ * (editor-menu-bar.js) can focus them via querySelector.
  *
  * Usage:
  *   import { mountRail, unmountRail } from './tool-rail.js';
@@ -18,19 +28,48 @@
 import { getState, setState, subscribe } from './editor-state.js';
 
 // ---------------------------------------------------------------------------
-// Tool definitions
+// Tool definitions — ordered by workflow: select → sculpt → paint → place
 // ---------------------------------------------------------------------------
 
-const TOOLS = [
-  { id: 'select',  label: 'Select',     key: 'V', icon: '↖' },
-  { id: 'raise',   label: 'Raise',      key: 'H', icon: '▲' },
-  { id: 'lower',   label: 'Lower',      key: 'L', icon: '▼' },
-  { id: 'flatten', label: 'Flatten',    key: 'F', icon: '▬' },
-  { id: 'smooth',  label: 'Smooth',     key: 'S', icon: '≋' },
-  { id: 'plateau', label: 'Plateau',    key: 'P', icon: '◳' },
-  { id: 'zone',    label: 'Zone Paint', key: 'Z', icon: '▣' },
-  { id: 'object',  label: 'Objects',    key: 'O', icon: '+' },
+// Each group is rendered with a visual separator before it (except the first).
+const TOOL_GROUPS = [
+  {
+    groupId: 'select',
+    tools: [
+      { id: 'select', label: 'Select', key: 'V', icon: '↖' },
+    ],
+  },
+  {
+    groupId: 'sculpt',
+    groupLabel: 'SCULPT',
+    tools: [
+      { id: 'raise',   label: 'Raise',   key: 'H', icon: '▲' },
+      { id: 'lower',   label: 'Lower',   key: 'L', icon: '▼' },
+      { id: 'flatten', label: 'Flatten', key: 'F', icon: '▬' },
+      { id: 'smooth',  label: 'Smooth',  key: 'S', icon: '≋' },
+      { id: 'plateau', label: 'Plateau', key: 'P', icon: '◳' },
+    ],
+  },
+  {
+    groupId: 'paint',
+    groupLabel: 'PAINT',
+    tools: [
+      { id: 'zone', label: 'Zone Paint', key: 'Z', icon: '▣' },
+      // ↓ SCATTER INSERTION POINT
+      // { id: 'scatter', label: 'Scatter', key: 'X', icon: '✦' },
+    ],
+  },
+  {
+    groupId: 'place',
+    groupLabel: 'PLACE',
+    tools: [
+      { id: 'object', label: 'Objects', key: 'O', icon: '+' },
+    ],
+  },
 ];
+
+// Flat list for keyboard-shortcut lookup
+const TOOLS = TOOL_GROUPS.flatMap(g => g.tools);
 
 const ZONE_NAMES = ['Grass', 'Sand', 'Water', 'Gravel', 'Rocks'];
 
@@ -77,69 +116,95 @@ export function mountRail(container) {
     'min-width:64px',
   ].join(';');
 
-  // ── Tool buttons ──────────────────────────────────────────────────────────
+  // ── Tool buttons (grouped with separators) ────────────────────────────────
   const btnMap = {};
-  for (const tool of TOOLS) {
-    const btn = document.createElement('button');
-    btn.dataset.editorUi = '1';
-    btn.dataset.toolId = tool.id;
-    btn.title = `${tool.label}  [${tool.key}]`;
-    btn.style.cssText = [
-      'display:flex',
-      'flex-direction:column',
-      'align-items:center',
-      'justify-content:center',
-      'gap:2px',
-      'background:transparent',
-      'border:1px solid #2a2f38',
-      'border-radius:5px',
-      'color:#c9d1d9',
-      'padding:6px 4px',
-      'cursor:pointer',
-      'font-size:18px',
-      'line-height:1',
-      'transition:background 0.1s, border-color 0.1s',
-      'width:48px',
-    ].join(';');
+  let firstGroup = true;
 
-    const icon = document.createElement('span');
-    icon.textContent = tool.icon;
-    const label = document.createElement('span');
-    label.style.cssText = 'font-size:9px;letter-spacing:0.5px;color:#6e7681;margin-top:1px;';
-    label.textContent = tool.label.split(' ')[0].toUpperCase();
+  for (const group of TOOL_GROUPS) {
+    // Separator before every group except the first
+    if (!firstGroup) {
+      const sep = document.createElement('hr');
+      sep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
+      _rail.appendChild(sep);
+    }
+    firstGroup = false;
 
-    btn.appendChild(icon);
-    btn.appendChild(label);
-    btn.addEventListener('click', () => {
-      setState({ tool: tool.id });
-    });
-    btnMap[tool.id] = btn;
-    _rail.appendChild(btn);
+    // Optional group label
+    if (group.groupLabel) {
+      const lbl = document.createElement('span');
+      lbl.style.cssText = 'font-size:8px;color:#4e5560;letter-spacing:0.6px;text-align:center;padding:0 2px;';
+      lbl.textContent = group.groupLabel;
+      _rail.appendChild(lbl);
+    }
+
+    for (const tool of group.tools) {
+      const btn = document.createElement('button');
+      btn.dataset.editorUi = '1';
+      btn.dataset.toolId = tool.id;
+      btn.title = `${tool.label}  [${tool.key}]`;
+      btn.style.cssText = [
+        'display:flex',
+        'flex-direction:column',
+        'align-items:center',
+        'justify-content:center',
+        'gap:2px',
+        'background:transparent',
+        'border:1px solid #2a2f38',
+        'border-radius:5px',
+        'color:#c9d1d9',
+        'padding:6px 4px',
+        'cursor:pointer',
+        'font-size:18px',
+        'line-height:1',
+        'transition:background 0.1s, border-color 0.1s',
+        'width:48px',
+      ].join(';');
+
+      const icon = document.createElement('span');
+      icon.textContent = tool.icon;
+      const labelEl = document.createElement('span');
+      labelEl.style.cssText = 'font-size:9px;letter-spacing:0.5px;color:#6e7681;margin-top:1px;';
+      labelEl.textContent = tool.label.split(' ')[0].toUpperCase();
+
+      btn.appendChild(icon);
+      btn.appendChild(labelEl);
+      btn.addEventListener('click', () => {
+        setState({ tool: tool.id });
+      });
+      btnMap[tool.id] = btn;
+      _rail.appendChild(btn);
+    }
   }
 
-  // ── Separator ─────────────────────────────────────────────────────────────
-  const sep = document.createElement('hr');
-  sep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
-  _rail.appendChild(sep);
+  // ── Separator before brush controls ───────────────────────────────────────
+  const bSep = document.createElement('hr');
+  bSep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
+  _rail.appendChild(bSep);
+
+  // ── Brush section label ────────────────────────────────────────────────────
+  const brushLbl = document.createElement('span');
+  brushLbl.style.cssText = 'font-size:8px;color:#4e5560;letter-spacing:0.6px;text-align:center;padding:0 2px;';
+  brushLbl.textContent = 'BRUSH';
+  _rail.appendChild(brushLbl);
 
   // ── Brush radius slider ───────────────────────────────────────────────────
   const rGroup = _makeSliderGroup('RADIUS', 1, 20, 1, getState().brushRadius, v => {
     setState({ brushRadius: v });
-  });
+  }, 'radius');
   rGroup.dataset.editorUi = '1';
   _rail.appendChild(rGroup);
 
   // ── Brush strength slider ─────────────────────────────────────────────────
   const sGroup = _makeSliderGroup('STRENGTH', 0.05, 1.0, 0.05, getState().brushStrength, v => {
     setState({ brushStrength: v });
-  });
+  }, 'strength');
   sGroup.dataset.editorUi = '1';
   _rail.appendChild(sGroup);
 
   // ── Brush falloff slider (exponent: 1=cone, 2=dome, 4=hard stamp) ─────────
   const fGroup = _makeSliderGroup('FALLOFF', 0.5, 4.0, 0.1, getState().brushFalloff, v => {
     setState({ brushFalloff: v });
-  });
+  }, 'falloff');
   fGroup.dataset.editorUi = '1';
   _rail.appendChild(fGroup);
 
@@ -153,6 +218,7 @@ export function mountRail(container) {
   tLabel.title = 'Plateau target height (m) — Ctrl-click the terrain to sample';
   const tInput = document.createElement('input');
   tInput.dataset.editorUi = '1';
+  tInput.dataset.railParam = 'targetHeight';
   tInput.type = 'number';
   tInput.step = '0.5';
   tInput.value = String(getState().brushTargetHeight);
@@ -173,6 +239,11 @@ export function mountRail(container) {
   tWrap.appendChild(tLabel);
   tWrap.appendChild(tInput);
   _rail.appendChild(tWrap);
+
+  // ── Separator before zone selector ────────────────────────────────────────
+  const zSep = document.createElement('hr');
+  zSep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
+  _rail.appendChild(zSep);
 
   // ── Zone selector ─────────────────────────────────────────────────────────
   const zWrap = document.createElement('div');
@@ -279,7 +350,16 @@ export function unmountRail(container) {
 // Private helpers
 // ---------------------------------------------------------------------------
 
-function _makeSliderGroup(labelText, min, max, step, initial, onChange) {
+/**
+ * @param {string}   labelText   — displayed above the slider
+ * @param {number}   min
+ * @param {number}   max
+ * @param {number}   step
+ * @param {number}   initial
+ * @param {Function} onChange    — called with the new numeric value
+ * @param {string}   [paramId]   — data-rail-param value for querySelector access
+ */
+function _makeSliderGroup(labelText, min, max, step, initial, onChange, paramId) {
   const wrap = document.createElement('div');
   wrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
   const lbl = document.createElement('span');
@@ -287,6 +367,7 @@ function _makeSliderGroup(labelText, min, max, step, initial, onChange) {
   lbl.textContent = labelText;
   const slider = document.createElement('input');
   slider.dataset.editorUi = '1';
+  if (paramId) slider.dataset.railParam = paramId;
   slider.type = 'range';
   slider.min = min;
   slider.max = max;

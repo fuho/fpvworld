@@ -8,6 +8,17 @@
  * Usage:
  *   import { initEditorMenuBar } from './editor-menu-bar.js';
  *   const { dispose } = initEditorMenuBar({ onNew, onSave, ... });
+ *
+ * Menu structure (IA-reviewed 2026-06-17):
+ *   File    — document lifecycle (new / open / save / export / test-fly)
+ *   Edit    — undo/redo (future) + brush parameter focus shortcuts
+ *   View    — viewport toggles (2D/3D, grid, frame, outliner)
+ *   Map     — map-level settings + procedural generation
+ *             ↑ PROC-GEN INSERTION POINT: add items/separator after Map Properties
+ *   Terrain — sculpt tools + zone paint + scatter
+ *             ↑ SCATTER INSERTION POINT: add items/separator after Zone Paint
+ *   Object  — object tool + palette + future placement helpers
+ *   Help    — keyboard shortcuts reference
  */
 
 // ---------------------------------------------------------------------------
@@ -60,7 +71,7 @@ function injectStyles() {
       position: absolute;
       top: 28px;
       left: 0;
-      min-width: 220px;
+      min-width: 240px;
       background: rgba(20, 23, 28, 0.98);
       border: 1px solid #2a2f38;
       border-top: none;
@@ -98,6 +109,15 @@ function injectStyles() {
       border-top: 1px solid #2a2f38;
       margin: 4px 0;
     }
+    #editor-menu-bar .menu-section-header {
+      padding: 4px 12px 2px;
+      font-size: 9px;
+      letter-spacing: 0.8px;
+      color: #4e5560;
+      text-transform: uppercase;
+      cursor: default;
+      user-select: none;
+    }
     #editor-menu-bar .mi-check { color: #19f0a5; text-align: center; font-size: 11px; }
     #editor-menu-bar .mi-label { flex: 1; }
     #editor-menu-bar .mi-key {
@@ -117,46 +137,104 @@ function injectStyles() {
 
 function buildMenuDef(actions) {
   return [
+    // ── FILE ──────────────────────────────────────────────────────────────────
+    // Document lifecycle: create → load → save/export → test.
     {
       title: 'File',
       items: [
-        { label: 'New map',     key: 'Ctrl+N', onClick: () => actions.onNew?.() },
-        { label: 'Open / Load', key: 'Ctrl+O', onClick: () => actions.onOpen?.() },
+        { label: 'New Map',      key: 'Ctrl+N', onClick: () => actions.onNew?.() },
+        { label: 'Open / Load',  key: 'Ctrl+O', onClick: () => actions.onOpen?.() },
         { separator: true },
-        { label: 'Save',        key: 'Ctrl+S', onClick: () => actions.onSave?.() },
-        { label: 'Export JSON', key: 'Ctrl+E', onClick: () => actions.onExport?.() },
+        { label: 'Save',         key: 'Ctrl+S', onClick: () => actions.onSave?.() },
+        { label: 'Export JSON',  key: 'Ctrl+E', onClick: () => actions.onExport?.() },
         { separator: true },
-        { label: 'Test Fly',    key: '',       onClick: () => actions.onTestFly?.() },
+        { label: 'Test Fly',     key: 'Ctrl+T', onClick: () => actions.onTestFly?.() },
       ],
     },
+
+    // ── EDIT ──────────────────────────────────────────────────────────────────
+    // Undo/redo (not yet implemented) + quick-focus brush controls.
     {
       title: 'Edit',
       items: [
-        { label: 'Undo (not yet available)', key: 'Ctrl+Z', onClick: () => actions.onUndo?.(), disabled: true },
-        { label: 'Redo (not yet available)', key: 'Ctrl+Y', onClick: () => actions.onRedo?.(), disabled: true },
+        { label: 'Undo',         key: 'Ctrl+Z', onClick: () => actions.onUndo?.(),  disabled: true },
+        { label: 'Redo',         key: 'Ctrl+Y', onClick: () => actions.onRedo?.(),  disabled: true },
         { separator: true },
-        { label: 'Brush Radius',   key: '', onClick: () => { document.querySelector('[data-rail-param="radius"]')?.focus(); } },
-        { label: 'Brush Strength', key: '', onClick: () => { document.querySelector('[data-rail-param="strength"]')?.focus(); } },
+        // These focus the brush sliders in the tool rail so keyboard-only
+        // users can reach them without mousing over the rail.
+        { label: 'Focus Brush Radius',   key: '', onClick: () => { document.querySelector('[data-rail-param="radius"]')?.focus(); } },
+        { label: 'Focus Brush Strength', key: '', onClick: () => { document.querySelector('[data-rail-param="strength"]')?.focus(); } },
+        { label: 'Focus Brush Falloff',  key: '', onClick: () => { document.querySelector('[data-rail-param="falloff"]')?.focus(); } },
       ],
     },
+
+    // ── VIEW ──────────────────────────────────────────────────────────────────
+    // Viewport / display toggles: mode switch, overlays, camera framing.
     {
       title: 'View',
       items: [
-        { label: '2D / 3D toggle', key: 'Tab', onClick: () => actions.onToggleMode?.() },
+        { label: 'Toggle 2D / 3D',  key: 'Tab',  onClick: () => actions.onToggleMode?.() },
         { separator: true },
-        { label: 'Grid',      key: 'G',    onClick: () => actions.onToggleGrid?.() },
-        { label: 'Frame Map', key: 'Home', onClick: () => actions.onFrameMap?.() },
+        { label: 'Grid',            key: 'G',    onClick: () => actions.onToggleGrid?.() },
+        { label: 'Frame Map',       key: 'Home', onClick: () => actions.onFrameMap?.() },
+        { separator: true },
+        {
+          label: 'Object Outliner',
+          key: '',
+          onClick: () => {
+            const el = document.getElementById('object-outliner');
+            if (el) el.scrollIntoView({ behavior: 'smooth' });
+          },
+        },
       ],
     },
+
+    // ── MAP ───────────────────────────────────────────────────────────────────
+    // Map-level settings and procedural generation of the terrain/world.
+    //
+    // PROC-GEN INSERTION POINT — add a separator + "Procedural Generation…"
+    // item here (e.g. after Map Properties) when the proc-gen workstream lands.
     {
       title: 'Map',
       items: [
         { label: 'Map Properties', key: 'M', onClick: () => actions.onMapProperties?.() },
+        // ↓ PROC-GEN INSERTION POINT
+        // { separator: true },
+        // { label: 'Procedural Generation…', key: '', onClick: () => actions.onProceduralGen?.() },
       ],
     },
+
+    // ── TERRAIN ───────────────────────────────────────────────────────────────
+    // Sculpt tools activate the corresponding tool in the rail (same as
+    // pressing the keyboard shortcut). Grouped: sculpt brushes → zone → scatter.
+    //
+    // SCATTER INSERTION POINT — add a separator + "Scatter Objects…" item
+    // after Zone Paint when the scatter workstream lands.
+    {
+      title: 'Terrain',
+      items: [
+        { sectionHeader: 'Sculpt Brushes' },
+        { label: 'Raise',   key: 'H', onClick: () => actions.onSelectTool?.('raise') },
+        { label: 'Lower',   key: 'L', onClick: () => actions.onSelectTool?.('lower') },
+        { label: 'Flatten', key: 'F', onClick: () => actions.onSelectTool?.('flatten') },
+        { label: 'Smooth',  key: 'S', onClick: () => actions.onSelectTool?.('smooth') },
+        { label: 'Plateau', key: 'P', onClick: () => actions.onSelectTool?.('plateau') },
+        { separator: true },
+        { sectionHeader: 'Paint' },
+        { label: 'Zone Paint', key: 'Z', onClick: () => actions.onSelectTool?.('zone') },
+        // ↓ SCATTER INSERTION POINT
+        // { separator: true },
+        // { label: 'Scatter Objects…', key: '', onClick: () => actions.onSelectTool?.('scatter') },
+      ],
+    },
+
+    // ── OBJECT ────────────────────────────────────────────────────────────────
+    // Object placement and the object palette.
     {
       title: 'Object',
       items: [
+        { label: 'Objects Tool', key: 'O', onClick: () => actions.onSelectTool?.('object') },
+        { separator: true },
         {
           label: 'Object Palette',
           key: '',
@@ -168,10 +246,12 @@ function buildMenuDef(actions) {
         },
       ],
     },
+
+    // ── HELP ──────────────────────────────────────────────────────────────────
     {
       title: 'Help',
       items: [
-        { label: 'Help', key: '?', onClick: () => actions.onHelp?.() },
+        { label: 'Keyboard Shortcuts', key: '?', onClick: () => actions.onHelp?.() },
       ],
     },
   ];
@@ -190,6 +270,14 @@ function buildDropdown(items) {
       const hr = document.createElement('hr');
       hr.className = 'menu-separator';
       dropdown.appendChild(hr);
+      continue;
+    }
+
+    if (item.sectionHeader) {
+      const hdr = document.createElement('div');
+      hdr.className = 'menu-section-header';
+      hdr.textContent = item.sectionHeader;
+      dropdown.appendChild(hdr);
       continue;
     }
 
@@ -249,8 +337,11 @@ let bar;
  *
  * @param {Object} [actions]   Map of handler functions (all optional):
  *   onNew, onOpen, onSave, onExport, onTestFly,
- *   onUndo, onRedo, onToggleMode, onToggleGrid, onFrameMap,
- *   onMapProperties, onHelp
+ *   onUndo, onRedo,
+ *   onToggleMode, onToggleGrid, onFrameMap,
+ *   onMapProperties,
+ *   onSelectTool(toolId),   — activates a tool in the rail (Terrain/Object menus)
+ *   onHelp
  * @returns {{ dispose(): void }}
  */
 export function initEditorMenuBar(actions = {}) {
@@ -320,19 +411,20 @@ export function initEditorMenuBar(actions = {}) {
 
     const ctrl = e.ctrlKey || e.metaKey;
 
-    if (ctrl && e.key === 'n') { e.preventDefault(); actions.onNew?.(); return; }
-    if (ctrl && e.key === 'o') { e.preventDefault(); actions.onOpen?.(); return; }
-    if (ctrl && e.key === 's') { e.preventDefault(); actions.onSave?.(); return; }
-    if (ctrl && e.key === 'e') { e.preventDefault(); actions.onExport?.(); return; }
+    if (ctrl && e.key === 'n') { e.preventDefault(); actions.onNew?.();      return; }
+    if (ctrl && e.key === 'o') { e.preventDefault(); actions.onOpen?.();     return; }
+    if (ctrl && e.key === 's') { e.preventDefault(); actions.onSave?.();     return; }
+    if (ctrl && e.key === 'e') { e.preventDefault(); actions.onExport?.();   return; }
+    if (ctrl && e.key === 't') { e.preventDefault(); actions.onTestFly?.();  return; }
 
     if (!ctrl) {
       if (e.key === 'Tab')  { e.preventDefault(); actions.onToggleMode?.(); return; }
-      if (e.key === 'g' || e.key === 'G') { actions.onToggleGrid?.(); return; }
-      // Frame Map / Map Properties moved off F/P — those are now sculpt-tool
+      if (e.key === 'g' || e.key === 'G') { actions.onToggleGrid?.();       return; }
+      // Frame Map / Map Properties moved off F/P — those are sculpt-tool
       // shortcuts (Flatten / Plateau) owned by tool-rail.js.
-      if (e.key === 'Home') { actions.onFrameMap?.(); return; }
-      if (e.key === 'm' || e.key === 'M') { actions.onMapProperties?.(); return; }
-      if (e.key === '?') { actions.onHelp?.(); return; }
+      if (e.key === 'Home') { actions.onFrameMap?.();                        return; }
+      if (e.key === 'm' || e.key === 'M') { actions.onMapProperties?.();    return; }
+      if (e.key === '?') { actions.onHelp?.();                               return; }
     }
   };
   window.addEventListener('keydown', onWinKeydown);
