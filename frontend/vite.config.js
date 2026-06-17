@@ -40,6 +40,30 @@ export default defineConfig({
         });
       },
     },
+    {
+      // Serve the map editor at /maps/editor (the file is maps/editor.html).
+      name: 'maps-editor-rewrite',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/maps/editor' || req.url === '/maps/editor/') {
+            req.url = '/maps/editor.html';
+          }
+          next();
+        });
+      },
+    },
+    {
+      // Serve the 3D object builder at /builder (the file is builder.html).
+      name: 'builder-rewrite',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/builder' || req.url === '/builder/') {
+            req.url = '/builder.html';
+          }
+          next();
+        });
+      },
+    },
   ],
   resolve: {
     alias: {
@@ -67,6 +91,8 @@ export default defineConfig({
         audiolab: resolve(__dirname, 'audiolab.html'),
         filterlab: resolve(__dirname, 'filterlab.html'),
         assets: resolve(__dirname, 'assets.html'),
+        mapsEditor: resolve(__dirname, 'maps/editor.html'),
+        builder: resolve(__dirname, 'builder.html'),
       },
       output: {
         // Split three.js (and its addons) into a shared vendor chunk so it is

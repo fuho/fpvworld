@@ -28,6 +28,12 @@ onward, so the gap between releases reads as project velocity.
   width tracks the actual start distance so it keeps a steady on-screen size.
 
 ### Added
+- **World Editors spine** — shared foundation for the Map Editor (`/maps/editor`)
+  and 3D Object Builder (`/builder`) feature teams. Delivers: two new Vite pages with
+  URL rewrites, `src/maps-editor/map-doc.js` (MapDoc model + TerrainSpec converter),
+  `src/edit-core/edit-core.js` (orbit rig, raycast pick, transform gizmo, snap helpers),
+  stub page bootstraps in `src/maps-editor/main.js` and `src/builder/main.js`, and
+  a frozen interface contract in `src/WORLD-EDITORS-INTERFACE.md`.
 - **Audio settings persist across reload** — every mute now survives a reload
   alongside the volumes that already did: the master mute (`fpvsim.audioMuted`)
   and each bus's own mute (`fpvsim.motorMuted` / `ambientMuted` / `windMuted`).
