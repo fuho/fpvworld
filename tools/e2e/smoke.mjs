@@ -413,6 +413,47 @@ async function runSmoke(chromium, baseUrl) {
       }`,
     );
 
+    // ── /builder smoke ────────────────────────────────────────────────────────
+    // Open /builder in a new page, assert it loads with no console errors, and
+    // that at least one part button is present in the part picker (proving the
+    // part-library seeded correctly).
+    log('checking /builder page...');
+    const builderErrors = [];
+    const builderPage = await ctx.newPage();
+    builderPage.on('console', (m) => {
+      if (m.type() === 'error') builderErrors.push(m.text());
+    });
+    builderPage.on('pageerror', (e) => builderErrors.push(e.message || String(e)));
+
+    await builderPage.goto(`${baseUrl}/builder`, { waitUntil: 'domcontentloaded' });
+
+    // Wait for the builder to init: the grid helper is added synchronously, so
+    // the canvas element exists immediately. We just need the module to execute.
+    await builderPage.waitForFunction(() =>
+      document.querySelector('#viewport canvas') !== null,
+      { timeout: 10000 },
+    );
+
+    // The part picker should have at least one button (seeded by part-library).
+    const partBtnCount = await builderPage.evaluate(() =>
+      document.querySelectorAll('#part-picker button').length,
+    );
+    assert(partBtnCount > 0, `/builder: part picker has ${partBtnCount} part buttons (expect > 0)`);
+
+    // Title should be correct.
+    const builderTitle = await builderPage.title();
+    assert(
+      builderTitle.toLowerCase().includes('builder'),
+      `/builder: page title includes 'builder' (got "${builderTitle}")`,
+    );
+
+    assert(
+      builderErrors.length === 0,
+      `/builder: no console errors on load${builderErrors.length ? ' (' + builderErrors.join(' | ') + ')' : ''}`,
+    );
+    log(`/builder: OK (${partBtnCount} parts, no errors)`);
+    await builderPage.close();
+
     await ctx.close();
   } finally {
     await browser.close();
