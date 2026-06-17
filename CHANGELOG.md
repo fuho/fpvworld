@@ -10,6 +10,8 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-06-18 01:55
+
 ### Changed
 - **`M` is now "mute all", not "motor sound"** — one key is a complete
   mute/unmute over every audio engine (motor, environment, wind). It's an
