@@ -197,10 +197,10 @@ function buildMenuDef(actions) {
     {
       title: 'Map',
       items: [
-        { label: 'Map Properties', key: 'M', onClick: () => actions.onMapProperties?.() },
-        // ↓ PROC-GEN INSERTION POINT
-        // { separator: true },
-        // { label: 'Procedural Generation…', key: '', onClick: () => actions.onProceduralGen?.() },
+        { label: 'Map Properties',      key: 'M', onClick: () => actions.onMapProperties?.() },
+        // key intentionally blank: 'P' is the Plateau sculpt tool; the proc-gen
+        // panel is always visible in the sidebar, so the menu item is a shortcut-less jump.
+        { label: 'Procedural Gen…',     key: '',  onClick: () => actions.onProcGen?.() },
       ],
     },
 

@@ -30,6 +30,7 @@ import { createBrushCursor } from './brush-cursor.js';
 import { resetMemory } from './camera-memory.js';
 import { initEditorMenuBar } from './editor-menu-bar.js';
 import { mountMapProperties, refreshMapProperties } from './map-properties.js';
+import { mountProcGenPanel, refreshProcGenPanel } from './proc-gen-panel.js';
 import { mountHelpPanel, toggleHelpPanel } from './help-panel.js';
 import { mountOutliner, refreshOutliner, setSelectedRow, objectDisplayName } from './object-outliner.js';
 import { generatorLabel } from './palette.js';
@@ -192,6 +193,10 @@ export function init(opts = {}) {
     },
     // Terrain/Object menus forward tool selection to editor-state via this hook.
     onSelectTool: (toolId) => setState({ tool: toolId }),
+    onProcGen: () => {
+      const el = document.getElementById('proc-gen');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    },
     onHelp: () => toggleHelpPanel(),
   });
 
@@ -207,6 +212,23 @@ export function init(opts = {}) {
         _interaction?.updateDoc(doc);
         _interaction?.updateTerrain(getTerrainMesh());
       }
+      _updateStatus();
+    },
+  );
+
+  // -- Mount procedural generation panel --
+  mountProcGenPanel(
+    document.getElementById('proc-gen'),
+    () => activeDoc,
+    (doc, needsFullRebuild) => {
+      activeDoc = doc;
+      Objects3D.setDoc?.(activeDoc);
+      if (needsFullRebuild) {
+        rebuild(doc, scene);
+        _interaction?.updateDoc(doc);
+        _interaction?.updateTerrain(getTerrainMesh());
+      }
+      refreshMapProperties(activeDoc);  // keep water_level_m readout in sync
       _updateStatus();
     },
   );
@@ -431,6 +453,7 @@ function _wireToolbar(container) {
       _mountInteraction(container);
     }
     refreshMapProperties(activeDoc);
+    refreshProcGenPanel();
     refreshOutliner();
     setSelectedRow(-1);
     _updateObjectProps(-1);
@@ -471,6 +494,7 @@ function _wireToolbar(container) {
         _mountInteraction(container);
       }
       refreshMapProperties(activeDoc);
+      refreshProcGenPanel();
       // Re-spawn loaded objects into the scene, then sync the outliner.
       _respawnObjects();
       refreshOutliner();
