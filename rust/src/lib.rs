@@ -25,13 +25,21 @@ use controller::ControllerInput;
 use simulation::{DroneId, Simulation};
 
 /// JSON input shape for set_terrain_from_json — mirrors the JS TerrainSpec.
+///
+/// Locked schema (feature/editor-datamodel):
+///   width_m, height_m, spacing_m, cols, rows, heights[], water_level_m,
+///   origin{lat,lon,alt_m,x_m,y_m}, lakes[], rivers[]
 #[derive(serde::Deserialize)]
 struct TerrainSpec {
-    size_m: f64,
+    width_m: f64,
+    height_m: f64,
     spacing_m: f64,
-    samples: usize,
+    cols: usize,
+    rows: usize,
     heights: Vec<f32>,
     water_level_m: f64,
+    #[serde(default)]
+    origin: crate::world::TerrainOrigin,
     #[serde(default)]
     lakes: Vec<crate::world::LakeRegion>,
     #[serde(default)]
@@ -352,11 +360,14 @@ impl WasmSimulation {
         let spec: TerrainSpec = serde_json::from_str(spec_json)
             .map_err(|e| JsValue::from_str(&format!("set_terrain_from_json: {}", e)))?;
         let terrain = crate::world::Terrain {
-            size_m: spec.size_m,
+            width_m: spec.width_m,
+            height_m: spec.height_m,
             spacing_m: spec.spacing_m,
-            samples: spec.samples,
+            cols: spec.cols,
+            rows: spec.rows,
             heights: spec.heights,
             water_level_m: spec.water_level_m,
+            origin: spec.origin,
             lakes: spec.lakes,
             rivers: spec.rivers,
         };

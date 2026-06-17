@@ -2421,10 +2421,10 @@ mod tests {
         // A ramp: h = 0.3 * y (about 17 deg). The quad should land on it,
         // align its body to the surface, and not slide downhill (mu = 0.7).
         let mut ramp = Terrain::generate(200.0, 2.0);
-        for iy in 0..ramp.samples {
-            for ix in 0..ramp.samples {
-                let y = iy as f64 * ramp.spacing_m - ramp.size_m / 2.0;
-                ramp.heights[iy * ramp.samples + ix] = (0.3 * y) as f32;
+        for iy in 0..ramp.rows {
+            for ix in 0..ramp.cols {
+                let y = iy as f64 * ramp.spacing_m - ramp.height_m / 2.0;
+                ramp.heights[iy * ramp.cols + ix] = (0.3 * y) as f32;
             }
         }
         let mut physics = RealisticPhysics::new(create_micro_whoop_config());

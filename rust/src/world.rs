@@ -164,32 +164,54 @@ impl RiverSegment {
     }
 }
 
-/// Heightfield terrain: a square grid of heights centered on the origin,
-/// sampled bilinearly. Physics and the renderer read the same grid, so the
-/// surface you see is exactly the surface you collide with.
+/// Geo / local-frame origin metadata attached to a terrain.  Physics does not
+/// use lat/lon; they are stored for display and export purposes only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TerrainOrigin {
+    /// WGS-84 latitude of the grid origin, degrees (null → unknown).
+    pub lat: Option<f64>,
+    /// WGS-84 longitude of the grid origin, degrees (null → unknown).
+    pub lon: Option<f64>,
+    /// Altitude of the grid origin above mean sea level, metres.
+    pub alt_m: f64,
+    /// Local easting offset from some reference point, metres.
+    pub x_m: f64,
+    /// Local northing offset from some reference point, metres.
+    pub y_m: f64,
+}
+
+/// Heightfield terrain: a rectangular (cols × rows) grid of heights centred
+/// on the origin, sampled bilinearly.  Physics and the renderer read the same
+/// grid, so the surface you see is exactly the surface you collide with.
+///
+/// width_m  — extent along the X (east) axis
+/// height_m — extent along the Z (north) axis
+/// cols     — grid columns: round(width_m  / spacing_m) + 1  (X axis)
+/// rows     — grid rows:    round(height_m / spacing_m) + 1  (Z axis)
+/// heights  — row-major: index iy * cols + ix; x from -width_m/2, y from -height_m/2
 #[derive(Debug, Clone, Serialize)]
 pub struct Terrain {
-    /// Edge length of the square terrain, meters.
-    pub size_m: f64,
-    /// Grid spacing, meters.
+    /// Map width in metres (X / east axis).
+    pub width_m: f64,
+    /// Map depth in metres (Z / north axis).
+    pub height_m: f64,
+    /// Grid spacing, metres.
     pub spacing_m: f64,
-    /// Samples per side (size / spacing + 1).
-    pub samples: usize,
-    /// Row-major heights: index iy * samples + ix; x and y from -size/2.
+    /// Grid columns along X: round(width_m / spacing_m) + 1.
+    pub cols: usize,
+    /// Grid rows along Z: round(height_m / spacing_m) + 1.
+    pub rows: usize,
+    /// Row-major heights: index iy * cols + ix.
     pub heights: Vec<f32>,
     /// Global ocean surface height: the renderer draws the world water plane
     /// here and a touchdown on terrain below it counts as a splash.
     pub water_level_m: f64,
-    /// Inland lake regions, each at their own local surface height. A contact
-    /// point inside any region triggers a splash when the contact z is below
-    /// that region's surface_z, regardless of the global water_level_m.
+    /// Inland lake regions, each at their own local surface height.
     pub lakes: Vec<LakeRegion>,
     /// River segments, each at their own local water-surface elevation.
-    /// A contact inside the oriented bounding rectangle at or below surface_z
-    /// triggers a splash (crash), reusing the same per-body mechanism as lakes.
-    /// Populated at runtime by the JS frontend after it traces the river mesh,
-    /// via `Terrain::set_river_segments` / the WASM `add_river_segments` API.
     pub rivers: Vec<RiverSegment>,
+    /// Geo / local-frame origin metadata (physics ignores lat/lon).
+    pub origin: TerrainOrigin,
 }
 
 fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
@@ -242,12 +264,15 @@ impl Terrain {
         (hills + rim) * (1.0 - shore) + SEA_FLOOR_M * shore
     }
 
+    /// Generate the default island world on a square grid.
+    /// `size_m` is used for both width and height — the grid stays square.
     pub fn generate(size_m: f64, spacing_m: f64) -> Self {
-        let samples = (size_m / spacing_m).round() as usize + 1;
+        let cols = (size_m / spacing_m).round() as usize + 1;
+        let rows = cols; // square
         let half = size_m / 2.0;
-        let mut heights = Vec::with_capacity(samples * samples);
-        for iy in 0..samples {
-            for ix in 0..samples {
+        let mut heights = Vec::with_capacity(cols * rows);
+        for iy in 0..rows {
+            for ix in 0..cols {
                 let x = ix as f64 * spacing_m - half;
                 let y = iy as f64 * spacing_m - half;
                 heights.push(Self::analytic_height(x, y) as f32);
@@ -283,7 +308,18 @@ impl Terrain {
                 surface_z: 2.86,
             },
         ];
-        Self { size_m, spacing_m, samples, heights, water_level_m: WATER_LEVEL_M, lakes, rivers: Vec::new() }
+        Self {
+            width_m: size_m,
+            height_m: size_m,
+            spacing_m,
+            cols,
+            rows,
+            heights,
+            water_level_m: WATER_LEVEL_M,
+            lakes,
+            rivers: Vec::new(),
+            origin: TerrainOrigin::default(),
+        }
     }
 
     /// Flat terrain (z = 0 everywhere): the default for engines used on
@@ -291,13 +327,16 @@ impl Terrain {
     /// table sits far below so nothing ever splashes.
     pub fn flat() -> Self {
         Self {
-            size_m: 2.0,
+            width_m: 2.0,
+            height_m: 2.0,
             spacing_m: 1.0,
-            samples: 3,
+            cols: 3,
+            rows: 3,
             heights: vec![0.0; 9],
             water_level_m: -100.0,
             lakes: Vec::new(),
             rivers: Vec::new(),
+            origin: TerrainOrigin::default(),
         }
     }
 
@@ -327,19 +366,25 @@ impl Terrain {
     }
 
     /// Bilinear surface height; coordinates clamp to the terrain edge.
+    ///
+    /// Supports non-square grids: x maps to cols (width_m), y maps to rows (height_m).
+    /// Index formula: iy * cols + ix.
     pub fn height_at(&self, x: f64, y: f64) -> f64 {
-        let half = self.size_m / 2.0;
-        let max_idx = (self.samples - 1) as f64;
-        let gx = ((x + half) / self.spacing_m).clamp(0.0, max_idx);
-        let gy = ((y + half) / self.spacing_m).clamp(0.0, max_idx);
-        let ix = (gx as usize).min(self.samples - 2);
-        let iy = (gy as usize).min(self.samples - 2);
+        let half_w = self.width_m  / 2.0;
+        let half_h = self.height_m / 2.0;
+        let max_col = (self.cols - 1) as f64;
+        let max_row = (self.rows - 1) as f64;
+        // Map world X → fractional column, Y → fractional row
+        let gx = ((x + half_w) / self.spacing_m).clamp(0.0, max_col);
+        let gy = ((y + half_h) / self.spacing_m).clamp(0.0, max_row);
+        let ix = (gx as usize).min(self.cols - 2);
+        let iy = (gy as usize).min(self.rows - 2);
         let fx = gx - ix as f64;
         let fy = gy - iy as f64;
-        let h = |jx: usize, jy: usize| self.heights[jy * self.samples + jx] as f64;
-        let h00 = h(ix, iy);
+        let h = |jx: usize, jy: usize| self.heights[jy * self.cols + jx] as f64;
+        let h00 = h(ix,     iy);
         let h10 = h(ix + 1, iy);
-        let h01 = h(ix, iy + 1);
+        let h01 = h(ix,     iy + 1);
         let h11 = h(ix + 1, iy + 1);
         h00 * (1.0 - fx) * (1.0 - fy) + h10 * fx * (1.0 - fy)
             + h01 * (1.0 - fx) * fy + h11 * fx * fy
@@ -653,10 +698,10 @@ mod tests {
         // Exactly on a grid node (90, 80): index lookup must match.
         let ix = ((90.0 + 200.0) / 2.0) as usize;
         let iy = ((80.0 + 200.0) / 2.0) as usize;
-        let node = t.heights[iy * t.samples + ix] as f64;
+        let node = t.heights[iy * t.cols + ix] as f64;
         assert!((t.height_at(90.0, 80.0) - node).abs() < 1e-12);
         // Midpoint of a cell edge is the average of its two nodes.
-        let right = t.heights[iy * t.samples + ix + 1] as f64;
+        let right = t.heights[iy * t.cols + ix + 1] as f64;
         assert!((t.height_at(91.0, 80.0) - (node + right) / 2.0).abs() < 1e-12);
     }
 
@@ -677,7 +722,7 @@ mod tests {
     #[test]
     fn test_default_track_course_layout() {
         let world = World::default_track();
-        assert_eq!(world.terrain.size_m, 600.0, "island map (600 m side)");
+        assert_eq!(world.terrain.width_m, 600.0, "island map (600 m side)");
         assert!(world.gates.len() >= 10, "got {} gates", world.gates.len());
 
         // At least three distinct gate sizes.
@@ -687,7 +732,7 @@ mod tests {
         radii.dedup();
         assert!(radii.len() >= 3, "want >= 3 gate sizes, got {radii:?}");
 
-        let half = world.terrain.size_m / 2.0;
+        let half = world.terrain.width_m / 2.0;
         for (i, g) in world.gates.iter().enumerate() {
             let r = g.center.x.hypot(g.center.y);
             if i == 0 {
@@ -728,8 +773,8 @@ mod tests {
         // All four corners of the heightfield are exact grid nodes; height_at
         // must return them without any interpolation error.
         let t = Terrain::generate(400.0, 2.0);
-        let half = t.size_m / 2.0;
-        let last = t.samples - 1;
+        let half = t.width_m / 2.0;
+        let last = t.cols - 1;
         let corners = [
             ((-half, -half), (0, 0)),
             ((half, -half), (last, 0)),
@@ -737,7 +782,7 @@ mod tests {
             ((half, half), (last, last)),
         ];
         for ((x, y), (ix, iy)) in corners {
-            let expected = t.heights[iy * t.samples + ix] as f64;
+            let expected = t.heights[iy * t.cols + ix] as f64;
             let got = t.height_at(x, y);
             assert!(
                 (got - expected).abs() < 1e-6,
@@ -751,7 +796,7 @@ mod tests {
         // Querying coordinates far outside the grid must return the same
         // value as the nearest edge — the grid clamp, not a panic or NaN.
         let t = Terrain::generate(600.0, 2.0);
-        let half = t.size_m / 2.0;
+        let half = t.width_m / 2.0;
 
         // Positive corner clamp
         let edge = t.height_at(half, half);
@@ -772,16 +817,16 @@ mod tests {
         // The midpoint of a 2x2 grid cell must equal the average of all four
         // corner samples.
         let t = Terrain::generate(400.0, 2.0);
-        let half = t.size_m / 2.0;
+        let half = t.width_m / 2.0;
         // Pick cell (ix=5, iy=5) in grid indices.
         let ix: usize = 5;
         let iy: usize = 5;
         let x0 = ix as f64 * t.spacing_m - half;
         let y0 = iy as f64 * t.spacing_m - half;
-        let h00 = t.heights[iy * t.samples + ix] as f64;
-        let h10 = t.heights[iy * t.samples + ix + 1] as f64;
-        let h01 = t.heights[(iy + 1) * t.samples + ix] as f64;
-        let h11 = t.heights[(iy + 1) * t.samples + ix + 1] as f64;
+        let h00 = t.heights[iy * t.cols + ix] as f64;
+        let h10 = t.heights[iy * t.cols + ix + 1] as f64;
+        let h01 = t.heights[(iy + 1) * t.cols + ix] as f64;
+        let h11 = t.heights[(iy + 1) * t.cols + ix + 1] as f64;
         let expected = (h00 + h10 + h01 + h11) / 4.0;
         let got = t.height_at(x0 + t.spacing_m * 0.5, y0 + t.spacing_m * 0.5);
         assert!(
@@ -797,13 +842,13 @@ mod tests {
         let t = Terrain::generate(400.0, 2.0);
         let pad = LaunchPad::standard();
         // Test every grid node that falls strictly inside the slab.
-        let half = t.size_m / 2.0;
-        for iy in 0..t.samples {
-            for ix in 0..t.samples {
+        let half = t.width_m / 2.0;
+        for iy in 0..t.cols {
+            for ix in 0..t.cols {
                 let x = ix as f64 * t.spacing_m - half;
                 let y = iy as f64 * t.spacing_m - half;
                 if x.abs() <= pad.half_extent_m && y.abs() <= pad.half_extent_m {
-                    let h = t.heights[iy * t.samples + ix] as f64;
+                    let h = t.heights[iy * t.cols + ix] as f64;
                     assert!(
                         (h - pad.top_m).abs() < 1e-5,
                         "grid node ({x},{y}) on slab expected {:.4} got {h:.4}",
@@ -873,7 +918,7 @@ mod tests {
     fn test_terrain_normal_at_grid_edge_finite_and_unit() {
         // Normals at and just outside the grid edge must be finite unit vectors.
         let t = Terrain::generate(600.0, 2.0);
-        let half = t.size_m / 2.0;
+        let half = t.width_m / 2.0;
         let edge_points = [
             (half, 0.0),
             (-half, 0.0),
@@ -903,13 +948,13 @@ mod tests {
         // At every sample point the bilinear must return the stored value
         // exactly (within f32 precision).
         let t = Terrain::generate(200.0, 2.0);
-        let half = t.size_m / 2.0;
+        let half = t.width_m / 2.0;
         // Spot-check every 10th node to keep the test fast.
-        for iy in (0..t.samples).step_by(10) {
-            for ix in (0..t.samples).step_by(10) {
+        for iy in (0..t.cols).step_by(10) {
+            for ix in (0..t.cols).step_by(10) {
                 let x = ix as f64 * t.spacing_m - half;
                 let y = iy as f64 * t.spacing_m - half;
-                let expected = t.heights[iy * t.samples + ix] as f64;
+                let expected = t.heights[iy * t.cols + ix] as f64;
                 let got = t.height_at(x, y);
                 assert!(
                     (got - expected).abs() < 1e-6,
@@ -1182,13 +1227,16 @@ mod tests {
     fn height_at_known_heightfield() {
         // 3x3 flat terrain at height 5.0
         let t = Terrain {
-            size_m: 2.0,
+            width_m: 2.0,
+            height_m: 2.0,
             spacing_m: 1.0,
-            samples: 3,
+            cols: 3,
+            rows: 3,
             heights: vec![5.0_f32; 9],
             water_level_m: 0.0,
             lakes: vec![],
             rivers: vec![],
+            origin: TerrainOrigin::default(),
         };
         // Centre should be exactly 5.0
         let h = t.height_at(0.0, 0.0);
@@ -1196,6 +1244,63 @@ mod tests {
         // Corner should also be 5.0 (constant field)
         let hc = t.height_at(-1.0, -1.0);
         assert!((hc - 5.0).abs() < 1e-6, "expected 5.0 at corner, got {hc}");
+    }
+
+    // -----------------------------------------------------------------------
+    // Non-square terrain: height_at bilinear on a 5-col × 3-row grid
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn height_at_non_square_grid_5x3() {
+        // width_m=8, height_m=4, spacing_m=2 → cols=5, rows=3
+        // Heights: row-major, each row has a different constant value:
+        //   row 0: all 1.0
+        //   row 1: all 2.0
+        //   row 2: all 3.0
+        //
+        // Grid origin is centred at (0,0):
+        //   X from -4..+4, Y from -2..+2
+        let mut heights = Vec::with_capacity(5 * 3);
+        for row in 0..3usize {
+            for _col in 0..5usize {
+                heights.push((row + 1) as f32);  // row0=1, row1=2, row2=3
+            }
+        }
+        let t = Terrain {
+            width_m: 8.0,
+            height_m: 4.0,
+            spacing_m: 2.0,
+            cols: 5,
+            rows: 3,
+            heights,
+            water_level_m: -10.0,
+            lakes: vec![],
+            rivers: vec![],
+            origin: TerrainOrigin::default(),
+        };
+
+        // At each row's centre y: row0 y=-2, row1 y=0, row2 y=+2
+        assert!((t.height_at(0.0, -2.0) - 1.0).abs() < 1e-6, "row0 height");
+        assert!((t.height_at(0.0,  0.0) - 2.0).abs() < 1e-6, "row1 height");
+        assert!((t.height_at(0.0,  2.0) - 3.0).abs() < 1e-6, "row2 height");
+
+        // Midpoint between row0 and row1 (y=-1) should bilinear to 1.5
+        let mid_y = t.height_at(0.0, -1.0);
+        assert!((mid_y - 1.5).abs() < 1e-5, "midpoint row0-row1: expected 1.5, got {mid_y}");
+
+        // X variation: since each row is constant across all cols, height
+        // must not vary along X (only Y matters here).
+        assert!((t.height_at(-4.0, 0.0) - 2.0).abs() < 1e-6, "left edge row1");
+        assert!((t.height_at( 4.0, 0.0) - 2.0).abs() < 1e-6, "right edge row1");
+
+        // Clamp beyond bounds
+        assert!((t.height_at(100.0, 0.0) - 2.0).abs() < 1e-6, "clamped past right");
+        assert!((t.height_at(0.0, 100.0) - 3.0).abs() < 1e-6, "clamped past top");
+
+        // cols(5) and rows(3) are different — verify the struct
+        assert_eq!(t.cols, 5);
+        assert_eq!(t.rows, 3);
+        assert_ne!(t.cols, t.rows, "grid must be non-square for this test");
     }
 
 }
