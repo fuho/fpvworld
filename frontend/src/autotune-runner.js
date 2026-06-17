@@ -26,32 +26,67 @@ const SETTLE_S = 0.5; // centered settle before each axis's steps
 // controller (not the rate loop) would shape the response, and it saturates the
 // rate command toward max while the craft is off-level.
 const AMPLITUDE = 0.5;
+// Throttle levels for the punch/cut segments (normalized 0..1). The hover value
+// is the baseline the axis-step tests are flown at; punches blip toward full and
+// cuts drop low so the test also exercises the vertical/throttle response, not
+// just the rate loop.
+const HOVER_THROTTLE = 0.55;
+const PUNCH_THROTTLE = 0.95;
+const LOW_THROTTLE = 0.18;
 
 // Build the piecewise-constant stick program. Pure + testable.
-// Returns { phases: [{ tEnd, roll, pitch, yaw }], totalS } with throttle held
-// separately by the caller. Each axis gets: settle, +amp, 0, -amp, 0.
+// Returns { phases: [{ tEnd, roll, pitch, yaw, throttle }], totalS }.
+//
+// Pilot-specified routine (in order): level, punch, throttle down, punch again,
+// yaw maneuvers, level, punch, level, roll maneuvers, pitch maneuvers. Each
+// "<axis> maneuvers" is a settle then +amp/center/-amp/center step program at
+// hover throttle, so the analyzer sees clean step-and-hold transitions; the
+// punch/cut segments hold the sticks centered and only move throttle.
 export function buildTestSchedule(opts = {}) {
-  const o = { phaseS: PHASE_S, settleS: SETTLE_S, amplitude: AMPLITUDE, ...opts };
-  const axes = ['roll', 'pitch', 'yaw'];
+  const o = {
+    phaseS: PHASE_S, settleS: SETTLE_S, amplitude: AMPLITUDE,
+    hoverThrottle: HOVER_THROTTLE, punchThrottle: PUNCH_THROTTLE, lowThrottle: LOW_THROTTLE,
+    ...opts,
+  };
   const phases = [];
   let t = 0;
-  const push = (dur, stick) => { t += dur; phases.push({ tEnd: t, roll: 0, pitch: 0, yaw: 0, ...stick }); };
-  for (const axis of axes) {
+  // Sticks default centered and throttle defaults to hover; override per phase.
+  const push = (dur, over = {}) => {
+    t += dur;
+    phases.push({ tEnd: t, roll: 0, pitch: 0, yaw: 0, throttle: o.hoverThrottle, ...over });
+  };
+  const level = () => push(o.settleS, {});
+  const punch = () => push(o.phaseS, { throttle: o.punchThrottle });
+  const cut = () => push(o.phaseS, { throttle: o.lowThrottle });
+  // One axis: settle, +amp, center, -amp, center — all at hover throttle.
+  const axisSteps = (axis) => {
     push(o.settleS, {});
     push(o.phaseS, { [axis]: o.amplitude });
     push(o.phaseS, {});
     push(o.phaseS, { [axis]: -o.amplitude });
     push(o.phaseS, {});
-  }
+  };
+
+  level();             // level
+  punch();             // punch
+  cut();               // throttle down
+  punch();             // punch again
+  axisSteps('yaw');    // yaw maneuvers
+  level();             // level
+  punch();             // punch
+  level();             // level
+  axisSteps('roll');   // roll maneuvers
+  axisSteps('pitch');  // pitch maneuvers
+
   return { phases, totalS: t };
 }
 
 // Stick values at elapsed time t (seconds). Pure + testable.
 export function sampleSchedule(schedule, t) {
   for (const p of schedule.phases) {
-    if (t < p.tEnd) return { roll: p.roll, pitch: p.pitch, yaw: p.yaw };
+    if (t < p.tEnd) return { roll: p.roll, pitch: p.pitch, yaw: p.yaw, throttle: p.throttle };
   }
-  return { roll: 0, pitch: 0, yaw: 0 };
+  return { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
 }
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
@@ -61,9 +96,9 @@ const sleep = ms => new Promise(res => setTimeout(res, ms));
 // tests; defaults to performance.now.
 export async function runActiveTest(ctx) {
   const { sim, droneId, setArmed } = ctx;
-  const throttle = ctx.throttle ?? 0.55;
   const now = ctx.now ?? (() => performance.now());
-  const schedule = buildTestSchedule(ctx);
+  // ctx.throttle (legacy) seeds the hover baseline if hoverThrottle isn't given.
+  const schedule = buildTestSchedule({ ...ctx, hoverThrottle: ctx.hoverThrottle ?? ctx.throttle ?? 0.55 });
 
   // Force god mode on for safety; remember the prior setting to restore it.
   let priorGod = false;

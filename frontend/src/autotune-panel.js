@@ -17,6 +17,7 @@ let ctx = null;
 let report = null;
 let busy = false;
 let statusMsg = '';
+let autoApply = false;
 
 export function toggleAutotunePanel(context) {
   visible = !visible;
@@ -56,9 +57,16 @@ function render() {
   if (!panelEl) return;
   let html = `<div class="panel-header">Autotune</div>`;
 
-  html += '<div class="panel-section">';
+  // Action toolbar — all buttons live here permanently; the ones that need a
+  // result (Apply / Save) are disabled until there is one, rather than appearing
+  // and shifting the layout. Run buttons disable while a test is in flight.
+  const noReport = !report;
+  html += '<div class="panel-section at-toolbar">';
   html += `<button id="at-analyze" class="tuning-btn"${busy ? ' disabled' : ''}>Analyze last flight</button> `;
-  html += `<button id="at-active" class="tuning-btn"${busy ? ' disabled' : ''}>Run active test</button>`;
+  html += `<button id="at-active" class="tuning-btn"${busy ? ' disabled' : ''}>Run active test</button> `;
+  html += `<button id="at-apply" class="tuning-btn"${busy || noReport ? ' disabled' : ''}>Apply suggestion</button> `;
+  html += `<button id="at-save" class="tuning-btn"${busy || noReport ? ' disabled' : ''}>Save as tune</button>`;
+  html += `<label class="at-autoapply" style="display:block;margin-top:6px;font-size:12px;"><input type="checkbox" id="at-autoapply"${autoApply ? ' checked' : ''}> Auto-apply after tune</label>`;
   html += `<div class="at-status">${statusMsg ? escapeHtml(statusMsg) : 'Fly sharp stick moves then Analyze, or run the active test (hover first; god mode is forced on during it).'}</div>`;
   html += '</div>';
 
@@ -84,15 +92,26 @@ function render() {
       }
       html += '</div>';
     }
-
-    html += '<div class="panel-section">';
-    html += `<button id="at-apply" class="tuning-btn"${busy ? ' disabled' : ''}>Apply suggestion</button> `;
-    html += `<button id="at-save" class="tuning-btn"${busy ? ' disabled' : ''}>Save as tune</button>`;
-    html += '</div>';
   }
 
   panelEl.innerHTML = html;
   wire();
+}
+
+// Apply the current suggestion to the live drone. Returns true on success.
+function applySuggestion() {
+  if (!report) return false;
+  const cfg = ctx.getConfig();
+  cfg.fc = report.suggestedFc;
+  try {
+    ctx.applyConfig(cfg);
+    flashBanner('autotune', 'Applied autotune suggestion');
+    return true;
+  } catch (e) {
+    console.error('Apply failed:', e);
+    setStatus('Apply rejected by sim (see console).');
+    return false;
+  }
 }
 
 function analyze(frames) {
@@ -104,9 +123,14 @@ function analyze(frames) {
   const fc = ctx.getConfig().fc;
   report = analyzeFrames(frames, fc);
   const total = AXES.reduce((n, a) => n + report.axes[a].metrics.stepCount, 0);
-  statusMsg = total === 0
-    ? 'No clean step transitions found — fly sharper flicks or run the active test.'
-    : `Analyzed ${report.frameCount} frames, ${total} steps.`;
+  if (total === 0) {
+    statusMsg = 'No clean step transitions found — fly sharper flicks or run the active test.';
+    render();
+    return;
+  }
+  statusMsg = `Analyzed ${report.frameCount} frames, ${total} steps.`;
+  // Auto-apply when the pilot opted in and we have a usable result.
+  if (autoApply && applySuggestion()) statusMsg += ' Auto-applied.';
   render();
 }
 
@@ -121,7 +145,7 @@ function wire() {
   if (activeBtn) activeBtn.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
-    setStatus('Running active test… holding throttle, stepping roll/pitch/yaw.');
+    setStatus('Running active test… level/punch, then yaw, roll, pitch steps.');
     try {
       const frames = await ctx.runActiveTest();
       busy = false;
@@ -134,18 +158,10 @@ function wire() {
   });
 
   const applyBtn = panelEl.querySelector('#at-apply');
-  if (applyBtn) applyBtn.addEventListener('click', () => {
-    if (!report) return;
-    const cfg = ctx.getConfig();
-    cfg.fc = report.suggestedFc;
-    try {
-      ctx.applyConfig(cfg);
-      flashBanner('autotune', 'Applied autotune suggestion');
-    } catch (e) {
-      console.error('Apply failed:', e);
-      setStatus('Apply rejected by sim (see console).');
-    }
-  });
+  if (applyBtn) applyBtn.addEventListener('click', () => { applySuggestion(); });
+
+  const autoCb = panelEl.querySelector('#at-autoapply');
+  if (autoCb) autoCb.addEventListener('change', (e) => { autoApply = !!e.target.checked; });
 
   const saveBtn = panelEl.querySelector('#at-save');
   if (saveBtn) saveBtn.addEventListener('click', () => {

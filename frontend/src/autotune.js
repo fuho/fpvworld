@@ -195,6 +195,9 @@ function nudge(key, current, factor) {
 //   - high overshoot or ringing  → too much P relative to D: lower P, raise D
 //   - sluggish (slow rise, little overshoot) → raise P (and a touch of FF)
 //   - steady-state offset / slow settle, low overshoot → raise I
+// I also tracks P at a gentler rate (Betaflight keeps a roughly fixed P:I
+// ratio), on top of the dedicated steady-state I bump — otherwise a pure step
+// test moves P around while I stays flat and the ratio drifts.
 // Returns { p, i, d, ff, notes } where notes explain each move.
 export function suggestGains(metrics, current) {
   const notes = [];
@@ -207,14 +210,14 @@ export function suggestGains(metrics, current) {
   const { overshootPct, riseMs, settleMs, ssErrPct, oscillations } = metrics;
 
   if (oscillations >= 3) {
-    pF *= 0.9; dF *= 1.2;
-    notes.push(`ringing (${oscillations} oscillations) → P down, D up`);
+    pF *= 0.9; dF *= 1.2; iF *= 0.95;
+    notes.push(`ringing (${oscillations} oscillations) → P down, D up, I eased`);
   } else if (overshootPct > 20) {
-    pF *= 0.92; dF *= 1.15;
-    notes.push(`overshoot ${overshootPct.toFixed(0)}% → P down, D up`);
+    pF *= 0.92; dF *= 1.15; iF *= 0.96;
+    notes.push(`overshoot ${overshootPct.toFixed(0)}% → P down, D up, I eased`);
   } else if (overshootPct < 4 && Number.isFinite(riseMs) && riseMs > 90) {
-    pF *= 1.12; ffF *= 1.08;
-    notes.push(`sluggish (rise ${riseMs.toFixed(0)} ms, low overshoot) → P up, FF up`);
+    pF *= 1.12; ffF *= 1.08; iF *= 1.08;
+    notes.push(`sluggish (rise ${riseMs.toFixed(0)} ms, low overshoot) → P up, FF up, I up`);
   } else {
     notes.push(`response within target (overshoot ${overshootPct.toFixed(0)}%, rise ${Number.isFinite(riseMs) ? riseMs.toFixed(0) : '—'} ms)`);
   }
