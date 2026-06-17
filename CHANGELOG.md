@@ -34,6 +34,30 @@ onward, so the gap between releases reads as project velocity.
   `src/edit-core/edit-core.js` (orbit rig, raycast pick, transform gizmo, snap helpers),
   stub page bootstraps in `src/maps-editor/main.js` and `src/builder/main.js`, and
   a frozen interface contract in `src/WORLD-EDITORS-INTERFACE.md`.
+- **Map Editor (`/maps/editor`)** — author a map and fly it. Top-down mode sculpts
+  land shape + height (raise/lower/flatten brush, carve below water level) and
+  paints surface zones (grass/sand/water/gravel/rocks); 3D mode places, rotates
+  (yaw) and uniform-scales world objects from the existing asset generators; a
+  2D/3D toggle shares one `MapDoc`. **Test-Fly** spawns a forgiving `cinelog35`
+  into the authored terrain and runs the real fixed-step sim loop. New Rust
+  `set_terrain_from_json` (mirrors `set_world_colliders`) swaps a custom
+  heightfield into the physics world at runtime; WASM rebuilt. New modules:
+  `terrain-mesh.js`, `topdown.js`, `objects-3d.js`, `palette.js`, `test-fly.js`.
+- **3D Object Builder (`/builder`)** — build a drone from parametric parts and
+  fly it. Five basic part types (frame, arm, camera hood, battery, foot) snap
+  onto frame mount points (4 arms + symmetry enforced); `compile-to-drone.js`
+  derives `motors[].position` from wheelbase + arm geometry + CW/CCW pattern,
+  sums part masses into `total_mass_g`, maps the battery, and inherits
+  esc/fc/props/drag from a base craft — emitting a config that passes both the
+  JS drone-JSON schema and the Rust serde path. Export registers the craft;
+  Test-Fly spawns it through the existing path. New modules: `part-schema.js`,
+  `part-library.js`, `assembly.js`, `compile-to-drone.js`.
+- **Control-loop & mAh audit** — `docs/audit/control-loop-mah-audit-2026-06-17.md`.
+  Every stage (rates, PID, mixer, motor electrical, coulomb counting, sag/OCV)
+  confirmed correct against Betaflight source + UIUC/MQTB data; **no code
+  changed**. Four calibration constants flagged for pilot review (I-term clamp,
+  loaded-RPM fraction, sag voltage, OCV cutoff) — left untouched pending a real
+  flight-log/MQTB fit.
 - **Audio settings persist across reload** — every mute now survives a reload
   alongside the volumes that already did: the master mute (`fpvsim.audioMuted`)
   and each bus's own mute (`fpvsim.motorMuted` / `ambientMuted` / `windMuted`).
