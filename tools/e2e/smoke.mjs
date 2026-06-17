@@ -589,6 +589,22 @@ async function runSmoke(chromium, baseUrl) {
       await editorPage.screenshot({ path: editorShot, fullPage: false });
       ok(`map editor screenshot saved -> ${editorShot}`);
 
+      // ── 2b chrome checks ─────────────────────────────────────────────────────
+      // Assert the editor menu bar is present
+      const menuBarPresent = await editorPage.evaluate(
+        () => !!document.getElementById('editor-menu-bar'),
+      );
+      assert(menuBarPresent, 'map editor: #editor-menu-bar is present');
+
+      // Assert Map Properties panel shows actual fields (not "Loading...")
+      const propsHasFields = await editorPage.evaluate(() => {
+        const props = document.getElementById('map-props');
+        if (!props) return false;
+        // Should have at least one input field
+        return props.querySelectorAll('input').length > 0;
+      });
+      assert(propsHasFields, 'map editor: #map-props shows input fields (not "Loading...")');
+
       await editorPage.close();
     }
 
