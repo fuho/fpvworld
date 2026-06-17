@@ -23,6 +23,7 @@ import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
 import { startTestFly, stopTestFly, registerRenderer } from './test-fly.js';
 import { createMap, toFile, fromFile, saveLocal, loadLocal, updateObject } from './map-doc.js';
+import { loadBuiltInWorld } from './procedural-to-mapdoc.js';
 import { getState, setState, subscribe } from './editor-state.js';
 import { mountRail, unmountRail } from './tool-rail.js';
 import { mountInteraction, unmountInteraction } from './interaction.js';
@@ -191,6 +192,32 @@ export function init(opts = {}) {
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     },
     onHelp: () => toggleHelpPanel(),
+    onLoadBuiltIn: (worldId) => {
+      // Get the sim if WASM is already initialised (needed for Island World heights).
+      // Import is lazy so the editor page doesn't hard-depend on WASM being ready.
+      let sim = null;
+      try { sim = window.__fpvSim ?? null; } catch (_) { /* not available */ }
+      const doc = loadBuiltInWorld(worldId, sim);
+      activeDoc = doc;
+      resetMemory();
+      rebuild(activeDoc, scene);
+      Objects3D.setDoc?.(activeDoc);
+      Objects3D.clearObjects(scene);
+      _interaction?.updateDoc(activeDoc);
+      _interaction?.updateTerrain(getTerrainMesh());
+      if (mode === '2d') {
+        TopDown.unmount(container);
+        TopDown.mount(container, activeDoc, scene, null);
+        _mountInteraction(container);
+      }
+      refreshMapProperties(activeDoc);
+      _respawnObjects();
+      refreshOutliner();
+      setSelectedRow(-1);
+      _updateObjectProps(-1);
+      _updateStatus();
+      _showToast(`Loaded: ${doc.name}`);
+    },
   });
 
   // -- Mount map properties panel --
