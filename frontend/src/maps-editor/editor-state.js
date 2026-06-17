@@ -1,0 +1,94 @@
+/**
+ * editor-state.js — Single source of truth for Map Editor tool state.
+ *
+ * Every UI control and the interaction layer read/write ONLY here.
+ * No THREE dependency — safe to unit-test in jsdom.
+ *
+ * Shape:
+ *   tool         : 'select' | 'height' | 'zone' | 'water' | 'object'
+ *   brushRadius  : number  (grid cells)
+ *   brushStrength: number
+ *   zone         : number  (ZONE enum value)
+ *   mode         : '2d' | '3d'
+ *   snap         : boolean
+ *
+ * Usage:
+ *   import { getState, setState, subscribe } from './editor-state.js';
+ *   subscribe(state => console.log(state.tool));
+ *   setState({ tool: 'height' });
+ */
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const _state = {
+  tool:          'height',
+  brushRadius:   5,
+  brushStrength: 0.5,
+  zone:          0,
+  mode:          '2d',
+  snap:          false,
+};
+
+// ---------------------------------------------------------------------------
+// Subscribers
+// ---------------------------------------------------------------------------
+
+/** @type {Array<(state: typeof _state) => void>} */
+const _subs = [];
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/**
+ * Return a shallow copy of the current state.
+ * @returns {typeof _state}
+ */
+export function getState() {
+  return { ..._state };
+}
+
+/**
+ * Merge `patch` into state and notify subscribers.
+ * Only fires subscribers if at least one value actually changed.
+ *
+ * @param {Partial<typeof _state>} patch
+ */
+export function setState(patch) {
+  let changed = false;
+  for (const key of Object.keys(patch)) {
+    if (_state[key] !== patch[key]) {
+      _state[key] = patch[key];
+      changed = true;
+    }
+  }
+  if (changed) _notify();
+}
+
+/**
+ * Register a subscriber that receives the full state object on every change.
+ * Returns an unsubscribe function.
+ *
+ * @param {(state: typeof _state) => void} fn
+ * @returns {() => void}  call to unsubscribe
+ */
+export function subscribe(fn) {
+  _subs.push(fn);
+  return () => {
+    const i = _subs.indexOf(fn);
+    if (i !== -1) _subs.splice(i, 1);
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Private
+// ---------------------------------------------------------------------------
+
+function _notify() {
+  const snap = getState();
+  for (const fn of _subs) {
+    try { fn(snap); } catch (e) { console.error('[editor-state] subscriber threw:', e); }
+  }
+}
