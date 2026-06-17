@@ -151,7 +151,8 @@ function buildMenuDef(actions) {
     {
       title: 'Map',
       items: [
-        { label: 'Map Properties', key: 'M', onClick: () => actions.onMapProperties?.() },
+        { label: 'Map Properties',      key: 'M', onClick: () => actions.onMapProperties?.() },
+        { label: 'Procedural Gen…',     key: 'P', onClick: () => actions.onProcGen?.() },
       ],
     },
     {
