@@ -48,9 +48,9 @@ A browser-based 3D assembly builder at `/builder`. Five parametric part types sh
 
 ## First-Users Readiness Checklist
 
-- [ ] `?builder_test=1` handler wired in main sim — test-fly round-trip end-to-end verified
-- [ ] Snap-on-drag wired via gizmo `onChange` callback in `builder/main.js`
-- [ ] Live validate errors visible during assembly (not just on button press)
+- [x] `?builder_test=1` handler wired in main sim — test-fly round-trip end-to-end verified — DONE
+- [x] Snap-on-drag wired via gizmo `onChange` callback in `builder/main.js` — DONE
+- [x] Live validate errors visible during assembly (not just on button press) — DONE
 - [ ] At least one part parameter is editable in-page (wheelbase slider for frame)
 - [ ] Delete selected part supported (keyboard `Delete` key + UI button)
 - [ ] Assembly can produce a flyable drone that diverges from ft5_mkii defaults (e.g. 3" frame compiles with correct motor positions)

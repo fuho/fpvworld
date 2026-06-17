@@ -49,9 +49,9 @@ A working end-to-end map editor exists at `/maps/editor`. The MapDoc model is fr
 
 ## First-Users Readiness Checklist
 
-- [ ] Gizmo drag wired in `objects-3d.js` (T/R/S translate/rotate/scale all functional)
-- [ ] Drone visible in test-fly (at minimum a simple mesh following sim position)
-- [ ] Right-click lowers terrain in 2D mode
+- [x] Gizmo drag wired in `objects-3d.js` (T/R/S translate/rotate/scale all functional) — DONE
+- [x] Drone visible in test-fly (at minimum a simple mesh following sim position) — DONE
+- [x] Right-click lowers terrain in 2D mode — DONE
 - [ ] Brush radius cursor visible in 2D view
 - [ ] At least one placed object type (gate) has a collider pushed to sim on test-fly
 - [ ] Save/Load round-trip confirmed working (place objects, save, reload, objects restored)
