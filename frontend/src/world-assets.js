@@ -12,3 +12,4 @@ export * from './assets/verticality.js';
 export * from './assets/dressing.js';
 export * from './assets/island.js';
 export * from './assets/bando.js';
+export * from './assets/props.js';

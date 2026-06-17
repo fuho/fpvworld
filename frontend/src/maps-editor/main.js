@@ -306,7 +306,7 @@ export function init(opts = {}) {
 function _applyOrbitMode() {
   if (mode !== '3d') return;
   const { tool } = getState();
-  const allowLeftOrbit = tool === 'select' || tool === 'object';
+  const allowLeftOrbit = tool === 'select' || tool === 'object' || tool === 'scatter';
   Objects3D.setLeftDragOrbit?.(allowLeftOrbit);
 }
 
@@ -382,14 +382,21 @@ function _mountInteraction(container) {
     {
       onCursor: (col, row, worldPt) => {
         _updateCursorStatus(col, row);
-        const { tool, brushRadius } = getState();
+        const { tool, brushRadius, scatterRadius } = getState();
         const showCursor = tool !== 'select' && tool !== 'object';
+        // For the scatter tool, size the cursor ring to scatterRadius (world
+        // metres). brushRadius is in grid cells; convert scatterRadius to grid
+        // cells for the cursor helper by dividing by spacing_m.
+        const cursorRadius = tool === 'scatter'
+          ? scatterRadius / activeDoc.spacing_m
+          : brushRadius;
         // Colour-code the ring: red = destructive (lower), blue = set-height
-        // (plateau), green = additive/neutral (raise/flatten/smooth/zone).
+        // (plateau), cyan = scatter, green = additive/neutral (raise/flatten/smooth/zone).
         const color = tool === 'lower'   ? 0xf04a4a
                     : tool === 'plateau' ? 0x4a9cf0
+                    : tool === 'scatter' ? 0xff9500
                     : 0x19f0a5;
-        _brushCursor?.update(worldPt, brushRadius, activeDoc.spacing_m, showCursor && !!worldPt, color);
+        _brushCursor?.update(worldPt, cursorRadius, activeDoc.spacing_m, showCursor && !!worldPt, color);
       },
       // 3D orbit-vs-paint is gated by the active tool (see _applyOrbitMode),
       // not per-pointer — that avoids racing OrbitControls' own pointerdown.
@@ -404,6 +411,14 @@ function _mountInteraction(container) {
           _updateStatus();  // refresh object count in status bar
         }
       } : null,
+      onScatterPlace: (worldPt, scatterPts) => {
+        const groundY = worldPt.y;  // terrain height at stamp centre
+        const newIndices = Objects3D.scatterObjectsAt?.(scatterPts, groundY, activeDoc, scene);
+        if (newIndices && newIndices.length > 0) {
+          refreshOutliner();
+          _updateStatus();
+        }
+      },
     },
   );
 }
@@ -583,6 +598,10 @@ function _updateCursorVisibility(state) {
   if (state.tool === 'select' || state.tool === 'object') {
     _brushCursor.setVisible(false);
   }
+  // Scatter tool: show the brush cursor sized to scatterRadius (in world metres).
+  // The onCursor handler in mountInteraction uses brushRadius (grid cells), so we
+  // call _brushCursor directly only when the tool changes; live sizing is handled
+  // by the scatter radius slider changing state.
 }
 
 // ---------------------------------------------------------------------------

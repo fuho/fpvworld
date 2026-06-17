@@ -248,6 +248,53 @@ export function placeObjectAt(position, doc, scene) {
   return index;
 }
 
+/**
+ * Scatter multiple objects of the active generator type at a set of pre-computed
+ * world positions. Each point in `scatterPts` carries its own yaw + scale jitter.
+ * Returns the array of new doc indices.
+ *
+ * @param {{ x:number, z:number, yaw:number, scale:number }[]} scatterPts
+ * @param {number} groundY   Three.js world-Y to place objects at (terrain height)
+ * @param {import('./map-doc.js').MapDoc} doc
+ * @param {THREE.Scene} scene
+ * @returns {number[]}  new doc indices
+ */
+export function scatterObjectsAt(scatterPts, groundY, doc, scene) {
+  _doc = doc;
+  const { getActiveGenerator: getGen } = _importPalette();
+  const gen = getGen();
+  if (!gen) return [];
+
+  const indices = [];
+  for (const pt of scatterPts) {
+    const docObj = {
+      generator: gen.id,
+      seed:      Math.floor(Math.random() * 65535),
+      params:    {},
+      x:  pt.x,
+      y: -pt.z,    // Three.js z → physics y (north)
+      z:  groundY, // Three.js y → physics z (up)  — caller supplies terrain height
+      yaw:   pt.yaw,
+      scale: pt.scale,
+    };
+
+    const index = addObject(doc, docObj);
+    const targetScene = _scene ?? scene;
+    if (targetScene) {
+      const pos = new THREE.Vector3(pt.x, groundY, pt.z);
+      _spawnGroup(index, gen.fn, pos, targetScene);
+      // Apply the per-point yaw + scale from scatter jitter
+      const entry = _objectGroups.get(index);
+      if (entry) {
+        entry.group.rotation.y = pt.yaw;
+        entry.group.scale.setScalar(pt.scale);
+      }
+    }
+    indices.push(index);
+  }
+  return indices;
+}
+
 // Lazy import of palette to avoid circular dependency issues
 let _paletteImport = null;
 function _importPalette() {
