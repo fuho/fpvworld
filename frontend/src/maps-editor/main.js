@@ -28,6 +28,9 @@ import { mountRail, unmountRail } from './tool-rail.js';
 import { mountInteraction, unmountInteraction } from './interaction.js';
 import { createBrushCursor } from './brush-cursor.js';
 import { resetMemory } from './camera-memory.js';
+import { initEditorMenuBar } from './editor-menu-bar.js';
+import { mountMapProperties, refreshMapProperties } from './map-properties.js';
+import { mountHelpPanel, toggleHelpPanel } from './help-panel.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -40,6 +43,7 @@ let raf = null;
 let _interaction = null;   // interaction handle from mountInteraction
 let _brushCursor = null;   // brush cursor instance
 let _viewport = null;      // the #viewport div
+let _grid = null;          // GridHelper instance for show/hide toggle
 
 // ---------------------------------------------------------------------------
 // init
@@ -76,8 +80,11 @@ export function init(opts = {}) {
   container.appendChild(renderer.domElement);
 
   // -- Ground grid (visual reference) --
-  const grid = new THREE.GridHelper(512, 64, 0x19f0a5, 0x2a2f38);
-  scene.add(grid);
+  _grid = new THREE.GridHelper(512, 64, 0x19f0a5, 0x2a2f38);
+  scene.add(_grid);
+  // Restore grid visibility preference
+  const gridPref = typeof localStorage !== 'undefined' ? localStorage.getItem('fpvsim.editor.grid') : null;
+  if (gridPref === '0') _grid.visible = false;
 
   // -- Default map document --
   activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
@@ -102,6 +109,60 @@ export function init(opts = {}) {
 
   // -- Wire HTML toolbar buttons (New/Save/Load/Toggle/TestFly) --
   _wireToolbar(container);
+
+  // -- Mount editor menu bar --
+  initEditorMenuBar({
+    onNew: () => document.getElementById('btn-new')?.click(),
+    onOpen: () => document.getElementById('btn-load')?.click(),
+    onSave: () => {
+      saveLocal(activeDoc);
+      _showToast('Saved to localStorage');
+    },
+    onExport: () => toFile(activeDoc),
+    onTestFly: () => document.getElementById('btn-test-fly')?.click(),
+    onUndo: null,
+    onRedo: null,
+    onToggleMode: () => _setMode(_viewport, mode === '2d' ? '3d' : '2d'),
+    onToggleGrid: () => {
+      if (_grid) {
+        _grid.visible = !_grid.visible;
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('fpvsim.editor.grid', _grid.visible ? '1' : '0');
+        }
+      }
+    },
+    onFrameMap: () => {
+      resetMemory();
+      if (mode === '2d') {
+        TopDown.unmount(_viewport);
+        TopDown.mount(_viewport, activeDoc, scene, null);
+        _mountInteraction(_viewport);
+      }
+    },
+    onMapProperties: () => {
+      const el = document.getElementById('map-props');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    },
+    onHelp: () => toggleHelpPanel(),
+  });
+
+  // -- Mount map properties panel --
+  mountMapProperties(
+    document.getElementById('map-props'),
+    () => activeDoc,
+    (doc, needsFullRebuild) => {
+      activeDoc = doc;
+      if (needsFullRebuild) {
+        rebuild(doc, scene);
+        _interaction?.updateDoc(doc);
+        _interaction?.updateTerrain(getTerrainMesh());
+      }
+      _updateStatus();
+    },
+  );
+
+  // -- Mount help panel --
+  mountHelpPanel(document.body);
 
   // -- Subscribe to state for status bar + cursor visibility --
   subscribe(state => {
@@ -208,13 +269,14 @@ function _wireToolbar(container) {
       TopDown.mount(container, activeDoc, scene, null);
       _mountInteraction(container);
     }
+    refreshMapProperties(activeDoc);
     _updateStatus();
   });
 
-  // Save (download)
+  // Save (localStorage only — no download)
   document.getElementById('btn-save')?.addEventListener('click', () => {
     saveLocal(activeDoc);
-    toFile(activeDoc);
+    _showToast('Saved to localStorage');
   });
 
   // Export JSON alias
@@ -243,6 +305,7 @@ function _wireToolbar(container) {
         TopDown.mount(container, activeDoc, scene, null);
         _mountInteraction(container);
       }
+      refreshMapProperties(activeDoc);
       _updateStatus();
     }).catch(err => {
       console.error('[maps-editor] load failed:', err);
@@ -278,8 +341,10 @@ function _setEditUIVisible(visible) {
   const display = visible ? '' : 'none';
   const toolbar = document.getElementById('toolbar');
   const sidebar = document.getElementById('sidebar');
+  const menuBar = document.getElementById('editor-menu-bar');
   if (toolbar) toolbar.style.display = display;
   if (sidebar) sidebar.style.display = display;
+  if (menuBar) menuBar.style.display = display;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +389,22 @@ function _updateCursorStatus(col, row) {
     const elZ = document.getElementById('status-zone');
     if (elZ) elZ.textContent = `zone: ${ZONE_NAMES[z] ?? z}`;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Toast notification
+// ---------------------------------------------------------------------------
+
+function _showToast(msg) {
+  const toast = document.createElement('div');
+  toast.style.cssText = [
+    'position:fixed', 'bottom:40px', 'left:50%', 'transform:translateX(-50%)',
+    'background:#19f0a5', 'color:#07140f', 'padding:6px 16px',
+    'border-radius:4px', 'font-size:12px', 'z-index:999', 'pointer-events:none',
+  ].join(';');
+  toast.textContent = msg;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 2000);
 }
 
 // ---------------------------------------------------------------------------
