@@ -135,6 +135,23 @@ export function addDroneFromLibrary(key) {
   }
 }
 
+/**
+ * Add a drone from a raw config object (e.g. produced by the Object Builder).
+ * Returns the new droneId on success, or null on failure.
+ *
+ * @param {Object} config  validated drone JSON (see compile-to-drone.js schema)
+ * @returns {number|null}
+ */
+export function addDroneFromJson(config) {
+  if (sim.drone_count() >= MAX_DRONES) return null;
+  try {
+    return registerNewDrone(sim.add_drone_from_json(JSON.stringify(config)));
+  } catch (e) {
+    console.error('[drone-state] addDroneFromJson failed:', e);
+    return null;
+  }
+}
+
 export function removeDroneById(droneId) {
   const ids = sortedDroneIds();
   if (ids.length <= 1) return false; // never remove the last drone

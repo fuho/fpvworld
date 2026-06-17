@@ -11,7 +11,7 @@ import { isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './mo
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
-  addDroneFromLibrary,
+  addDroneFromLibrary, addDroneFromJson,
 } from './drone-state.js';
 import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
@@ -278,6 +278,29 @@ async function main() {
   });
 
   initDroneState(sim, renderer);
+
+  // --- Builder test-fly hand-off (strictly additive; no-op when param absent) ---
+  // When the Object Builder navigates to /?builder_test=1 it stores the compiled
+  // drone JSON in sessionStorage under 'builder_test_drone'. We spawn that craft
+  // as an extra slot and select it so the pilot lands on their custom build.
+  // The key is consumed (removed) so a normal reload after testing is clean.
+  if (new URLSearchParams(window.location.search).get('builder_test') === '1') {
+    try {
+      const raw = sessionStorage.getItem('builder_test_drone');
+      if (raw) {
+        sessionStorage.removeItem('builder_test_drone');
+        const builderConfig = JSON.parse(raw);
+        const newId = addDroneFromJson(builderConfig);
+        if (newId !== null) {
+          console.info('[main] builder test-fly: spawned custom drone id', newId);
+        } else {
+          console.warn('[main] builder test-fly: addDroneFromJson returned null (slot full?)');
+        }
+      }
+    } catch (e) {
+      console.warn('[main] builder test-fly: failed to load builder drone:', e);
+    }
+  }
 
   // Every drone is a frontend/drones/*.json config; the whole library spawns
   // at startup, filling the number-row slots in order. The classic trio keeps
