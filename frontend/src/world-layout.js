@@ -187,7 +187,10 @@ export function buildWorldLayout(terrain = null) {
   let groundH = () => 0;
   const waterLevel = terrain?.water_level_m ?? -1.0;
   if (terrain) {
-    const { samples: n, spacing_m: sp, size_m: size, heights } = terrain;
+    const n   = terrain.cols   ?? terrain.samples;   // compat: old builds used samples
+    const sp  = terrain.spacing_m;
+    const size = terrain.width_m ?? terrain.size_m;   // square terrain: width=height
+    const { heights } = terrain;
     const half = size / 2;
     groundH = (x, y) => {
       const fx = Math.min(Math.max((x + half) / sp, 0), n - 1.001);

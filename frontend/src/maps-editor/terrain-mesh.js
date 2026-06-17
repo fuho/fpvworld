@@ -5,6 +5,9 @@
  *   rebuild(doc, scene)             — build/replace terrain mesh + water plane
  *   updateRegion(doc, scene, bounds)— partial update for painted regions
  *   zoneColor(zone)                 — pure helper: zone → [r,g,b] in [0,1]
+ *
+ * Non-square aware: uses doc.cols × doc.rows with independent
+ * doc.width_m (X/east) and doc.height_m (Z/north).
  */
 
 import * as THREE from 'three';
@@ -43,7 +46,7 @@ let _waterPlane  = null;  // THREE.Mesh
 /**
  * Fill a Float32Array color buffer for a PlaneGeometry.
  *
- * PlaneGeometry segments = (samples-1) × (samples-1).
+ * PlaneGeometry segments = (cols-1) × (rows-1).
  * Each cell becomes 2 triangles = 6 vertices.
  * The geometry's vertex order is row-major, left-to-right, top-to-bottom
  * (in the plane's local UV space, which after -PI/2 X rotation maps to XZ).
@@ -52,14 +55,15 @@ let _waterPlane  = null;  // THREE.Mesh
  * and paint all 6 vertices of each cell with the cell's zone colour.
  */
 function buildColorBuffer(doc) {
-  const segs = doc.samples - 1;
+  const colSegs = doc.cols - 1;
+  const rowSegs = doc.rows - 1;
   // 6 vertices per quad, 3 floats per vertex
-  const buf = new Float32Array(segs * segs * 6 * 3);
+  const buf = new Float32Array(colSegs * rowSegs * 6 * 3);
   let vi = 0;
-  for (let row = 0; row < segs; row++) {
-    for (let col = 0; col < segs; col++) {
+  for (let row = 0; row < rowSegs; row++) {
+    for (let col = 0; col < colSegs; col++) {
       // Zone of this cell — use the top-left corner sample
-      const z = doc.zones[row * doc.samples + col];
+      const z = doc.zones[row * doc.cols + col];
       const [r, g, b] = zoneColor(z);
       // 6 vertices (2 triangles) per cell
       for (let v = 0; v < 6; v++) {
@@ -79,6 +83,8 @@ function buildColorBuffer(doc) {
 /**
  * Remove any previous terrain mesh + water plane from scene,
  * then build fresh geometry from doc and add both meshes to scene.
+ *
+ * Uses doc.cols × doc.rows with doc.width_m (X) × doc.height_m (Z).
  */
 export function rebuild(doc, scene) {
   // Remove old meshes
@@ -95,23 +101,25 @@ export function rebuild(doc, scene) {
     _waterPlane = null;
   }
 
-  const segs = doc.samples - 1;
+  const colSegs = doc.cols - 1;
+  const rowSegs = doc.rows - 1;
 
   // ── Terrain geometry ────────────────────────────────────────────────────
-  // PlaneGeometry lies in XY; rotate to XZ plane (y = up in THREE.js)
-  const geo = new THREE.PlaneGeometry(doc.size_m, doc.size_m, segs, segs);
+  // PlaneGeometry lies in XY; rotate to XZ plane (y = up in THREE.js).
+  // width_m spans X (east), height_m spans Z (north).
+  const geo = new THREE.PlaneGeometry(doc.width_m, doc.height_m, colSegs, rowSegs);
   geo.rotateX(-Math.PI / 2);
 
   // Displace Y from heightfield.
   // After the X-rotation the position array is [x, y, z] where y = height.
-  // PlaneGeometry enumerates vertices row-by-row, left-right, top-bottom
-  // in its pre-rotation space.  Post-rotation that maps directly to:
-  //   vertex index i  →  col = i % samples,  row = Math.floor(i / samples)
+  // PlaneGeometry enumerates vertices row-by-row (rows × cols), left-right,
+  // top-to-bottom in its pre-rotation UV space.
+  // Post-rotation: vertex index i → col = i % cols, row = Math.floor(i / cols)
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const row = Math.floor(i / doc.samples);
-    const col = i % doc.samples;
-    pos.setY(i, doc.heights[row * doc.samples + col]);
+    const row = Math.floor(i / doc.cols);
+    const col = i % doc.cols;
+    pos.setY(i, doc.heights[row * doc.cols + col]);
   }
   pos.needsUpdate = true;
   geo.computeVertexNormals();
@@ -125,7 +133,8 @@ export function rebuild(doc, scene) {
   scene.add(_terrainMesh);
 
   // ── Water plane ─────────────────────────────────────────────────────────
-  const wGeo = new THREE.PlaneGeometry(doc.size_m * 1.5, doc.size_m * 1.5);
+  // Water spans the full width_m × height_m extent (+ 50% margin each axis).
+  const wGeo = new THREE.PlaneGeometry(doc.width_m * 1.5, doc.height_m * 1.5);
   wGeo.rotateX(-Math.PI / 2);
   const wMat = new THREE.MeshBasicMaterial({
     color: 0x1a5fa8,
@@ -160,24 +169,25 @@ export function updateRegion(doc, scene, dirtyBounds) {
   // ── Height update (vertex positions) ─────────────────────────────────────
   for (let row = rowMin; row <= rowMax; row++) {
     for (let col = colMin; col <= colMax; col++) {
-      const vi = row * doc.samples + col;
+      const vi = row * doc.cols + col;
       pos.setY(vi, doc.heights[vi]);
     }
   }
 
   // ── Colour update (cell-indexed, 6 vertices per cell) ─────────────────────
-  // A cell at (row, col) occupies vertex-colour slot: (row*(samples-1)+col)*6
-  const segs = doc.samples - 1;
+  // A cell at (row, col) occupies vertex-colour slot: (row*(cols-1)+col)*6
+  const colSegs = doc.cols - 1;
+  const rowSegs = doc.rows - 1;
   const cRowMin = Math.max(0, rowMin);
-  const cRowMax = Math.min(segs - 1, rowMax);
+  const cRowMax = Math.min(rowSegs - 1, rowMax);
   const cColMin = Math.max(0, colMin);
-  const cColMax = Math.min(segs - 1, colMax);
+  const cColMax = Math.min(colSegs - 1, colMax);
 
   for (let row = cRowMin; row <= cRowMax; row++) {
     for (let col = cColMin; col <= cColMax; col++) {
-      const z = doc.zones[row * doc.samples + col];
+      const z = doc.zones[row * doc.cols + col];
       const [r, g, b] = zoneColor(z);
-      const base = (row * segs + col) * 6;
+      const base = (row * colSegs + col) * 6;
       for (let v = 0; v < 6; v++) {
         col_attr.setXYZ(base + v, r, g, b);
       }

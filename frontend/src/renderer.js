@@ -360,10 +360,19 @@ export class Renderer {
   }
 
   // The terrain mesh is displaced from the physics heightfield, serialized
-  // as { size_m, spacing_m, samples, heights } with row-major heights
-  // (index iy * samples + ix, x and y from -size/2 in the physics frame).
+  // as { width_m, height_m, spacing_m, cols, rows, heights } with row-major
+  // heights (index iy * cols + ix, x from -width_m/2, y from -height_m/2).
+  // The default generated terrain is always square (cols === rows, width_m === height_m).
   addTerrain(terrain) {
-    const { samples: n, spacing_m: spacing, size_m: size, heights } = terrain;
+    const cols = terrain.cols ?? terrain.samples;  // compat: old builds used samples
+    const rows = terrain.rows ?? terrain.samples;
+    const spacing = terrain.spacing_m;
+    const sizeW = terrain.width_m  ?? terrain.size_m;
+    const sizeH = terrain.height_m ?? terrain.size_m;
+    const { heights } = terrain;
+    // For the main renderer the terrain is square; use cols/sizeW throughout.
+    const n = cols;
+    const size = sizeW;
     const half = size / 2;
 
     const wl = terrain.water_level_m ?? -1.0;

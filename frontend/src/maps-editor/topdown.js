@@ -10,6 +10,9 @@
  *   applyHeightBrush(doc, col, row, radius, strength, mode)
  *   applyZoneBrush(doc, col, row, radius, zone)
  *   applyWaterCarve(doc, col, row, radius, waterLevel)
+ *
+ * Non-square aware: uses doc.cols × doc.rows with independent
+ * doc.width_m (X/east) and doc.height_m (Z/north).
  */
 
 import * as THREE from 'three';
@@ -49,14 +52,17 @@ function distSq(c0, r0, c1, r1) {
  *
  * 'flatten' finds the average height inside the brush first, then
  * lerps each cell toward that average proportional to falloff.
+ *
+ * Uses doc.cols for row-major indexing; clamps col 0…cols-1, row 0…rows-1.
  */
 export function applyHeightBrush(doc, col, row, radius, strength, mode) {
   const rSq = radius * radius;
-  const s = doc.samples;
+  const cols = doc.cols;
+  const rows = doc.rows;
   const colMin = Math.max(0, Math.floor(col - radius));
-  const colMax = Math.min(s - 1, Math.ceil(col + radius));
+  const colMax = Math.min(cols - 1, Math.ceil(col + radius));
   const rowMin = Math.max(0, Math.floor(row - radius));
-  const rowMax = Math.min(s - 1, Math.ceil(row + radius));
+  const rowMax = Math.min(rows - 1, Math.ceil(row + radius));
 
   // Pre-compute average for flatten mode
   let avg = 0;
@@ -65,7 +71,7 @@ export function applyHeightBrush(doc, col, row, radius, strength, mode) {
     for (let r = rowMin; r <= rowMax; r++) {
       for (let c = colMin; c <= colMax; c++) {
         if (distSq(col, row, c, r) <= rSq) {
-          sum += doc.heights[r * s + c];
+          sum += doc.heights[r * cols + c];
           cnt++;
         }
       }
@@ -80,7 +86,7 @@ export function applyHeightBrush(doc, col, row, radius, strength, mode) {
       const dist = Math.sqrt(d2);
       // Smooth falloff: 1 at centre, 0 at edge
       const falloff = Math.max(0, 1 - (dist / radius) ** 2);
-      const i = r * s + c;
+      const i = r * cols + c;
       if (mode === 'raise') {
         doc.heights[i] += strength * falloff;
       } else if (mode === 'lower') {
@@ -98,16 +104,17 @@ export function applyHeightBrush(doc, col, row, radius, strength, mode) {
  */
 export function applyZoneBrush(doc, col, row, radius, zone) {
   const rSq = radius * radius;
-  const s = doc.samples;
+  const cols = doc.cols;
+  const rows = doc.rows;
   const colMin = Math.max(0, Math.floor(col - radius));
-  const colMax = Math.min(s - 1, Math.ceil(col + radius));
+  const colMax = Math.min(cols - 1, Math.ceil(col + radius));
   const rowMin = Math.max(0, Math.floor(row - radius));
-  const rowMax = Math.min(s - 1, Math.ceil(row + radius));
+  const rowMax = Math.min(rows - 1, Math.ceil(row + radius));
 
   for (let r = rowMin; r <= rowMax; r++) {
     for (let c = colMin; c <= colMax; c++) {
       if (distSq(col, row, c, r) <= rSq) {
-        doc.zones[r * s + c] = zone;
+        doc.zones[r * cols + c] = zone;
       }
     }
   }
@@ -118,16 +125,17 @@ export function applyZoneBrush(doc, col, row, radius, zone) {
  */
 export function applyWaterCarve(doc, col, row, radius, waterLevel) {
   const rSq = radius * radius;
-  const s = doc.samples;
+  const cols = doc.cols;
+  const rows = doc.rows;
   const colMin = Math.max(0, Math.floor(col - radius));
-  const colMax = Math.min(s - 1, Math.ceil(col + radius));
+  const colMax = Math.min(cols - 1, Math.ceil(col + radius));
   const rowMin = Math.max(0, Math.floor(row - radius));
-  const rowMax = Math.min(s - 1, Math.ceil(row + radius));
+  const rowMax = Math.min(rows - 1, Math.ceil(row + radius));
 
   for (let r = rowMin; r <= rowMax; r++) {
     for (let c = colMin; c <= colMax; c++) {
       if (distSq(col, row, c, r) <= rSq) {
-        const i = r * s + c;
+        const i = r * cols + c;
         if (doc.heights[i] >= waterLevel) {
           doc.heights[i] = waterLevel - 0.1; // just below surface
         }
@@ -148,12 +156,13 @@ function clientToGrid(clientX, clientY, container, doc) {
   };
   // Unproject from NDC to world (y component irrelevant — camera is top-down)
   const vec = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(_camera);
-  // Map world XZ → grid col/row (grid is centred at origin)
-  const col = Math.round((vec.x / doc.size_m + 0.5) * (doc.samples - 1));
-  const row = Math.round((vec.z / doc.size_m + 0.5) * (doc.samples - 1));
+  // Map world X → grid col (grid spans width_m centred at origin)
+  const col = Math.round((vec.x / doc.width_m  + 0.5) * (doc.cols - 1));
+  // Map world Z → grid row (grid spans height_m centred at origin)
+  const row = Math.round((vec.z / doc.height_m + 0.5) * (doc.rows - 1));
   return {
-    col: Math.max(0, Math.min(doc.samples - 1, col)),
-    row: Math.max(0, Math.min(doc.samples - 1, row)),
+    col: Math.max(0, Math.min(doc.cols - 1, col)),
+    row: Math.max(0, Math.min(doc.rows - 1, row)),
   };
 }
 
@@ -162,12 +171,11 @@ function clientToGrid(clientX, clientY, container, doc) {
 // ---------------------------------------------------------------------------
 
 function brushBounds(doc, col, row, radius) {
-  const s = doc.samples;
   return {
     colMin: Math.max(0, Math.floor(col - radius)),
-    colMax: Math.min(s - 1, Math.ceil(col + radius)),
+    colMax: Math.min(doc.cols - 1, Math.ceil(col + radius)),
     rowMin: Math.max(0, Math.floor(row - radius)),
-    rowMax: Math.min(s - 1, Math.ceil(row + radius)),
+    rowMax: Math.min(doc.rows - 1, Math.ceil(row + radius)),
   };
 }
 
@@ -252,6 +260,9 @@ function buildToolbar() {
 /**
  * Set up the top-down editor: camera, toolbar, paint listeners.
  *
+ * Camera framing uses the larger of width_m / height_m so the full
+ * rectangular doc fits in view regardless of aspect ratio.
+ *
  * @param {HTMLElement}  container
  * @param {MapDoc}       doc
  * @param {THREE.Scene}  scene
@@ -260,10 +271,12 @@ function buildToolbar() {
 export function mount(container, doc, scene, onDocChanged) {
   // ── Camera ───────────────────────────────────────────────────────────────
   const aspect = container.clientWidth / container.clientHeight;
-  const halfSize = (doc.size_m / 2) * 1.1;
+  // Frame the larger dimension with a 10% margin
+  const halfW = (doc.width_m  / 2) * 1.1;
+  const halfH = (doc.height_m / 2) * 1.1;
   _camera = new THREE.OrthographicCamera(
-    -halfSize * aspect,  halfSize * aspect,
-     halfSize,          -halfSize,
+    -halfW * aspect,  halfW * aspect,
+     halfH,          -halfH,
     0.1, 5000,
   );
   _camera.position.set(0, 1000, 0);

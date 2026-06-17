@@ -64,7 +64,7 @@ export function init(opts = {}) {
   scene.add(grid);
 
   // -- Default map document --
-  activeDoc = createMap({ name: 'New Map', size_m: 512, spacing_m: 2 });
+  activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
 
   // -- Build initial terrain mesh --
   rebuild(activeDoc, scene);
@@ -141,7 +141,7 @@ function _wireToolbar(container) {
 
   // New
   document.getElementById('btn-new')?.addEventListener('click', () => {
-    activeDoc = createMap({ name: 'New Map', size_m: 512, spacing_m: 2 });
+    activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
     rebuild(activeDoc, scene);
     Objects3D.clearObjects(scene);
     if (mode === '2d') {
