@@ -1,0 +1,347 @@
+/**
+ * editor-menu-bar.js — Self-contained menu bar for the Map Editor.
+ *
+ * Mirrors the pattern from menu-bar.js but is completely independent:
+ * no input.js, no triggerAction, no sim modules. All actions come from
+ * the `actions` parameter passed to initEditorMenuBar().
+ *
+ * Usage:
+ *   import { initEditorMenuBar } from './editor-menu-bar.js';
+ *   const { dispose } = initEditorMenuBar({ onNew, onSave, ... });
+ */
+
+// ---------------------------------------------------------------------------
+// CSS injection — these class names match the sim's menu bar so the editor
+// looks consistent. The sim's styles live in index.html (not a shared CSS
+// file), so we inject our own <style> block here.
+// ---------------------------------------------------------------------------
+
+const STYLE_ID = 'editor-menu-bar-style';
+
+function injectStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = `
+    #editor-menu-bar {
+      display: flex;
+      align-items: stretch;
+      background: #14171c;
+      border-bottom: 1px solid #2a2f38;
+      font-size: 12px;
+      font-family: 'SF Mono', 'Menlo', monospace;
+      user-select: none;
+      flex-shrink: 0;
+      z-index: 100;
+    }
+    #editor-menu-bar .menu-group-wrap {
+      position: relative;
+      display: flex;
+    }
+    #editor-menu-bar .menu-group {
+      background: none;
+      border: none;
+      color: #c9d1d9;
+      cursor: pointer;
+      padding: 0 12px;
+      font-size: 12px;
+      font-family: inherit;
+      height: 28px;
+      display: flex;
+      align-items: center;
+    }
+    #editor-menu-bar .menu-group:hover,
+    #editor-menu-bar .menu-group.active {
+      background: rgba(25, 240, 165, 0.16);
+      color: #fff;
+    }
+    #editor-menu-bar .menu-dropdown {
+      display: none;
+      position: absolute;
+      top: 28px;
+      left: 0;
+      min-width: 220px;
+      background: rgba(20, 23, 28, 0.98);
+      border: 1px solid #2a2f38;
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+      padding: 4px 0;
+      z-index: 200;
+    }
+    #editor-menu-bar .menu-dropdown.open { display: block; }
+    #editor-menu-bar .menu-item {
+      display: grid;
+      grid-template-columns: 16px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      background: none;
+      border: none;
+      color: #c9d1d9;
+      cursor: pointer;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-family: inherit;
+      text-align: left;
+    }
+    #editor-menu-bar .menu-item:hover:not([data-disabled="1"]) {
+      background: rgba(25, 240, 165, 0.16);
+      color: #fff;
+    }
+    #editor-menu-bar .menu-item[data-disabled="1"] {
+      opacity: 0.38;
+      cursor: default;
+    }
+    #editor-menu-bar .menu-separator {
+      border: none;
+      border-top: 1px solid #2a2f38;
+      margin: 4px 0;
+    }
+    #editor-menu-bar .mi-check { color: #19f0a5; text-align: center; font-size: 11px; }
+    #editor-menu-bar .mi-label { flex: 1; }
+    #editor-menu-bar .mi-key {
+      color: #f0a519;
+      font-family: monospace;
+      font-size: 10px;
+      opacity: 0.85;
+      white-space: nowrap;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+// ---------------------------------------------------------------------------
+// Menu definition
+// ---------------------------------------------------------------------------
+
+function buildMenuDef(actions) {
+  return [
+    {
+      title: 'File',
+      items: [
+        { label: 'New map',     key: 'Ctrl+N', onClick: () => actions.onNew?.() },
+        { label: 'Open / Load', key: 'Ctrl+O', onClick: () => actions.onOpen?.() },
+        { separator: true },
+        { label: 'Save',        key: 'Ctrl+S', onClick: () => actions.onSave?.() },
+        { label: 'Export JSON', key: 'Ctrl+E', onClick: () => actions.onExport?.() },
+        { separator: true },
+        { label: 'Test Fly',    key: '',       onClick: () => actions.onTestFly?.() },
+      ],
+    },
+    {
+      title: 'Edit',
+      items: [
+        { label: 'Undo (not yet available)', key: 'Ctrl+Z', onClick: () => actions.onUndo?.(), disabled: true },
+        { label: 'Redo (not yet available)', key: 'Ctrl+Y', onClick: () => actions.onRedo?.(), disabled: true },
+        { separator: true },
+        { label: 'Brush Radius',   key: '', onClick: () => { document.querySelector('[data-rail-param="radius"]')?.focus(); } },
+        { label: 'Brush Strength', key: '', onClick: () => { document.querySelector('[data-rail-param="strength"]')?.focus(); } },
+      ],
+    },
+    {
+      title: 'View',
+      items: [
+        { label: '2D / 3D toggle', key: 'Tab', onClick: () => actions.onToggleMode?.() },
+        { separator: true },
+        { label: 'Grid',      key: 'G', onClick: () => actions.onToggleGrid?.() },
+        { label: 'Frame Map', key: 'F', onClick: () => actions.onFrameMap?.() },
+      ],
+    },
+    {
+      title: 'Map',
+      items: [
+        { label: 'Map Properties', key: 'P', onClick: () => actions.onMapProperties?.() },
+      ],
+    },
+    {
+      title: 'Object',
+      items: [
+        {
+          label: 'Object Palette',
+          key: '',
+          onClick: () => {
+            const palette = document.getElementById('palette');
+            if (palette) palette.scrollIntoView({ behavior: 'smooth' });
+            else console.info('[editor-menu-bar] Object Palette — Phase 3');
+          },
+        },
+      ],
+    },
+    {
+      title: 'Help',
+      items: [
+        { label: 'Help', key: '?', onClick: () => actions.onHelp?.() },
+      ],
+    },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// DOM builder
+// ---------------------------------------------------------------------------
+
+function buildDropdown(items) {
+  const dropdown = document.createElement('div');
+  dropdown.className = 'menu-dropdown';
+
+  for (const item of items) {
+    if (item.separator) {
+      const hr = document.createElement('hr');
+      hr.className = 'menu-separator';
+      dropdown.appendChild(hr);
+      continue;
+    }
+
+    const row = document.createElement('button');
+    row.className = 'menu-item';
+    if (item.disabled) row.dataset.disabled = '1';
+
+    const check = document.createElement('span');
+    check.className = 'mi-check';
+
+    const label = document.createElement('span');
+    label.className = 'mi-label';
+    label.textContent = item.label;
+
+    const key = document.createElement('span');
+    key.className = 'mi-key';
+    key.textContent = item.key || '';
+
+    row.appendChild(check);
+    row.appendChild(label);
+    row.appendChild(key);
+
+    if (!item.disabled) {
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeAll(bar);
+        item.onClick?.();
+      });
+    } else {
+      row.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    dropdown.appendChild(row);
+  }
+
+  return dropdown;
+}
+
+// ---------------------------------------------------------------------------
+// Close helper (scoped to the bar element)
+// ---------------------------------------------------------------------------
+
+function closeAll(bar) {
+  bar.querySelectorAll('.menu-dropdown.open').forEach(d => d.classList.remove('open'));
+  bar.querySelectorAll('.menu-group.active').forEach(b => b.classList.remove('active'));
+}
+
+// Keep a reference to the bar for close-all from global handlers
+let bar;
+
+// ---------------------------------------------------------------------------
+// initEditorMenuBar
+// ---------------------------------------------------------------------------
+
+/**
+ * Build and mount the editor menu bar.
+ *
+ * @param {Object} [actions]   Map of handler functions (all optional):
+ *   onNew, onOpen, onSave, onExport, onTestFly,
+ *   onUndo, onRedo, onToggleMode, onToggleGrid, onFrameMap,
+ *   onMapProperties, onHelp
+ * @returns {{ dispose(): void }}
+ */
+export function initEditorMenuBar(actions = {}) {
+  // Idempotent
+  if (document.getElementById('editor-menu-bar')) {
+    return { dispose: () => {} };
+  }
+
+  injectStyles();
+
+  bar = document.createElement('div');
+  bar.id = 'editor-menu-bar';
+  bar.setAttribute('data-editor-ui', '1');
+
+  const menuDef = buildMenuDef(actions);
+
+  for (const group of menuDef) {
+    const wrap = document.createElement('div');
+    wrap.className = 'menu-group-wrap';
+
+    const btn = document.createElement('button');
+    btn.className = 'menu-group';
+    btn.textContent = group.title;
+
+    const dropdown = buildDropdown(group.items);
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasOpen = dropdown.classList.contains('open');
+      closeAll(bar);
+      if (!wasOpen) {
+        dropdown.classList.add('open');
+        btn.classList.add('active');
+      }
+    });
+
+    wrap.appendChild(btn);
+    wrap.appendChild(dropdown);
+    bar.appendChild(wrap);
+  }
+
+  // Insert between header and #toolbar (or #main if toolbar is hidden)
+  const toolbar = document.getElementById('toolbar');
+  const mainEl = document.querySelector('main');
+  const insertBefore = toolbar || mainEl;
+  if (insertBefore && insertBefore.parentNode) {
+    insertBefore.parentNode.insertBefore(bar, insertBefore);
+  } else {
+    document.body.appendChild(bar);
+  }
+
+  // Global close on outside click
+  const onDocClick = () => closeAll(bar);
+  document.addEventListener('click', onDocClick);
+
+  // Escape closes all
+  const onDocKeydown = (e) => {
+    if (e.key === 'Escape') closeAll(bar);
+  };
+  document.addEventListener('keydown', onDocKeydown);
+
+  // Global keyboard shortcuts
+  const onWinKeydown = (e) => {
+    // Don't fire shortcuts when typing in inputs
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    const ctrl = e.ctrlKey || e.metaKey;
+
+    if (ctrl && e.key === 'n') { e.preventDefault(); actions.onNew?.(); return; }
+    if (ctrl && e.key === 'o') { e.preventDefault(); actions.onOpen?.(); return; }
+    if (ctrl && e.key === 's') { e.preventDefault(); actions.onSave?.(); return; }
+    if (ctrl && e.key === 'e') { e.preventDefault(); actions.onExport?.(); return; }
+
+    if (!ctrl) {
+      if (e.key === 'Tab')  { e.preventDefault(); actions.onToggleMode?.(); return; }
+      if (e.key === 'g' || e.key === 'G') { actions.onToggleGrid?.(); return; }
+      if (e.key === 'f' || e.key === 'F') { actions.onFrameMap?.(); return; }
+      if (e.key === 'p' || e.key === 'P') { actions.onMapProperties?.(); return; }
+      if (e.key === '?') { actions.onHelp?.(); return; }
+    }
+  };
+  window.addEventListener('keydown', onWinKeydown);
+
+  function dispose() {
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onDocKeydown);
+    window.removeEventListener('keydown', onWinKeydown);
+    bar?.remove();
+    document.getElementById(STYLE_ID)?.remove();
+  }
+
+  return { dispose };
+}
