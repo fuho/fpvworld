@@ -5,17 +5,29 @@
  * HTML: frontend/maps/editor.html
  *
  * Modes:
- *   '2d'  — TopDown paint mode (heightmap, zone, object select via topdown.js)
- *   '3d'  — Objects3D orbit mode (place/select/transform objects via objects-3d.js)
+ *   '2d'  — TopDown orthographic paint mode (topdown.js handles pan/zoom)
+ *   '3d'  — Objects3D orbit mode (objects-3d.js handles orbit)
+ *
+ * PHASE 2a changes:
+ *   - editor-state.js is the single source of truth for tool/brush params
+ *   - tool-rail.js replaces the dead [data-tool] buttons AND topdown's floating toolbar
+ *   - interaction.js handles all terrain-raycast painting in both modes
+ *   - brush-cursor.js renders a ring at the hit point
+ *   - topdown.js / objects-3d.js both save/restore camera via camera-memory.js
  */
 
 import * as THREE from 'three';
-import { rebuild, updateRegion } from './terrain-mesh.js';
+import { rebuild, updateRegion, getTerrainMesh } from './terrain-mesh.js';
 import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
 import { startTestFly, stopTestFly } from './test-fly.js';
 import { createMap, toFile, fromFile, saveLocal, loadLocal } from './map-doc.js';
+import { getState, setState, subscribe } from './editor-state.js';
+import { mountRail, unmountRail } from './tool-rail.js';
+import { mountInteraction, unmountInteraction } from './interaction.js';
+import { createBrushCursor } from './brush-cursor.js';
+import { resetMemory } from './camera-memory.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -25,6 +37,9 @@ let scene, renderer;
 let activeDoc = null;
 let mode = '2d';    // '2d' | '3d'
 let raf = null;
+let _interaction = null;   // interaction handle from mountInteraction
+let _brushCursor = null;   // brush cursor instance
+let _viewport = null;      // the #viewport div
 
 // ---------------------------------------------------------------------------
 // init
@@ -37,6 +52,7 @@ export function init(opts = {}) {
     console.error(`[maps-editor] container #${containerId} not found`);
     return;
   }
+  _viewport = container;
 
   // -- Scene --
   scene = new THREE.Scene();
@@ -69,14 +85,29 @@ export function init(opts = {}) {
   // -- Build initial terrain mesh --
   rebuild(activeDoc, scene);
 
+  // -- Brush cursor (scene-level, works in both modes) --
+  _brushCursor = createBrushCursor(scene);
+
+  // -- Tool rail (unified — replaces both old toolbars) --
+  mountRail(container);
+
   // -- Mount TopDown (initial mode) --
-  TopDown.mount(container, activeDoc, scene, _onDocChanged);
+  TopDown.mount(container, activeDoc, scene, null);
+
+  // -- Wire unified interaction layer --
+  _mountInteraction(container);
 
   // -- Build palette (shows in both modes) --
   Palette.buildPalette(container);
 
-  // -- Wire toolbar --
+  // -- Wire HTML toolbar buttons (New/Save/Load/Toggle/TestFly) --
   _wireToolbar(container);
+
+  // -- Subscribe to state for status bar + cursor visibility --
+  subscribe(state => {
+    _updateCursorVisibility(state);
+    _updateStatus();
+  });
 
   // -- Resize handler --
   window.addEventListener('resize', () => _onResize(container));
@@ -88,7 +119,32 @@ export function init(opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Doc change callback from TopDown
+// Interaction layer
+// ---------------------------------------------------------------------------
+
+function _mountInteraction(container) {
+  unmountInteraction();
+  const cam = mode === '2d' ? TopDown.getCamera() : Objects3D.getCamera();
+  _interaction = mountInteraction(
+    container,
+    activeDoc,
+    scene,
+    getTerrainMesh(),
+    cam,
+    _onDocChanged,
+    {
+      onCursor: (col, row, worldPt) => {
+        _updateCursorStatus(col, row);
+        const { tool, brushRadius } = getState();
+        const showCursor = tool !== 'select' && tool !== 'object';
+        _brushCursor?.update(worldPt, brushRadius, activeDoc.spacing_m, showCursor && !!worldPt);
+      },
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Doc change callback
 // ---------------------------------------------------------------------------
 
 function _onDocChanged(doc, dirtyBounds) {
@@ -97,6 +153,8 @@ function _onDocChanged(doc, dirtyBounds) {
   } else {
     rebuild(doc, scene);
   }
+  // Keep interaction layer pointing at the current terrain mesh
+  _interaction?.updateTerrain(getTerrainMesh());
 }
 
 // ---------------------------------------------------------------------------
@@ -113,12 +171,16 @@ function _setMode(container, newMode) {
   }
 
   mode = newMode;
+  setState({ mode });
 
   if (mode === '2d') {
-    TopDown.mount(container, activeDoc, scene, _onDocChanged);
+    TopDown.mount(container, activeDoc, scene, null);
   } else {
     Objects3D.mount(container, activeDoc, scene, null, renderer);
   }
+
+  // Rebind the interaction layer to the new camera
+  _mountInteraction(container);
 
   const btn = document.getElementById('btn-toggle-mode');
   if (btn) btn.textContent = mode === '2d' ? '3D View' : '2D View';
@@ -127,26 +189,24 @@ function _setMode(container, newMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Toolbar wiring
+// Toolbar wiring (HTML buttons: New/Save/Export/Load/ToggleMode/TestFly)
+// Dead [data-tool] buttons in the HTML are intentionally ignored — tool-rail
+// is the single tool selector now.
 // ---------------------------------------------------------------------------
 
 function _wireToolbar(container) {
-  // Existing tool buttons (data-tool)
-  document.querySelectorAll('[data-tool]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-    });
-  });
-
   // New
   document.getElementById('btn-new')?.addEventListener('click', () => {
     activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
+    resetMemory();
     rebuild(activeDoc, scene);
     Objects3D.clearObjects(scene);
+    _interaction?.updateDoc(activeDoc);
+    _interaction?.updateTerrain(getTerrainMesh());
     if (mode === '2d') {
       TopDown.unmount(container);
-      TopDown.mount(container, activeDoc, scene, _onDocChanged);
+      TopDown.mount(container, activeDoc, scene, null);
+      _mountInteraction(container);
     }
     _updateStatus();
   });
@@ -176,9 +236,12 @@ function _wireToolbar(container) {
       activeDoc = doc;
       rebuild(activeDoc, scene);
       Objects3D.clearObjects(scene);
+      _interaction?.updateDoc(activeDoc);
+      _interaction?.updateTerrain(getTerrainMesh());
       if (mode === '2d') {
         TopDown.unmount(container);
-        TopDown.mount(container, activeDoc, scene, _onDocChanged);
+        TopDown.mount(container, activeDoc, scene, null);
+        _mountInteraction(container);
       }
       _updateStatus();
     }).catch(err => {
@@ -220,17 +283,47 @@ function _setEditUIVisible(visible) {
 }
 
 // ---------------------------------------------------------------------------
+// Brush cursor visibility
+// ---------------------------------------------------------------------------
+
+function _updateCursorVisibility(state) {
+  if (!_brushCursor) return;
+  if (state.tool === 'select' || state.tool === 'object') {
+    _brushCursor.setVisible(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Status bar update
 // ---------------------------------------------------------------------------
 
 function _updateStatus() {
   const el = document.getElementById('status-line');
   if (el) {
-    el.textContent = `doc: ${activeDoc?.name ?? '—'}  mode: ${mode}`;
+    el.textContent = `doc: ${activeDoc?.name ?? '—'}  mode: ${mode}  tool: ${getState().tool}`;
   }
   const objCount = activeDoc?.objects?.length ?? 0;
   const elObj = document.getElementById('status-objects');
   if (elObj) elObj.textContent = `objects: ${objCount}`;
+}
+
+function _updateCursorStatus(col, row) {
+  const elCursor = document.getElementById('status-cursor');
+  if (elCursor) {
+    elCursor.textContent = col != null
+      ? `cursor: ${col}, ${row}`
+      : 'cursor: —';
+  }
+  if (col != null && activeDoc) {
+    const i = row * activeDoc.cols + col;
+    const h = activeDoc.heights[i] ?? 0;
+    const z = activeDoc.zones[i] ?? 0;
+    const ZONE_NAMES = ['Grass', 'Sand', 'Water', 'Gravel', 'Rocks'];
+    const elH = document.getElementById('status-height');
+    if (elH) elH.textContent = `height: ${h.toFixed(2)}m`;
+    const elZ = document.getElementById('status-zone');
+    if (elZ) elZ.textContent = `zone: ${ZONE_NAMES[z] ?? z}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -242,15 +335,20 @@ function _onResize(container) {
   const h = container.clientHeight;
   renderer.setSize(w, h);
 
-  // Both modes keep their own camera; inform whichever is active
   if (mode === '2d') {
     const cam = TopDown.getCamera?.();
-    if (cam && cam.isOrthographicCamera) {
-      // TopDown's orthographic camera — let topdown.js handle it
+    if (cam?.isOrthographicCamera) {
+      // Re-frame the aspect ratio while keeping the frustum height
+      const aspect = w / h;
+      const halfH = (cam.top - cam.bottom) / 2;
+      const halfW = halfH * aspect;
+      cam.left   = -halfW;
+      cam.right  =  halfW;
+      cam.updateProjectionMatrix();
     }
   } else {
     const cam = Objects3D.getCamera?.();
-    if (cam && cam.isPerspectiveCamera) {
+    if (cam?.isPerspectiveCamera) {
       cam.aspect = w / h;
       cam.updateProjectionMatrix();
     }
