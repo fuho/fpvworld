@@ -82,6 +82,30 @@ describe('applyZoneBrush', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Right-drag lowers (regression: was hardcoded 'raise')
+// ---------------------------------------------------------------------------
+
+describe('applyHeightBrush — right-drag lower regression', () => {
+  it('lower mode reduces height (right-drag path)', () => {
+    // Verify 'lower' actually DECREASES height — the original bug hardcoded 'raise'
+    const doc = createMap({ size_m: 5, spacing_m: 1 });
+    doc.heights[2 * doc.samples + 2] = 10.0;
+    const before = doc.heights[2 * doc.samples + 2];
+    applyHeightBrush(doc, 2, 2, 1, 0.5, 'lower');
+    const after = doc.heights[2 * doc.samples + 2];
+    expect(after).toBeLessThan(before);
+  });
+
+  it('raise mode still increases height (left-drag path unaffected)', () => {
+    const doc = createMap({ size_m: 5, spacing_m: 1 });
+    const before = doc.heights[2 * doc.samples + 2];
+    applyHeightBrush(doc, 2, 2, 1, 0.5, 'raise');
+    const after = doc.heights[2 * doc.samples + 2];
+    expect(after).toBeGreaterThan(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // applyWaterCarve
 // ---------------------------------------------------------------------------
 

@@ -28,6 +28,7 @@ let _radius    = 5;
 let _strength  = 0.5;
 let _zone      = 0;          // ZONE enum value
 let _painting  = false;
+let _rightDrag = false;      // true when the current drag started with right-click
 
 // ---------------------------------------------------------------------------
 // Pure brush helpers (NO THREE — safe to unit-test in jsdom)
@@ -282,8 +283,9 @@ export function mount(container, doc, scene, onDocChanged) {
     const bounds = brushBounds(doc, col, row, _radius);
 
     if (_tool === 'height') {
-      // Default mode is raise on left-click; right-click = lower (handled via button)
-      applyHeightBrush(doc, col, row, _radius, _strength, 'raise');
+      // Left-click raises, right-click lowers
+      const mode = _rightDrag ? 'lower' : 'raise';
+      applyHeightBrush(doc, col, row, _radius, _strength, mode);
     } else if (_tool === 'water') {
       applyWaterCarve(doc, col, row, _radius, doc.water_level_m);
     } else if (_tool === 'zone') {
@@ -295,25 +297,32 @@ export function mount(container, doc, scene, onDocChanged) {
 
   // ── Mouse listeners ───────────────────────────────────────────────────────
   function onMouseDown(e) {
+    _rightDrag = e.button === 2;
     _painting = true;
     paint(e.clientX, e.clientY);
   }
   function onMouseMove(e) {
     if (_painting) paint(e.clientX, e.clientY);
   }
-  function onMouseUp() { _painting = false; }
-  function onMouseLeave() { _painting = false; }
+  function onMouseUp() { _painting = false; _rightDrag = false; }
+  function onMouseLeave() { _painting = false; _rightDrag = false; }
+  function onContextMenu(e) {
+    // Suppress the browser context menu so right-drag paints without interruption
+    e.preventDefault();
+  }
 
-  container.addEventListener('mousedown', onMouseDown);
-  container.addEventListener('mousemove', onMouseMove);
-  container.addEventListener('mouseup',   onMouseUp);
-  container.addEventListener('mouseleave', onMouseLeave);
+  container.addEventListener('mousedown',   onMouseDown);
+  container.addEventListener('mousemove',   onMouseMove);
+  container.addEventListener('mouseup',     onMouseUp);
+  container.addEventListener('mouseleave',  onMouseLeave);
+  container.addEventListener('contextmenu', onContextMenu);
 
   _listeners = [
-    { el: container, type: 'mousedown',  fn: onMouseDown  },
-    { el: container, type: 'mousemove',  fn: onMouseMove  },
-    { el: container, type: 'mouseup',    fn: onMouseUp    },
-    { el: container, type: 'mouseleave', fn: onMouseLeave },
+    { el: container, type: 'mousedown',   fn: onMouseDown   },
+    { el: container, type: 'mousemove',   fn: onMouseMove   },
+    { el: container, type: 'mouseup',     fn: onMouseUp     },
+    { el: container, type: 'mouseleave',  fn: onMouseLeave  },
+    { el: container, type: 'contextmenu', fn: onContextMenu },
   ];
 }
 
@@ -332,6 +341,7 @@ export function unmount(container) {
   _toolbar = null;
   _camera  = null;
   _painting = false;
+  _rightDrag = false;
 }
 
 /**
