@@ -158,6 +158,7 @@ function _addPart(part) {
   _updateAssemblyList();
   _updateSceneList();
   _updateStatusBar();
+  _updateValidationStatus();
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +243,36 @@ function _updateStatusBar() {
 }
 
 // ---------------------------------------------------------------------------
+// Live validation status — run on every assembly change, update the validate
+// result element so users see errors as they build without pressing the button.
+// ---------------------------------------------------------------------------
+
+function _updateValidationStatus() {
+  const el = document.getElementById('validate-result');
+  if (!el) return;
+
+  const frameCount = [...assembly.parts.values()].filter(e => e.part.type === 'frame').length;
+  const armCount   = [...assembly.parts.values()].filter(e => e.part.type === 'arm').length;
+
+  if (assembly.parts.size === 0) {
+    el.textContent = 'Add a frame and 4 arms to build a drone';
+    el.className = '';
+    return;
+  }
+
+  const result = assembly.validate();
+  if (result.valid) {
+    el.textContent = `Ready — ${frameCount} frame, ${armCount} arms, symmetric`;
+    el.className = 'ok';
+  } else {
+    // Concise one-line status: lead with arm count so it updates as you add arms
+    const summary = `${frameCount} frame / ${armCount} of 4 arms — ${result.errors[0]}`;
+    el.textContent = summary;
+    el.className = 'err';
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Viewport click → pick
 // ---------------------------------------------------------------------------
 
@@ -271,6 +302,7 @@ function _wireToolbar() {
   });
 
   document.getElementById('btn-validate')?.addEventListener('click', () => {
+    // Full validation with all error lines (vs the live one-line summary)
     const result = assembly.validate();
     const el = document.getElementById('validate-result');
     if (!el) return;
@@ -278,7 +310,7 @@ function _wireToolbar() {
       el.textContent = 'Valid assembly';
       el.className = 'ok';
     } else {
-      el.textContent = result.errors.join('\n');
+      el.textContent = result.errors.join(' | ');
       el.className = 'err';
     }
   });
@@ -358,8 +390,50 @@ function _animate() {
     _updateTransformProps(selectedObject);
     // Sync snap on drag: snap selected object position to grid
     if (snapStep > 0) snapToGrid(selectedObject.position, snapStep);
+    // Try anchor snap + validation sync on every drag frame
+    _syncSelectedPartOnDrag();
   }
   renderer.render(scene, camera);
+}
+
+// ---------------------------------------------------------------------------
+// Per-frame snap + validation sync (runs in _animate while an object is selected)
+// ---------------------------------------------------------------------------
+
+// Track the last seen position of the selected object to detect drags.
+const _lastPos = new THREE.Vector3();
+let _snapCooldown = 0; // frames: prevent re-snap thrash after a snap fires
+
+function _syncSelectedPartOnDrag() {
+  if (!selectedObject) return;
+  const partId = groupToPartId.get(selectedObject.uuid);
+  if (!partId) return;
+  const entry = assembly.parts.get(partId);
+  if (!entry) return;
+
+  const pos = selectedObject.position;
+  const moved = !pos.equals(_lastPos);
+  _lastPos.copy(pos);
+
+  if (!moved) return; // nothing changed this frame
+
+  // Sync assembly position bookkeeping
+  entry.position.copy(pos);
+
+  // Snap attempt (skip for a few frames after a snap to avoid flicker)
+  if (_snapCooldown > 0) { _snapCooldown--; return; }
+
+  const freeAnchors = assembly.getAllFreeAnchors();
+  const binding = assembly.trySnap(partId, pos, freeAnchors, 0.05);
+  if (binding) {
+    const snapped = binding.snappedPos;
+    selectedObject.position.set(snapped.x, snapped.y, snapped.z);
+    entry.position.copy(selectedObject.position);
+    _lastPos.copy(selectedObject.position);
+    _snapCooldown = 10; // skip 10 frames after snap
+  }
+
+  _updateValidationStatus();
 }
 
 // ---------------------------------------------------------------------------

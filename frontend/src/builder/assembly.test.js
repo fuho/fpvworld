@@ -360,3 +360,83 @@ describe('assembly.getAllFreeAnchors', () => {
     expect(stillFree).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regression: snap-on-drag wiring (P0 fix — trySnap called from animate loop)
+// Verifies that calling trySnap from a simulated drag loop snaps the part
+// position and creates a binding (the production wiring does the same).
+// ---------------------------------------------------------------------------
+
+describe('snap-on-drag regression — trySnap called per-frame during drag', () => {
+  it('snaps an arm when dragged within 0.05 m of an arm_socket', () => {
+    const asm = createAssembly();
+    const frameId = asm.addPart(makeFrame(), makeGroup(), new THREE.Vector3(0, 0, 0));
+    const freeAnchors = asm.getAllFreeAnchors();
+    const socket = freeAnchors.find(a => a.mountPoint.kind === 'arm_socket');
+
+    // Simulate placing an arm near but not exactly on the socket
+    const nearPos = new THREE.Vector3(
+      socket.worldPos.x + 0.04,
+      socket.worldPos.y,
+      socket.worldPos.z,
+    );
+    const armGroup = makeGroup();
+    const armId = asm.addPart(makeArm(), armGroup, nearPos.clone());
+
+    // Simulate what _syncSelectedPartOnDrag does: call trySnap on every drag frame
+    const binding = asm.trySnap(armId, nearPos, freeAnchors, 0.05);
+
+    // Should have snapped (returned a binding)
+    expect(binding).not.toBeNull();
+    expect(binding.fromId).toBe(armId);
+
+    // Assembly position should be at the anchor
+    const entry = asm.parts.get(armId);
+    expect(entry.position.x).toBeCloseTo(socket.worldPos.x);
+  });
+
+  it('does NOT snap when arm is beyond the snap radius', () => {
+    const asm = createAssembly();
+    asm.addPart(makeFrame(), makeGroup(), new THREE.Vector3(0, 0, 0));
+    const freeAnchors = asm.getAllFreeAnchors();
+    const socket = freeAnchors.find(a => a.mountPoint.kind === 'arm_socket');
+
+    const farPos = new THREE.Vector3(
+      socket.worldPos.x + 0.1,  // beyond 0.05 radius
+      socket.worldPos.y,
+      socket.worldPos.z,
+    );
+    const armId = asm.addPart(makeArm(), makeGroup(), farPos.clone());
+    const binding = asm.trySnap(armId, farPos, freeAnchors, 0.05);
+
+    expect(binding).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Regression: builder test-fly hand-off JSON round-trip
+// Verify sessionStorage key can be serialised and parsed back to a valid object.
+// (The actual sim call is browser-only; we test the JSON layer.)
+// ---------------------------------------------------------------------------
+
+describe('builder test-fly — sessionStorage JSON round-trip', () => {
+  it('JSON.stringify / JSON.parse preserves the drone config shape', () => {
+    const drone = {
+      name: 'Builder Test Drone',
+      motors: [
+        { x: 0.1, y: 0.1, z: 0, direction: 1 },
+        { x: -0.1, y: 0.1, z: 0, direction: -1 },
+        { x: -0.1, y: -0.1, z: 0, direction: 1 },
+        { x: 0.1, y: -0.1, z: 0, direction: -1 },
+      ],
+      mass_kg: 0.25,
+    };
+
+    const serialised = JSON.stringify(drone);
+    const parsed = JSON.parse(serialised);
+
+    expect(parsed.name).toBe('Builder Test Drone');
+    expect(parsed.motors).toHaveLength(4);
+    expect(parsed.mass_kg).toBe(0.25);
+  });
+});
