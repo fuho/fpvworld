@@ -74,6 +74,8 @@ export function createBrushCursor(scene) {
   group.renderOrder = 997;
   scene.add(group);
 
+  let _lastColor = RING_COLOR;
+
   /**
    * Update cursor position and size.
    *
@@ -81,11 +83,17 @@ export function createBrushCursor(scene) {
    * @param {number}             radiusCells brush radius in grid cells
    * @param {number}             spacingM    doc.spacing_m (cells to metres)
    * @param {boolean}            [show]      override visibility (default true when worldPos is not null)
+   * @param {number}             [color]     ring/disc colour (hex) — feedback for the active tool
    */
-  function update(worldPos, radiusCells, spacingM, show) {
+  function update(worldPos, radiusCells, spacingM, show, color) {
     if (!worldPos || show === false) {
       group.visible = false;
       return;
+    }
+    if (color !== undefined && color !== _lastColor) {
+      _lastColor = color;
+      ringMat.color.setHex(color);
+      discMat.color.setHex(color);
     }
     const radiusM = radiusCells * spacingM;
     group.position.set(worldPos.x, worldPos.y + Y_OFFSET, worldPos.z);

@@ -9,8 +9,10 @@
  *   - Guards against UI panels: pointer events whose target has [data-editor-ui]
  *     on itself or any ancestor are ignored.
  *   - Works identically in both 2D (OrthographicCamera) and 3D (PerspectiveCamera).
- *   - Applies the active brush (height raise/lower/flatten, zone paint, water carve)
- *     using the pure helpers re-exported from topdown.js.
+ *   - Applies the active sculpt brush (raise / lower / flatten / smooth / plateau)
+ *     plus zone paint, using the pure helpers from topdown.js.
+ *   - Left button only; right/middle reserved for orbit. Ctrl-click eyedrops the
+ *     Plateau target; Shift makes Flatten use a rolling average.
  *   - Emits cursor position for the brush-cursor overlay and status bar.
  *
  * Usage:
@@ -24,11 +26,14 @@
  */
 
 import * as THREE from 'three';
-import { getState, subscribe } from './editor-state.js';
+import { getState, setState, subscribe } from './editor-state.js';
 import {
-  applyHeightBrush,
+  applyRaiseBrush,
+  applyLowerBrush,
+  applyFlattenBrush,
+  applySmoothBrush,
+  applySetHeightBrush,
   applyZoneBrush,
-  applyWaterCarve,
 } from './topdown.js';
 
 // ---------------------------------------------------------------------------
@@ -41,8 +46,13 @@ let _camera    = null;
 let _terrain   = null;  // THREE.Mesh — the terrain surface
 let _onChanged = null;  // (doc, dirtyBounds?) => void
 let _painting  = false;
-let _rightDrag = false;
 let _listeners = [];    // { el, type, fn, opts? } for cleanup
+
+// Flatten brush stroke state (captured at pointerdown):
+//   _flattenRolling = true  → rolling brush-average (Shift held at stroke start)
+//   _flattenRolling = false → frozen first-sample target in _flattenTarget
+let _flattenRolling = false;
+let _flattenTarget  = 0;
 let _unsub     = null;  // unsubscribe from editor-state
 let _onCursor  = null;  // optional (col, row, hit) => void cursor callback
 let _onOrbitEnable  = null;  // () => void — called to re-enable orbit after painting
@@ -87,18 +97,42 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   _onOrbitEnable  = opts.onOrbitEnable  ?? null;
   _onObjectPlace  = opts.onObjectPlace  ?? null;
 
-  // Prevent browser context menu so right-drag works
+  // Suppress the browser context menu (right/middle are reserved for 3D orbit).
   function onContextMenu(e) { e.preventDefault(); }
 
   function onPointerDown(e) {
     if (_isUiTarget(e.target)) return;
-    _rightDrag = e.button === 2;
+    // Only the LEFT button sculpts or places. Right/middle never sculpt
+    // (right-drag is reserved for 3D orbit / future context menu; buttons only).
+    if (e.button !== 0) return;
+
     const { tool } = getState();
     const isPaintTool = tool !== 'select' && tool !== 'object';
     // In 3D mode with a paint tool, disable orbit so left-drag paints, not rotates.
-    if (isPaintTool && e.button === 0) {
-      _onOrbitDisable?.();
+    if (isPaintTool) _onOrbitDisable?.();
+
+    // Plateau eyedropper: Ctrl/Cmd-click samples the terrain height into
+    // brushTargetHeight instead of painting. Consumes the click (no stroke).
+    if (tool === 'plateau' && (e.ctrlKey || e.metaKey)) {
+      const hit = _raycastHit(e);
+      if (hit) {
+        const { col, row } = _worldToGrid(hit.point);
+        setState({ brushTargetHeight: _doc.heights[row * _doc.cols + col] ?? 0 });
+      }
+      return;
     }
+
+    // Flatten: freeze the target height at stroke start (first-sample), unless
+    // Shift is held → rolling brush-average for the whole stroke.
+    if (tool === 'flatten') {
+      _flattenRolling = e.shiftKey;
+      if (!_flattenRolling) {
+        const hit = _raycastHit(e);
+        const { col, row } = hit ? _worldToGrid(hit.point) : { col: 0, row: 0 };
+        _flattenTarget = hit ? (_doc.heights[row * _doc.cols + col] ?? 0) : 0;
+      }
+    }
+
     _painting = true;
     _handlePointer(e);
   }
@@ -137,8 +171,8 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
     }
   }
 
-  function onPointerUp()     { _painting = false; _rightDrag = false; _onOrbitEnable?.(); }
-  function onPointerLeave()  { _painting = false; _rightDrag = false; _onOrbitEnable?.(); _onCursor?.(null, null, null); }
+  function onPointerUp()     { _painting = false; _onOrbitEnable?.(); }
+  function onPointerLeave()  { _painting = false; _onOrbitEnable?.(); _onCursor?.(null, null, null); }
 
   const el = _canvas;
   _listen(el, 'pointerdown',   onPointerDown);
@@ -177,7 +211,8 @@ export function unmountInteraction() {
   _terrain   = null;
   _onChanged = null;
   _painting  = false;
-  _rightDrag = false;
+  _flattenRolling = false;
+  _flattenTarget  = 0;
   _onCursor  = null;
   _onOrbitEnable  = null;
   _onOrbitDisable = null;
@@ -338,17 +373,32 @@ function _handlePointer(e, cachedHit) {
 }
 
 function _paint(worldPoint) {
-  const { tool, brushRadius, brushStrength, zone } = getState();
+  const { tool, brushRadius, brushStrength, brushFalloff, brushTargetHeight, zone } = getState();
   const { col, row } = _worldToGrid(worldPoint);
   const bounds = brushBounds(_doc, col, row, brushRadius);
 
-  if (tool === 'height') {
-    const mode = _rightDrag ? 'lower' : 'raise';
-    applyHeightBrush(_doc, col, row, brushRadius, brushStrength, mode);
-  } else if (tool === 'water') {
-    applyWaterCarve(_doc, col, row, brushRadius, _doc.water_level_m);
-  } else if (tool === 'zone') {
-    applyZoneBrush(_doc, col, row, brushRadius, zone);
+  switch (tool) {
+    case 'raise':
+      applyRaiseBrush(_doc, col, row, brushRadius, brushStrength, brushFalloff);
+      break;
+    case 'lower':
+      applyLowerBrush(_doc, col, row, brushRadius, brushStrength, brushFalloff);
+      break;
+    case 'flatten':
+      applyFlattenBrush(_doc, col, row, brushRadius, brushStrength, brushFalloff,
+                        _flattenRolling ? null : _flattenTarget);
+      break;
+    case 'smooth':
+      applySmoothBrush(_doc, col, row, brushRadius, brushStrength, brushFalloff);
+      break;
+    case 'plateau':
+      applySetHeightBrush(_doc, col, row, brushRadius, brushStrength, brushFalloff, brushTargetHeight);
+      break;
+    case 'zone':
+      applyZoneBrush(_doc, col, row, brushRadius, zone);
+      break;
+    default:
+      return;  // unknown / non-paint tool
   }
 
   _onChanged?.(_doc, bounds);

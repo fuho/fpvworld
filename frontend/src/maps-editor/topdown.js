@@ -7,9 +7,14 @@
  *   getCamera()                                 — return the OrthographicCamera
  *
  *   // Pure brush functions (exported for unit tests — no THREE dependency)
- *   applyHeightBrush(doc, col, row, radius, strength, mode)
+ *   falloff(dist, radius, p)                              — shared brush falloff
+ *   applyRaiseBrush(doc, col, row, radius, strength, p)
+ *   applyLowerBrush(doc, col, row, radius, strength, p)
+ *   applyFlattenBrush(doc, col, row, radius, strength, p, target)
+ *   applySmoothBrush(doc, col, row, radius, strength, p)
+ *   applySetHeightBrush(doc, col, row, radius, strength, p, targetHeight)
  *   applyZoneBrush(doc, col, row, radius, zone)
- *   applyWaterCarve(doc, col, row, radius, waterLevel)
+ *   applyHeightBrush(doc, col, row, radius, strength, mode)   — legacy (raise/lower/flatten)
  *
  * Non-square aware: uses doc.cols × doc.rows with independent
  * doc.width_m (X/east) and doc.height_m (Z/north).
@@ -24,6 +29,7 @@
 
 import * as THREE from 'three';
 import { apply2d, save2d } from './camera-memory.js';
+import { getState } from './editor-state.js';
 
 // ---------------------------------------------------------------------------
 // Module-scope state
@@ -46,58 +52,145 @@ function distSq(c0, r0, c1, r1) {
 }
 
 /**
- * Raise, lower, or flatten terrain in a circular brush.
+ * Shared brush falloff: 1 at the centre, 0 at the edge, clamped to [0,1].
  *
- * mode: 'raise' | 'lower' | 'flatten'
- * falloff = 1 - (dist/radius)^2, clamped to [0,1]
+ * `p` is the sharpness exponent (editor-state.brushFalloff):
+ *   p = 1  → linear cone
+ *   p = 2  → smooth dome (default)
+ *   p = 4  → near-gaussian hard stamp
  *
- * 'flatten' finds the average height inside the brush first, then
- * lerps each cell toward that average proportional to falloff.
- *
- * Uses doc.cols for row-major indexing; clamps col 0…cols-1, row 0…rows-1.
+ * @param {number} dist    distance from brush centre (grid cells)
+ * @param {number} radius  brush radius (grid cells)
+ * @param {number} [p=2]   falloff exponent
+ * @returns {number} falloff weight in [0,1]
  */
-export function applyHeightBrush(doc, col, row, radius, strength, mode) {
-  const rSq = radius * radius;
+export function falloff(dist, radius, p = 2) {
+  if (radius <= 0) return dist <= 0 ? 1 : 0;
+  return Math.max(0, 1 - (dist / radius) ** p);
+}
+
+/**
+ * Compute the clamped bounding box of a brush in grid space.
+ */
+function _bounds(doc, col, row, radius) {
+  return {
+    colMin: Math.max(0, Math.floor(col - radius)),
+    colMax: Math.min(doc.cols - 1, Math.ceil(col + radius)),
+    rowMin: Math.max(0, Math.floor(row - radius)),
+    rowMax: Math.min(doc.rows - 1, Math.ceil(row + radius)),
+  };
+}
+
+/**
+ * Visit every cell inside the circular brush, applying `fn(currentHeight, falloff)`
+ * and writing the result back in place. Shared core for raise/lower/flatten/set-height.
+ *
+ * NOT used by Smooth (which needs order-independent reads — see applySmoothBrush).
+ */
+function _stamp(doc, col, row, radius, p, fn) {
   const cols = doc.cols;
-  const rows = doc.rows;
-  const colMin = Math.max(0, Math.floor(col - radius));
-  const colMax = Math.min(cols - 1, Math.ceil(col + radius));
-  const rowMin = Math.max(0, Math.floor(row - radius));
-  const rowMax = Math.min(rows - 1, Math.ceil(row + radius));
-
-  // Pre-compute average for flatten mode
-  let avg = 0;
-  if (mode === 'flatten') {
-    let sum = 0, cnt = 0;
-    for (let r = rowMin; r <= rowMax; r++) {
-      for (let c = colMin; c <= colMax; c++) {
-        if (distSq(col, row, c, r) <= rSq) {
-          sum += doc.heights[r * cols + c];
-          cnt++;
-        }
-      }
-    }
-    avg = cnt > 0 ? sum / cnt : 0;
-  }
-
+  const rSq = radius * radius;
+  const { colMin, colMax, rowMin, rowMax } = _bounds(doc, col, row, radius);
   for (let r = rowMin; r <= rowMax; r++) {
     for (let c = colMin; c <= colMax; c++) {
       const d2 = distSq(col, row, c, r);
       if (d2 > rSq) continue;
-      const dist = Math.sqrt(d2);
-      // Smooth falloff: 1 at centre, 0 at edge
-      const falloff = Math.max(0, 1 - (dist / radius) ** 2);
       const i = r * cols + c;
-      if (mode === 'raise') {
-        doc.heights[i] += strength * falloff;
-      } else if (mode === 'lower') {
-        doc.heights[i] -= strength * falloff;
-      } else {
-        // flatten: lerp toward average
-        doc.heights[i] += (avg - doc.heights[i]) * falloff * strength;
-      }
+      doc.heights[i] = fn(doc.heights[i], falloff(Math.sqrt(d2), radius, p));
     }
   }
+}
+
+/** Raise terrain: h += strength · falloff. */
+export function applyRaiseBrush(doc, col, row, radius, strength, p = 2) {
+  _stamp(doc, col, row, radius, p, (h, fo) => h + strength * fo);
+}
+
+/** Lower terrain: h -= strength · falloff. */
+export function applyLowerBrush(doc, col, row, radius, strength, p = 2) {
+  _stamp(doc, col, row, radius, p, (h, fo) => h - strength * fo);
+}
+
+/**
+ * Flatten: lerp each cell toward a target height.
+ *
+ * @param {number|null} [target=null]  absolute target height. When null, the
+ *   brush-average is computed once (rolling-average / Shift mode); otherwise the
+ *   caller-supplied target is used (first-sample mode, frozen at stroke start).
+ *
+ * strength acts as the lerp rate and is clamped to [0,1] so the result cannot
+ * overshoot the target.
+ */
+export function applyFlattenBrush(doc, col, row, radius, strength, p = 2, target = null) {
+  const s = Math.min(1, strength);
+  let t = target;
+  if (t == null) {
+    // Rolling brush-average (Shift mode).
+    const cols = doc.cols;
+    const rSq = radius * radius;
+    const { colMin, colMax, rowMin, rowMax } = _bounds(doc, col, row, radius);
+    let sum = 0, cnt = 0;
+    for (let r = rowMin; r <= rowMax; r++) {
+      for (let c = colMin; c <= colMax; c++) {
+        if (distSq(col, row, c, r) <= rSq) { sum += doc.heights[r * cols + c]; cnt++; }
+      }
+    }
+    t = cnt > 0 ? sum / cnt : 0;
+  }
+  _stamp(doc, col, row, radius, p, (h, fo) => h + (t - h) * s * fo);
+}
+
+/**
+ * Set-Height / Plateau: lerp each cell toward an absolute target height.
+ * Replaces the old water-carve (water = this brush with targetHeight = water_level_m).
+ * Bidirectional: raises or lowers toward the target. strength clamped to [0,1].
+ */
+export function applySetHeightBrush(doc, col, row, radius, strength, p = 2, targetHeight = 0) {
+  const s = Math.min(1, strength);
+  _stamp(doc, col, row, radius, p, (h, fo) => h + (targetHeight - h) * s * fo);
+}
+
+/**
+ * Smooth: Laplacian relaxation — pull each cell toward the average of its 4
+ * grid neighbours (clamped to self at the map edge).
+ *
+ * Reads are taken from the pre-stamp heightfield and writes are deferred to the
+ * end, so the result is order-independent (no directional smearing). strength
+ * is clamped to [0,1].
+ */
+export function applySmoothBrush(doc, col, row, radius, strength, p = 2) {
+  const cols = doc.cols, rows = doc.rows;
+  const rSq = radius * radius;
+  const s = Math.min(1, strength);
+  const { colMin, colMax, rowMin, rowMax } = _bounds(doc, col, row, radius);
+  const idxs = [];
+  const vals = [];
+  for (let r = rowMin; r <= rowMax; r++) {
+    for (let c = colMin; c <= colMax; c++) {
+      const d2 = distSq(col, row, c, r);
+      if (d2 > rSq) continue;
+      const i = r * cols + c;
+      const h = doc.heights[i];
+      const hL = c > 0        ? doc.heights[i - 1]    : h;
+      const hR = c < cols - 1 ? doc.heights[i + 1]    : h;
+      const hU = r > 0        ? doc.heights[i - cols] : h;
+      const hD = r < rows - 1 ? doc.heights[i + cols] : h;
+      const avg = (hL + hR + hU + hD) / 4;
+      idxs.push(i);
+      vals.push(h + (avg - h) * s * falloff(Math.sqrt(d2), radius, p));
+    }
+  }
+  for (let k = 0; k < idxs.length; k++) doc.heights[idxs[k]] = vals[k];
+}
+
+/**
+ * Legacy combined brush kept for back-compat (raise/lower/flatten with p=2).
+ * New code should call the discrete brushes above. mode: 'raise'|'lower'|'flatten'.
+ */
+export function applyHeightBrush(doc, col, row, radius, strength, mode) {
+  if (mode === 'lower')        applyLowerBrush(doc, col, row, radius, strength, 2);
+  else if (mode === 'flatten') applyFlattenBrush(doc, col, row, radius, strength, 2, null);
+  else                         applyRaiseBrush(doc, col, row, radius, strength, 2);
 }
 
 /**
@@ -121,29 +214,9 @@ export function applyZoneBrush(doc, col, row, radius, zone) {
   }
 }
 
-/**
- * Carve water: push heights below waterLevel for cells within radius.
- */
-export function applyWaterCarve(doc, col, row, radius, waterLevel) {
-  const rSq = radius * radius;
-  const cols = doc.cols;
-  const rows = doc.rows;
-  const colMin = Math.max(0, Math.floor(col - radius));
-  const colMax = Math.min(cols - 1, Math.ceil(col + radius));
-  const rowMin = Math.max(0, Math.floor(row - radius));
-  const rowMax = Math.min(rows - 1, Math.ceil(row + radius));
-
-  for (let r = rowMin; r <= rowMax; r++) {
-    for (let c = colMin; c <= colMax; c++) {
-      if (distSq(col, row, c, r) <= rSq) {
-        const i = r * cols + c;
-        if (doc.heights[i] >= waterLevel) {
-          doc.heights[i] = waterLevel - 0.1; // just below surface
-        }
-      }
-    }
-  }
-}
+// NOTE: applyWaterCarve has been retired. Water is now a preset of the Plateau
+// brush (applySetHeightBrush with targetHeight = doc.water_level_m). See
+// interaction.js and the sculpt-tool design in the sprint ledger.
 
 // ---------------------------------------------------------------------------
 // mount / unmount / getCamera
@@ -219,12 +292,16 @@ export function mount(container, doc, scene, onDocChanged) {
     _camera.updateProjectionMatrix();
   }
 
-  // ── Pan (middle-mouse or shift+left) ─────────────────────────────────────
-  // NOTE: right-drag (button 2) is reserved for "lower terrain" in the height
-  // tool (interaction.js), so it must NOT pan here.
+  // ── Pan (middle-mouse always; shift+left only when NOT sculpting) ─────────
+  // Right-drag (button 2) never pans (and no longer sculpts — buttons only).
+  // Shift+left is reserved as a brush modifier for paint tools (e.g. Flatten
+  // rolling-average), so it only pans when a non-paint tool (select/object)
+  // is active. Middle-mouse pans regardless of tool.
   function onMouseDown(e) {
-    // Middle-mouse or shift+left = pan
-    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+    const { tool } = getState();
+    const isPaintTool = tool !== 'select' && tool !== 'object';
+    const shiftPan = e.button === 0 && e.shiftKey && !isPaintTool;
+    if (e.button === 1 || shiftPan) {
       _panning = true;
       _panLast = { x: e.clientX, y: e.clientY };
       e.preventDefault();

@@ -12,9 +12,11 @@ describe('editor-state', () => {
   // Reset to known defaults before each test
   beforeEach(() => {
     setState({
-      tool: 'height',
+      tool: 'raise',
       brushRadius: 5,
-      brushStrength: 0.5,
+      brushStrength: 0.3,
+      brushFalloff: 2.0,
+      brushTargetHeight: 0,
       zone: 0,
       mode: '2d',
       snap: false,
@@ -23,9 +25,11 @@ describe('editor-state', () => {
 
   it('getState returns a shallow copy with default values', () => {
     const s = getState();
-    expect(s.tool).toBe('height');
+    expect(s.tool).toBe('raise');
     expect(s.brushRadius).toBe(5);
-    expect(s.brushStrength).toBe(0.5);
+    expect(s.brushStrength).toBe(0.3);
+    expect(s.brushFalloff).toBe(2.0);
+    expect(s.brushTargetHeight).toBe(0);
     expect(s.zone).toBe(0);
     expect(s.mode).toBe('2d');
     expect(s.snap).toBe(false);
@@ -34,7 +38,7 @@ describe('editor-state', () => {
   it('getState returns a copy, not the live object', () => {
     const s = getState();
     s.tool = 'zone';
-    expect(getState().tool).toBe('height');
+    expect(getState().tool).toBe('raise');
   });
 
   it('setState merges a partial patch', () => {
@@ -43,22 +47,22 @@ describe('editor-state', () => {
     expect(s.tool).toBe('zone');
     expect(s.brushRadius).toBe(10);
     // unchanged fields stay
-    expect(s.brushStrength).toBe(0.5);
+    expect(s.brushStrength).toBe(0.3);
   });
 
   it('setState notifies subscribers with new state', () => {
     const calls = [];
     const unsub = subscribe(s => calls.push({ ...s }));
-    setState({ tool: 'water' });
+    setState({ tool: 'plateau' });
     expect(calls.length).toBe(1);
-    expect(calls[0].tool).toBe('water');
+    expect(calls[0].tool).toBe('plateau');
     unsub();
   });
 
   it('setState does NOT notify when nothing changed', () => {
     const calls = [];
     const unsub = subscribe(() => calls.push(1));
-    setState({ tool: 'height' }); // same value
+    setState({ tool: 'raise' }); // same value
     expect(calls.length).toBe(0);
     unsub();
   });

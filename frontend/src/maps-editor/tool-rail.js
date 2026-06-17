@@ -22,11 +22,14 @@ import { getState, setState, subscribe } from './editor-state.js';
 // ---------------------------------------------------------------------------
 
 const TOOLS = [
-  { id: 'select', label: 'Select',     key: 'V', icon: '↖' },
-  { id: 'height', label: 'Height',     key: 'H', icon: '▲' },
-  { id: 'water',  label: 'Water',      key: 'W', icon: '~' },
-  { id: 'zone',   label: 'Zone Paint', key: 'Z', icon: '▣' },
-  { id: 'object', label: 'Objects',    key: 'O', icon: '+' },
+  { id: 'select',  label: 'Select',     key: 'V', icon: '↖' },
+  { id: 'raise',   label: 'Raise',      key: 'H', icon: '▲' },
+  { id: 'lower',   label: 'Lower',      key: 'L', icon: '▼' },
+  { id: 'flatten', label: 'Flatten',    key: 'F', icon: '▬' },
+  { id: 'smooth',  label: 'Smooth',     key: 'S', icon: '≋' },
+  { id: 'plateau', label: 'Plateau',    key: 'P', icon: '◳' },
+  { id: 'zone',    label: 'Zone Paint', key: 'Z', icon: '▣' },
+  { id: 'object',  label: 'Objects',    key: 'O', icon: '+' },
 ];
 
 const ZONE_NAMES = ['Grass', 'Sand', 'Water', 'Gravel', 'Rocks'];
@@ -120,18 +123,56 @@ export function mountRail(container) {
   _rail.appendChild(sep);
 
   // ── Brush radius slider ───────────────────────────────────────────────────
-  const rGroup = _makeSliderGroup('R', 1, 20, 1, getState().brushRadius, v => {
+  const rGroup = _makeSliderGroup('RADIUS', 1, 20, 1, getState().brushRadius, v => {
     setState({ brushRadius: v });
   });
   rGroup.dataset.editorUi = '1';
   _rail.appendChild(rGroup);
 
   // ── Brush strength slider ─────────────────────────────────────────────────
-  const sGroup = _makeSliderGroup('S', 0.1, 2.0, 0.05, getState().brushStrength, v => {
+  const sGroup = _makeSliderGroup('STRENGTH', 0.05, 1.0, 0.05, getState().brushStrength, v => {
     setState({ brushStrength: v });
   });
   sGroup.dataset.editorUi = '1';
   _rail.appendChild(sGroup);
+
+  // ── Brush falloff slider (exponent: 1=cone, 2=dome, 4=hard stamp) ─────────
+  const fGroup = _makeSliderGroup('FALLOFF', 0.5, 4.0, 0.1, getState().brushFalloff, v => {
+    setState({ brushFalloff: v });
+  });
+  fGroup.dataset.editorUi = '1';
+  _rail.appendChild(fGroup);
+
+  // ── Plateau target height (metres) — Ctrl-click terrain to eyedrop ─────────
+  const tWrap = document.createElement('div');
+  tWrap.dataset.editorUi = '1';
+  tWrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;margin-top:2px;';
+  const tLabel = document.createElement('span');
+  tLabel.style.cssText = 'font-size:9px;color:#6e7681;letter-spacing:0.5px;text-align:center;';
+  tLabel.textContent = 'TGT H';
+  tLabel.title = 'Plateau target height (m) — Ctrl-click the terrain to sample';
+  const tInput = document.createElement('input');
+  tInput.dataset.editorUi = '1';
+  tInput.type = 'number';
+  tInput.step = '0.5';
+  tInput.value = String(getState().brushTargetHeight);
+  tInput.style.cssText = [
+    'background:#14171c',
+    'color:#c9d1d9',
+    'border:1px solid #2a2f38',
+    'border-radius:4px',
+    'font-size:10px',
+    'padding:2px 2px',
+    'width:100%',
+    'text-align:center',
+  ].join(';');
+  tInput.addEventListener('input', () => {
+    const v = Number(tInput.value);
+    if (Number.isFinite(v)) setState({ brushTargetHeight: v });
+  });
+  tWrap.appendChild(tLabel);
+  tWrap.appendChild(tInput);
+  _rail.appendChild(tWrap);
 
   // ── Zone selector ─────────────────────────────────────────────────────────
   const zWrap = document.createElement('div');
@@ -185,6 +226,10 @@ export function mountRail(container) {
     if (String(state.zone) !== zSel.value) {
       zSel.value = String(state.zone);
     }
+    // Reflect eyedropper-set target height (skip while the user is editing it)
+    if (document.activeElement !== tInput && Number(tInput.value) !== state.brushTargetHeight) {
+      tInput.value = String(state.brushTargetHeight);
+    }
   });
 
   // Trigger initial render
@@ -203,6 +248,8 @@ export function mountRail(container) {
     // Skip if user is typing in an input/select/textarea
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    // Don't hijack browser/editor shortcuts (Ctrl+S save, etc.)
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toUpperCase();
     const tool = TOOLS.find(t => t.key === key);
     if (tool) {
@@ -237,7 +284,7 @@ function _makeSliderGroup(labelText, min, max, step, initial, onChange) {
   wrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
   const lbl = document.createElement('span');
   lbl.style.cssText = 'font-size:9px;color:#6e7681;letter-spacing:0.5px;text-align:center;';
-  lbl.textContent = labelText === 'R' ? 'RADIUS' : 'STRENGTH';
+  lbl.textContent = labelText;
   const slider = document.createElement('input');
   slider.dataset.editorUi = '1';
   slider.type = 'range';

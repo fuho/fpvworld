@@ -20,15 +20,24 @@ The FPV Map Editor lets you sculpt terrain heightfields, paint zone types, and p
 | Tool | Shortcut | Description |
 |------|----------|-------------|
 | Select | V | Select mode (no painting) |
-| Height | H | Raise terrain under brush |
-| Water | W | Paint water zone |
+| Raise | H | Raise terrain under brush |
+| Lower | L | Lower terrain under brush |
+| Flatten | F | Pull terrain toward a target height (first-sample; hold Shift for rolling average) |
+| Smooth | S | Relax/smooth terrain toward neighbour average |
+| Plateau | P | Set terrain to an absolute height (Ctrl-click terrain to sample; replaces Water) |
 | Zone Paint | Z | Paint zone type (Grass/Sand/Water/Gravel/Rocks) |
 | Objects | O | Object placement mode (Phase 3) |
 
+Left button sculpts/places; right & middle buttons orbit in 3D. Water is no
+longer a separate tool — use **Plateau** with the target at (or just below) the
+water level; terrain pushed below the line renders as water.
+
 ## Brush Controls
 
-- **Radius (R)**: Size of the brush in grid cells (1–20)
-- **Strength (S)**: Paint intensity (0.1–2.0)
+- **Radius**: Size of the brush in grid cells (1–20)
+- **Strength**: Per-stamp amount / lerp rate (0.05–1.0)
+- **Falloff**: Edge sharpness — exponent in 1−(d/r)^p (0.5 soft … 4 hard stamp; 2 = dome)
+- **Tgt H**: Plateau target height in metres (or Ctrl-click the terrain to sample it)
 - **Zone**: Target zone type for Zone Paint tool
 
 ## View
@@ -37,8 +46,8 @@ The FPV Map Editor lets you sculpt terrain heightfields, paint zone types, and p
 |--------|----------|
 | Toggle 2D/3D | Tab |
 | Show/hide grid | G |
-| Frame map | F |
-| Map Properties | P |
+| Frame map | Home |
+| Map Properties | M |
 | Help | ? |
 
 ## Map Properties

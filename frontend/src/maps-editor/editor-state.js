@@ -5,17 +5,20 @@
  * No THREE dependency — safe to unit-test in jsdom.
  *
  * Shape:
- *   tool         : 'select' | 'height' | 'zone' | 'water' | 'object'
- *   brushRadius  : number  (grid cells)
- *   brushStrength: number
- *   zone         : number  (ZONE enum value)
- *   mode         : '2d' | '3d'
- *   snap         : boolean
+ *   tool             : 'select' | 'raise' | 'lower' | 'flatten' | 'smooth'
+ *                      | 'plateau' | 'zone' | 'object'
+ *   brushRadius      : number  (grid cells)
+ *   brushStrength    : number  (0.05–1.0, per-stamp amount / lerp rate)
+ *   brushFalloff     : number  (0.5–4.0, exponent p in 1-(d/r)^p; higher = harder edge)
+ *   brushTargetHeight: number  (metres — absolute target for the Plateau brush)
+ *   zone             : number  (ZONE enum value)
+ *   mode             : '2d' | '3d'
+ *   snap             : boolean
  *
  * Usage:
  *   import { getState, setState, subscribe } from './editor-state.js';
  *   subscribe(state => console.log(state.tool));
- *   setState({ tool: 'height' });
+ *   setState({ tool: 'raise' });
  */
 
 // ---------------------------------------------------------------------------
@@ -23,12 +26,14 @@
 // ---------------------------------------------------------------------------
 
 const _state = {
-  tool:          'height',
-  brushRadius:   5,
-  brushStrength: 0.5,
-  zone:          0,
-  mode:          '2d',
-  snap:          false,
+  tool:              'raise',
+  brushRadius:       5,
+  brushStrength:     0.3,
+  brushFalloff:      2.0,
+  brushTargetHeight: 0,
+  zone:              0,
+  mode:              '2d',
+  snap:              false,
 };
 
 // ---------------------------------------------------------------------------

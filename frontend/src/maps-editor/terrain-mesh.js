@@ -164,9 +164,10 @@ export function rebuild(doc, scene) {
   _waterPlane = new THREE.Mesh(wGeo, wMat);
   // Render the plane a hair BELOW the true water level. Terrain sitting exactly
   // at water level (a flat map, or unpainted grass around a carved pond) then
-  // occludes the plane instead of z-fighting it into stripes, while carved water
-  // (applyWaterCarve drops terrain to water_level − 0.1) still sits below the
-  // plane and reads as water. polygonOffset cleans up the grazing shoreline edge.
+  // occludes the plane instead of z-fighting it into stripes, while terrain
+  // pushed below the water line (Plateau brush with a target under water_level_m)
+  // still sits below the plane and reads as water. polygonOffset cleans up the
+  // grazing shoreline edge.
   _waterPlane.position.y = doc.water_level_m - WATER_RENDER_EPS;
   // Skip the plane entirely when nothing is submerged (pure optimization; the
   // sub-level offset above already prevents stripes on a flat map).

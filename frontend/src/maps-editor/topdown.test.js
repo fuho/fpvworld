@@ -7,7 +7,16 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { applyHeightBrush, applyZoneBrush, applyWaterCarve } from './topdown.js';
+import {
+  applyHeightBrush,
+  applyZoneBrush,
+  falloff,
+  applyRaiseBrush,
+  applyLowerBrush,
+  applyFlattenBrush,
+  applySmoothBrush,
+  applySetHeightBrush,
+} from './topdown.js';
 import { createMap } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
@@ -108,31 +117,140 @@ describe('applyHeightBrush — right-drag lower regression', () => {
 });
 
 // ---------------------------------------------------------------------------
-// applyWaterCarve
+// falloff (shared brush curve)
 // ---------------------------------------------------------------------------
 
-describe('applyWaterCarve', () => {
-  it('pushes terrain below water level', () => {
-    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1, water_level_m: 2 });
-    // Raise the centre cell above water
-    doc.heights[2 * doc.cols + 2] = 5.0;
-    applyWaterCarve(doc, 2, 2, 1, doc.water_level_m);
-    expect(doc.heights[2 * doc.cols + 2]).toBeLessThan(doc.water_level_m);
+describe('falloff', () => {
+  it('is 1 at the centre and 0 at/over the edge', () => {
+    expect(falloff(0, 5, 2)).toBe(1);
+    expect(falloff(5, 5, 2)).toBe(0);
+    expect(falloff(6, 5, 2)).toBe(0); // clamped, never negative
   });
 
-  it('does not affect cells already below water level', () => {
-    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1, water_level_m: 2 });
-    doc.heights[2 * doc.cols + 2] = -3.0; // already submerged
-    applyWaterCarve(doc, 2, 2, 1, doc.water_level_m);
-    // Should remain unchanged (still < waterLevel, so condition is false)
-    expect(doc.heights[2 * doc.cols + 2]).toBe(-3.0);
+  it('higher exponent gives a harder edge (more weight near centre)', () => {
+    // At half radius, p=4 retains more than p=1
+    const soft = falloff(2.5, 5, 1);
+    const hard = falloff(2.5, 5, 4);
+    expect(hard).toBeGreaterThan(soft);
   });
 
-  it('leaves cells outside radius untouched', () => {
+  it('degenerate radius=0 returns 1 only at the centre', () => {
+    expect(falloff(0, 0, 2)).toBe(1);
+    expect(falloff(1, 0, 2)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applyRaiseBrush / applyLowerBrush
+// ---------------------------------------------------------------------------
+
+describe('applyRaiseBrush / applyLowerBrush', () => {
+  it('raise increases centre height; lower decreases it', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i = 2 * doc.cols + 2;
+    applyRaiseBrush(doc, 2, 2, 1, 0.5, 2);
+    expect(doc.heights[i]).toBeGreaterThan(0);
+    const peak = doc.heights[i];
+    applyLowerBrush(doc, 2, 2, 1, 0.5, 2);
+    expect(doc.heights[i]).toBeLessThan(peak);
+  });
+
+  it('higher falloff exponent gives a fuller interior, same centre', () => {
+    const a = createMap({ width_m: 11, height_m: 11, spacing_m: 1 });
+    const b = createMap({ width_m: 11, height_m: 11, spacing_m: 1 });
+    applyRaiseBrush(a, 5, 5, 4, 1.0, 1); // linear cone
+    applyRaiseBrush(b, 5, 5, 4, 1.0, 4); // hard stamp (flat top, sharp rim)
+    const ctr = 5 * a.cols + 5;
+    const interior = 5 * a.cols + 7; // 2 cells out (t = 0.5)
+    expect(a.heights[ctr]).toBeCloseTo(b.heights[ctr]); // centre falloff=1 for both
+    // 1-(d/r)^p with d<r grows as p grows → p=4 retains MORE across the interior
+    expect(b.heights[interior]).toBeGreaterThan(a.heights[interior]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applyFlattenBrush
+// ---------------------------------------------------------------------------
+
+describe('applyFlattenBrush', () => {
+  it('frozen first-sample target pulls cells toward that target', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i = 2 * doc.cols + 2;
+    doc.heights[i] = 10;
+    // target = 0 (frozen), strength 1 → centre moves fully toward 0
+    applyFlattenBrush(doc, 2, 2, 1, 1.0, 2, 0);
+    expect(doc.heights[i]).toBeCloseTo(0);
+  });
+
+  it('rolling mode (target=null) moves cells toward the brush average', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i00 = 0, i01 = 1;
+    doc.heights[i00] = 10;
+    doc.heights[i01] = 0;
+    applyFlattenBrush(doc, 0, 0, 1.5, 1.0, 2, null);
+    expect(doc.heights[i01]).toBeGreaterThan(0); // pulled up toward the avg
+  });
+
+  it('strength clamps to 1 so it cannot overshoot the target', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i = 2 * doc.cols + 2;
+    doc.heights[i] = 10;
+    applyFlattenBrush(doc, 2, 2, 1, 5.0, 2, 0); // strength way over 1
+    expect(doc.heights[i]).toBeGreaterThanOrEqual(0); // never below the target
+    expect(doc.heights[i]).toBeCloseTo(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applySetHeightBrush (Plateau — replaces water carve)
+// ---------------------------------------------------------------------------
+
+describe('applySetHeightBrush', () => {
+  it('raises low terrain up toward the target (bidirectional)', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i = 2 * doc.cols + 2;
+    doc.heights[i] = -5;
+    applySetHeightBrush(doc, 2, 2, 1, 1.0, 2, 3); // target 3
+    expect(doc.heights[i]).toBeCloseTo(3);
+  });
+
+  it('lowers high terrain down toward the target', () => {
+    const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1 });
+    const i = 2 * doc.cols + 2;
+    doc.heights[i] = 20;
+    applySetHeightBrush(doc, 2, 2, 1, 1.0, 2, 3);
+    expect(doc.heights[i]).toBeCloseTo(3);
+  });
+
+  it('water preset: target = water_level_m sinks terrain to the surface', () => {
     const doc = createMap({ width_m: 5, height_m: 5, spacing_m: 1, water_level_m: 2 });
-    doc.heights[5 * doc.cols + 5] = 10.0;
-    applyWaterCarve(doc, 0, 0, 0.4, doc.water_level_m);
-    expect(doc.heights[5 * doc.cols + 5]).toBe(10.0);
+    const i = 2 * doc.cols + 2;
+    doc.heights[i] = 8;
+    applySetHeightBrush(doc, 2, 2, 1, 1.0, 2, doc.water_level_m);
+    expect(doc.heights[i]).toBeCloseTo(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applySmoothBrush (Laplacian relaxation)
+// ---------------------------------------------------------------------------
+
+describe('applySmoothBrush', () => {
+  it('reduces a single-cell spike toward its neighbours', () => {
+    const doc = createMap({ width_m: 9, height_m: 9, spacing_m: 1 });
+    const i = 5 * doc.cols + 5;
+    doc.heights[i] = 10; // lone spike, neighbours all 0
+    // strength 0.5 → partial relax (full strength would pull the centre to 0)
+    applySmoothBrush(doc, 5, 5, 2, 0.5, 2);
+    expect(doc.heights[i]).toBeLessThan(10);
+    expect(doc.heights[i]).toBeGreaterThan(0);
+  });
+
+  it('is order-independent: a flat field stays flat', () => {
+    const doc = createMap({ width_m: 9, height_m: 9, spacing_m: 1 });
+    doc.heights.fill(4); // perfectly flat
+    applySmoothBrush(doc, 5, 5, 3, 1.0, 2);
+    for (const h of doc.heights) expect(h).toBeCloseTo(4); // nothing drifts
   });
 });
 

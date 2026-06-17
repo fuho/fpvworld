@@ -144,14 +144,14 @@ function buildMenuDef(actions) {
       items: [
         { label: '2D / 3D toggle', key: 'Tab', onClick: () => actions.onToggleMode?.() },
         { separator: true },
-        { label: 'Grid',      key: 'G', onClick: () => actions.onToggleGrid?.() },
-        { label: 'Frame Map', key: 'F', onClick: () => actions.onFrameMap?.() },
+        { label: 'Grid',      key: 'G',    onClick: () => actions.onToggleGrid?.() },
+        { label: 'Frame Map', key: 'Home', onClick: () => actions.onFrameMap?.() },
       ],
     },
     {
       title: 'Map',
       items: [
-        { label: 'Map Properties', key: 'P', onClick: () => actions.onMapProperties?.() },
+        { label: 'Map Properties', key: 'M', onClick: () => actions.onMapProperties?.() },
       ],
     },
     {
@@ -328,8 +328,10 @@ export function initEditorMenuBar(actions = {}) {
     if (!ctrl) {
       if (e.key === 'Tab')  { e.preventDefault(); actions.onToggleMode?.(); return; }
       if (e.key === 'g' || e.key === 'G') { actions.onToggleGrid?.(); return; }
-      if (e.key === 'f' || e.key === 'F') { actions.onFrameMap?.(); return; }
-      if (e.key === 'p' || e.key === 'P') { actions.onMapProperties?.(); return; }
+      // Frame Map / Map Properties moved off F/P — those are now sculpt-tool
+      // shortcuts (Flatten / Plateau) owned by tool-rail.js.
+      if (e.key === 'Home') { actions.onFrameMap?.(); return; }
+      if (e.key === 'm' || e.key === 'M') { actions.onMapProperties?.(); return; }
       if (e.key === '?') { actions.onHelp?.(); return; }
     }
   };

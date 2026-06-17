@@ -255,7 +255,12 @@ function _mountInteraction(container) {
         _updateCursorStatus(col, row);
         const { tool, brushRadius } = getState();
         const showCursor = tool !== 'select' && tool !== 'object';
-        _brushCursor?.update(worldPt, brushRadius, activeDoc.spacing_m, showCursor && !!worldPt);
+        // Colour-code the ring: red = destructive (lower), blue = set-height
+        // (plateau), green = additive/neutral (raise/flatten/smooth/zone).
+        const color = tool === 'lower'   ? 0xf04a4a
+                    : tool === 'plateau' ? 0x4a9cf0
+                    : 0x19f0a5;
+        _brushCursor?.update(worldPt, brushRadius, activeDoc.spacing_m, showCursor && !!worldPt, color);
       },
       // 3D orbit-vs-paint is gated by the active tool (see _applyOrbitMode),
       // not per-pointer — that avoids racing OrbitControls' own pointerdown.
