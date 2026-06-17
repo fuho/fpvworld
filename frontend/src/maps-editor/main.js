@@ -190,6 +190,8 @@ export function init(opts = {}) {
       const el = document.getElementById('map-props');
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     },
+    // Terrain/Object menus forward tool selection to editor-state via this hook.
+    onSelectTool: (toolId) => setState({ tool: toolId }),
     onHelp: () => toggleHelpPanel(),
   });
 
