@@ -12,6 +12,8 @@ import { createOrbitRig, pick, createTransformGizmo, ndcFromEvent } from '../edi
 import { addObject, removeObject, updateObject } from './map-doc.js';
 import { getActiveGenerator, generatorFn } from './palette.js';
 import { apply3d, save3d } from './camera-memory.js';
+import { getState } from './editor-state.js';
+import { snapToGrid } from './interaction.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -227,13 +229,18 @@ export function placeObjectAt(position, doc, scene) {
   const gen = getActiveGenerator();
   if (!gen) return -1;  // no generator selected
 
+  // Apply snap: quantize XZ to grid spacing before writing to MapDoc.
+  // Y is left as-is (terrain height already sampled at click point).
+  const pt = position.clone ? position.clone() : { ...position };
+  if (getState().snap && doc) snapToGrid(pt, doc);
+
   const docObj = {
     generator: gen.id,
     seed:      Math.floor(Math.random() * 65535),
     params:    {},
-    x:  position.x,
-    y: -position.z,   // Three.js z → physics y (north)
-    z:  position.y,   // Three.js y → physics z (up)
+    x:  pt.x,
+    y: -pt.z,   // Three.js z → physics y (north)
+    z:  pt.y,   // Three.js y → physics z (up)
     yaw:   0,
     scale: 1,
   };
@@ -243,7 +250,7 @@ export function placeObjectAt(position, doc, scene) {
   // module-scope _scene is null — use the scene passed by the caller.
   const targetScene = _scene ?? scene;
   if (targetScene) {
-    _spawnGroup(index, gen.fn, position, targetScene);
+    _spawnGroup(index, gen.fn, pt, targetScene);
   }
   return index;
 }
@@ -489,7 +496,9 @@ function _onClick(event) {
     const gen = getActiveGenerator();
     if (!gen) return;  // no generator selected
 
-    const pt = terrainHit[0].point;
+    const pt = terrainHit[0].point.clone();
+    // Apply snap: quantize XZ to grid spacing; Y (height) stays as sampled from mesh.
+    if (getState().snap && _doc) snapToGrid(pt, _doc);
     const docObj = {
       generator: gen.id,
       seed: Math.floor(Math.random() * 65535),
