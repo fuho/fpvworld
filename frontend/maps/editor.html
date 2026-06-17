@@ -68,31 +68,22 @@
     <a href="/">&larr; sim</a>
   </header>
 
-  <div id="toolbar">
-    <span class="tool-label">Tool:</span>
-    <button class="active" data-tool="select">Select</button>
-    <button data-tool="heightmap">Heightmap</button>
-    <button data-tool="zone">Zone</button>
-    <button data-tool="object">Object</button>
-    <span class="tool-label" style="margin-left:12px">Snap:</span>
-    <select id="snap-select">
-      <option value="1">1 m</option>
-      <option value="2">2 m</option>
-      <option value="4">4 m</option>
-      <option value="8">8 m</option>
-    </select>
+  <div id="toolbar" data-editor-ui="1">
+    <!-- The old [data-tool] buttons are now replaced by the tool rail (left side of viewport).
+         Kept here as inert labels only so existing CSS/test selectors still find #toolbar. -->
+    <span class="tool-label">Map:</span>
     <div style="flex:1"></div>
-    <button id="btn-new">New</button>
-    <button id="btn-save">Save</button>
-    <button id="btn-export">Export JSON</button>
-    <button id="btn-load">Load</button>
-    <button id="btn-toggle-mode">3D View</button>
-    <button id="btn-test-fly">Test Fly</button>
+    <button id="btn-new"         data-editor-ui="1">New</button>
+    <button id="btn-save"        data-editor-ui="1">Save</button>
+    <button id="btn-export"      data-editor-ui="1">Export JSON</button>
+    <button id="btn-load"        data-editor-ui="1">Load</button>
+    <button id="btn-toggle-mode" data-editor-ui="1">3D View</button>
+    <button id="btn-test-fly"    data-editor-ui="1">Test Fly</button>
   </div>
 
   <main>
     <div id="viewport"></div>
-    <div id="sidebar">
+    <div id="sidebar" data-editor-ui="1">
       <div class="panel-title">Map Properties</div>
       <div id="map-props">Loading...</div>
       <div class="panel-title" style="margin-top:8px">Selected Object</div>
