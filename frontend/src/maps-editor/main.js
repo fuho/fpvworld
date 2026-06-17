@@ -21,7 +21,7 @@ import { rebuild, updateRegion, getTerrainMesh } from './terrain-mesh.js';
 import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
-import { startTestFly, stopTestFly } from './test-fly.js';
+import { startTestFly, stopTestFly, registerRenderer } from './test-fly.js';
 import { createMap, toFile, fromFile, saveLocal, loadLocal } from './map-doc.js';
 import { getState, setState, subscribe } from './editor-state.js';
 import { mountRail, unmountRail } from './tool-rail.js';
@@ -79,8 +79,26 @@ export function init(opts = {}) {
   renderer.shadowMap.enabled = true;
   container.appendChild(renderer.domElement);
 
+  // Register renderer with test-fly so it can borrow the canvas/renderer
+  registerRenderer(renderer);
+
   // -- Ground grid (visual reference) --
+  // renderOrder 999 + depthTest:false ensures the grid always renders over terrain.
   _grid = new THREE.GridHelper(512, 64, 0x19f0a5, 0x2a2f38);
+  _grid.renderOrder = 999;
+  if (_grid.material) {
+    const applyGridMat = (mat) => {
+      mat.depthTest = false;
+      mat.depthWrite = false;
+      mat.transparent = true;
+      mat.opacity = 0.55;
+    };
+    if (Array.isArray(_grid.material)) {
+      _grid.material.forEach(applyGridMat);
+    } else {
+      applyGridMat(_grid.material);
+    }
+  }
   scene.add(_grid);
   // Restore grid visibility preference
   const gridPref = typeof localStorage !== 'undefined' ? localStorage.getItem('fpvsim.editor.grid') : null;
@@ -91,6 +109,7 @@ export function init(opts = {}) {
 
   // -- Build initial terrain mesh --
   rebuild(activeDoc, scene);
+  Objects3D.setTerrainMesh?.(getTerrainMesh());
 
   // -- Brush cursor (scene-level, works in both modes) --
   _brushCursor = createBrushCursor(scene);
@@ -106,6 +125,9 @@ export function init(opts = {}) {
 
   // -- Build palette (shows in both modes) --
   Palette.buildPalette(container);
+
+  // Register palette with objects-3d so placeObjectAt can query active generator
+  Objects3D.registerPalette?.(Palette);
 
   // -- Wire HTML toolbar buttons (New/Save/Load/Toggle/TestFly) --
   _wireToolbar(container);
@@ -134,9 +156,31 @@ export function init(opts = {}) {
     onFrameMap: () => {
       resetMemory();
       if (mode === '2d') {
-        TopDown.unmount(_viewport);
-        TopDown.mount(_viewport, activeDoc, scene, null);
-        _mountInteraction(_viewport);
+        // Re-frame: set the 2D camera frustum to fit the full map with 10% margin
+        const cam = TopDown.getCamera();
+        if (cam && _viewport) {
+          const w = _viewport.clientWidth  || window.innerWidth;
+          const h = _viewport.clientHeight || window.innerHeight;
+          const aspect = w / h;
+          const halfW = (activeDoc.width_m  / 2) * 1.1;
+          const halfH = (activeDoc.height_m / 2) * 1.1;
+          cam.left   = -halfW * aspect;
+          cam.right  =  halfW * aspect;
+          cam.top    =  halfH;
+          cam.bottom = -halfH;
+          cam.position.set(0, 1000, 0);
+          cam.lookAt(0, 0, 0);
+          cam.updateProjectionMatrix();
+        }
+      } else {
+        // 3D mode: orbit to a sensible position above the map centre
+        const cam = Objects3D.getCamera();
+        if (cam) {
+          const d = Math.max(activeDoc.width_m, activeDoc.height_m) * 0.8;
+          cam.position.set(0, d * 0.6, d * 0.8);
+          cam.lookAt(0, 0, 0);
+          cam.updateProjectionMatrix?.();
+        }
       }
     },
     onMapProperties: () => {
@@ -168,6 +212,7 @@ export function init(opts = {}) {
   subscribe(state => {
     _updateCursorVisibility(state);
     _updateStatus();
+    _applyOrbitMode();
   });
 
   // -- Resize handler --
@@ -182,6 +227,18 @@ export function init(opts = {}) {
 // ---------------------------------------------------------------------------
 // Interaction layer
 // ---------------------------------------------------------------------------
+
+/**
+ * Keep 3D orbit behaviour in sync with the active tool: paint tools
+ * (height/water/zone) free the LEFT button for painting; select/object tools
+ * restore left-drag orbit. No-op in 2D.
+ */
+function _applyOrbitMode() {
+  if (mode !== '3d') return;
+  const { tool } = getState();
+  const allowLeftOrbit = tool === 'select' || tool === 'object';
+  Objects3D.setLeftDragOrbit?.(allowLeftOrbit);
+}
 
 function _mountInteraction(container) {
   unmountInteraction();
@@ -200,6 +257,16 @@ function _mountInteraction(container) {
         const showCursor = tool !== 'select' && tool !== 'object';
         _brushCursor?.update(worldPt, brushRadius, activeDoc.spacing_m, showCursor && !!worldPt);
       },
+      // 3D orbit-vs-paint is gated by the active tool (see _applyOrbitMode),
+      // not per-pointer — that avoids racing OrbitControls' own pointerdown.
+      // Object tool: place an object at the clicked terrain point (2D mode only).
+      // In 3D mode, objects-3d.js handles clicks via its own listener.
+      onObjectPlace: mode === '2d' ? (worldPt) => {
+        const index = Objects3D.placeObjectAt?.(worldPt, activeDoc, scene);
+        if (index !== undefined && index >= 0) {
+          _updateStatus();  // refresh object count in status bar
+        }
+      } : null,
     },
   );
 }
@@ -214,8 +281,10 @@ function _onDocChanged(doc, dirtyBounds) {
   } else {
     rebuild(doc, scene);
   }
-  // Keep interaction layer pointing at the current terrain mesh
-  _interaction?.updateTerrain(getTerrainMesh());
+  // Keep interaction layer and objects-3d pointing at the current terrain mesh
+  const mesh = getTerrainMesh();
+  _interaction?.updateTerrain(mesh);
+  Objects3D.setTerrainMesh?.(mesh);
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +311,9 @@ function _setMode(container, newMode) {
 
   // Rebind the interaction layer to the new camera
   _mountInteraction(container);
+
+  // Set initial 3D orbit behaviour to match the current tool.
+  _applyOrbitMode();
 
   const btn = document.getElementById('btn-toggle-mode');
   if (btn) btn.textContent = mode === '2d' ? '3D View' : '2D View';
@@ -324,12 +396,18 @@ function _wireToolbar(container) {
 
   // Test Fly
   document.getElementById('btn-test-fly')?.addEventListener('click', () => {
+    _setEditUIVisible(false);
+    // Pause the editor render loop so test-fly can own the canvas
+    if (raf !== null) {
+      cancelAnimationFrame(raf);
+      raf = null;
+    }
     startTestFly(activeDoc, scene, container, () => {
       // Restore edit UI after test-fly ends
-      _setMode(container, '2d');
       _setEditUIVisible(true);
-    });
-    _setEditUIVisible(false);
+      // Restart the editor render loop
+      _animate();
+    }, renderer);
   });
 }
 
@@ -339,12 +417,12 @@ function _wireToolbar(container) {
 
 function _setEditUIVisible(visible) {
   const display = visible ? '' : 'none';
-  const toolbar = document.getElementById('toolbar');
-  const sidebar = document.getElementById('sidebar');
-  const menuBar = document.getElementById('editor-menu-bar');
-  if (toolbar) toolbar.style.display = display;
-  if (sidebar) sidebar.style.display = display;
-  if (menuBar) menuBar.style.display = display;
+  // Hide every piece of editor chrome during Test Fly: the static panels plus
+  // the dynamically-injected tool rail and object palette ([data-editor-ui]).
+  const els = document.querySelectorAll(
+    '#toolbar, #sidebar, #editor-menu-bar, [data-editor-ui]',
+  );
+  els.forEach((el) => { el.style.display = display; });
 }
 
 // ---------------------------------------------------------------------------

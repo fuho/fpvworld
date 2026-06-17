@@ -183,20 +183,47 @@ export function mount(container, doc, scene, onDocChanged) {
     container.style.position = 'relative';
   }
 
-  // ── Wheel zoom ───────────────────────────────────────────────────────────
+  // ── Wheel zoom (zoom toward cursor) ─────────────────────────────────────
   function onWheel(e) {
     e.preventDefault();
-    // Zoom by scaling the frustum — keeps centre fixed
     const factor = e.deltaY > 0 ? 1.12 : 0.89;
+
+    // Convert cursor position to world space (before zoom)
+    const rect = container.getBoundingClientRect();
+    const ndcX =  ((e.clientX - rect.left)  / rect.width)  * 2 - 1;
+    const ndcY = -((e.clientY - rect.top)   / rect.height) * 2 + 1;
+
+    // World point under the cursor
+    const viewW = _camera.right - _camera.left;
+    const viewH = _camera.top   - _camera.bottom;
+    const wx = _camera.position.x + ndcX * (viewW / 2);
+    const wz = _camera.position.z - ndcY * (viewH / 2);
+
+    // Scale the frustum
     _camera.left   *= factor;
     _camera.right  *= factor;
     _camera.top    *= factor;
     _camera.bottom *= factor;
+
+    // After zoom, the same NDC maps to a different world point.
+    // Shift the camera so the world point stays under the cursor.
+    const newViewW = _camera.right - _camera.left;
+    const newViewH = _camera.top   - _camera.bottom;
+    const wx2 = _camera.position.x + ndcX * (newViewW / 2);
+    const wz2 = _camera.position.z - ndcY * (newViewH / 2);
+
+    _camera.position.x += wx - wx2;
+    _camera.position.z += wz - wz2;
+    _camera.lookAt(_camera.position.x, 0, _camera.position.z);
+
     _camera.updateProjectionMatrix();
   }
 
   // ── Pan (middle-mouse or shift+left) ─────────────────────────────────────
+  // NOTE: right-drag (button 2) is reserved for "lower terrain" in the height
+  // tool (interaction.js), so it must NOT pan here.
   function onMouseDown(e) {
+    // Middle-mouse or shift+left = pan
     if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
       _panning = true;
       _panLast = { x: e.clientX, y: e.clientY };
@@ -224,7 +251,7 @@ export function mount(container, doc, scene, onDocChanged) {
   }
 
   function onMouseUp(e) {
-    if (_panning && (e.button === 1 || e.button === 0)) {
+    if (_panning) {
       _panning = false;
     }
   }

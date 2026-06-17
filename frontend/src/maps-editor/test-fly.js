@@ -8,10 +8,16 @@
  *
  * Chosen craft: "cinelog35" — a stable cinewoop-style quad with forgiving rates,
  * easy to hover and unlikely to flip on the first throttle input.
+ *
+ * PHASE 3a fixes:
+ *   - Dedicated fly camera (perspective, chases drone)
+ *   - Dedicated render loop (decoupled from editor render loop)
+ *   - ESC always restores UI even if sim fails
+ *   - "ESC to exit" hint rendered on screen
  */
 
 import * as THREE from 'three';
-import { getSim } from '../wasm-bridge.js';
+import { getSim, initWasm } from '../wasm-bridge.js';
 import { toTerrainSpec } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
@@ -28,6 +34,8 @@ let _onStop = null;
 let _sim = null;
 let _droneMesh = null;   // simple visual proxy: two crossed boards + sphere body
 let _scene = null;       // THREE.Scene passed by caller
+let _flyCamera = null;   // perspective camera that chases the drone
+let _renderer = null;    // WebGLRenderer — passed in or found in container
 
 // ---------------------------------------------------------------------------
 // Public: startTestFly
@@ -81,17 +89,71 @@ function _buildDroneMesh() {
   return group;
 }
 
-export async function startTestFly(doc, scene, container, onStop) {
+/**
+ * @param {MapDoc}      doc
+ * @param {THREE.Scene} scene
+ * @param {HTMLElement} container    page container for the ESC overlay
+ * @param {Function}    onStop       called when the user presses Esc
+ * @param {THREE.WebGLRenderer} [renderer]  optional — discovered from container canvas if omitted
+ */
+export async function startTestFly(doc, scene, container, onStop, renderer) {
   // Safeguard: stop any running fly session
   if (_rafId !== null) stopTestFly();
 
   _container = container;
   _onStop = onStop;
   _sim = getSim();
+  // The editor page does not boot the physics core, so lazily initialise the
+  // WASM sim the first time the pilot hits Test Fly. Without this the sim is
+  // always null and Test Fly can only ever show the empty fallback scene.
+  if (!_sim) {
+    try {
+      _sim = await initWasm();
+    } catch (e) {
+      console.error('[test-fly] initWasm() failed:', e);
+    }
+  }
   _scene = scene;
+
+  // Locate the renderer: caller may pass it, or we find the canvas in the container.
+  if (renderer) {
+    _renderer = renderer;
+  } else {
+    const canvas = container.querySelector('canvas');
+    if (canvas && canvas.__threeRenderer) {
+      _renderer = canvas.__threeRenderer;
+    } else {
+      // Build a minimal renderer that shares the same canvas
+      _renderer = null;  // will render using scene + flyCamera via _renderFly()
+    }
+  }
+
+  // Always install ESC handler so the user can ALWAYS exit.
+  window.addEventListener('keydown', _onKeyDown, { capture: true });
+
+  // ESC overlay — shown immediately so user always knows how to exit.
+  _overlay = document.createElement('div');
+  Object.assign(_overlay.style, {
+    position: 'fixed',
+    bottom: '32px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    background: 'rgba(0,0,0,0.72)',
+    color: '#19f0a5',
+    fontFamily: "'SF Mono','Menlo',monospace",
+    fontSize: '13px',
+    padding: '6px 16px',
+    borderRadius: '4px',
+    pointerEvents: 'none',
+    zIndex: '9999',
+  });
+  _overlay.textContent = 'ESC — EXIT TEST FLY';
+  document.body.appendChild(_overlay);
 
   if (!_sim) {
     console.error('[test-fly] WASM sim not initialised — call initWasm() first');
+    // Still show overlay + ESC works; user can escape.
+    _startFallbackLoop();
     return;
   }
 
@@ -102,56 +164,68 @@ export async function startTestFly(doc, scene, container, onStop) {
     console.warn('[test-fly] set_terrain_from_json failed:', e);
   }
 
-  // 2. Push world colliders (from doc objects — best-effort)
+  // 2. Push world colliders (best-effort; no generators produce collider JSON yet)
   try {
-    const allColliders = [];
-    // Objects may not have colliders attached; skip gracefully.
-    // Collider extraction from generators is a future enhancement.
-    _sim.set_world_colliders(JSON.stringify(allColliders));
+    _sim.set_world_colliders(JSON.stringify([]));
   } catch (e) {
     console.warn('[test-fly] set_world_colliders failed (non-fatal):', e);
   }
 
-  // 3. Spawn drone
+  // 3. Spawn drone — cinelog35 is a forgiving cinewoop; easy to hover.
+  let spawnOk = false;
   try {
     _droneId = _sim.add_drone('cinelog35');
     _sim.set_drone_position(_droneId, 0, 0, 10);   // 10 m above origin
     _sim.arm_drone(_droneId);
+    spawnOk = true;
   } catch (e) {
     console.error('[test-fly] failed to spawn drone:', e);
-    return;
   }
 
-  // 3b. Add drone visual proxy to scene
+  // 3b. Drone visual proxy in scene
   if (_scene) {
     _droneMesh = _buildDroneMesh();
-    _droneMesh.position.set(0, 10, 0);  // match spawn position (Three.js y = physics z)
+    _droneMesh.position.set(0, 10, 0);  // Three.js y = physics z (up)
     _scene.add(_droneMesh);
   }
 
-  // 4. ESC overlay
-  _overlay = document.createElement('div');
-  Object.assign(_overlay.style, {
-    position: 'absolute',
-    bottom: '32px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    background: 'rgba(0,0,0,0.65)',
-    color: '#19f0a5',
-    fontFamily: "'SF Mono','Menlo',monospace",
-    fontSize: '13px',
-    padding: '6px 16px',
-    borderRadius: '4px',
-    pointerEvents: 'none',
-    zIndex: '20',
-  });
-  _overlay.textContent = 'PRESS ESC TO RETURN';
-  container.appendChild(_overlay);
+  // 4. Chase camera — positioned 5 m behind and 2 m above the drone
+  _flyCamera = new THREE.PerspectiveCamera(70, _aspectFromContainer(container), 0.1, 5000);
+  _flyCamera.position.set(0, 12, 5);
+  _flyCamera.lookAt(0, 10, 0);
 
-  // 5. Esc listener
-  window.addEventListener('keydown', _onKeyDown, { capture: true });
+  if (!spawnOk) {
+    _startFallbackLoop();
+    return;
+  }
 
-  // 6. Fixed-step physics loop
+  // 5. Fixed-step physics + render loop
+  _startPhysicsLoop();
+}
+
+// ---------------------------------------------------------------------------
+// Internal: physics + render loop
+// ---------------------------------------------------------------------------
+
+function _aspectFromContainer(container) {
+  const w = container.clientWidth  || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  return h > 0 ? w / h : 16 / 9;
+}
+
+/** Called each frame when fly camera tracks the drone. */
+function _updateFlyCamera(dronePos) {
+  if (!_flyCamera || !dronePos) return;
+  // Chase camera: 5 m behind (Z+) and 2 m above the drone.
+  // "Behind" in world space — simple chase, no yaw tracking.
+  const tx = dronePos.x;
+  const ty = dronePos.z;    // physics z → Three.js y
+  const tz = -dronePos.y;   // physics y (north) → Three.js -z
+  _flyCamera.position.set(tx, ty + 3.5, tz + 6);
+  _flyCamera.lookAt(tx, ty, tz);
+}
+
+function _startPhysicsLoop() {
   let prev = performance.now();
   let acc = 0;
 
@@ -167,25 +241,67 @@ export async function startTestFly(doc, scene, container, onStop) {
       acc -= STEP;
     }
 
-    // Drone state readback — update the proxy mesh each frame
+    // Drone state readback
+    let dronePos = null;
     if (_droneId !== null && _droneMesh) {
       try {
         const state = _sim.get_drone_state(_droneId);
         if (state && state.position) {
           const p = state.position;
-          // Physics frame: x east, y north, z up → Three.js: x, y=z, z=-y
+          dronePos = p;
+          // Physics: x east, y north, z up → Three.js: x, y=z, z=-y
           _droneMesh.position.set(p.x, p.z, -p.y);
         }
         if (state && state.attitude_euler) {
           const a = state.attitude_euler;
-          // attitude_euler: roll (x), pitch (y), yaw (z) in radians
           _droneMesh.rotation.set(a.x, a.z, a.y, 'YXZ');
         }
-      } catch { /* sim may be mid-reset */ }
+      } catch { /* sim mid-reset */ }
     }
+
+    _updateFlyCamera(dronePos);
+    _renderFly();
   }
 
   loop();
+}
+
+/** Fallback loop: no sim — just render scene with fly camera so UI shows something. */
+function _startFallbackLoop() {
+  function loop() {
+    _rafId = requestAnimationFrame(loop);
+    _renderFly();
+  }
+  loop();
+}
+
+/** Render the scene using the fly camera and the container's canvas. */
+function _renderFly() {
+  if (!_scene || !_flyCamera || !_container) return;
+  // Find the THREE renderer from the canvas in the container.
+  // The editor's main.js owns the renderer; we grab it from the canvas element.
+  const canvas = _container.querySelector('canvas');
+  if (!canvas) return;
+  const rdr = canvas._threeRenderer ?? _findRenderer(canvas);
+  if (!rdr) return;
+  rdr.render(_scene, _flyCamera);
+}
+
+const _rendererCache = new WeakMap();
+function _findRenderer(canvas) {
+  // Three.js doesn't expose a public way to retrieve a renderer from its canvas.
+  // We stash it on the canvas element when mountTestFly is called.
+  return _rendererCache.get(canvas) ?? null;
+}
+
+/**
+ * Called by main.js to register the renderer so test-fly can borrow it.
+ * @param {THREE.WebGLRenderer} rdr
+ */
+export function registerRenderer(rdr) {
+  if (rdr && rdr.domElement) {
+    rdr.domElement._threeRenderer = rdr;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +327,8 @@ export function stopTestFly() {
     _droneMesh = null;
   }
   _scene = null;
+  _flyCamera = null;
+  _renderer = null;
 
   if (_overlay && _overlay.parentElement) {
     _overlay.parentElement.removeChild(_overlay);

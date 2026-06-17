@@ -159,6 +159,86 @@ export function setActive(bool) {
 }
 
 // ---------------------------------------------------------------------------
+// Public: setOrbitEnabled — let interaction.js pause orbit during painting
+// ---------------------------------------------------------------------------
+
+/**
+ * Toggle whether LEFT-drag orbits the camera.
+ *
+ * When a paint tool is active we want left-drag to PAINT (handled by
+ * interaction.js) and orbit/pan to remain available on the MIDDLE/RIGHT
+ * buttons. Disabling the whole control (the old setOrbitEnabled) lost the
+ * race against OrbitControls' own pointerdown listener AND killed right/middle
+ * orbit too. Gating mouseButtons.LEFT is race-free: OrbitControls simply does
+ * nothing on left-drag, so no camera rotation and no pointer capture fight.
+ *
+ * @param {boolean} enabled  true → left-drag orbits (select/object tools);
+ *                           false → left-drag paints (height/water/zone tools)
+ */
+export function setLeftDragOrbit(enabled) {
+  if (!_orbitRig) return;
+  _orbitRig.controls.mouseButtons.LEFT = enabled ? THREE.MOUSE.ROTATE : null;
+}
+
+/**
+ * Place an object at a world position.
+ * Called by the 2D interaction layer when the 'object' tool is active.
+ * Works without a mounted 3D scene — requires _scene and _doc to be set.
+ *
+ * @param {THREE.Vector3} position   world-space hit point
+ * @param {import('./map-doc.js').MapDoc} doc
+ * @param {THREE.Scene} scene
+ * @returns {number | -1}  doc object index, or -1 on failure
+ */
+export function placeObjectAt(position, doc, scene) {
+  const { getActiveGenerator } = _importPalette();
+  const gen = getActiveGenerator();
+  if (!gen) return -1;  // no generator selected
+
+  const docObj = {
+    generator: gen.id,
+    seed:      Math.floor(Math.random() * 65535),
+    params:    {},
+    x:  position.x,
+    y: -position.z,   // Three.js z → physics y (north)
+    z:  position.y,   // Three.js y → physics z (up)
+    yaw:   0,
+    scale: 1,
+  };
+
+  const index = addObject(doc, docObj);
+  // Spawn the visual. In 2D mode objects-3d.mount() was never called, so the
+  // module-scope _scene is null — use the scene passed by the caller.
+  const targetScene = _scene ?? scene;
+  if (targetScene) {
+    _spawnGroup(index, gen.fn, position, targetScene);
+  }
+  return index;
+}
+
+// Lazy import of palette to avoid circular dependency issues
+let _paletteImport = null;
+function _importPalette() {
+  if (!_paletteImport) {
+    // palette.js is a sibling module — import synchronously (already bundled)
+    // We require the caller to pass getActiveGenerator as a parameter instead
+    // to keep this module clean.  For now we use a deferred import pattern.
+    // Because this runs in a browser/bundler environment, we use the cached ref.
+    _paletteImport = { getActiveGenerator: () => null };
+  }
+  return _paletteImport;
+}
+
+/**
+ * Register the palette accessor so placeObjectAt can retrieve the active generator.
+ * Called by main.js after palette is built.
+ * @param {{ getActiveGenerator: Function }} palette
+ */
+export function registerPalette(palette) {
+  _paletteImport = palette;
+}
+
+// ---------------------------------------------------------------------------
 // Private: event listeners
 // ---------------------------------------------------------------------------
 
@@ -353,28 +433,36 @@ function _onKeyDown(event) {
 // Private: helpers
 // ---------------------------------------------------------------------------
 
-function _spawnGroup(docIndex, generatorFn, position) {
-  let mesh;
+function _spawnGroup(docIndex, generatorFn, position, scene = _scene) {
+  let obj;
   try {
-    mesh = generatorFn(docIndex);  // seed = docIndex for reproducibility
+    const result = generatorFn(docIndex);  // seed = docIndex for reproducibility
+    // World-asset generators return { group, colliders }; unwrap to the Object3D.
+    obj = (result && result.isObject3D) ? result : result?.group;
+    if (!obj) throw new Error('generator returned no Object3D');
   } catch (e) {
     console.warn('[objects-3d] generator failed:', e);
     // Fallback: tiny box so placement is visible
-    mesh = new THREE.Mesh(
+    obj = new THREE.Mesh(
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshStandardMaterial({ color: 0xff4400 }),
     );
   }
 
   const group = new THREE.Group();
-  group.add(mesh);
+  group.add(obj);
   group.position.copy(position);
   group.userData.docIndex = docIndex;
 
   // Mark all descendants for hit-testing
   group.traverse(child => { child.userData.docIndex = docIndex; });
 
-  _scene.add(group);
+  const targetScene = scene ?? _scene;
+  if (!targetScene) {
+    console.warn('[objects-3d] no scene to add object to');
+    return;
+  }
+  targetScene.add(group);
   _objectGroups.set(docIndex, { group });
 }
 

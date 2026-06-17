@@ -45,8 +45,15 @@ let _rightDrag = false;
 let _listeners = [];    // { el, type, fn, opts? } for cleanup
 let _unsub     = null;  // unsubscribe from editor-state
 let _onCursor  = null;  // optional (col, row, hit) => void cursor callback
+let _onOrbitEnable  = null;  // () => void — called to re-enable orbit after painting
+let _onOrbitDisable = null;  // () => void — called to disable orbit when painting starts
+let _onObjectPlace  = null;  // (worldPoint: THREE.Vector3) => void — object-tool click
 
 const _rc = new THREE.Raycaster();
+
+// rAF throttle for cursor updates (avoid raycasting every mousemove micro-event)
+let _cursorRafPending = false;
+let _lastMoveEvent = null;
 
 // ---------------------------------------------------------------------------
 // Public
@@ -60,7 +67,10 @@ const _rc = new THREE.Raycaster();
  * @param {THREE.Camera}     camera
  * @param {Function}         onDocChanged          (doc, dirtyBounds?) => void
  * @param {object}           [opts]
- * @param {Function}         [opts.onCursor]       (col, row, worldHit|null) => void
+ * @param {Function}         [opts.onCursor]        (col, row, worldHit|null) => void
+ * @param {Function}         [opts.onOrbitDisable]  () => void — disable 3D orbit when painting
+ * @param {Function}         [opts.onOrbitEnable]   () => void — re-enable 3D orbit after painting
+ * @param {Function}         [opts.onObjectPlace]   (worldPoint: THREE.Vector3) => void
  * @returns {{ updateCamera, updateDoc, updateTerrain, dispose }}
  */
 export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocChanged, opts = {}) {
@@ -73,6 +83,9 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   _terrain   = terrainMesh;
   _onChanged = onDocChanged;
   _onCursor  = opts.onCursor ?? null;
+  _onOrbitDisable = opts.onOrbitDisable ?? null;
+  _onOrbitEnable  = opts.onOrbitEnable  ?? null;
+  _onObjectPlace  = opts.onObjectPlace  ?? null;
 
   // Prevent browser context menu so right-drag works
   function onContextMenu(e) { e.preventDefault(); }
@@ -80,25 +93,52 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   function onPointerDown(e) {
     if (_isUiTarget(e.target)) return;
     _rightDrag = e.button === 2;
+    const { tool } = getState();
+    const isPaintTool = tool !== 'select' && tool !== 'object';
+    // In 3D mode with a paint tool, disable orbit so left-drag paints, not rotates.
+    if (isPaintTool && e.button === 0) {
+      _onOrbitDisable?.();
+    }
     _painting = true;
     _handlePointer(e);
   }
 
   function onPointerMove(e) {
-    const hit = _raycastHit(e);
-    if (_onCursor) {
-      if (hit) {
-        const { col, row } = _worldToGrid(hit.point);
-        _onCursor(col, row, hit.point);
-      } else {
-        _onCursor(null, null, null);
+    // If painting, handle immediately for responsiveness.
+    if (_painting) {
+      const hit = _raycastHit(e);
+      if (_onCursor) {
+        if (hit) {
+          const { col, row } = _worldToGrid(hit.point);
+          _onCursor(col, row, hit.point);
+        } else {
+          _onCursor(null, null, null);
+        }
       }
+      _handlePointer(e, hit);
+      return;
     }
-    if (_painting) _handlePointer(e, hit);
+    // Throttle cursor-only updates to rAF to avoid raycasting every micro-event.
+    _lastMoveEvent = e;
+    if (!_cursorRafPending) {
+      _cursorRafPending = true;
+      requestAnimationFrame(() => {
+        _cursorRafPending = false;
+        const evt = _lastMoveEvent;
+        if (!evt || !_onCursor) return;
+        const hit = _raycastHit(evt);
+        if (hit) {
+          const { col, row } = _worldToGrid(hit.point);
+          _onCursor(col, row, hit.point);
+        } else {
+          _onCursor(null, null, null);
+        }
+      });
+    }
   }
 
-  function onPointerUp()     { _painting = false; _rightDrag = false; }
-  function onPointerLeave()  { _painting = false; _rightDrag = false; _onCursor?.(null, null, null); }
+  function onPointerUp()     { _painting = false; _rightDrag = false; _onOrbitEnable?.(); }
+  function onPointerLeave()  { _painting = false; _rightDrag = false; _onOrbitEnable?.(); _onCursor?.(null, null, null); }
 
   const el = _canvas;
   _listen(el, 'pointerdown',   onPointerDown);
@@ -139,6 +179,9 @@ export function unmountInteraction() {
   _painting  = false;
   _rightDrag = false;
   _onCursor  = null;
+  _onOrbitEnable  = null;
+  _onOrbitDisable = null;
+  _onObjectPlace  = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +264,54 @@ function _ndcFromEvent(e) {
 function _raycastHit(e) {
   if (!_camera || !_terrain) return null;
   const ndc = _ndcFromEvent(e);
+  // Orthographic camera (2D top-down): use analytical ground-plane intersection.
+  // This is O(1) vs O(triangles) for the full mesh raycast.
+  if (_camera.isOrthographicCamera) {
+    return _raycastGroundPlaneOrtho(ndc, _camera, _doc);
+  }
+  // Perspective camera (3D): full mesh raycast.
   return raycastTerrain(ndc, _camera, _terrain, _rc);
+}
+
+/**
+ * Analytical ray→ground-plane intersection for an OrthographicCamera.
+ * The ortho camera looks straight down (position.y >> 0, lookAt y=0).
+ * Ray origin is on the near plane; ray direction is (0,-1,0) for pure top-down.
+ * We solve for the XZ plane (Y=0) and return a fake Intersection-like object.
+ *
+ * @param {{ x: number, y: number }} ndc
+ * @param {THREE.OrthographicCamera} cam
+ * @param {object} doc  MapDoc — used to sample the heightfield at the hit cell
+ * @returns {{ point: THREE.Vector3 } | null}
+ */
+function _raycastGroundPlaneOrtho(ndc, cam, doc) {
+  // Unproject NDC to world space at near plane
+  const origin = new THREE.Vector3(ndc.x, ndc.y, -1).unproject(cam);
+  // Ray direction: straight down for a top-down ortho camera
+  const dir = new THREE.Vector3(0, -1, 0);
+
+  // Intersect with Y = heightfield sample at (col, row) — approximate as Y=0 first,
+  // then sample height for a more accurate cursor position.
+  if (dir.y === 0) return null;  // camera is level — no intersection
+  const t = -origin.y / dir.y;
+  if (t < 0) return null;
+
+  const wx = origin.x + dir.x * t;
+  const wz = origin.z + dir.z * t;
+
+  // Sample height at the grid cell
+  let wy = 0;
+  if (doc) {
+    const ox = doc.origin_x ?? 0;
+    const oz = doc.origin_z ?? 0;
+    const col = Math.round(((wx - ox) / doc.width_m  + 0.5) * (doc.cols - 1));
+    const row = Math.round(((wz - oz) / doc.height_m + 0.5) * (doc.rows - 1));
+    const cc = Math.max(0, Math.min(doc.cols - 1, col));
+    const rr = Math.max(0, Math.min(doc.rows - 1, row));
+    wy = doc.heights[rr * doc.cols + cc] ?? 0;
+  }
+
+  return { point: new THREE.Vector3(wx, wy, wz) };
 }
 
 function _worldToGrid(pt) {
@@ -230,10 +320,19 @@ function _worldToGrid(pt) {
 
 function _handlePointer(e, cachedHit) {
   const { tool } = getState();
-  if (tool === 'select' || tool === 'object') return;
+  if (tool === 'select') return;
   if (!_isUiTarget(e.target)) {
     const hit = cachedHit ?? _raycastHit(e);
     if (!hit) return;  // missed terrain — do nothing
+    if (tool === 'object') {
+      // Object tool: only fire on initial click (pointerdown), not drag
+      if (_painting && _onObjectPlace) {
+        _onObjectPlace(hit.point);
+        // Prevent repeat fires while dragging after click
+        _painting = false;
+      }
+      return;
+    }
     _paint(hit.point);
   }
 }
