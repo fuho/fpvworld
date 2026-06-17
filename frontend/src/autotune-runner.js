@@ -115,7 +115,7 @@ export async function runActiveTest(ctx) {
     const elapsed = (now() - t0) / 1000;
     const s = sampleSchedule(schedule, elapsed);
     // aux1 high = Acro (rate mode), aux2 high = Air Mode on.
-    return { throttle, yaw: s.yaw, pitch: s.pitch, roll: s.roll, armed: true, aux1: 1, aux2: 1 };
+    return { throttle: s.throttle, yaw: s.yaw, pitch: s.pitch, roll: s.roll, armed: true, aux1: 1, aux2: 1 };
   });
 
   try {
