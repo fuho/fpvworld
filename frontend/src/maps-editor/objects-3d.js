@@ -61,8 +61,42 @@ export function init(container, doc, scene, camera, renderer) {
     maxDistance: 2000,
   });
 
-  // Gizmo (visual only — drag is a future task)
+  // Gizmo — wire up drag interaction
   _gizmo = createTransformGizmo(scene, { size: 4 });
+
+  // Apply transforms from gizmo drag to the selected group and write back to MapDoc
+  _gizmo.onChange((type, delta) => {
+    if (_selectedIndex === -1 || !_doc) return;
+    const entry = _objectGroups.get(_selectedIndex);
+    if (!entry) return;
+    const group = entry.group;
+    const obj = _doc.objects[_selectedIndex];
+    if (!obj) return;
+
+    if (type === 'translate') {
+      group.position.x += delta.x;
+      group.position.y += delta.y;
+      group.position.z += delta.z;
+      // Write back: Three.js x → physics x, Three.js z → physics y (north), Three.js y → physics z (up)
+      updateObject(_doc, _selectedIndex, {
+        x: group.position.x,
+        y: -group.position.z,
+        z: group.position.y,
+      });
+    } else if (type === 'rotate') {
+      // Rotate about Y axis (yaw) — delta is radians
+      group.rotation.y += delta;
+      updateObject(_doc, _selectedIndex, { yaw: group.rotation.y });
+    } else if (type === 'scale') {
+      // Uniform scale — delta is a signed increment
+      const newScale = Math.max(0.01, (obj.scale ?? 1) + delta);
+      group.scale.setScalar(newScale);
+      updateObject(_doc, _selectedIndex, { scale: newScale });
+    }
+  });
+
+  // Add pointer drag to gizmo handles
+  _wireGizmoDrag(renderer.domElement);
 
   return { dispose, setActive };
 }
@@ -74,7 +108,11 @@ export function mount(container, doc, scene, camera, renderer) {
 }
 
 export function unmount() {
-  if (_renderer) _removeListeners(_renderer.domElement);
+  if (_renderer) {
+    _removeListeners(_renderer.domElement);
+    _unwireGizmoDrag(_renderer.domElement);
+  }
+  _dragState = null;
   _active = false;
 }
 
@@ -124,6 +162,94 @@ function _addListeners(domElement) {
 function _removeListeners(domElement) {
   domElement.removeEventListener('click', _onClick);
   domElement.removeEventListener('keydown', _onKeyDown);
+}
+
+// ---------------------------------------------------------------------------
+// Private: gizmo drag wiring
+// Adds pointerdown/move/up to the canvas so dragging a gizmo handle fires
+// _gizmo._fireChange with the appropriate type + delta.
+// ---------------------------------------------------------------------------
+
+let _dragState = null; // null or { handle:'x'|'y'|'z'|'yaw'|'scale', startX, startY, prevX, prevY }
+
+function _wireGizmoDrag(domElement) {
+  domElement.addEventListener('pointerdown', _onGizmoPointerDown);
+  domElement.addEventListener('pointermove', _onGizmoPointerMove);
+  domElement.addEventListener('pointerup',   _onGizmoPointerUp);
+}
+
+function _unwireGizmoDrag(domElement) {
+  domElement.removeEventListener('pointerdown', _onGizmoPointerDown);
+  domElement.removeEventListener('pointermove', _onGizmoPointerMove);
+  domElement.removeEventListener('pointerup',   _onGizmoPointerUp);
+}
+
+function _onGizmoPointerDown(e) {
+  if (!_active || !_gizmo || _selectedIndex === -1) return;
+  // Raycast against gizmo root children to detect which handle was hit
+  if (!_camera) return;
+  const ndc = ndcFromEvent(e, e.currentTarget ?? e.target);
+  _raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), _camera);
+  const hits = _raycaster.intersectObjects([_gizmo.root], true);
+  if (hits.length === 0) return;
+
+  // Walk up to find the named child of root
+  let node = hits[0].object;
+  let handle = null;
+  // Identify axis by material color heuristic or ancestor
+  // Walk up to root children (depth ≤ 2)
+  for (let depth = 0; depth < 4 && node && node !== _gizmo.root; depth++) {
+    const mat = node.material;
+    if (mat) {
+      const col = mat.color?.getHex?.() ?? -1;
+      if (col === 0xff3333) { handle = 'x'; break; }
+      if (col === 0x33ff33) { handle = 'y'; break; }
+      if (col === 0x3399ff) { handle = 'z'; break; }
+      if (col === 0xffff00) { handle = 'yaw'; break; }
+      if (col === 0xffffff) { handle = 'scale'; break; }
+    }
+    node = node.parent;
+  }
+  if (!handle) return;
+
+  // Capture pointer so we get move/up even when cursor leaves canvas
+  e.currentTarget.setPointerCapture?.(e.pointerId);
+  _dragState = { handle, prevX: e.clientX, prevY: e.clientY };
+  // Disable orbit while dragging gizmo
+  if (_orbitRig) _orbitRig.controls.enabled = false;
+  e.stopPropagation();
+}
+
+function _onGizmoPointerMove(e) {
+  if (!_dragState || !_gizmo) return;
+  const dx = e.clientX - _dragState.prevX;
+  const dy = e.clientY - _dragState.prevY;
+  _dragState.prevX = e.clientX;
+  _dragState.prevY = e.clientY;
+
+  const TRANSLATE_SCALE = 0.5;  // world units per pixel
+  const ROTATE_SCALE    = 0.01; // radians per pixel
+  const SCALE_SCALE     = 0.005; // scale units per pixel
+
+  const h = _dragState.handle;
+  if (h === 'x') {
+    _gizmo._fireChange('translate', new THREE.Vector3(dx * TRANSLATE_SCALE, 0, 0));
+  } else if (h === 'y') {
+    _gizmo._fireChange('translate', new THREE.Vector3(0, -dy * TRANSLATE_SCALE, 0));
+  } else if (h === 'z') {
+    _gizmo._fireChange('translate', new THREE.Vector3(0, 0, dy * TRANSLATE_SCALE));
+  } else if (h === 'yaw') {
+    _gizmo._fireChange('rotate', dx * ROTATE_SCALE);
+  } else if (h === 'scale') {
+    _gizmo._fireChange('scale', (dx - dy) * SCALE_SCALE);
+  }
+}
+
+function _onGizmoPointerUp(e) {
+  if (!_dragState) return;
+  _dragState = null;
+  if (_orbitRig) _orbitRig.controls.enabled = true;
+  e.currentTarget?.releasePointerCapture?.(e.pointerId);
 }
 
 function _onClick(event) {
