@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createCrate, createFence, createLampPost, createTyreStack } from './props.js';
+import { createCrate, createFencePanel, createLampPost, createTyreStack } from './props.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -75,39 +75,39 @@ describe('createCrate', () => {
 });
 
 // ---------------------------------------------------------------------------
-// createFence
+// createFencePanel
 // ---------------------------------------------------------------------------
 
-describe('createFence', () => {
+describe('createFencePanel', () => {
   it('returns { group, colliders }', () => {
-    const r = createFence(1);
+    const r = createFencePanel(1);
     expect(r).toHaveProperty('group');
     expect(r).toHaveProperty('colliders');
   });
 
   it('group has children', () => {
-    const { group } = createFence(1);
+    const { group } = createFencePanel(1);
     expect(isGroup(group)).toBe(true);
     expect(group.children.length).toBeGreaterThan(0);
   });
 
   it('has at least as many capsule colliders as posts', () => {
     const panels = 3;
-    const { colliders } = createFence(1, { panels });
+    const { colliders } = createFencePanel(1, { panels });
     const postColliders = colliders.filter(c => c.type === 'capsule');
     expect(postColliders.length).toBe(panels + 1);   // panels + 1 posts
   });
 
   it('has box colliders for rails', () => {
-    const { colliders } = createFence(1, { panels: 2 });
+    const { colliders } = createFencePanel(1, { panels: 2 });
     const boxColliders = colliders.filter(c => c.type === 'box');
     // 2 rails per panel × 2 panels = 4 box colliders
     expect(boxColliders.length).toBe(4);
   });
 
   it('is deterministic for the same seed', () => {
-    const a = createFence(7);
-    const b = createFence(7);
+    const a = createFencePanel(7);
+    const b = createFencePanel(7);
     expect(a.colliders).toEqual(b.colliders);
   });
 });

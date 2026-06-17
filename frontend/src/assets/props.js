@@ -71,7 +71,7 @@ export function createCrate(seed = 1, { size = 1 } = {}) {
 
 // --- 44. wooden fence -------------------------------------------------------
 
-export function createFence(seed = 1, { panels = 3, panelW = 2 } = {}) {
+export function createFencePanel(seed = 1, { panels = 3, panelW = 2 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const colliders = [];
