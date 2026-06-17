@@ -83,8 +83,8 @@ not doing less work — spend the savings on **more parallel units**, not idle t
 
 ## 3. Backlog: auto-discovery only
 
-Do **not** work from ISSUES.md (out of scope by owner's choice). Discover work via static
-analysis and prioritize by value/risk. A discovery pass (delegate to Haiku/Sonnet) looks for:
+There is no curated backlog file — the loop finds its own work. Discover via static analysis
+and prioritize by value/risk. A discovery pass (delegate to Haiku/Sonnet) looks for:
 - **Bugs** — read high-traffic modules adversarially; check error handling, async races, stale
   state, off-by-one, resource leaks, guard-missing `window`/global access.
 - **Complexity hotspots** — biggest/most-tangled files (start: `renderer.js` 1883,
@@ -118,10 +118,10 @@ list, but bias to small, safe, verifiable improvements over grand redesigns.
 Each unit gets its own git worktree and branch. **This repo has bitten us before with
 worktrees branching from the wrong base and git ops leaking into the main checkout — prevent
 both:**
-- Branch **off `master`**, named `auto/<short-slug>`. Pin the base explicitly; do **not** rely
-  on the default.
-- **Before any merge, verify the merge-base** is the intended `master` commit
-  (`git merge-base HEAD master`); abort + report if it's the repo's initial commit or anything
+- Branch **off `dev`**, named `auto/<short-slug>`. Pin the base explicitly; do **not** rely
+  on the default. (`dev` is the live mainline; `master` is the last tagged release.)
+- **Before any merge, verify the merge-base** is the intended `dev` commit
+  (`git merge-base HEAD dev`); abort + report if it's the repo's initial commit or anything
   unexpected.
 - Run all git ops **inside the worktree dir** (absolute paths); never let them touch the user's
   main checkout (their dev server runs from it).
@@ -133,7 +133,7 @@ both:**
 
 **Integration — serialized, only the Orchestrator merges:**
 - Each gated unit lives on its own `auto/<slug>` branch. You collect completed units into a
-  single `auto/integration` branch (off `master`), **merging one at a time — never two at once.**
+  single `auto/integration` branch (off `dev`), **merging one at a time — never two at once.**
 - After each merge, **re-run the §6 gate on `auto/integration`.** A merge that breaks it is
   reverted and the unit kicked back to a manager to fix/rebase.
 - **On merge conflict,** hand the branch back to a manager to rebase onto current
@@ -219,12 +219,12 @@ estimate).
 ## 8. The loop
 
 ```
-0. read LEDGER; if baselines missing, capture them (vitest count, master SHA)
+0. read LEDGER; if baselines missing, capture them (vitest count, dev SHA)
 1. maintain a POOL of 3–5 concurrent units (widen if under-pacing — §2a):
      • free slot + shallow queue → run discovery (dedup vs done/in-flight/queue)
      • fill each free slot with the highest-value queued unit whose FILE FOOTPRINT is
        DISJOINT from in-flight units (serialize same-module units)
-     • per unit: fresh worktree off master in sibling dir → Feature Manager
+     • per unit: fresh worktree off dev in sibling dir → Feature Manager
          → plan → spawn right-sized workers → integrate → run §6 gate → adversarial review
          → report truthful/terse/complete
 2. as each unit returns gated-green → you (and only you) verify merge-base, merge into
@@ -243,7 +243,7 @@ estimate).
 - captured at: <iso time> · window_end: <iso time> (= capture + "resets in") · % used: <n>
 - derived: mins to reset = window_end − now · source: dashboard|estimate
 ## Baselines (frontend/)
-- vitest: <pass>/<total> · build: ok · branch base: master @ <sha>
+- vitest: <pass>/<total> · build: ok · branch base: dev @ <sha>
 - integration branch: auto/integration @ <sha> (merged units land here, serially)
 ## In-flight (the concurrent pool — one row per active unit)
 - unit: <slug> · worktree: <path> · branch: auto/<slug> · footprint: <files/globs> · state: <plan|impl|gate|merging>

@@ -10,11 +10,12 @@
 
 ## Baselines (frontend/)
 - vitest: 1512/1512 pass · 66 files · build: not yet run · captured 2026-06-17T23:44Z
-- branch base: master @ 5591762 ("Merge 0.6.0 release: tune profiles + autotune")
-- integration branch: auto/integration — NOT YET CREATED (first merge creates it off master)
+- branch base: dev @ 0.8.0 release tip (run `git rev-parse dev` to pin exact SHA)
+- integration branch: auto/integration — NOT YET CREATED (first merge creates it off dev)
+- note: master = last tagged release (v0.8.0); dev = live mainline the loop builds on
 - node: v25.8.1 · test cmd: `npm test` (= vitest run) from frontend/
 - NOTE: this checkout's frontend/node_modules had a broken vitest symlink; fixed via `npm install`
-  2026-06-17T23:43Z. Fresh worktrees off master will need their own `npm install`.
+  2026-06-17T23:43Z. Fresh worktrees off dev will need their own `npm install`.
 
 ## In-flight (the concurrent pool — one row per active unit)
 - (none yet)
