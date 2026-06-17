@@ -487,6 +487,21 @@ export class FpvFilter {
     return new THREE.WebGLRenderTarget(w, h);
   }
 
+  /// Release every GPU resource this filter owns. Safe to call once on teardown
+  /// (e.g. renderer re-init). Idempotent: nulls fields so a double-call no-ops.
+  dispose() {
+    for (const rt of [this._rtFull, this._rtCam, this._rtBloomA, this._rtBloomB]) {
+      rt?.dispose();
+    }
+    this._rtFull = this._rtCam = this._rtBloomA = this._rtBloomB = null;
+    this._black?.dispose();
+    this._quad?.geometry?.dispose();
+    for (const m of [this._camMaterial, this._brightMaterial, this._blurMaterial,
+      ...Object.values(this._materials || {})]) {
+      m?.dispose();
+    }
+  }
+
   _runPass(renderer, material, dst) {
     this._quad.material = material;
     renderer.setRenderTarget(dst);

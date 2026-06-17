@@ -89,7 +89,16 @@ import { loadProfile, saveProfile, recordCompletion } from './player-profile.js'
 // from the dt passed to step().
 const PHYSICS_DT = 1.0 / 1000.0;
 const MAX_FRAME_DT = 0.05;
+// Hard cap on physics sub-steps per rendered frame. MAX_FRAME_DT already bounds
+// a single frame to 50 steps of real-time work; set the cap just above that so
+// normal play never trips it, but a frame whose own stepping runs slower than
+// real-time can't keep banking time and spiral into an unrecoverable slideshow.
+const MAX_STEPS_PER_FRAME = 60;
 const INPUT_POLL_MS = 4;
+// motor-audio voices only the active drone, so Doppler factors for other drones
+// have no consumer yet. Flip to true once per-drone voices exist (see the
+// Doppler block in runFrame). Keeps the per-frame compute dormant until then.
+const OTHER_DRONE_AUDIO_WIRED = false;
 // Sample the predicted CoG every N physics steps: 1 kHz / 20 = 50 points/s.
 const PREDICTION_STRIDE = 20;
 // Predicted-path sample spacing in ms (50 Hz → 20 ms per point). The ribbon's
@@ -119,7 +128,8 @@ let _hoverCenter = null;   // captured spawn XY (physics frame) for the active
                            // hover drill's target box; null when no hover drill
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
-let raceDroneName = null;  // re-seed best lap when the active drone changes
+let raceDroneName = null;  // last active drone name (for the record key below)
+let raceRecordKey = null;  // `${course}::${drone}` — re-seed best lap when it changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
 let minimapPois = null;    // points-of-interest (island scene only; null elsewhere)
@@ -387,7 +397,7 @@ async function main() {
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
   // rate, so feel no longer depends on rAF cadence.
-  setInterval(() => {
+  const inputPollId = setInterval(() => {
     sampleRcTimestamp();
     const input = readInput();
     sim.set_controller_input(
@@ -401,6 +411,11 @@ async function main() {
       input.aux2,
     );
   }, INPUT_POLL_MS);
+  // Tear the poll down on HMR so a module re-run doesn't stack a second 250 Hz
+  // loop writing into a stale `sim` (and leaking the old closure).
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => clearInterval(inputPollId));
+  }
 
   initTelemetryChart();
   initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
@@ -420,7 +435,11 @@ async function main() {
     raceModeConfig = modeConfig;
     race.setGates(gates);
     minimapGates = gates;
-    race.bestLapMs = null;
+    // Re-seed the PB for THIS course × the current drone (records are per
+    // course, so switching courses must not inherit/overwrite another's best).
+    const best = loadBestLap(courseName, raceDroneName);
+    race.bestLapMs = best ? best.bestLapMs : null;
+    raceRecordKey = `${courseName}::${raceDroneName}`;
     race.reset();
     raceFinished = false;
     raceGhostBuffer = null;
@@ -516,11 +535,14 @@ function runFrame(now) {
     // forward through the entire pause in one frame.
     accumulator = 0;
   } else {
-    while (accumulator >= PHYSICS_DT) {
+    while (accumulator >= PHYSICS_DT && stepsThisFrame < MAX_STEPS_PER_FRAME) {
       sim.step(PHYSICS_DT);
       accumulator -= PHYSICS_DT;
       stepsThisFrame++;
     }
+    // Hit the cap → the sim can't keep up; shed the leftover time instead of
+    // banking it (which would feed the next frame even more work).
+    if (stepsThisFrame >= MAX_STEPS_PER_FRAME) accumulator = 0;
   }
   // Predicted flight under held sticks, recomputed on a detached engine
   // clone (works while paused too — handy for inspecting a frozen moment).
@@ -605,17 +627,19 @@ function runFrame(now) {
     replayPlayer.update(now, frameDt);
   }
 
-  // Race / lap timing. Switching the active drone re-seeds the best lap from
-  // that drone's record and clears the live run (physics frame: x east, y
-  // north, z up). Suppressed while a training drill owns the session: the world
-  // gates double as an always-on time-trial track, so without this guard a
-  // gate-pass drill would silently drive lap scoring in the background (spurious
-  // "lap complete" banners + world-track PB saves mid-drill).
+  // Race / lap timing. Switching the active drone OR the course re-seeds the
+  // best lap from that course × drone's record and clears the live run (physics
+  // frame: x east, y north, z up). Suppressed while a training drill owns the
+  // session: the world gates double as an always-on time-trial track, so without
+  // this guard a gate-pass drill would silently drive lap scoring in the
+  // background (spurious "lap complete" banners + world-track PB saves mid-drill).
   if (race && activeState && !getActiveTrainingSession()) {
     const droneName = activeConfig?.name || null;
-    if (droneName !== raceDroneName) {
-      raceDroneName = droneName;
-      const best = loadBestLap(droneName);
+    raceDroneName = droneName;
+    const recordKey = `${raceCourseName}::${droneName}`;
+    if (recordKey !== raceRecordKey) {
+      raceRecordKey = recordKey;
+      const best = loadBestLap(raceCourseName, droneName);
       race.bestLapMs = best ? best.bestLapMs : null;
       race.reset();
     }
@@ -682,7 +706,13 @@ function runFrame(now) {
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
     if (event.lapCompleted && !raceFinished) {
-      if (event.isBest) saveBestLap(droneName, event.lapMs);
+      // One normalized drone name across every record path. Previously
+      // saveBestLap() got the raw (possibly empty) name while the leaderboard
+      // keyed on `droneName || 'drone'`, so an empty name silently skipped the
+      // per-drone PB while still landing in the leaderboard — the two stores
+      // disagreed about identity for the same run.
+      const dn = droneName || 'drone';
+      if (event.isBest) saveBestLap(raceCourseName, dn, event.lapMs);
       flashLap(event.lapMs, event.isBest);
 
       // Wire ghost buffer to PB: auto-save the lap ghost on a new record.
@@ -692,7 +722,7 @@ function runFrame(now) {
         ghost.lastSavedRuns = {
           ...ghost.lastSavedRuns,
           best: {
-            droneName: droneName || '',
+            droneName: dn,
             duration: lapGhost[lapGhost.length - 1]?.t || 0,
             distance: 0,
             samples: lapGhost,
@@ -707,7 +737,6 @@ function runFrame(now) {
       if (finish) {
         raceFinished = true;
         if (!leaderboard) leaderboard = loadLeaderboard();
-
         // On a new PB, include a decimated ghost array in the leaderboard entry
         // so "race this ghost" can replay it later. Cap to keep localStorage sane.
         let ghostSamples;
@@ -715,10 +744,14 @@ function runFrame(now) {
           ghostSamples = decimateRun(ghost.bestRun(), LEADERBOARD_GHOST_MAX_SAMPLES);
         }
 
+        // Snapshot the prior personal best BEFORE inserting this lap, otherwise
+        // getPersonalBest() can return the entry we just added and deltaMs
+        // collapses to ~0 (a lap compared against itself).
+        const pbBefore = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, dn);
         const { added } = addLeaderboardEntry(leaderboard, {
           lapMs: event.lapMs,
           splits: snap.lastSplits.slice(),
-          droneName: droneName || 'drone',
+          droneName: dn,
           courseName: raceCourseName,
           mode: raceModeConfig.mode,
           timestamp: Date.now(),
@@ -731,9 +764,8 @@ function runFrame(now) {
           const profileChanged = recordCompletion(playerProfile, raceCourseName, raceCourseName, event.lapMs, raceCourseTiers);
           if (profileChanged) saveProfile(playerProfile);
         }
-        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone', 3);
-        const pb = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName || 'drone');
-        const deltaMs = (pb && !event.isBest) ? event.lapMs - pb.lapMs : null;
+        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, dn, 3);
+        const deltaMs = (pbBefore && !event.isBest) ? event.lapMs - pbBefore.lapMs : null;
 
         // Snapshot the course context so finish-screen buttons can re-arm.
         const finishCourseCtx = {
@@ -875,8 +907,12 @@ function runFrame(now) {
     })();
     updateWindAudio(airspeedMs, getWeatherWindSpeed());
   }
-  // Doppler: compute pitch factors for all non-active drones each frame.
-  if (activeState) {
+  // Doppler: pitch factors for non-active drones. motor-audio only voices the
+  // ACTIVE drone today, so nothing consumes these — skip the per-frame wasm
+  // state reads + math until other-drone voices exist. To wire it up, flip
+  // OTHER_DRONE_AUDIO_WIRED and have each voice scale frequency by
+  // getDopplerFactor(id). The math (now relative-velocity correct) is ready.
+  if (OTHER_DRONE_AUDIO_WIRED && activeState && droneIds.length > 1) {
     const otherStates = droneIds
       .filter((id) => id !== activeDroneId)
       .map((id) => ({ id, state: sim.get_drone_state(id) }));

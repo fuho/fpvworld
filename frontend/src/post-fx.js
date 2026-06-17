@@ -471,4 +471,18 @@ export class PostFx {
     this._h = 0;
     this._ensureTargets(w, h);
   }
+
+  // Release every GPU resource this pipeline owns. Call on teardown (renderer
+  // re-init). Idempotent: nulls the targets so a double-call no-ops.
+  dispose() {
+    for (const rt of [this._rtScene, this._rtA, this._rtB, this._rtBloom, this._rtBloom2]) {
+      rt?.dispose();
+    }
+    this._rtScene = this._rtA = this._rtB = this._rtBloom = this._rtBloom2 = null;
+    this._fsGeo?.dispose();
+    for (const m of [this._matBlit, this._matDof, this._matMotionBlur, this._matBrightpass,
+      this._matBlurH, this._matBlurV, this._matBloomComp, this._matToneMap]) {
+      m?.dispose();
+    }
+  }
 }

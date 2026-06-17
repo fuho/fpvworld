@@ -27,6 +27,105 @@ onward, so the gap between releases reads as project velocity.
   toggles the ribbon on/off instead of cycling fixed horizons; the FPV root
   width tracks the actual start distance so it keeps a steady on-screen size.
 
+### Fixed
+- **Deep-dive bug sweep.** Multi-agent review of the Rust sim + JS frontend;
+  fixes verified against source and covered by tests (cargo 196 lib + frontend
+  790, all green).
+  - **Best laps were keyed by drone name only** (`course-store.js`), so flying a
+    second course on the same drone compared against and overwrote the first
+    course's record. Now keyed per course × drone; `main.js` re-seeds the PB on
+    course *or* drone change (was drone-only) and saves under the course key.
+    One-time PB reset (no migration of the old drone-only keys). New
+    `course-store.test.js`.
+  - **Physics loop had no step-drop escape** (`main.js`): a slow frame could bank
+    time and spiral into an unrecoverable slideshow. Added `MAX_STEPS_PER_FRAME`
+    cap that sheds leftover accumulator instead of banking it.
+  - **Forward-prediction reset ESC slew to zero** (`realistic.rs`
+    `clone_for_prediction`): a mid-flight predicted path bent downward from a
+    fresh ESC duty instead of the live hover duty. Now clones live ESC state;
+    new `test_predict_from_settled_hover_matches_live` (the prior test predicted
+    from a freshly-armed state and masked it).
+  - **Anti-gravity used a loop-rate-coupled throttle derivative**
+    (`realistic.rs`): switched to BF continuous-mode throttle high-pass
+    (`throttle − pt1(throttle)`, dimensionless), so `agGain` transfers 1:1 to
+    Betaflight. AG is off by default; alignment doc updated.
+  - **Doppler used source velocity only** (`doppler.js`): a matched chase
+    produced a spurious shift. Now uses relative (source − listener) radial
+    velocity. The per-frame compute is gated off until per-drone audio voices
+    exist (nothing consumed it). New regression tests.
+  - **Raceflight super-rate** missing BF's `constrain(·, 0, 0.99)` clamp
+    (`rates.rs`).
+  - **Settings export/reset** now cover race records (best-lap + leaderboard
+    keys), which were previously omitted.
+  - **FPV signal-occlusion scan** recomputed per render-frame (cost scaled with
+    refresh rate); now gated to ~20 Hz wall-time (`renderer.js`).
+  - `FpvFilter`/`PostFx` gained `dispose()` to release GPU resources on teardown.
+  - Documented the blackbox `vbatLatest` centivolt vs. `vbat_scale` mismatch
+    (affects third-party `.bbl` viewers only; internal pipeline is consistent).
+- **Deep-dive bug sweep — round 2.** Second multi-agent review pass; each fix
+  verified against source, all tests green (cargo 196 lib + frontend 790).
+  - **IMU gyro-noise PRNG was never reset** (`imu.rs`): `reset()` cleared the
+    filters/delay buffer but left the noise RNG advanced, so a reset/re-arm flight
+    no longer replayed bit-for-bit (the propwash RNG is re-seeded for exactly this
+    reason). Store the seed and rebuild the RNG on reset.
+  - **Crash check counted tangential speed as crash energy** (`realistic.rs`): a
+    fast, level skim that merely grazed terrain (near-zero closing speed) tripped
+    the `CRASH_TOTAL_SPEED` gate. Crash now decides on closing speed into the
+    surface normal plus the props-first tilt test; removed the unused constant.
+  - **Prop-inflow factor was a divide artifact at ~0 rpm** (`realistic.rs`): the
+    unloading factor divided by `pitch_speed.max(1e-6)`, a magnitude floor that
+    makes the ratio meaningless below spin-up. Returns a neutral 1.0 there now.
+  - **AM blade-chop floor control did nothing** (`motor-audio.js`): `amBase` was a
+    GainNode with no input source, so it injected silence into `amGain.gain` and
+    the floor was stuck at the param default of 1.0 — `amFloor`/`chop` had no
+    effect. Drive the floor via the gain param's own value; drop the dead node.
+  - **Ambient bird scheduler died when the tab was hidden** (`ambient-audio.js`):
+    `playBird()` returned early on a suspended context *without* re-arming the
+    timer, so birds never resumed. Reschedule before the early return.
+  - **Race finish delta compared a lap against itself** (`main.js`): `deltaMs` read
+    the personal best *after* inserting the new lap, collapsing to ~0. Snapshot the
+    prior PB before insertion. Also normalize the drone name once — `saveBestLap`
+    previously got the raw (possibly empty) name while the leaderboard keyed on the
+    `'drone'` fallback, silently skipping the per-drone PB.
+  - **Input poll leaked across HMR** (`main.js`): the 250 Hz `setInterval` handle
+    was discarded, so a Vite hot-reload stacked a second poll into a stale `sim`.
+    Capture the handle and `clearInterval` on `import.meta.hot.dispose`.
+  - **`select drone N + arm` armed the previous drone** (`flight-actions.js`):
+    `activeDroneId` was captured before the same batch's drone-select ran. Process
+    selection first.
+  - **Course names were interpolated unescaped into innerHTML** (`gate-editor.js`):
+    a quote broke the load dropdown and imported-JSON names could inject markup.
+    Added an attribute-safe `escapeHtml`.
+  - **`maxRpm` rpm-ratio divide was unguarded** (`renderer.js`): a `kv:0` /
+    `cell_count:0` config produced NaN/Infinity that blanked the prop visuals.
+    Floor `maxRpm` at 1.
+  - **Evaluated, deliberately not changed:** solving the battery pack voltage
+    against the post-ESC duty (instead of the raw FC mix) — it couples the battery
+    into the rate loop and regresses the hover limit cycle / rate authority, and
+    SoC accounting already uses the real ESC duties downstream. Kept mix-referenced
+    with an explaining comment.
+- **Sea plane bobbing at altitude** — the FPV camera spans a 3 mm near plane
+  (to render the drone's own props) out to 1.2 km, and a linear depth buffer
+  quantised distant surfaces to metres up high, so gyro-noise jitter made the
+  sea appear to vibrate up and down by several metres. Switched to a
+  logarithmic depth buffer, which holds precision across the whole range.
+- **Shoreline shimmer** — terrain just under the water line was near-coplanar
+  with the flat water plane and z-fought at altitude; the submerged shelf is now
+  sunk to clear the plane by a guaranteed margin, opening a clean depth gap (on
+  top of the earlier open-sea-floor deepening and water/road `polygonOffset`).
+- **Open-sea shimmer** — deepened the seafloor (the surface was only ~3 m down,
+  inside the depth buffer's resolution at altitude) so the transparent sea and
+  floor can't z-fight.
+- **Water + roads shimmering at altitude** — `polygonOffset` biases these flat
+  surfaces toward the camera so they stop fighting the terrain beneath them.
+- **Trajectory ribbon vs. prop** — the path line now shows through the spinning
+  prop and is occluded like a real prop blade (per-fragment), not all-or-nothing.
+- **Stale gamepad axis** no longer forces the wrong flight mode after an AFK
+  reload.
+- **Paused audio** — wind whoosh is silenced while the sim is paused; props and
+  sound freeze with it.
+- **Motor mute on arm** is honoured; duplicate wind whoosh de-duped.
+
 ### Added
 - **World Editors spine** — shared foundation for the Map Editor (`/maps/editor`)
   and 3D Object Builder (`/builder`) feature teams. Delivers: two new Vite pages with
@@ -71,29 +170,6 @@ onward, so the gap between releases reads as project velocity.
   moving the drone.
 - **Prop damage in the debug view** — surfaced alongside the freeze-while-paused
   behaviour.
-
-### Fixed
-- **Sea plane bobbing at altitude** — the FPV camera spans a 3 mm near plane
-  (to render the drone's own props) out to 1.2 km, and a linear depth buffer
-  quantised distant surfaces to metres up high, so gyro-noise jitter made the
-  sea appear to vibrate up and down by several metres. Switched to a
-  logarithmic depth buffer, which holds precision across the whole range.
-- **Shoreline shimmer** — terrain just under the water line was near-coplanar
-  with the flat water plane and z-fought at altitude; the submerged shelf is now
-  sunk to clear the plane by a guaranteed margin, opening a clean depth gap (on
-  top of the earlier open-sea-floor deepening and water/road `polygonOffset`).
-- **Open-sea shimmer** — deepened the seafloor (the surface was only ~3 m down,
-  inside the depth buffer's resolution at altitude) so the transparent sea and
-  floor can't z-fight.
-- **Water + roads shimmering at altitude** — `polygonOffset` biases these flat
-  surfaces toward the camera so they stop fighting the terrain beneath them.
-- **Trajectory ribbon vs. prop** — the path line now shows through the spinning
-  prop and is occluded like a real prop blade (per-fragment), not all-or-nothing.
-- **Stale gamepad axis** no longer forces the wrong flight mode after an AFK
-  reload.
-- **Paused audio** — wind whoosh is silenced while the sim is paused; props and
-  sound freeze with it.
-- **Motor mute on arm** is honoured; duplicate wind whoosh de-duped.
 
 ## [0.7.0] - 2026-06-15 15:58
 

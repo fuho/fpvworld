@@ -504,6 +504,56 @@ mod tests {
     }
 
     #[test]
+    fn test_predict_from_settled_hover_matches_live() {
+        // Regression for the ESC-slew clone bug: predicting MID-flight (after
+        // the ESC duty has slewed to a non-zero hover value) must still match
+        // the live continuation exactly. The freshly-armed test above masked
+        // this because the live ESC was also ~0 at t=0.
+        let build = || {
+            let mut sim = Simulation::new();
+            let id = sim.add_drone(create_micro_whoop_config());
+            let ctrl = sim.add_controller();
+            sim.bind_controller(ctrl, id);
+            sim.get_drone_mut(id).unwrap().arm();
+            sim.get_drone_mut(id)
+                .unwrap()
+                .set_position(glam::DVec3::new(0.0, 0.0, 10.0));
+            let input = ControllerInput {
+                throttle: 0.6,
+                yaw: 0.0,
+                pitch: 0.0,
+                roll: 0.0,
+                armed: true,
+                aux1: 1.0,
+                aux2: 1.0,
+            };
+            sim.set_controller_input(ctrl, input);
+            (sim, ctrl, id)
+        };
+
+        // Fly live for 0.5 s so the ESC slew settles to a real hover duty.
+        let (mut sim, _ctrl, id) = build();
+        for _ in 0..500 {
+            sim.step(0.001);
+        }
+
+        // Predict 0.2 s forward from this settled state.
+        let path = sim.predict_trajectory(id, 0.2, 0.001, 200).unwrap();
+        let n = path.len();
+        let predicted = glam::DVec3::new(path[n - 8], path[n - 7], path[n - 6]);
+
+        // Continue the same live sim 0.2 s and compare endpoints.
+        for _ in 0..200 {
+            sim.step(0.001);
+        }
+        let live_pos = sim.get_drone(id).unwrap().get_state().position;
+        assert!(
+            (predicted - live_pos).length() < 1e-9,
+            "mid-flight prediction {predicted:?} must match live continuation {live_pos:?}"
+        );
+    }
+
+    #[test]
     fn test_predict_trajectory_continues_past_crash() {
         // Dropped from high up with no throttle: the predicted flight crashes
         // into the ground, and the path keeps going (resting on the terrain)

@@ -208,6 +208,9 @@ pub struct Imu {
     /// Last observed dt; used to detect tick-rate changes that require
     /// rebuilding the biquad and oscillator frequency coefficients.
     last_dt: f64,
+    /// Original seed, kept so `reset()` can restore the noise stream — otherwise
+    /// the gyro noise diverges across arm/reset and breaks replay determinism.
+    seed: u64,
 }
 
 impl Imu {
@@ -227,6 +230,7 @@ impl Imu {
             last_rpm: [f64::NAN; 4],
             resonance: [resonance_bq; 3],
             last_dt: dt0,
+            seed,
         }
     }
 
@@ -351,6 +355,8 @@ impl Imu {
         }
         self.last_rpm = [f64::NAN; 4];
         self.last_dt = 1.0 / SAMPLE_RATE_HZ;
+        // Restore the noise stream so a reset flight replays bit-for-bit.
+        self.rng = Rng::new(self.seed);
     }
 }
 

@@ -1,9 +1,11 @@
 // Doppler pitch correction for non-active drones.
 //
-// Physics: when a sound source moves toward/away from a listener the perceived
-// frequency is f' = f × (c / (c ∓ v_radial)) where c ≈ 343 m/s (speed of
-// sound) and v_radial is the component of the source's velocity along the
-// listener→source axis (positive = moving away).
+// Physics: when source and listener move relative to each other the perceived
+// frequency is f' = f × (c / (c + v_radial)) where c ≈ 343 m/s (speed of sound)
+// and v_radial is the *relative* radial velocity — the component of
+// (v_source − v_listener) along the listener→source axis (positive = the gap is
+// opening, i.e. receding). Using the relative velocity (not the source's alone)
+// is what makes a chase at matched speed produce ~no shift, as it should.
 //
 // Web Audio has no built-in Doppler (it was removed from the spec in 2012).
 // We approximate it by adjusting the playbackRate of each non-active drone's
@@ -21,12 +23,15 @@ const SPEED_OF_SOUND = 343; // m/s
 /// @param listenerPos  {x, y, z}  listener world position (m)
 /// @param sourcePos    {x, y, z}  source world position   (m)
 /// @param sourceVel    {x, y, z}  source linear velocity  (m/s)
+/// @param listenerVel  {x, y, z}  listener linear velocity (m/s), default 0 —
+///                                the active drone is almost always moving, so
+///                                omitting it gives a wrong shift in sign+size.
 /// @returns  factor > 1 when approaching (pitch up), < 1 when receding (down)
 ///           Clamped to [0.5, 2.0] so extreme values don't crack audio.
 // `exaggeration` (default 1 = physically exact) scales the radial velocity so a
 // flyby reads more dramatically than the true ~4-5% shift at typical model
 // speeds. Optional so existing callers / unit tests stay exact.
-export function dopplerFactor(listenerPos, sourcePos, sourceVel, exaggeration = 1) {
+export function dopplerFactor(listenerPos, sourcePos, sourceVel, listenerVel = null, exaggeration = 1) {
   if (!listenerPos || !sourcePos || !sourceVel) return 1;
   const dx = (sourcePos.x ?? 0) - (listenerPos.x ?? 0);
   const dy = (sourcePos.y ?? 0) - (listenerPos.y ?? 0);
@@ -39,8 +44,13 @@ export function dopplerFactor(listenerPos, sourcePos, sourceVel, exaggeration = 
   const uy = dy / dist;
   const uz = dz / dist;
 
-  // Radial velocity of the source along listener→source (positive = receding).
-  const vr = ((sourceVel.x ?? 0) * ux + (sourceVel.y ?? 0) * uy + (sourceVel.z ?? 0) * uz) * exaggeration;
+  // Relative velocity (source − listener); its radial component along
+  // listener→source is the rate the gap opens (positive = receding). The
+  // `exaggeration` factor then scales it so flybys read more dramatically.
+  const rvx = (sourceVel.x ?? 0) - (listenerVel?.x ?? 0);
+  const rvy = (sourceVel.y ?? 0) - (listenerVel?.y ?? 0);
+  const rvz = (sourceVel.z ?? 0) - (listenerVel?.z ?? 0);
+  const vr = (rvx * ux + rvy * uy + rvz * uz) * exaggeration;
 
   // Classic Doppler formula: f' = f × c / (c + vr).
   // vr > 0 → source recedes → denominator > c → factor < 1 (lower pitch).
@@ -76,9 +86,10 @@ export function computeDopplerFactors(activeDroneState, otherDroneStates) {
   const result = new Map();
   if (!activeDroneState || !otherDroneStates) return result;
   const lPos = activeDroneState.position;
+  const lVel = activeDroneState.linear_velocity; // listener moves too — feed it in
   for (const { id, state } of otherDroneStates) {
     if (!state) continue;
-    result.set(id, dopplerFactor(lPos, state.position, state.linear_velocity));
+    result.set(id, dopplerFactor(lPos, state.position, state.linear_velocity, lVel));
   }
   return result;
 }

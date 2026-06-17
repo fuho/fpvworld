@@ -344,6 +344,12 @@ fn quantize(iteration: u32, f: &BbFrame) -> [i64; N_FIELDS] {
         put(v);
     }
     put(f.throttle.clamp(0.0, 1.0) * 1000.0);
+    // NOTE: vbatLatest is emitted as centivolts (V*100), and decode_replay reads
+    // it back as `/100` — so our own round-trip is exact. Real Betaflight logs
+    // raw ADC counts here and the header's `vbat_scale:110` reconstructs volts;
+    // a third-party .bbl viewer will therefore mis-scale our voltage. Kept as-is
+    // deliberately (the sim's pipeline is self-consistent); revisit only if
+    // external BF Explorer compatibility becomes a goal.
     put((f.vbat_v * 100.0).max(0.0));
     put(f.amperage_a * 100.0);
     for v in f.gyro {

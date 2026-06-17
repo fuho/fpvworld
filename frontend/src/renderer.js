@@ -115,7 +115,7 @@ export class Renderer {
     // Raw signal target is recomputed at ~20 Hz (the occlusion scan over
     // thousands of colliders); the smoother still runs every frame.
     this._signalTarget = null;
-    this._signalFrame = 0;
+    this._signalLastMs = -Infinity; // wall-clock of last raw-signal recompute (20 Hz gate)
     // Optional ctx overrides ({signal, time, seed}) for /filterlab — a manual
     // signal slider and deterministic single-frame rendering for contact sheets.
     this._linkOverride = {};
@@ -835,7 +835,9 @@ export class Renderer {
       const rim = this.debugPropRims[i];
 
       if (cylinder) {
-        const maxRpm = config.battery.cell_count * config.motors[i].kv * 3.7;
+        // Floor at 1 so a config with kv:0 / cell_count:0 can't divide to
+        // NaN/Infinity and blank the prop visuals.
+        const maxRpm = Math.max(1, config.battery.cell_count * config.motors[i].kv * 3.7);
         const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
 
         const color = new THREE.Color();
@@ -1144,14 +1146,15 @@ export class Renderer {
     if (o.signal != null) {
       signal = o.signal; // manual / pinned link quality (no model, no smoothing)
     } else if (this._linkStation) {
-      // Recompute the raw target at ~20 Hz; smooth toward it every frame.
-      if (this._signalFrame <= 0 || this._signalTarget === null) {
+      // Recompute the raw target on a ~20 Hz wall-clock cadence (independent of
+      // render framerate, so the occlusion scan cost doesn't scale with a
+      // high-refresh display); smooth toward it every frame.
+      if (this._signalTarget === null || nowMs - this._signalLastMs >= 50) {
         this._signalTarget = computeSignal(
           st.position, this._linkStation, st.orientation, this._linkColliders, DEFAULT_SIGNAL_PARAMS,
         );
-        this._signalFrame = 3;
+        this._signalLastMs = nowMs;
       }
-      this._signalFrame--;
       signal = this._signalSmoother.update(this._signalTarget, dt);
     }
 
@@ -1454,7 +1457,8 @@ export class Renderer {
         disc: prop,
         bladeMesh: null, // filled by _attachPropBlades once the glb lands
         direction: Math.sign(motor.direction) || 1,
-        maxRpm: config.battery.cell_count * motor.kv * 3.7,
+        // Floor at 1 to guard the rpm-ratio divide against kv:0 / cell_count:0.
+        maxRpm: Math.max(1, config.battery.cell_count * motor.kv * 3.7),
         spinAngle: 0,
         baseColor: propColors[i], // pristine colour for damage lerp
         propScale: config.props.diameter_m * RENDER_SCALE, // full blade scale

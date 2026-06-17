@@ -89,11 +89,9 @@ pub struct RealisticPhysics {
     esc: crate::esc::EscState,
 
     // ── BF-parity FC features ───────────────────────────────────────────────
-    /// Anti-gravity: smoothed throttle derivative used to compute the I boost.
-    /// PT1 at AG_THROTTLE_LPF_HZ, matching BF's continuous-mode filter.
+    /// Anti-gravity: PT1 low-pass of throttle (BF continuous mode). The boost
+    /// uses the high-pass throttle−lpf at AG_THROTTLE_LPF_HZ.
     ag_throttle_lpf: Pt1Filter,
-    /// Throttle value from the previous FC step for derivative computation.
-    ag_throttle_prev: f64,
     /// Smoothed (boosted) I multiplier applied this step; exposed for blackbox.
     ag_i_boost: f64,
     /// D-min: PT1-filtered gyro-activity signals for roll (body y) and pitch
@@ -192,8 +190,6 @@ const GROUND_RESTITUTION: f64 = 0.25;
 const GROUND_BOUNCE_MIN_SPEED: f64 = 1.0;
 /// Speed into the surface that counts as a crash (~0.6 m drop).
 const CRASH_IMPACT_SPEED: f64 = 3.5;
-/// Total speed at ground contact that counts as a crash even when shallow.
-const CRASH_TOTAL_SPEED: f64 = 9.0;
 /// Touching down tilted past ~72 deg means the props hit first.
 const CRASH_TILT_UP_Z: f64 = 0.3;
 const CRASH_TILT_MIN_SPEED: f64 = 1.0;
@@ -457,7 +453,6 @@ impl RealisticPhysics {
             wind: WindField::new(WIND_SEED),
             esc: crate::esc::EscState::new(),
             ag_throttle_lpf: Pt1Filter::new(AG_THROTTLE_LPF_HZ),
-            ag_throttle_prev: 0.0,
             ag_i_boost: 1.0,
             dmin_gyro_lp: [Pt1Filter::new(DMIN_GYRO_LPF_HZ); 2],
             dmin_setpoint_lp: [Pt1Filter::new(DMIN_SETPOINT_LPF_HZ); 2],
@@ -504,9 +499,8 @@ impl RealisticPhysics {
             propwash_flutter: self.propwash_flutter,
             vrs_mean_factor: self.vrs_mean_factor,
             wind: self.wind.clone(),
-            esc: crate::esc::EscState::new(), // fresh slew state on reset
+            esc: self.esc.clone(), // carry live ESC slew so prediction starts from the real duty
             ag_throttle_lpf: self.ag_throttle_lpf,
-            ag_throttle_prev: self.ag_throttle_prev,
             ag_i_boost: self.ag_i_boost,
             dmin_gyro_lp: self.dmin_gyro_lp,
             dmin_setpoint_lp: self.dmin_setpoint_lp,
@@ -572,7 +566,6 @@ impl RealisticPhysics {
             f.reset();
         }
         self.ag_throttle_lpf.reset();
-        self.ag_throttle_prev = 0.0;
         self.ag_i_boost = 1.0;
         for f in &mut self.dmin_gyro_lp {
             f.reset();
@@ -647,21 +640,21 @@ impl RealisticPhysics {
         (1.0 - fc.tpa_rate * frac).max(0.0)
     }
 
-    /// Compute anti-gravity I boost factor. Throttle derivative is PT1-
-    /// smoothed; the boost is 1 + gain * |smoothed_delta|. With gain=0 → 1.0.
+    /// Compute anti-gravity I boost factor, matching BF continuous mode: the
+    /// throttle high-pass (throttle minus its own PT1 low-pass) is a
+    /// *dimensionless* 0..1 fraction — NOT a per-second derivative — so the
+    /// boost is frame-rate independent and `agGain` transfers 1:1 to BF.
+    /// boost = 1 + (agGain·AG_GAIN_SCALE)·|throttleHpf|. With gain=0 → 1.0.
     fn update_anti_gravity(&mut self, throttle: f64, dt: f64) -> f64 {
         let gain = self.config.fc.anti_gravity_gain;
+        // Keep the LPF tracking throttle even when disabled, so enabling it
+        // mid-flight doesn't see a spurious step on the first active frame.
+        let lpf = self.ag_throttle_lpf.apply(throttle, dt);
         if gain <= 0.0 {
-            self.ag_throttle_prev = throttle;
             return 1.0;
         }
-        // Throttle derivative (normalized 1/s).
-        let delta = (throttle - self.ag_throttle_prev) / dt.max(1e-9);
-        self.ag_throttle_prev = throttle;
-        // PT1-smoothed absolute delta.
-        let smoothed = self.ag_throttle_lpf.apply(delta.abs(), dt);
-        // BF: boost = 1 + (agGain / 100) * smoothed.  Our AG_GAIN_SCALE = 0.01.
-        (1.0 + gain * AG_GAIN_SCALE * smoothed).max(1.0)
+        let throttle_hpf = (throttle - lpf).abs();
+        (1.0 + gain * AG_GAIN_SCALE * throttle_hpf).max(1.0)
     }
 
     /// Compute D-min scale for an axis (0=roll/body-y, 1=pitch/body-x).
@@ -870,6 +863,15 @@ impl RealisticPhysics {
         let ocv = self.battery.open_circuit_voltage(remaining);
         let avionics_current = self.config.avionics_power_w / ocv.max(1.0);
 
+        // The pack sag is solved against the raw FC mix (pre-ESC), not the
+        // post-ESC duty the motors run on. This is a deliberate, second-order
+        // inconsistency: the *actual* per-motor current draw and battery drain
+        // are computed downstream from the real `esc_duties` + this voltage, so
+        // SoC accounting stays correct. Solving the shared pack voltage against
+        // the ESC's slewed/braked duties instead couples the battery into the
+        // rate loop and measurably erodes its phase margin (amplifies the hover
+        // limit cycle and cuts rate authority) — the whole flight tune is built
+        // against the mix-referenced voltage. Keep it referenced to mix.
         let mut conductance = 0.0;
         let mut bemf_feed = 0.0;
         for (i, motor) in self.motors_elec.iter().enumerate() {
@@ -904,7 +906,9 @@ impl RealisticPhysics {
         self.update_propwash(dt);
 
         // ESC layer: deadband, PT1 slew, active braking, duty clamp.
-        // mix is the FC+airmode output [0, 1]; esc_duties replaces duty below.
+        // mix is the FC+airmode output [0, 1]; esc_duties is what each motor
+        // actually runs on (the voltage above is intentionally still mix-based —
+        // see the conductance comment).
         let esc_duties = self.esc.step(&self.config.esc, mix, dt);
 
         let mut total_current = avionics_current;
@@ -918,8 +922,14 @@ impl RealisticPhysics {
             let local_inflow =
                 axial_inflow + omega_body.cross(self.config.motors[i].position).z;
             // Applied before the turtle-mode thrust sign flip; the >= 0
-            // clamp keeps the reversed-thrust math sane.
-            let inflow_factor = (1.0 - local_inflow / pitch_speed.max(1e-6)).clamp(0.0, 1.15);
+            // clamp keeps the reversed-thrust math sane. At ~0 rpm the pitch
+            // speed is meaningless (and thrust is ~0 anyway), so unloading is
+            // neutral rather than a divide-driven clamp artifact.
+            let inflow_factor = if pitch_speed > 1e-3 {
+                (1.0 - local_inflow / pitch_speed).clamp(0.0, 1.15)
+            } else {
+                1.0
+            };
             let flutter = self.propwash_flutter.get(i).copied().unwrap_or(1.0);
             // Epic 6: vrs_mean_factor is the Johnson mean correction (< 1 inside
             // VRS window, = 1 elsewhere).  Applied last so it multiplies the
@@ -1347,11 +1357,14 @@ impl RealisticPhysics {
         let turtling = self.state.turtle_mode && self.state.armed;
         let splash = contacts.iter().any(|c| c.splash);
         if touchdown && !self.state.god_mode {
+            // Crash energy is the speed *into* the surface (closing speed along
+            // the contact normal), not raw total speed — a fast, level skim that
+            // merely grazes terrain has near-zero closing speed and should
+            // survive, while a head-on hit still registers a high `impact`.
             let hard_normal = impact > CRASH_IMPACT_SPEED;
-            let hard_total = vel.length() > CRASH_TOTAL_SPEED;
             let props_first =
                 up.dot(contacts[0].n) < CRASH_TILT_UP_Z && vel.length() > CRASH_TILT_MIN_SPEED;
-            if splash || (!turtling && (hard_normal || hard_total || props_first)) {
+            if splash || (!turtling && (hard_normal || props_first)) {
                 self.state.crashed = true;
                 self.state.armed = false;
             }
@@ -3368,10 +3381,16 @@ mod tests {
         for _ in 0..100 {
             phys_base.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
         }
+        // Track the PEAK |I| across the spike window: a single end-of-window
+        // snapshot is unreliable on a near-balanced axis (the boosted I can
+        // overshoot and swing back through zero), but BF continuous AG holds a
+        // sustained boost while throttle sits above its low-pass, so the peak
+        // is the robust signal.
+        let mut i_base = 0.0_f64;
         for _ in 0..50 {
             phys_base.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+            i_base = i_base.max(phys_base.pid_roll.last_terms().i.abs());
         }
-        let i_base = phys_base.pid_roll.last_terms().i.abs();
 
         // With AG.
         let mut ag_cfg = create_micro_whoop_config();
@@ -3382,14 +3401,15 @@ mod tests {
         for _ in 0..100 {
             phys_ag.step(dt, &input_with(0.1, 0.0, 0.0, 0.0));
         }
+        let mut i_ag = 0.0_f64;
         for _ in 0..50 {
             phys_ag.step(dt, &input_with(0.9, 0.0, 0.0, 0.0));
+            i_ag = i_ag.max(phys_ag.pid_roll.last_terms().i.abs());
         }
-        let i_ag = phys_ag.pid_roll.last_terms().i.abs();
 
         assert!(
             i_ag > i_base,
-            "AG should accumulate more I during spike: base={i_base}, ag={i_ag}"
+            "AG should accumulate more peak I during spike: base={i_base}, ag={i_ag}"
         );
     }
 

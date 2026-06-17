@@ -208,7 +208,14 @@ function build() {
 // One short chirp pair: two quick frequency-swept sine blips with a snappy
 // envelope. Nodes are one-shot and stop themselves; the next bird reschedules.
 function playBird() {
-  if (!ctx || !enabled || ctx.state !== 'running' || !birdsBus) return;
+  if (!ctx || !enabled || !birdsBus) return;
+  // If the context is momentarily suspended (e.g. tab hidden) we can't schedule
+  // audio nodes, but we must still re-arm the timer — otherwise the bird loop
+  // dies permanently and never resumes when the tab comes back.
+  if (ctx.state !== 'running') {
+    scheduleNextBird();
+    return;
+  }
   const now = ctx.currentTime;
   const base = 2200 + Math.random() * 1600; // songbird register
   const chirps = 1 + Math.floor(Math.random() * 3);

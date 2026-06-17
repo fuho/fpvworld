@@ -38,11 +38,13 @@ logs/
 
 # Test artifacts
 .playwright-mcp/
-.claude/worktrees/
 __pycache__/
 tools/e2e/artifacts/
 tools/filtersheet/artifacts/
 
 # Debug/verification screenshots dropped in the repo root (e.g. shadow checks)
 /*.png
+
+# Local Claude Code state (settings.local.json, locks, launch config, worktrees)
+.claude/
 /*.jpeg

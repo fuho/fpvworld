@@ -346,6 +346,19 @@ function styleButtons(root) {
   }
 }
 
+// Attribute- and text-safe HTML escape (course names come from user input and
+// imported JSON, and are interpolated into both an attribute and element text
+// below, so quotes must be escaped too — the textContent trick used elsewhere
+// leaves `"` intact and would break the dropdown / allow markup injection).
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function render() {
   if (!panelEl) return;
   const store = window.localStorage;
@@ -387,7 +400,7 @@ function render() {
     <div class="ge-row" style="display:flex;gap:4px;margin-bottom:4px">
       <select id="ge-courses" style="flex:1">
         <option value="">— load course —</option>
-        ${courseNames.map((n) => `<option value="${n}">${n}</option>`).join('')}
+        ${courseNames.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('')}
       </select>
       <button id="ge-load">Load</button>
       <button id="ge-delcourse" title="Delete saved course">✕</button>
