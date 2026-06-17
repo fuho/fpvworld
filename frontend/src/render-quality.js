@@ -281,7 +281,7 @@ export function initRqPresetPanel(onPresetChange) {
     defaultBg: 'solid',
     defaultPos: { right: 8, top: 60 },
     defaultSize: { width: 240 },
-    persistOpen: true,
+    persistOpen: true, startOpen: false, // eager-registered at boot; stay closed unless saved open
   });
 
   return wrapper;

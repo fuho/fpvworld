@@ -49,6 +49,18 @@ export function parseState(str) {
   }
 }
 
+// Decide a window's initial visibility from its opts + persisted state.
+//  - Non-persistOpen windows: purely opts.startOpen (default closed).
+//  - persistOpen windows: the saved open/closed flag wins when present;
+//    otherwise fall back to opts.startOpen, defaulting OPEN for back-compat so
+//    HUD windows (persistOpen, no startOpen) still show by default. Eager panels
+//    that register at boot pass `startOpen: false` to stay closed until opened.
+export function resolveStartOpen(opts = {}, saved = {}) {
+  if (!opts.persistOpen) return !!opts.startOpen;
+  if (typeof saved.open === 'boolean') return saved.open;
+  return opts.startOpen ?? true;
+}
+
 // --- persistence (injectable storage, never throws) ------------------------
 
 let storage = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -324,7 +336,7 @@ export function registerWindow(bodyEl, opts = {}) {
   wireDrag(record, bar);
   wireResize(record);
 
-  const startOpen = opts.persistOpen ? (saved.open !== false) : !!opts.startOpen;
+  const startOpen = resolveStartOpen(opts, saved);
   win.style.display = startOpen ? '' : 'none';
 
   return record;

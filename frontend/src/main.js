@@ -345,7 +345,7 @@ async function main() {
   registerWindow(rqEl, {
     id: 'render-quality-panel', title: 'Render quality', defaultBg: 'solid',
     defaultPos: { right: 8, top: 60 }, defaultSize: { width: 240 },
-    persistOpen: true,
+    persistOpen: true, startOpen: false, // eager-registered at boot; stay closed unless saved open
   });
   // Expose on window so the menu / Q key can open it (window.fpvRqPanel).
   window.fpvRqPanel = {
@@ -473,13 +473,17 @@ async function main() {
   maybeShowFirstRun();
 
   // --- Restore previously-open tool panels ----------------------------------
-  // Each toggle panel saves its open/closed state via persistOpen: true, but
-  // because most register lazily (first open), they can't self-restore at boot.
-  // We call the same wired action handler that hotkeys / menu buttons use, so
-  // every panel gets its real dependencies (sim, renderer, droneManagerCtx…).
-  // Panels start closed, so one toggle call = open. Only call for saved-open
-  // state. Each invocation is individually try/caught so one bad panel can't
-  // break boot or block the others.
+  // Each toggle panel saves its open/closed state via persistOpen: true. Panels
+  // fall into two groups:
+  //  • EAGER (minimap, replay-panel, the two render-quality windows, all HUD
+  //    windows): registered during boot, so registerWindow() already restores
+  //    their visibility from the saved `open` flag — they self-restore and must
+  //    NOT be listed here (a toggle on an already-open window would close it).
+  //  • LAZY (the rest): registered only on first open, so they can't self-restore
+  //    at boot. For those we call the same wired action handler hotkeys/menu use,
+  //    so each panel gets its real dependencies (sim, renderer, droneManagerCtx…).
+  // Panels start closed, so one toggle call = open. Only fire for saved-open
+  // state; each call is individually try/caught so one bad panel can't break boot.
   {
     const loopStateRef = loopState; // already defined above
     const bootCtx = { renderer, mapping: getControllerMapping(), loopState: loopStateRef, ghost, race };
@@ -489,15 +493,12 @@ async function main() {
       ['config-panel',        'toggleConfigurator'],
       ['drone-manager-panel', 'toggleDroneManager'],
       ['sun-panel',           'toggleSunPanel'],
-      ['minimap',             'toggleMinimap'],
       ['weather-panel',       'toggleWeatherPanel'],
-      ['rq-preset-panel',     'toggleRenderQuality'],
       ['settings-panel',      'toggleSettings'],
       ['blackbox-viewer',     'toggleBlackboxViewer'],
       ['step-response-view',  'toggleStepResponseView'],
       ['spectral-view',       'toggleSpectralView'],
       ['audio-mixer-panel',   'toggleAudioMixer'],
-      ['replay-panel',        'toggleReplayPanel'],
     ];
     for (const [winId, actionKey] of panelRestoreMap) {
       if (!wasPersistedOpen(winId)) continue;

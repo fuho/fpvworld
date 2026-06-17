@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { nextBg, clampRect, serializeState, parseState, wasPersistedOpen, setWindowStorage } from './window-chrome.js';
+import { nextBg, clampRect, serializeState, parseState, wasPersistedOpen, resolveStartOpen, setWindowStorage } from './window-chrome.js';
 
 describe('nextBg', () => {
   it('cycles solid -> dim -> transparent -> solid', () => {
@@ -58,6 +58,30 @@ describe('wasPersistedOpen', () => {
   it('returns false when the stored value is malformed JSON', () => {
     store.set('fpvwin_bad', 'not-json');
     expect(wasPersistedOpen('bad')).toBe(false);
+  });
+});
+
+describe('resolveStartOpen', () => {
+  it('non-persistOpen windows follow opts.startOpen (default closed)', () => {
+    expect(resolveStartOpen({}, {})).toBe(false);
+    expect(resolveStartOpen({ startOpen: true }, {})).toBe(true);
+    // saved.open is irrelevant when the window does not persist its open state
+    expect(resolveStartOpen({ startOpen: false }, { open: true })).toBe(false);
+  });
+
+  it('persistOpen HUD windows (no startOpen) default OPEN when unsaved', () => {
+    expect(resolveStartOpen({ persistOpen: true }, {})).toBe(true);
+  });
+
+  it('persistOpen eager panels with startOpen:false stay CLOSED when unsaved', () => {
+    expect(resolveStartOpen({ persistOpen: true, startOpen: false }, {})).toBe(false);
+  });
+
+  it('saved open/closed flag wins over the default for persistOpen windows', () => {
+    // saved-open restores even a default-closed panel
+    expect(resolveStartOpen({ persistOpen: true, startOpen: false }, { open: true })).toBe(true);
+    // saved-closed keeps a default-open panel hidden
+    expect(resolveStartOpen({ persistOpen: true }, { open: false })).toBe(false);
   });
 });
 
