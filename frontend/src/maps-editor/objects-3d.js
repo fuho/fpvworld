@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { createOrbitRig, pick, createTransformGizmo, ndcFromEvent } from '../edit-core/edit-core.js';
 import { addObject, removeObject, updateObject } from './map-doc.js';
-import { getActiveGenerator } from './palette.js';
+import { getActiveGenerator, generatorFn } from './palette.js';
 import { apply3d, save3d } from './camera-memory.js';
 
 // ---------------------------------------------------------------------------
@@ -31,6 +31,22 @@ const _objectGroups = new Map();
 
 let _selectedIndex = -1;   // doc.objects index of the selected object, or -1
 let _active = false;
+let _onSelectionChange = null;  // (index:number) => void — fired whenever selection changes (-1 = none)
+
+/**
+ * Register a callback fired whenever the selected object changes (e.g. a 3D
+ * canvas click, an outliner row click, or a delete). Receives the doc index,
+ * or -1 when nothing is selected. Used to keep the outliner / sidebar in sync.
+ * @param {(index:number) => void} cb
+ */
+export function setSelectionCallback(cb) {
+  _onSelectionChange = cb;
+}
+
+/** Current selected doc-object index, or -1. */
+export function getSelectedIndex() {
+  return _selectedIndex;
+}
 
 // ---------------------------------------------------------------------------
 // Public: set terrain mesh reference (shared with topdown.js)
@@ -38,6 +54,16 @@ let _active = false;
 
 export function setTerrainMesh(mesh) {
   _terrainMesh = mesh;
+}
+
+/**
+ * Keep the module's doc reference current even when the 3D scene isn't mounted
+ * (2D placement/delete go through this module too). Call whenever activeDoc
+ * changes (init / New / Load / resize).
+ * @param {import('./map-doc.js').MapDoc} doc
+ */
+export function setDoc(doc) {
+  _doc = doc;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +127,11 @@ export function init(container, doc, scene, camera, renderer) {
 
   // Add pointer drag to gizmo handles
   _wireGizmoDrag(renderer.domElement);
+
+  // Re-attach the gizmo to a selection carried over from 2D (entering 3D).
+  if (_selectedIndex >= 0 && _objectGroups.has(_selectedIndex)) {
+    _gizmo.attach(_objectGroups.get(_selectedIndex).group);
+  }
 
   return { dispose, setActive };
 }
@@ -191,6 +222,7 @@ export function setLeftDragOrbit(enabled) {
  * @returns {number | -1}  doc object index, or -1 on failure
  */
 export function placeObjectAt(position, doc, scene) {
+  _doc = doc;  // keep module ref current (2D placement path doesn't mount())
   const { getActiveGenerator } = _importPalette();
   const gen = getActiveGenerator();
   if (!gen) return -1;  // no generator selected
@@ -236,6 +268,29 @@ function _importPalette() {
  */
 export function registerPalette(palette) {
   _paletteImport = palette;
+}
+
+/**
+ * Public: re-spawn every object in the doc into the scene (e.g. after Load).
+ * Clears existing visuals first. Restores each object's yaw + scale.
+ * @param {import('./map-doc.js').MapDoc} doc
+ * @param {THREE.Scene} scene
+ */
+export function spawnFromDoc(doc, scene) {
+  clearObjects(scene);
+  _doc = doc;
+  if (!doc?.objects) return;
+  doc.objects.forEach((o, i) => {
+    const fn = generatorFn(o.generator) ?? (() => null);
+    // MapDoc → Three.js: x=east, y(up)=o.z, z(north)=-o.y
+    const pos = new THREE.Vector3(o.x, o.z, -o.y);
+    _spawnGroup(i, fn, pos, scene);
+    const entry = _objectGroups.get(i);
+    if (entry) {
+      entry.group.rotation.y = o.yaw ?? 0;
+      entry.group.scale.setScalar(o.scale ?? 1);
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -471,24 +526,68 @@ function _selectObject(docIndex) {
   const entry = _objectGroups.get(docIndex);
   if (entry && _gizmo) {
     _gizmo.attach(entry.group);
+  } else if (_gizmo && docIndex === -1) {
+    _gizmo.detach();
   }
+  _onSelectionChange?.(docIndex);
+}
+
+/**
+ * Public: select an object by doc index (e.g. from the outliner). Attaches the
+ * gizmo when a 3D scene is mounted; in 2D it just updates selection state.
+ * Pass -1 to clear the selection.
+ * @param {number} index
+ */
+export function selectObject(index) {
+  _selectObject(index);
+}
+
+/**
+ * Public: delete an object by doc index (e.g. from the outliner) and re-key the
+ * remaining groups. Safe to call in 2D (no mounted scene uses the caller scene).
+ * @param {number} index
+ */
+export function deleteObject(index) {
+  _deleteAt(index);
+}
+
+/**
+ * Public: frame the 3D orbit camera on a world point. No-op in 2D (the ortho
+ * camera is owned by topdown.js / main.js).
+ * @param {THREE.Vector3} worldPos
+ */
+export function focusOn(worldPos) {
+  if (!_orbitRig || !_camera || !worldPos) return;
+  _orbitRig.controls.target.copy(worldPos);
+  // Pull the camera to a sensible distance along its current view direction.
+  const dir = new THREE.Vector3().subVectors(_camera.position, worldPos);
+  const dist = Math.min(Math.max(dir.length(), 30), 300);
+  dir.setLength(dist);
+  _camera.position.copy(worldPos).add(dir);
+  _camera.lookAt(worldPos);
+  _orbitRig.controls.update?.();
 }
 
 function _deleteSelected() {
-  if (_selectedIndex === -1 || !_doc) return;
+  _deleteAt(_selectedIndex);
+}
 
-  const entry = _objectGroups.get(_selectedIndex);
+function _deleteAt(index) {
+  if (index === -1 || !_doc) return;
+
+  const entry = _objectGroups.get(index);
   if (entry) {
-    _scene.remove(entry.group);
-    _objectGroups.delete(_selectedIndex);
+    (_scene ?? entry.group.parent)?.remove(entry.group);
+    _objectGroups.delete(index);
   }
 
   if (_gizmo) _gizmo.detach();
-  removeObject(_doc, _selectedIndex);
+  removeObject(_doc, index);
 
   // Re-key the remaining groups since removeObject shifts indices
   _rebuildIndexMap();
   _selectedIndex = -1;
+  _onSelectionChange?.(-1);
 }
 
 /**

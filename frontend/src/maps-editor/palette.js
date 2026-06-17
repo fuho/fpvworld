@@ -121,6 +121,27 @@ export function getActiveGenerator() {
   return GENERATORS[_activeIndex];
 }
 
+/**
+ * Human-readable label for a generator id (e.g. 'square_gate' → 'Square Gate').
+ * Falls back to the raw id for unknown generators.
+ * @param {string} id
+ * @returns {string}
+ */
+export function generatorLabel(id) {
+  const g = GENERATORS.find(x => x.id === id);
+  return g ? g.label : (id ?? 'Object');
+}
+
+/**
+ * Generator function for an id (used to re-spawn saved objects on load).
+ * @param {string} id
+ * @returns {Function | null}
+ */
+export function generatorFn(id) {
+  const g = GENERATORS.find(x => x.id === id);
+  return g ? g.fn : null;
+}
+
 // ---------------------------------------------------------------------------
 // Public: dispose
 // ---------------------------------------------------------------------------

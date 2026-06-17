@@ -22,7 +22,7 @@ import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
 import { startTestFly, stopTestFly, registerRenderer } from './test-fly.js';
-import { createMap, toFile, fromFile, saveLocal, loadLocal } from './map-doc.js';
+import { createMap, toFile, fromFile, saveLocal, loadLocal, updateObject } from './map-doc.js';
 import { getState, setState, subscribe } from './editor-state.js';
 import { mountRail, unmountRail } from './tool-rail.js';
 import { mountInteraction, unmountInteraction } from './interaction.js';
@@ -31,6 +31,8 @@ import { resetMemory } from './camera-memory.js';
 import { initEditorMenuBar } from './editor-menu-bar.js';
 import { mountMapProperties, refreshMapProperties } from './map-properties.js';
 import { mountHelpPanel, toggleHelpPanel } from './help-panel.js';
+import { mountOutliner, refreshOutliner, setSelectedRow, objectDisplayName } from './object-outliner.js';
+import { generatorLabel } from './palette.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -110,6 +112,7 @@ export function init(opts = {}) {
   // -- Build initial terrain mesh --
   rebuild(activeDoc, scene);
   Objects3D.setTerrainMesh?.(getTerrainMesh());
+  Objects3D.setDoc?.(activeDoc);
 
   // -- Brush cursor (scene-level, works in both modes) --
   _brushCursor = createBrushCursor(scene);
@@ -196,6 +199,7 @@ export function init(opts = {}) {
     () => activeDoc,
     (doc, needsFullRebuild) => {
       activeDoc = doc;
+      Objects3D.setDoc?.(activeDoc);
       if (needsFullRebuild) {
         rebuild(doc, scene);
         _interaction?.updateDoc(doc);
@@ -204,6 +208,21 @@ export function init(opts = {}) {
       _updateStatus();
     },
   );
+
+  // -- Mount object outliner + wire selection/focus --
+  mountOutliner(
+    document.getElementById('object-outliner'),
+    () => activeDoc,
+    {
+      onSelect: (i) => Objects3D.selectObject?.(i),
+      onFocus:  (i) => _focusObject(i),
+      onRename: (i, name) => { updateObject(activeDoc, i, { name }); },
+      onDelete: (i) => { Objects3D.deleteObject?.(i); _updateStatus(); },
+    },
+  );
+  // Keep the outliner + sidebar in sync when selection changes from any source
+  // (3D canvas click, outliner row click, delete).
+  Objects3D.setSelectionCallback?.(_onObjectSelectionChange);
 
   // -- Mount help panel --
   mountHelpPanel(document.body);
@@ -240,6 +259,65 @@ function _applyOrbitMode() {
   Objects3D.setLeftDragOrbit?.(allowLeftOrbit);
 }
 
+/**
+ * Fired by objects-3d whenever the selected object changes (3D click, outliner
+ * row click, delete). Re-render the outliner (the doc may have gained/lost a
+ * row), highlight the selected row, and refresh the Selected Object sidebar.
+ */
+function _onObjectSelectionChange(index) {
+  refreshOutliner();
+  setSelectedRow(index);
+  _updateObjectProps(index);
+}
+
+/** Re-create the 3D visuals for every object in the doc (after Load). */
+function _respawnObjects() {
+  Objects3D.spawnFromDoc?.(activeDoc, scene);
+  Objects3D.setTerrainMesh?.(getTerrainMesh());
+}
+
+/** Frame the active camera on the object at `index`. */
+function _focusObject(index) {
+  const obj = activeDoc?.objects?.[index];
+  if (!obj) return;
+  // MapDoc → Three.js: x=east, y(up)=obj.z, z(north)=-obj.y
+  const wx = obj.x, wy = obj.z, wz = -obj.y;
+  if (mode === '2d') {
+    const cam = TopDown.getCamera?.();
+    if (cam) {
+      cam.position.x = wx;
+      cam.position.z = wz;
+      cam.lookAt(wx, 0, wz);
+      cam.updateProjectionMatrix();
+    }
+  } else {
+    Objects3D.focusOn?.(new THREE.Vector3(wx, wy, wz));
+  }
+}
+
+/** Populate the Selected Object sidebar with the object's type + position. */
+function _updateObjectProps(index) {
+  const el = document.getElementById('object-props');
+  if (!el) return;
+  const obj = activeDoc?.objects?.[index];
+  if (!obj) { el.textContent = '—'; return; }
+  el.innerHTML = '';
+  const lines = [
+    objectDisplayName(obj, index),
+    `type: ${generatorLabel(obj.generator)}`,
+    `pos: ${obj.x.toFixed(1)}, ${obj.y.toFixed(1)}, ${obj.z.toFixed(1)}`,
+    `yaw: ${(obj.yaw ?? 0).toFixed(2)} · scale: ${(obj.scale ?? 1).toFixed(2)}`,
+  ];
+  lines.forEach((t, i) => {
+    const d = document.createElement('div');
+    d.style.cssText = i === 0
+      ? 'color:#c9d1d9;font-size:12px;'
+      : 'color:#6e7681;font-size:11px;';
+    d.textContent = t;
+    el.appendChild(d);
+  });
+}
+
 function _mountInteraction(container) {
   unmountInteraction();
   const cam = mode === '2d' ? TopDown.getCamera() : Objects3D.getCamera();
@@ -269,6 +347,9 @@ function _mountInteraction(container) {
       onObjectPlace: mode === '2d' ? (worldPt) => {
         const index = Objects3D.placeObjectAt?.(worldPt, activeDoc, scene);
         if (index !== undefined && index >= 0) {
+          // Select the new object → fires the selection callback which
+          // refreshes the outliner, highlights the row, and updates the sidebar.
+          Objects3D.selectObject?.(index);
           _updateStatus();  // refresh object count in status bar
         }
       } : null,
@@ -338,6 +419,7 @@ function _wireToolbar(container) {
     activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
     resetMemory();
     rebuild(activeDoc, scene);
+    Objects3D.setDoc?.(activeDoc);
     Objects3D.clearObjects(scene);
     _interaction?.updateDoc(activeDoc);
     _interaction?.updateTerrain(getTerrainMesh());
@@ -347,6 +429,9 @@ function _wireToolbar(container) {
       _mountInteraction(container);
     }
     refreshMapProperties(activeDoc);
+    refreshOutliner();
+    setSelectedRow(-1);
+    _updateObjectProps(-1);
     _updateStatus();
   });
 
@@ -374,6 +459,7 @@ function _wireToolbar(container) {
     fromFile(file).then(doc => {
       activeDoc = doc;
       rebuild(activeDoc, scene);
+      Objects3D.setDoc?.(activeDoc);
       Objects3D.clearObjects(scene);
       _interaction?.updateDoc(activeDoc);
       _interaction?.updateTerrain(getTerrainMesh());
@@ -383,6 +469,11 @@ function _wireToolbar(container) {
         _mountInteraction(container);
       }
       refreshMapProperties(activeDoc);
+      // Re-spawn loaded objects into the scene, then sync the outliner.
+      _respawnObjects();
+      refreshOutliner();
+      setSelectedRow(-1);
+      _updateObjectProps(-1);
       _updateStatus();
     }).catch(err => {
       console.error('[maps-editor] load failed:', err);
