@@ -8,6 +8,7 @@
 import { createTree, createRocks } from '../assets/nature.js';
 import { createBuilding, createContainer } from '../assets/structures.js';
 import { createSquareGate, createHoopGate, createFlagPylon } from '../assets/race.js';
+import { createCrate, createFence, createLampPost, createTyreStack } from '../assets/props.js';
 
 // ---------------------------------------------------------------------------
 // Generator registry
@@ -21,6 +22,10 @@ const GENERATORS = [
   { id: 'square_gate', fn: createSquareGate,  label: 'Square Gate'  },
   { id: 'hoop_gate',   fn: createHoopGate,    label: 'Hoop Gate'    },
   { id: 'flag_pylon',  fn: createFlagPylon,   label: 'Flag Pylon'   },
+  { id: 'crate',       fn: createCrate,       label: 'Crate'        },
+  { id: 'fence',       fn: createFence,       label: 'Fence'        },
+  { id: 'lamp_post',   fn: createLampPost,    label: 'Lamp Post'    },
+  { id: 'tyre_stack',  fn: createTyreStack,   label: 'Tyre Stack'   },
 ];
 
 // ---------------------------------------------------------------------------

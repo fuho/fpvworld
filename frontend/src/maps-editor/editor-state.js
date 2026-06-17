@@ -6,7 +6,7 @@
  *
  * Shape:
  *   tool             : 'select' | 'raise' | 'lower' | 'flatten' | 'smooth'
- *                      | 'plateau' | 'zone' | 'object'
+ *                      | 'plateau' | 'zone' | 'object' | 'scatter'
  *   brushRadius      : number  (grid cells)
  *   brushStrength    : number  (0.05–1.0, per-stamp amount / lerp rate)
  *   brushFalloff     : number  (0.5–4.0, exponent p in 1-(d/r)^p; higher = harder edge)
@@ -14,6 +14,8 @@
  *   zone             : number  (ZONE enum value)
  *   mode             : '2d' | '3d'
  *   snap             : boolean
+ *   scatterRadius    : number  (world metres — scatter brush disc radius)
+ *   scatterDensity   : number  (points per m² inside the disc)
  *
  * Usage:
  *   import { getState, setState, subscribe } from './editor-state.js';
@@ -34,6 +36,8 @@ const _state = {
   zone:              0,
   mode:              '2d',
   snap:              false,
+  scatterRadius:     20,
+  scatterDensity:    0.02,
 };
 
 // ---------------------------------------------------------------------------

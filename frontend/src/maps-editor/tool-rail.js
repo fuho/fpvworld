@@ -30,6 +30,7 @@ const TOOLS = [
   { id: 'plateau', label: 'Plateau',    key: 'P', icon: '◳' },
   { id: 'zone',    label: 'Zone Paint', key: 'Z', icon: '▣' },
   { id: 'object',  label: 'Objects',    key: 'O', icon: '+' },
+  { id: 'scatter', label: 'Scatter',    key: 'X', icon: '⁘' },
 ];
 
 const ZONE_NAMES = ['Grass', 'Sand', 'Water', 'Gravel', 'Rocks'];
@@ -206,6 +207,34 @@ export function mountRail(container) {
   zWrap.appendChild(zSel);
   _rail.appendChild(zWrap);
 
+  // ── Scatter controls (radius + density) ──────────────────────────────────
+  // Shown only when the scatter tool is active.
+  const scatterSep = document.createElement('hr');
+  scatterSep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
+  _rail.appendChild(scatterSep);
+
+  const sRadGroup = _makeSliderGroup('SC RADIUS', 2, 80, 1, getState().scatterRadius, v => {
+    setState({ scatterRadius: v });
+  });
+  sRadGroup.dataset.editorUi = '1';
+  sRadGroup.title = 'Scatter brush radius (metres)';
+  _rail.appendChild(sRadGroup);
+
+  const sDenGroup = _makeSliderGroup('DENSITY', 0.005, 0.2, 0.005, getState().scatterDensity, v => {
+    setState({ scatterDensity: v });
+  });
+  sDenGroup.dataset.editorUi = '1';
+  sDenGroup.title = 'Scatter density (objects per m²)';
+  _rail.appendChild(sDenGroup);
+
+  // Group scatter-only controls for easy show/hide
+  const scatterControls = [scatterSep, sRadGroup, sDenGroup];
+  const setScatterVisible = (vis) => {
+    scatterControls.forEach(el => { el.style.display = vis ? '' : 'none'; });
+  };
+  // Hide by default; shown when scatter tool becomes active
+  setScatterVisible(getState().tool === 'scatter');
+
   // ── Sync rail to state changes ────────────────────────────────────────────
   _unsub = subscribe(state => {
     // Update tool button active styles
@@ -230,6 +259,8 @@ export function mountRail(container) {
     if (document.activeElement !== tInput && Number(tInput.value) !== state.brushTargetHeight) {
       tInput.value = String(state.brushTargetHeight);
     }
+    // Show/hide scatter controls
+    setScatterVisible(state.tool === 'scatter');
   });
 
   // Trigger initial render

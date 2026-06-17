@@ -35,6 +35,7 @@ import {
   applySetHeightBrush,
   applyZoneBrush,
 } from './topdown.js';
+import { computeScatterPoints } from './scatter.js';
 
 // ---------------------------------------------------------------------------
 // Module-scope state
@@ -58,6 +59,7 @@ let _onCursor  = null;  // optional (col, row, hit) => void cursor callback
 let _onOrbitEnable  = null;  // () => void — called to re-enable orbit after painting
 let _onOrbitDisable = null;  // () => void — called to disable orbit when painting starts
 let _onObjectPlace  = null;  // (worldPoint: THREE.Vector3) => void — object-tool click
+let _onScatterPlace = null;  // (worldPoint: THREE.Vector3, points: {x,z,yaw,scale}[]) => void
 
 const _rc = new THREE.Raycaster();
 
@@ -81,6 +83,7 @@ let _lastMoveEvent = null;
  * @param {Function}         [opts.onOrbitDisable]  () => void — disable 3D orbit when painting
  * @param {Function}         [opts.onOrbitEnable]   () => void — re-enable 3D orbit after painting
  * @param {Function}         [opts.onObjectPlace]   (worldPoint: THREE.Vector3) => void
+ * @param {Function}         [opts.onScatterPlace]  (worldPoint: THREE.Vector3, points) => void
  * @returns {{ updateCamera, updateDoc, updateTerrain, dispose }}
  */
 export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocChanged, opts = {}) {
@@ -96,6 +99,7 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   _onOrbitDisable = opts.onOrbitDisable ?? null;
   _onOrbitEnable  = opts.onOrbitEnable  ?? null;
   _onObjectPlace  = opts.onObjectPlace  ?? null;
+  _onScatterPlace = opts.onScatterPlace ?? null;
 
   // Suppress the browser context menu (right/middle are reserved for 3D orbit).
   function onContextMenu(e) { e.preventDefault(); }
@@ -107,7 +111,7 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
     if (e.button !== 0) return;
 
     const { tool } = getState();
-    const isPaintTool = tool !== 'select' && tool !== 'object';
+    const isPaintTool = tool !== 'select' && tool !== 'object' && tool !== 'scatter';
     // In 3D mode with a paint tool, disable orbit so left-drag paints, not rotates.
     if (isPaintTool) _onOrbitDisable?.();
 
@@ -217,6 +221,7 @@ export function unmountInteraction() {
   _onOrbitEnable  = null;
   _onOrbitDisable = null;
   _onObjectPlace  = null;
+  _onScatterPlace = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,6 +369,17 @@ function _handlePointer(e, cachedHit) {
       if (_painting && _onObjectPlace) {
         _onObjectPlace(hit.point);
         // Prevent repeat fires while dragging after click
+        _painting = false;
+      }
+      return;
+    }
+    if (tool === 'scatter') {
+      // Scatter tool: compute spread points and call back once per click
+      if (_painting && _onScatterPlace) {
+        const { scatterRadius, scatterDensity } = getState();
+        const seed = Math.floor(Math.random() * 0xffffffff);
+        const pts = computeScatterPoints(hit.point.x, hit.point.z, scatterRadius, scatterDensity, seed);
+        _onScatterPlace(hit.point, pts);
         _painting = false;
       }
       return;
