@@ -59,6 +59,8 @@ export const EvalType = {
   HOVER_HOLD: 'hover_hold',    // keep the drone inside a target box for N seconds
   GATE_PASS: 'gate_pass',      // fly through N gates within a time limit
   SPEED_BURST: 'speed_burst',  // sustain speed above threshold for N seconds
+  YAW_SPIN: 'yaw_spin',        // hover in box AND accumulate full yaw rotations
+  WAYPOINT_RUN: 'waypoint_run', // visit N waypoints in sequence within time limit
 };
 
 /// The complete ordered stage list. Each stage is self-contained data.
@@ -132,6 +134,74 @@ export const DRILL_STAGES = [
       'Push forward stick in Acro mode for maximum acceleration.',
       'Pick a long straight line — turns bleed speed.',
       'Full throttle into the wind gives less airspeed than flying with it.',
+    ],
+  },
+  {
+    id: 'yaw_spin_1',
+    title: 'Yaw Spin',
+    brief: 'Stay inside the hover box and spin 2 full rotations (720°) without drifting out.',
+    evalType: EvalType.YAW_SPIN,
+    params: {
+      targetAltM: 2.0,
+      boxHalfM: { x: 1.5, y: 1.5, z: 1.0 },
+      requiredRotations: 2,          // full 360° rotations needed
+      penaltyDegPerMs: 90 / 1000,    // drift penalty: lose 90°/s of spin progress while off-target
+      timeLimitMs: 45000,
+    },
+    tiers: { gold: 10000, silver: 20000, bronze: 35000 },
+    tips: [
+      'Keep throttle steady — yaw input on most quads does not affect altitude in Angle mode.',
+      'Slow, smooth yaw lets you keep position; fast spins cause drift.',
+      'Pre-trim your hover throttle before starting to spin.',
+    ],
+  },
+  {
+    id: 'waypoint_run_1',
+    title: 'Waypoint Run',
+    brief: 'Visit 4 waypoints in order. Fly within 3 m of each marker to check it off.',
+    evalType: EvalType.WAYPOINT_RUN,
+    params: {
+      // Waypoints in physics frame (x right, y forward, z up). Laid out as a
+      // rough square around the spawn point so any spawn works.
+      waypoints: [
+        { x:  8, y:  8, z: 2.5 },
+        { x: -8, y:  8, z: 2.5 },
+        { x: -8, y: -8, z: 2.5 },
+        { x:  8, y: -8, z: 2.5 },
+      ],
+      captureRadiusM: 3.0,   // must get within this radius of each waypoint
+      timeLimitMs: 60000,
+    },
+    tiers: { gold: 18000, silver: 30000, bronze: 50000 },
+    tips: [
+      'Watch the distance readout — you need to pass within 3 m of each marker.',
+      'The waypoints unlock in order; you cannot skip ahead.',
+      'Smooth banking turns between waypoints are faster than full stops.',
+    ],
+  },
+  {
+    id: 'waypoint_run_2',
+    title: 'Figure Eight',
+    brief: 'Complete a figure-eight: visit 6 waypoints forming two loops, in order.',
+    evalType: EvalType.WAYPOINT_RUN,
+    params: {
+      // Two overlapping circles of 3 waypoints each — a figure-eight at 2.5 m AGL.
+      waypoints: [
+        { x:  6, y:  0, z: 2.5 },   // right loop — far
+        { x: 10, y:  5, z: 2.5 },   // right loop — top
+        { x:  0, y:  0, z: 2.5 },   // crossover
+        { x: -6, y:  0, z: 2.5 },   // left loop — far
+        { x: -10, y: -5, z: 2.5 },  // left loop — bottom
+        { x:  0, y:  0, z: 2.5 },   // crossover return
+      ],
+      captureRadiusM: 3.5,
+      timeLimitMs: 90000,
+    },
+    tiers: { gold: 25000, silver: 45000, bronze: 75000 },
+    tips: [
+      'The crossover points are shared — you must pass through them twice.',
+      'Carry speed through the loops — the figure-eight rewards flowing lines.',
+      'Altitude discipline is key; wandering up/down wastes time on each pass.',
     ],
   },
 ];
@@ -323,6 +393,159 @@ export function evaluateSpeedBurst(state, params, progress, dtMs) {
   };
 }
 
+/// Evaluate a yaw-spin drill: accumulate full 360° rotations while staying
+/// inside the hover box. Progress is measured in accumulated yaw degrees.
+/// Leaving the box bleeds spin progress at `penaltyDegPerMs` deg/ms so the
+/// pilot is punished for drifting but can recover.
+///
+/// state must include:
+///   state.onTarget      — boolean: drone COG inside box (computed via isInsideHoverBox)
+///   state.yawRateDegSec — instantaneous yaw rate in degrees/second (absolute value OK
+///                         when rotation direction does not matter; signed if the caller
+///                         wants direction-locked spin future extension)
+///   state.crashed       — boolean
+///
+/// params: { requiredRotations, penaltyDegPerMs, timeLimitMs, boxHalfM, targetAltM }
+/// progress: { elapsedMs, accumulatedDeg, inBand }
+/// returns: { status, accumulatedDeg, requiredDeg, elapsedMs, inBand, fraction }
+export function evaluateYawSpin(state, params, progress, dtMs) {
+  const { requiredRotations, penaltyDegPerMs = 90 / 1000, timeLimitMs } = params;
+  const requiredDeg = requiredRotations * 360;
+
+  progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+  progress.accumulatedDeg = progress.accumulatedDeg || 0;
+
+  const failResult = () => ({
+    status: 'fail',
+    accumulatedDeg: progress.accumulatedDeg,
+    requiredDeg,
+    elapsedMs: progress.elapsedMs,
+    inBand: false,
+    fraction: Math.min(1, progress.accumulatedDeg / requiredDeg),
+  });
+
+  if (state.crashed) return failResult();
+  if (progress.elapsedMs >= timeLimitMs) return failResult();
+
+  const inBand = !!state.onTarget;
+  progress.inBand = inBand;
+
+  // Yaw rate provided by physics layer (deg/s, absolute value counts rotation).
+  const yawRateDegSec = typeof state.yawRateDegSec === 'number'
+    ? Math.abs(state.yawRateDegSec)
+    : 0;
+
+  if (inBand) {
+    // Accumulate rotation only while inside the box.
+    progress.accumulatedDeg += yawRateDegSec * (dtMs / 1000);
+  } else {
+    // Off-target: spin progress drains at penaltyDegPerMs (not a reset).
+    progress.accumulatedDeg = Math.max(
+      0,
+      progress.accumulatedDeg - penaltyDegPerMs * dtMs,
+    );
+  }
+
+  if (progress.accumulatedDeg >= requiredDeg) {
+    return {
+      status: 'pass',
+      accumulatedDeg: progress.accumulatedDeg,
+      requiredDeg,
+      elapsedMs: progress.elapsedMs,
+      inBand,
+      fraction: 1,
+    };
+  }
+
+  return {
+    status: 'active',
+    accumulatedDeg: progress.accumulatedDeg,
+    requiredDeg,
+    elapsedMs: progress.elapsedMs,
+    inBand,
+    fraction: Math.min(1, progress.accumulatedDeg / requiredDeg),
+  };
+}
+
+/// Evaluate a waypoint-run drill: visit each waypoint in sequence by flying
+/// within `captureRadiusM` of it. Only the CURRENT waypoint can be captured;
+/// the pilot must work through them in order.
+///
+/// state must include:
+///   state.position   — { x, y, z } drone position in physics frame
+///   state.crashed    — boolean
+///
+/// params: { waypoints: [{x,y,z}], captureRadiusM: number, timeLimitMs: number }
+/// progress: { elapsedMs, waypointIndex }
+///   waypointIndex — the index of the NEXT waypoint to capture (0-based)
+/// returns:
+///   { status, waypointIndex, totalWaypoints, distanceToNextM, elapsedMs, fraction }
+///   distanceToNextM is Infinity when all waypoints are captured (pass state).
+export function evaluateWaypointRun(state, params, progress, dtMs) {
+  const { waypoints, captureRadiusM, timeLimitMs } = params;
+  const totalWaypoints = waypoints.length;
+
+  progress.elapsedMs = (progress.elapsedMs || 0) + dtMs;
+  progress.waypointIndex = progress.waypointIndex || 0;
+
+  const failResult = (distanceToNextM = Infinity) => ({
+    status: 'fail',
+    waypointIndex: progress.waypointIndex,
+    totalWaypoints,
+    distanceToNextM,
+    elapsedMs: progress.elapsedMs,
+    fraction: Math.min(1, progress.waypointIndex / totalWaypoints),
+  });
+
+  if (state.crashed) return failResult();
+  if (progress.elapsedMs >= timeLimitMs) return failResult();
+
+  const pos = state.position || { x: 0, y: 0, z: 0 };
+
+  // Check if there is a current waypoint to capture.
+  if (progress.waypointIndex >= totalWaypoints) {
+    // All waypoints already captured — this frame arrived after pass was declared.
+    return {
+      status: 'pass',
+      waypointIndex: progress.waypointIndex,
+      totalWaypoints,
+      distanceToNextM: 0,
+      elapsedMs: progress.elapsedMs,
+      fraction: 1,
+    };
+  }
+
+  const target = waypoints[progress.waypointIndex];
+  const dx = (pos.x || 0) - target.x;
+  const dy = (pos.y || 0) - target.y;
+  const dz = (pos.z || 0) - target.z;
+  const distanceToNextM = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+  if (distanceToNextM <= captureRadiusM) {
+    progress.waypointIndex += 1;
+  }
+
+  if (progress.waypointIndex >= totalWaypoints) {
+    return {
+      status: 'pass',
+      waypointIndex: progress.waypointIndex,
+      totalWaypoints,
+      distanceToNextM: 0,
+      elapsedMs: progress.elapsedMs,
+      fraction: 1,
+    };
+  }
+
+  return {
+    status: 'active',
+    waypointIndex: progress.waypointIndex,
+    totalWaypoints,
+    distanceToNextM,
+    elapsedMs: progress.elapsedMs,
+    fraction: Math.min(1, progress.waypointIndex / totalWaypoints),
+  };
+}
+
 /// Top-level dispatch — call this from the game loop.
 /// Dispatches to the right evaluator by evalType.
 /// Returns the same shape as evaluateHoverHold (extended per-type if needed).
@@ -334,6 +557,10 @@ export function evaluateDrillObjective(evalType, state, params, progress, dtMs) 
       return evaluateGatePass(state, params, progress, dtMs);
     case EvalType.SPEED_BURST:
       return evaluateSpeedBurst(state, params, progress, dtMs);
+    case EvalType.YAW_SPIN:
+      return evaluateYawSpin(state, params, progress, dtMs);
+    case EvalType.WAYPOINT_RUN:
+      return evaluateWaypointRun(state, params, progress, dtMs);
     default:
       // Unknown eval type — treat as always-active (safe default for placeholders).
       return { status: 'active', holdMs: 0, elapsedMs: 0, inBand: false, fraction: 0 };
