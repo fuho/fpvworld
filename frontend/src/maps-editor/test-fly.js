@@ -10,6 +10,7 @@
  * easy to hover and unlikely to flip on the first throttle input.
  */
 
+import * as THREE from 'three';
 import { getSim } from '../wasm-bridge.js';
 import { toTerrainSpec } from './map-doc.js';
 
@@ -25,6 +26,8 @@ let _overlay = null;
 let _container = null;
 let _onStop = null;
 let _sim = null;
+let _droneMesh = null;   // simple visual proxy: two crossed boards + sphere body
+let _scene = null;       // THREE.Scene passed by caller
 
 // ---------------------------------------------------------------------------
 // Public: startTestFly
@@ -38,6 +41,46 @@ let _sim = null;
  * @param {HTMLElement} container  page container for the ESC overlay
  * @param {Function} onStop  called when the user presses Esc
  */
+/**
+ * Build a minimal drone visual proxy (frame cross + body sphere).
+ * No textures — just coloured MeshBasicMaterial so it works without lights.
+ */
+function _buildDroneMesh() {
+  const group = new THREE.Group();
+
+  // Body sphere
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0x19f0a5 }),
+  );
+  group.add(body);
+
+  // Two arm bars (X and Z axes)
+  const armMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const barGeo = new THREE.BoxGeometry(0.5, 0.04, 0.04);
+  const barX = new THREE.Mesh(barGeo, armMat);
+  const barZ = new THREE.Mesh(barGeo, armMat);
+  barZ.rotation.y = Math.PI / 2;
+  group.add(barX, barZ);
+
+  // Motor blobs at arm tips
+  const motorMat = new THREE.MeshBasicMaterial({ color: 0xff6600 });
+  const motorGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.04, 6);
+  const offsets = [
+    [  0.25, 0.03,  0    ],
+    [ -0.25, 0.03,  0    ],
+    [  0,    0.03,  0.25 ],
+    [  0,    0.03, -0.25 ],
+  ];
+  for (const [x, y, z] of offsets) {
+    const m = new THREE.Mesh(motorGeo, motorMat);
+    m.position.set(x, y, z);
+    group.add(m);
+  }
+
+  return group;
+}
+
 export async function startTestFly(doc, scene, container, onStop) {
   // Safeguard: stop any running fly session
   if (_rafId !== null) stopTestFly();
@@ -45,6 +88,7 @@ export async function startTestFly(doc, scene, container, onStop) {
   _container = container;
   _onStop = onStop;
   _sim = getSim();
+  _scene = scene;
 
   if (!_sim) {
     console.error('[test-fly] WASM sim not initialised — call initWasm() first');
@@ -76,6 +120,13 @@ export async function startTestFly(doc, scene, container, onStop) {
   } catch (e) {
     console.error('[test-fly] failed to spawn drone:', e);
     return;
+  }
+
+  // 3b. Add drone visual proxy to scene
+  if (_scene) {
+    _droneMesh = _buildDroneMesh();
+    _droneMesh.position.set(0, 10, 0);  // match spawn position (Three.js y = physics z)
+    _scene.add(_droneMesh);
   }
 
   // 4. ESC overlay
@@ -116,14 +167,21 @@ export async function startTestFly(doc, scene, container, onStop) {
       acc -= STEP;
     }
 
-    // Drone state readback — renderer.updateDrone is intentionally not called
-    // here because the Map Editor page doesn't own a Renderer instance.
-    // Visual feedback comes from the THREE scene the caller manages.
-    // A future pass can wire up renderer.updateDrone once the editor has one.
-    if (_droneId !== null) {
+    // Drone state readback — update the proxy mesh each frame
+    if (_droneId !== null && _droneMesh) {
       try {
-        /* const state = _sim.get_drone_state(_droneId); — available for HUD */
-      } catch { /* ignore */ }
+        const state = _sim.get_drone_state(_droneId);
+        if (state && state.position) {
+          const p = state.position;
+          // Physics frame: x east, y north, z up → Three.js: x, y=z, z=-y
+          _droneMesh.position.set(p.x, p.z, -p.y);
+        }
+        if (state && state.attitude_euler) {
+          const a = state.attitude_euler;
+          // attitude_euler: roll (x), pitch (y), yaw (z) in radians
+          _droneMesh.rotation.set(a.x, a.z, a.y, 'YXZ');
+        }
+      } catch { /* sim may be mid-reset */ }
     }
   }
 
@@ -146,6 +204,13 @@ export function stopTestFly() {
     try { _sim.remove_drone?.(_droneId); } catch { /* ignore */ }
     _droneId = null;
   }
+
+  // Remove drone visual proxy
+  if (_droneMesh && _scene) {
+    _scene.remove(_droneMesh);
+    _droneMesh = null;
+  }
+  _scene = null;
 
   if (_overlay && _overlay.parentElement) {
     _overlay.parentElement.removeChild(_overlay);
