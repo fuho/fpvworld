@@ -321,6 +321,21 @@ export class WasmSimulation {
         }
     }
     /**
+     * Replace the world terrain with one built from a TerrainSpec JSON produced
+     * by the map editor's `toTerrainSpec(doc)`.  The new terrain is fanned out
+     * to every live drone engine immediately, exactly as `set_river_segments` does.
+     * HARD RULE: does NOT call Terrain::generate or alter any physics constant.
+     * @param {string} spec_json
+     */
+    set_terrain_from_json(spec_json) {
+        const ptr0 = passStringToWasm0(spec_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_set_terrain_from_json(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Turtle (flip-over-after-crash) mode: while armed, stick deflection
      * spins the motor pair on that side in reverse to flip the craft back
      * upright. Toggle off and re-arm to fly away.
@@ -423,7 +438,7 @@ export function parse_blackbox(bytes) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg_Error_ef53bc310eb298a0: function(arg0, arg1) {
+        __wbg_Error_fdd633d4bb5dd76a: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
@@ -434,21 +449,21 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg___wbindgen_throw_1506f2235d1bdba0: function(arg0, arg1) {
+        __wbg___wbindgen_throw_ea4887a5f8f9a9db: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_new_ce1ab61c1c2b300d: function() {
+        __wbg_new_2e117a478906f062: function() {
             const ret = new Object();
             return ret;
         },
-        __wbg_new_d90091b82fdf5b91: function() {
+        __wbg_new_36e147a8ced3c6e0: function() {
             const ret = new Array();
             return ret;
         },
         __wbg_set_6be42768c690e380: function(arg0, arg1, arg2) {
             arg0[arg1] = arg2;
         },
-        __wbg_set_dca99999bba88a9a: function(arg0, arg1, arg2) {
+        __wbg_set_dc601f4a69da0bc2: function(arg0, arg1, arg2) {
             arg0[arg1 >>> 0] = arg2;
         },
         __wbindgen_cast_0000000000000001: function(arg0) {

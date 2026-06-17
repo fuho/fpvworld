@@ -197,6 +197,14 @@ impl Simulation {
         }
     }
 
+    /// Replace the world terrain and fan it out to every live drone engine.
+    pub fn set_terrain(&mut self, terrain: std::rc::Rc<crate::world::Terrain>) {
+        self.world.terrain = terrain.clone();
+        for drone in self.drones.values_mut() {
+            drone.engine.set_terrain(terrain.clone());
+        }
+    }
+
     pub fn remove_drone(&mut self, id: DroneId) -> Option<Drone> {
         self.bindings.retain(|b| b.drone_id != id);
         self.drones.remove(&id)
