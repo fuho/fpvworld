@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { createOrbitRig, pick, createTransformGizmo, ndcFromEvent } from '../edit-core/edit-core.js';
 import { addObject, removeObject, updateObject } from './map-doc.js';
 import { getActiveGenerator } from './palette.js';
+import { apply3d, save3d } from './camera-memory.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -61,6 +62,9 @@ export function init(container, doc, scene, camera, renderer) {
     maxDistance: 2000,
   });
 
+  // Restore saved camera position if returning from 2D
+  apply3d(_camera, _orbitRig.controls.target);
+
   // Gizmo — wire up drag interaction
   _gizmo = createTransformGizmo(scene, { size: 4 });
 
@@ -108,6 +112,10 @@ export function mount(container, doc, scene, camera, renderer) {
 }
 
 export function unmount() {
+  // Persist camera state for the next 3D mount
+  if (_camera && _orbitRig) {
+    save3d(_camera, _orbitRig.controls.target);
+  }
   if (_renderer) {
     _removeListeners(_renderer.domElement);
     _unwireGizmoDrag(_renderer.domElement);
