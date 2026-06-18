@@ -1,0 +1,101 @@
+{
+  "drone": "iFlight Nazgul5 V3",
+  "metrics_after": {
+    "pitch": {
+      "oscillations": 5.5,
+      "overshoot_pct": 48.8380208096212,
+      "rise_ms": 61.499999999965915,
+      "settle_ms": 263.49999999985397,
+      "ss_err_pct": 1.4363205739328588,
+      "step_count": 4
+    },
+    "roll": {
+      "oscillations": 8.0,
+      "overshoot_pct": 100.69798972470277,
+      "rise_ms": 0.0,
+      "settle_ms": 350.00000000011687,
+      "ss_err_pct": 30.067635551044248,
+      "step_count": 4
+    },
+    "yaw": {
+      "oscillations": 18.0,
+      "overshoot_pct": 64.87540280398251,
+      "rise_ms": 5.999999999999339,
+      "settle_ms": 349.99999999996146,
+      "ss_err_pct": 2.7243786643051493,
+      "step_count": 4
+    }
+  },
+  "metrics_before": {
+    "pitch": {
+      "oscillations": 8.5,
+      "overshoot_pct": 405.1646199333197,
+      "rise_ms": 2.4999999999986144,
+      "settle_ms": 350.9999999998055,
+      "ss_err_pct": 10.489300999306439,
+      "step_count": 2
+    },
+    "roll": {
+      "oscillations": 9.0,
+      "overshoot_pct": 614.2622681289496,
+      "rise_ms": 0.500000000000167,
+      "settle_ms": 350.00000000011687,
+      "ss_err_pct": 10.057048676421948,
+      "step_count": 4
+    },
+    "yaw": {
+      "oscillations": 35.0,
+      "overshoot_pct": 148.17804189248164,
+      "rise_ms": 3.9999999999995595,
+      "settle_ms": 145.9999999999839,
+      "ss_err_pct": 0.2175615026323019,
+      "step_count": 4
+    }
+  },
+  "objective": {
+    "after": 92.10923570197866,
+    "before": 280.00287944362736,
+    "iterations": 100
+  },
+  "original_pid": {
+    "pitch": {
+      "d": 5.0,
+      "ff": 395.0,
+      "i": 70.0,
+      "p": 36.0
+    },
+    "roll": {
+      "d": 5.0,
+      "ff": 395.0,
+      "i": 70.0,
+      "p": 36.0
+    },
+    "yaw": {
+      "d": 0.0,
+      "ff": 932.0,
+      "i": 367.0,
+      "p": 241.0
+    }
+  },
+  "profile": "smooth",
+  "tuned_pid": {
+    "pitch": {
+      "d": 3.984944562352438,
+      "ff": 466.1368264322576,
+      "i": 79.49665466494268,
+      "p": 41.91628583644677
+    },
+    "roll": {
+      "d": 1.1194357444498928,
+      "ff": 421.04554287478106,
+      "i": 83.02286138265211,
+      "p": 49.39851478860929
+    },
+    "yaw": {
+      "d": 0.0,
+      "ff": 920.7001879376935,
+      "i": 250.0,
+      "p": 150.0
+    }
+  }
+}
