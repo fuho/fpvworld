@@ -96,7 +96,16 @@ not doing less work — spend the savings on **more parallel units**, not idle t
 
 - **Run multiple Feature Managers concurrently by default.** Worktrees (§5) make this safe by
   construction — separate units touch separate trees, so there are no file conflicts. Start with
-  **3–5 concurrent units**; the harness caps real concurrency, so over-requesting just queues.
+  **4–6 concurrent units** (raised from 3–5 after the 2026-06-18 run finished well under the window
+  — we had time to spare); the harness caps real concurrency, so over-requesting just queues.
+  **Caveat learned that same run:** wider fan-out only adds throughput when discovery has a DEEP
+  enough queue of disjoint real work to fill the slots. Once the value well thins (see §3a), extra
+  teams just race for the same shallow backlog and produce padding — widen the fleet AND deepen
+  discovery together, never width alone.
+- **Measured cost (2026-06-18, calibrate pacing against this):** one wave ≈ **65k Director tokens**
+  (range 51–76k) + ~18k per independent verification ≈ **~4.6% of a 5h usage window** and ~14 min
+  wall-clock. So `N` sequential waves ≈ `N×4.6%` window; ~10 waves fit one window with margin.
+  Running waves concurrently (multiple Directors) spends the window faster — pace accordingly.
 - **Pace to the burn rate.** Each heartbeat, compare `% used` against the fraction of the window
   elapsed (`(now − window_start) / 5h`). If **% used << % elapsed**, you are under-pacing:
   **widen the fleet** — launch more concurrent units, run deeper discovery, add reviewer panels
@@ -125,6 +134,33 @@ and prioritize by value/risk. A discovery pass (delegate to Haiku/Sonnet) looks 
   core. **Research only — see §6a. Do not migrate autonomously.**
 
 Keep a prioritized queue in the LEDGER. Re-run discovery when the queue runs low.
+
+---
+
+## 3a. Diminishing returns — know when the well is dry (learned 2026-06-18)
+
+This is a **code-health** loop, biased to small/safe/verifiable diffs (§4). That bias means value
+depletes in a predictable order: **real bugs first** (highest value) → **dead-code/dup/DRY
+consolidation** → **clean pure-function extractions from god-files** → **coverage on genuinely
+untested logic** (lowest). The 2026-06-18 run hit the floor after ~30 units: 3 consecutive waves
+found ZERO real bugs, the remaining god-file clusters (e.g. renderer.js drone-mesh/ghost) were
+**class-bound with no clean pure seam**, and waves became almost entirely test-coverage fill.
+
+- **That is correct behavior, not failure** — the loop must NOT manufacture bugs or force unsafe
+  refactors to look busy. But coverage-only waves are **low marginal value per ~65k tokens** and
+  they *add* owner review burden.
+- **Detect it:** track per-wave outcomes in the LEDGER. Trigger = **2+ consecutive waves with no
+  verified real bug AND no clean extraction available**. The Director has ground truth here — when
+  it reports "the well is dry," believe it.
+- **When triggered, STOP padding and escalate up:** the Orchestrator should surface to the owner
+  that health-work is exhausted and recommend **(a) review/merge `auto/integration`→dev** to bank
+  the value and reset the baseline, then **(b)** only resume after new features land, OR **(c)**
+  broaden the mandate for the next run — the two highest-leverage broadenings are: a **feature
+  backlog** (this loop adds none), or explicit owner go-ahead for **contained god-file class
+  decomposition** (riskier than pure extraction, so currently avoided — needs a sign-off and extra
+  reviewers). JS→Rust stays human-gated (§6a).
+- **Don't burn a full window proving the well is dry** — once detected, one honest "dry" wave +
+  the recommendation beats five more coverage waves.
 
 ---
 
@@ -258,7 +294,8 @@ ORCHESTRATOR loop (THIN — you delegate everything operational):
 
 DIRECTOR sub-loop (what each short-lived Director runs — it owns ALL of this, not you):
   • assess ground truth (worktree/branch/baseline state) — trust nothing from memory
-  • maintain a POOL of 3–5 concurrent units (widen if under-pacing — §2a):
+  • maintain a POOL of 4–6 concurrent units (widen if under-pacing AND queue is deep — §2a;
+    if discovery is dry, do NOT widen — escalate per §3a):
       – free slot + shallow queue → run discovery (dedup vs done/in-flight/queue)
       – fill each slot with the highest-value queued unit whose FILE FOOTPRINT is DISJOINT
         from in-flight units (serialize same-module units)
