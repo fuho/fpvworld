@@ -72,14 +72,14 @@
   "avionics_power_w": 6.0,
   "fc": {
     "rates": {
-      "roll": { "curve": "actual", "rc_rate": 8, "rc_expo": 30, "super_rate": 80 },
-      "pitch": { "curve": "actual", "rc_rate": 8, "rc_expo": 30, "super_rate": 80 },
-      "yaw": { "curve": "actual", "rc_rate": 7, "rc_expo": 25, "super_rate": 50 }
+      "roll": { "curve": "actual", "rc_rate": 8, "rc_expo": 30, "super_rate": 90 },
+      "pitch": { "curve": "actual", "rc_rate": 8, "rc_expo": 30, "super_rate": 90 },
+      "yaw": { "curve": "actual", "rc_rate": 7, "rc_expo": 25, "super_rate": 70 }
     },
     "pid": {
-      "roll": { "p": 36.0, "i": 70.0, "d": 5.0, "ff": 395.0 },
-      "pitch": { "p": 36.0, "i": 70.0, "d": 5.0, "ff": 395.0 },
-      "yaw": { "p": 241.0, "i": 367.0, "d": 0.0, "ff": 932.0 }
+      "roll": { "p": 16.8, "i": 99.5, "d": 50.6, "ff": 156.4 },
+      "pitch": { "p": 16.8, "i": 99.5, "d": 50.6, "ff": 156.4 },
+      "yaw": { "p": 143.9, "i": 245.8, "d": 0.0, "ff": 1021.8 }
     },
     "airmode": true,
     "motor_idle": 0.05,
