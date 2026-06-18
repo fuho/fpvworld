@@ -116,6 +116,8 @@ function findButtons(el, acc = []) {
 
 let showFinishScreen;
 let hideFinishScreen;
+let computeSectorDeltas;
+let formatSectorDeltaRow;
 
 // Snapshot the globals installed by test-setup.js so we can restore them and
 // not leak our richer stubs into sibling test files.
@@ -127,6 +129,8 @@ async function loadModule() {
   const mod = await import('./finish-screen.js');
   showFinishScreen = mod.showFinishScreen;
   hideFinishScreen = mod.hideFinishScreen;
+  computeSectorDeltas = mod.computeSectorDeltas;
+  formatSectorDeltaRow = mod.formatSectorDeltaRow;
 }
 
 const baseResult = {
@@ -448,5 +452,151 @@ describe('leaderboard', () => {
     showFinishScreen({ ...baseResult, leaderboard: [] }, () => {});
     const text = allText(document.body.childNodes[0]);
     expect(text).not.toContain('LEADERBOARD');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeSectorDeltas — pure helper
+// ---------------------------------------------------------------------------
+
+describe('computeSectorDeltas', () => {
+  it('returns empty array for non-array inputs', () => {
+    expect(computeSectorDeltas(null, [1000])).toEqual([]);
+    expect(computeSectorDeltas([1000], null)).toEqual([]);
+    expect(computeSectorDeltas(undefined, undefined)).toEqual([]);
+  });
+
+  it('returns empty array when either input is empty', () => {
+    expect(computeSectorDeltas([], [1000])).toEqual([]);
+    expect(computeSectorDeltas([1000], [])).toEqual([]);
+  });
+
+  it('returns empty array when arrays have different lengths', () => {
+    expect(computeSectorDeltas([1000, 2000], [1000])).toEqual([]);
+  });
+
+  it('computes sector times from cumulative splits (3 sectors)', () => {
+    // current: 1.0s, 2.0s (1.0s sector), 3.0s (1.0s sector)
+    // pb:      1.1s, 2.2s (1.1s sector), 3.3s (1.1s sector)
+    const current = [1000, 2000, 3000];
+    const pb      = [1100, 2200, 3300];
+    const result  = computeSectorDeltas(current, pb);
+    expect(result.length).toBe(3);
+    // Sector 1: 1000 vs 1100 → sectorMs=1000, deltaMs=-100, faster=true
+    expect(result[0]).toEqual({ sector: 1, sectorMs: 1000, deltaMs: -100, faster: true });
+    // Sector 2: 1000 vs 1100 → sectorMs=1000, deltaMs=-100, faster=true
+    expect(result[1]).toEqual({ sector: 2, sectorMs: 1000, deltaMs: -100, faster: true });
+    // Sector 3: 1000 vs 1100 → sectorMs=1000, deltaMs=-100, faster=true
+    expect(result[2]).toEqual({ sector: 3, sectorMs: 1000, deltaMs: -100, faster: true });
+  });
+
+  it('marks sectors slower than PB as faster=false and positive deltaMs', () => {
+    // current[0]=1200 vs pb[0]=1000 → slower by 200ms
+    const result = computeSectorDeltas([1200], [1000]);
+    expect(result[0].faster).toBe(false);
+    expect(result[0].deltaMs).toBe(200);
+  });
+
+  it('marks sectors equal to PB as faster=false and deltaMs=0', () => {
+    const result = computeSectorDeltas([1000], [1000]);
+    expect(result[0].faster).toBe(false);
+    expect(result[0].deltaMs).toBe(0);
+  });
+
+  it('handles single-sector course (1 gate)', () => {
+    const result = computeSectorDeltas([5000], [5500]);
+    expect(result.length).toBe(1);
+    expect(result[0]).toEqual({ sector: 1, sectorMs: 5000, deltaMs: -500, faster: true });
+  });
+
+  it('sector numbers are 1-based', () => {
+    const result = computeSectorDeltas([1000, 2000], [1000, 2000]);
+    expect(result.map((r) => r.sector)).toEqual([1, 2]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// formatSectorDeltaRow — pure helper
+// ---------------------------------------------------------------------------
+
+describe('formatSectorDeltaRow', () => {
+  it('formats a faster sector correctly', () => {
+    const row = { sector: 2, sectorMs: 1000, deltaMs: -500, faster: true };
+    const str = formatSectorDeltaRow(row);
+    // Must mention sector number, formatted time, and negative delta
+    expect(str).toContain('S2:');
+    expect(str).toContain('-0.500');
+  });
+
+  it('formats a slower sector correctly', () => {
+    const row = { sector: 1, sectorMs: 1500, deltaMs: 300, faster: false };
+    const str = formatSectorDeltaRow(row);
+    expect(str).toContain('S1:');
+    expect(str).toContain('+0.300');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sector splits DOM rendering
+// ---------------------------------------------------------------------------
+
+describe('sector splits section', () => {
+  it('renders SECTOR SPLITS header and rows when both current and pb splits present', () => {
+    const splits = { current: [1000, 2000, 3000], pb: [1100, 2200, 3300] };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).toContain('SECTOR SPLITS');
+    expect(text).toContain('S1:');
+    expect(text).toContain('S2:');
+    expect(text).toContain('S3:');
+  });
+
+  it('omits SECTOR SPLITS when splits is not provided', () => {
+    showFinishScreen({ ...baseResult }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).not.toContain('SECTOR SPLITS');
+  });
+
+  it('omits SECTOR SPLITS when splits.pb is empty (no prior PB)', () => {
+    const splits = { current: [1000, 2000], pb: [] };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).not.toContain('SECTOR SPLITS');
+  });
+
+  it('omits SECTOR SPLITS when current and pb have different lengths (layout mismatch)', () => {
+    const splits = { current: [1000, 2000, 3000], pb: [1000, 2000] };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).not.toContain('SECTOR SPLITS');
+  });
+
+  it('omits SECTOR SPLITS on a DNF even if splits are provided', () => {
+    const splits = { current: [1000, 2000], pb: [1100, 2200] };
+    showFinishScreen({ ...baseResult, dnf: true, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).not.toContain('SECTOR SPLITS');
+  });
+
+  it('shows faster sector delta in green (#00ff88) and slower in red (#ff4455)', () => {
+    // Sector 1: current faster (sectorMs=900 vs pb=1000 → delta=-100, green)
+    // Sector 2: current slower (sectorMs=1200 vs pb=1000 → delta=+200, red)
+    const splits = { current: [900, 2100], pb: [1000, 2000] };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const overlay = document.body.childNodes[0];
+    // Walk the tree to find the delta spans inside the sector section.
+    function findSpansWithColor(el, acc = []) {
+      if (el.tagName === 'SPAN' && el.style && el.style.color) acc.push(el);
+      for (const c of el.childNodes) findSpansWithColor(c, acc);
+      return acc;
+    }
+    const spans = findSpansWithColor(overlay);
+    // Filter to the two sector delta spans (the only color-coded spans in the tree).
+    const sectorDeltaSpans = spans.filter(
+      (s) => s.style.color === '#00ff88' || s.style.color === '#ff4455',
+    );
+    // At least one green span (faster S1) and one red span (slower S2).
+    expect(sectorDeltaSpans.some((s) => s.style.color === '#00ff88')).toBe(true);
+    expect(sectorDeltaSpans.some((s) => s.style.color === '#ff4455')).toBe(true);
   });
 });

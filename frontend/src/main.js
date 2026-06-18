@@ -832,6 +832,14 @@ function runFrame(now) {
           tiers: raceCourseTiers,
         };
 
+        // Sector splits: pass current-lap splits vs PB splits so the finish
+        // screen can show per-sector deltas. pbBefore.splits is the PB's
+        // cumulative gate times; snap.lastSplits is this lap's cumulative
+        // gate times. Both are available here; omit pb when no prior best.
+        const finishSplits = (pbBefore && Array.isArray(pbBefore.splits) && pbBefore.splits.length > 0)
+          ? { current: snap.lastSplits.slice(), pb: pbBefore.splits.slice() }
+          : undefined;
+
         showFinishScreen({
           lapMs: event.lapMs,
           isBest: event.isBest,
@@ -841,6 +849,7 @@ function runFrame(now) {
           leaderboard: topEntries,
           tiers: raceCourseTiers,
           courseCtx: finishCourseCtx,
+          splits: finishSplits,
         }, () => {
           raceFinished = false;
           race.reset();
