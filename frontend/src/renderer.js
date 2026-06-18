@@ -63,6 +63,14 @@ export class Renderer {
   static _ZERO3 = new THREE.Vector3();
   static _XAXIS = new THREE.Vector3(1, 0, 0);
   static _YAXIS = new THREE.Vector3(0, 1, 0);
+  // Scratch Color instances for setSunDate — reused via .set()/.copy() to
+  // eliminate per-call allocations (was: 6 new THREE.Color per call → now: 0).
+  static _SUN_WARM_WHITE = new THREE.Color(0xfff4e0); // horizon sun colour
+  static _SUN_ORANGE     = new THREE.Color(0xff9a40); // warm-horizon lerp target
+  static _MOON_BLUE      = new THREE.Color(0x8aa4d0); // night "moonlight"
+  static _SKY_NIGHT      = new THREE.Color(0x0b1026); // deep night sky
+  static _SKY_EMBER      = new THREE.Color(0xe08a52); // sunset ember
+  static _SKY_DAY        = new THREE.Color(0x87ceeb); // midday sky blue
 
   constructor(canvas) {
     this.canvas = canvas;
@@ -251,31 +259,40 @@ export class Renderer {
 
     // Direct sun: warm and weak at the horizon, bright white-ish high up;
     // a whisper of blue "moonlight" keeps night flyable.
-    const sunColor = new THREE.Color(0xfff4e0).lerp(new THREE.Color(0xff9a40), warmth);
-    const moonColor = new THREE.Color(0x8aa4d0);
+    // Reuse static scratch Color fields — no allocations per call.
+    const sunColor = Renderer._SUN_WARM_WHITE.set(0xfff4e0).lerp(Renderer._SUN_ORANGE.set(0xff9a40), warmth);
     // Poor-man's CSM: split the total sun intensity 50/50 between the near
     // and wide cascades so both cast real shadows.  Within 70 m both shadow
     // maps apply → full-depth shadows; beyond 70 m only the wide map applies
     // → half-depth shadows (fine at distance).  Total diffuse contribution
     // equals the original single-light value (0.08 + 1.3 * dayness).
     const totalSunIntensity = 0.08 + 1.3 * dayness;
-    const cascadeColor = dayness > 0.02 ? sunColor : moonColor;
-    this.sunLight.color.copy(cascadeColor);
+    if (dayness > 0.02) {
+      this.sunLight.color.copy(sunColor);
+      this.wideSunLight.color.copy(sunColor);
+    } else {
+      this.sunLight.color.set(0x8aa4d0);
+      this.wideSunLight.color.set(0x8aa4d0);
+    }
     this.sunLight.intensity = totalSunIntensity * 0.5;
-    this.wideSunLight.color.copy(cascadeColor);
     this.wideSunLight.intensity = totalSunIntensity * 0.5;
 
     this.hemiLight.intensity = 0.1 + 0.4 * dayness;
     this.ambientLight.intensity = 0.08 + 0.18 * dayness;
 
     // Sky: night -> sunset ember -> daylight blue.
-    const night = new THREE.Color(0x0b1026);
-    const ember = new THREE.Color(0xe08a52);
-    const day = new THREE.Color(0x87ceeb);
+    // Reset scratch fields to their fixed palette values before lerping
+    // (lerp mutates in place, so we must re-seed each call).
+    const night = Renderer._SKY_NIGHT.set(0x0b1026);
+    const ember = Renderer._SKY_EMBER.set(0xe08a52);
+    const day   = Renderer._SKY_DAY.set(0x87ceeb);
     const sky = elevationDeg < 0
       ? night.lerp(ember, t(-10, 0, elevationDeg) * 0.7)
       : ember.lerp(day, t(0, 18, elevationDeg));
-    this.scene.background = sky;
+    // Copy into the existing scene.background Color (do NOT replace the
+    // reference: scene.background would then point to a static scratch field
+    // that gets re-seeded on every call, corrupting the colour on the next tick).
+    this.scene.background.copy(sky);
     // The fog is the horizon; it has to dissolve into the same sky.
     if (this.scene.fog) this.scene.fog.color.copy(sky);
   }
