@@ -149,6 +149,8 @@ export const MENU = [
   ] },
   { title: 'Race', items: [
     { label: 'Select course & mode…', action: 'openCoursePicker' },
+    { label: 'Course guide (gate numbers / path)', action: 'toggleCourseViz',
+      active: () => (typeof window !== 'undefined' && !!window.fpvCourseViz?.visible) },
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },

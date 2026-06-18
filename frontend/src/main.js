@@ -40,6 +40,7 @@ import {
 } from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
+import { RaceCourseViz } from './race-course-viz.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
@@ -133,6 +134,9 @@ let lastTime = 0;
 let lastPredictionMs = 0;
 let ghost = null;          // race-your-ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
+let courseViz = null;      // race-course visualization (gate numbers / next-gate
+                           // highlight / directional arrow); disjoint overlay,
+                           // toggled by the user (see toggleCourseViz action)
 let _drillRace = null;     // dedicated gate tracker for an active gate-pass drill
                            // (decoupled from `race` so drills don't drive world-track
                            // lap scoring / PB saves — see runFrame training block)
@@ -241,6 +245,10 @@ async function main() {
   // drone position vs gate planes each frame (no gate-pass event on the Rust
   // side). Best lap is seeded per drone once the active drone is known.
   race = new RaceTracker(gates, null);
+  // Course visualization overlay (gate numbers, next-gate highlight, direction
+  // arrow). Starts hidden; the pilot toggles it (G / menu). Lives on the shared
+  // scene but owns its own objects, so it never touches renderer gate meshes.
+  courseViz = new RaceCourseViz(renderer.scene, gates, false);
   // Corner radar/minimap: cache the immovable gates + pad; init from terrain.
   minimapGates = gates;
   minimapPad = sim.get_launch_pad();
@@ -419,6 +427,7 @@ async function main() {
   window.fpvLoopState = loopState; // menu reads predictionHorizon for its live readout
   window.fpvGhost = ghost;
   window.fpvRace = race;
+  window.fpvCourseViz = courseViz; // race-course guide overlay (toggleCourseViz action)
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
 
@@ -468,6 +477,7 @@ async function main() {
     raceCourseTiers = tiers || null;
     raceModeConfig = modeConfig;
     race.setGates(gates);
+    courseViz?.setGates(gates); // re-skin numbers/colors/arrow for the new course
     minimapGates = gates;
     // Re-seed the PB for THIS course × the current drone (records are per
     // course, so switching courses must not inherit/overwrite another's best).
@@ -1051,6 +1061,17 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
   // weather.js's per-frame tick above via the shared module state snapshot).
   if (skyDome) skyDome.update(window.fpvWeatherState ?? null, frameDt);
   updateReplayPanel();    // keep scrubber + time readout in sync
+
+  // Race-course visualization: floating gate numbers, next-gate highlight, and
+  // a direction arrow. No-op while hidden. Driven by the live race tracker's
+  // next-gate pointer so the highlight/arrow advance as the pilot progresses;
+  // heavy re-skin only fires on a pointer change (see RaceCourseViz.update).
+  if (courseViz && courseViz.visible) {
+    const dronePosThree = activeState?.position
+      ? { x: activeState.position.x, y: activeState.position.z, z: -activeState.position.y }
+      : null;
+    courseViz.update(race ? race.nextGate : 0, now, dronePosThree);
+  }
 
   renderer.render();
   renderer.renderDebug();
