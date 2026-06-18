@@ -1303,6 +1303,7 @@ export class Renderer {
           else reject(new Error(`no mesh in prop_${n}blade.glb`));
         }, undefined, reject);
       }));
+      this._propGeometryCache.get(n).catch(() => { this._propGeometryCache.delete(n); });
     }
     return this._propGeometryCache.get(n);
   }
