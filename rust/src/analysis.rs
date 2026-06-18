@@ -11,9 +11,35 @@
 //! `DEFAULTS` exactly (see the design doc, §1.2).
 
 use crate::blackbox::BbFrame;
+use crate::filters::Pt1Filter;
 
 /// Axis indices in BF order.
 pub const AXES: [&str; 3] = ["roll", "pitch", "yaw"];
+
+/// Gyro low-pass cutoff (Hz) applied BEFORE step-response measurement.
+///
+/// The sim's raw gyro carries IMU broadband + propwash/frame-resonance noise
+/// (see `imu.rs`: ~0.5 deg/s broadband floor + a 180 Hz frame resonance). Read
+/// raw, that noise makes the analyzer count noise sign-changes as
+/// "oscillations" and pick noise spikes as "overshoot", so even known-flyable
+/// stock presets measure at 300-600% overshoot with 8-9 oscillations —
+/// physically impossible. Real Betaflight step-response analysis (and the
+/// in-app Step-Response view, which reads logged — already gyro-LPF'd — data)
+/// works on a SMOOTHED signal. We mirror that here.
+///
+/// 80 Hz is in the spirit of the FC's own D-term lowpass (the PID controller
+/// runs a ~100 Hz D-term PT1): low enough to reject the 180 Hz resonance and
+/// the broadband hash, high enough that a real ~40 Hz closed-loop rate-step
+/// (rise ~10-20 ms) passes through essentially untouched. A clean synthetic
+/// step (≤ a few Hz of content) is unaffected.
+pub const GYRO_LPF_HZ: f64 = 80.0;
+
+/// Light moving-average half-width (samples) for the NORMALIZED response before
+/// oscillation/settle detection. At the 1 kHz sim rate this 5-tap (±2) window
+/// is a ~1 ms smoother: it removes the last single-sample jitter that would
+/// otherwise re-trigger a band crossing or a sign flip, without measurably
+/// shifting overshoot/settle of any real response. 0 disables it.
+pub const RESPONSE_SMOOTH_HALFWIDTH: usize = 2;
 
 /// Detection/measurement tunables, in deg/s and seconds. Mirrors the JS
 /// `DEFAULTS` object byte-for-byte.
@@ -33,6 +59,15 @@ pub struct AnalysisOpts {
     pub settle_band: f64,
     /// Merge edges closer than this (s) into one event.
     pub max_step_gap_s: f64,
+    /// Oscillation deadband (fraction of the commanded step). The error must
+    /// swing OUTSIDE +/- this band on alternating sides to count as one
+    /// oscillation. Without it the counter tallies every micro-sign-flip of the
+    /// residual ripple/noise around the settled value — even a cleanly settled
+    /// response reads 8-14 "oscillations". A real ring peak is a sizeable
+    /// excursion, so we gate on the settle band. (BF/the design doc treat
+    /// "ringing" as >=3 *significant* overshoot-undershoot peaks, not raw sign
+    /// changes.)
+    pub osc_deadband: f64,
 }
 
 impl Default for AnalysisOpts {
@@ -45,6 +80,8 @@ impl Default for AnalysisOpts {
             flat_tolerance_deg_s: 40.0,
             settle_band: 0.05,
             max_step_gap_s: 0.05,
+            // Count a ring peak only when the error exceeds +/-10% of the step.
+            osc_deadband: 0.10,
         }
     }
 }
@@ -58,16 +95,49 @@ pub struct AxisTrace {
 }
 
 /// Pull one axis (0=roll, 1=pitch, 2=yaw) out of the raw frames.
+///
+/// The gyro is low-pass filtered (PT1 at [`GYRO_LPF_HZ`]) BEFORE it is handed
+/// to step detection / measurement, so the analyzer measures the craft's
+/// closed-loop response rather than IMU/propwash noise. The setpoint is left
+/// untouched (it is a clean command, and filtering it would smear the step
+/// edge used for detection and rise-time zeroing).
 pub fn extract_axis_trace(frames: &[BbFrame], axis: usize) -> AxisTrace {
     let mut t = Vec::with_capacity(frames.len());
     let mut sp = Vec::with_capacity(frames.len());
     let mut gyro = Vec::with_capacity(frames.len());
+    let mut lpf = Pt1Filter::new(GYRO_LPF_HZ);
+    let mut prev_t: Option<f64> = None;
     for f in frames {
+        let dt = match prev_t {
+            Some(pt) if f.time_s > pt => f.time_s - pt,
+            _ => 0.001,
+        };
+        prev_t = Some(f.time_s);
         t.push(f.time_s);
         sp.push(f.setpoint[axis]);
-        gyro.push(f.gyro[axis]);
+        gyro.push(lpf.apply(f.gyro[axis], dt));
     }
     AxisTrace { t, sp, gyro }
+}
+
+/// Centered moving-average smoother (half-width `h`). Returns a copy; `h == 0`
+/// is the identity. Endpoints use the available (clamped) window.
+fn smooth_centered(x: &[f64], h: usize) -> Vec<f64> {
+    if h == 0 || x.len() < 2 * h + 1 {
+        return x.to_vec();
+    }
+    let n = x.len();
+    let mut out = vec![0.0; n];
+    for i in 0..n {
+        let lo = i.saturating_sub(h);
+        let hi = (i + h).min(n - 1);
+        let mut s = 0.0;
+        for v in &x[lo..=hi] {
+            s += *v;
+        }
+        out[i] = s / ((hi - lo + 1) as f64);
+    }
+    out
 }
 
 /// Index of the first sample at or after time `tt`, searching from `from`.
@@ -215,14 +285,20 @@ pub fn measure_step(trace: &AxisTrace, step: &StepDescriptor, o: &AnalysisOpts) 
     }
 
     // Normalized response: 0 at the pre-step gyro, 1 at the commanded target.
-    let mut r = Vec::new();
+    // The gyro is already PT1-filtered (see `extract_axis_trace`); we then apply
+    // a light centered moving-average to the normalized response so a single
+    // residual jitter sample can't re-trigger an oscillation sign-flip or a
+    // settle-band crossing. A real response has no content at that scale, so
+    // overshoot/settle are unaffected.
+    let mut raw_r = Vec::new();
     let mut tt = Vec::new();
     let mut i = step.index;
     while i <= step.win_end {
-        r.push((gyro[i] - step.gyro_before) / commanded);
+        raw_r.push((gyro[i] - step.gyro_before) / commanded);
         tt.push(t[i] - step.t_start);
         i += 1;
     }
+    let r = smooth_centered(&raw_r, RESPONSE_SMOOTH_HALFWIDTH);
 
     // Rise time: first crossing of 0.1 to first crossing of 0.9.
     let mut t10 = f64::NAN;
@@ -259,10 +335,15 @@ pub fn measure_step(trace: &AxisTrace, step: &StepDescriptor, o: &AnalysisOpts) 
     let tail_start = ((r.len() as f64) * 0.8).floor() as usize;
     let ss_err_pct = (mean_range(&r, tail_start, r.len().saturating_sub(1)) - 1.0).abs() * 100.0;
 
-    // Ringing: sign changes of the error (r-1) after first reaching 0.9.
+    // Ringing: count significant error excursions (ring peaks) after the
+    // response first reaches 0.9. A peak counts only when the error leaves the
+    // +/- deadband on the OPPOSITE side from the last counted peak. This
+    // ignores the residual micro-ripple around the settled value (which a raw
+    // sign-change counter tallies as 8-14 phantom oscillations even on a clean,
+    // fast-settling step) and tracks true overshoot/undershoot ringing.
     let mut oscillations = 0.0;
     let mut started = false;
-    let mut prev_sign = 0.0;
+    let mut last_peak_sign = 0.0; // -1 / +1: side of the last counted excursion
     for k in 0..r.len() {
         if !started {
             if r[k] >= 0.9 {
@@ -271,12 +352,21 @@ pub fn measure_step(trace: &AxisTrace, step: &StepDescriptor, o: &AnalysisOpts) 
                 continue;
             }
         }
-        let sign = (r[k] - 1.0).signum() * if (r[k] - 1.0) == 0.0 { 0.0 } else { 1.0 };
-        if sign != 0.0 && prev_sign != 0.0 && sign != prev_sign {
-            oscillations += 1.0;
-        }
-        if sign != 0.0 {
-            prev_sign = sign;
+        let err = r[k] - 1.0;
+        // Only a swing beyond the deadband is a candidate ring peak.
+        let sign = if err > o.osc_deadband {
+            1.0
+        } else if err < -o.osc_deadband {
+            -1.0
+        } else {
+            0.0
+        };
+        if sign != 0.0 && sign != last_peak_sign {
+            // A new significant excursion on the opposite (or first) side.
+            if last_peak_sign != 0.0 {
+                oscillations += 1.0;
+            }
+            last_peak_sign = sign;
         }
     }
 
@@ -429,5 +519,82 @@ mod tests {
         let frames = synth_frames(40.0, |_dt| 40.0);
         let summary = analyze_axes(&frames, &AnalysisOpts::default())[0];
         assert_eq!(summary.step_count, 0, "40 deg/s step must be ignored");
+    }
+
+    /// Deterministic, repeatable "vibration": a sum of high-frequency tones well
+    /// above the gyro LPF cutoff. Stands in for IMU/propwash hash without an RNG.
+    fn vibration(dt: f64) -> f64 {
+        use std::f64::consts::TAU;
+        8.0 * (TAU * 220.0 * dt).sin()
+            + 5.0 * (TAU * 317.0 * dt).sin()
+            + 6.0 * (TAU * 410.0 * dt).cos()
+    }
+
+    #[test]
+    fn gyro_filter_rejects_high_freq_vibration_on_a_clean_step() {
+        // THE measurement-fix guard: a clean first-order rise buried under heavy
+        // high-frequency vibration must still measure as a clean step — no
+        // noise-driven overshoot, and ~0 oscillations. Pre-fix, the raw gyro
+        // made this read hundreds-of-percent overshoot with many oscillations.
+        let target = 300.0;
+        let tau = 0.020;
+        let frames = synth_frames(target, |dt| {
+            target * (1.0 - (-dt / tau).exp()) + vibration(dt)
+        });
+        let summary = analyze_axes(&frames, &AnalysisOpts::default())[0];
+        assert!(summary.step_count >= 1, "must detect the step under noise");
+        assert!(
+            summary.overshoot_pct < 15.0,
+            "vibration must not inflate overshoot, got {}%",
+            summary.overshoot_pct
+        );
+        assert!(
+            summary.oscillations <= 2.0,
+            "vibration must not be counted as ringing, got {} osc",
+            summary.oscillations
+        );
+    }
+
+    #[test]
+    fn cleanly_settled_step_reads_near_zero_oscillations() {
+        // A well-damped step that overshoots once then settles (zeta ~ 0.7)
+        // must read <=1 oscillation — the deadband counter must NOT tally the
+        // residual micro-ripple as ringing.
+        let target = 200.0;
+        let zeta = 0.7_f64;
+        let wn = 2.0 * std::f64::consts::PI * 30.0;
+        let wd = wn * (1.0 - zeta * zeta).sqrt();
+        let frames = synth_frames(target, |dt| {
+            let env = (-zeta * wn * dt).exp();
+            target * (1.0 - env * ((wd * dt).cos() + (zeta * wn / wd) * (wd * dt).sin()))
+        });
+        let summary = analyze_axes(&frames, &AnalysisOpts::default())[0];
+        assert!(summary.step_count >= 1);
+        assert!(
+            summary.oscillations <= 1.0,
+            "a cleanly-settled step should not read as ringing, got {}",
+            summary.oscillations
+        );
+    }
+
+    #[test]
+    fn sustained_ringing_still_counts_multiple_oscillations() {
+        // A lightly-damped step (zeta ~ 0.1) genuinely rings: the deadband
+        // counter must still report several oscillations (it must not be so
+        // aggressive that it hides real instability).
+        let target = 200.0;
+        let zeta = 0.1_f64;
+        let wn = 2.0 * std::f64::consts::PI * 20.0;
+        let wd = wn * (1.0 - zeta * zeta).sqrt();
+        let frames = synth_frames(target, |dt| {
+            let env = (-zeta * wn * dt).exp();
+            target * (1.0 - env * ((wd * dt).cos() + (zeta * wn / wd) * (wd * dt).sin()))
+        });
+        let summary = analyze_axes(&frames, &AnalysisOpts::default())[0];
+        assert!(
+            summary.oscillations >= 3.0,
+            "real ringing must still be counted, got {}",
+            summary.oscillations
+        );
     }
 }
