@@ -79,6 +79,10 @@ import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
+import {
+  getWaypointPositions, getActiveWaypointIndex, getWaypointCaptureRadius,
+  isInSpeedBurst,
+} from './training-viz.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 // --- Pure flight math helpers (no DOM / WASM / side-effects; vitest-safe) ---
@@ -541,7 +545,13 @@ function runFrame(now) {
   let _drillGatePassThisFrame = 0;
   // Tear down the drill tracker whenever no drill is running so the next drill
   // starts its gate count fresh.
-  if (!getActiveTrainingSession()) { _drillRace = null; _hoverCenter = null; renderer.hideHoverTarget(); }
+  if (!getActiveTrainingSession()) {
+    _drillRace = null;
+    _hoverCenter = null;
+    renderer.hideHoverTarget();
+    renderer.hideWaypointMarkers();
+    renderer.hideSpeedBurstIndicator();
+  }
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -868,13 +878,15 @@ function runFrame(now) {
         if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
       }
     }
-    // Hover drills: derive the per-frame on-target flag from a target box and
-    // render that box as a green ghost volume. The box is anchored at the spawn
-    // XY (captured on the first drill frame) and the configured altitude, so it
-    // sits right where the pilot lifts off. No collider is added — purely visual.
+    // Drill 3D markers: per-frame visualization for each drill type.
+    //   hover_hold   → green ghost box (existing; see below)
+    //   waypoint_run → cyan spheres at each waypoint; next target highlighted
+    //   speed_burst  → amber/green direction ring 12 m ahead of the drone
+    //   others       → all markers hidden
     let _hoverOnTarget = false;
     const _session = getActiveTrainingSession();
-    if (_session && _session.stage.evalType === 'hover_hold') {
+    const _drillType = _session?.stage?.evalType;
+    if (_session && _drillType === 'hover_hold') {
       const hp = _session.stage.params;
       const pos = activeState.position;
       // Guard: only anchor the hover center and evaluate on-target when position
@@ -887,11 +899,40 @@ function runFrame(now) {
         };
         _hoverOnTarget = isInsideHoverBox(pos, box);
         renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+        renderer.hideWaypointMarkers();
+        renderer.hideSpeedBurstIndicator();
       }
-    } else {
-      // A non-hover drill is active — make sure no stale box is showing.
+    } else if (_session && _drillType === 'waypoint_run') {
+      // WAYPOINT_RUN: show a sphere at each waypoint; highlight the next target.
       _hoverCenter = null;
       renderer.hideHoverTarget();
+      renderer.hideSpeedBurstIndicator();
+      const _waypoints = getWaypointPositions(_session);
+      const _nextIdx = getActiveWaypointIndex(_session);
+      const _captureR = getWaypointCaptureRadius(_session);
+      if (_waypoints.length > 0) {
+        renderer.showWaypointMarkers(_waypoints, _nextIdx, _captureR);
+      }
+    } else if (_session && _drillType === 'speed_burst') {
+      // SPEED_BURST: show a direction ring ahead of the drone so the pilot has
+      // a visual cue to chase.  No fixed target position exists for this drill;
+      // the ring tracks velocity direction in real-time.
+      _hoverCenter = null;
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      const _vel = activeState.linear_velocity;
+      const _drillInBurst = isInSpeedBurst(_session, speedMag(_vel));
+      // Derive forward direction from velocity; fall back to +y (world north).
+      const _forward = (_vel && (Math.abs(_vel.x) + Math.abs(_vel.y) + Math.abs(_vel.z)) > 0.5)
+        ? _vel
+        : null;
+      renderer.showSpeedBurstIndicator(activeState.position, _forward, _drillInBurst);
+    } else {
+      // No drill or drill type without a dedicated marker — ensure all markers hidden.
+      _hoverCenter = null;
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      renderer.hideSpeedBurstIndicator();
     }
     // Augment state for drill evaluators (gate-pass count + airspeed + hover
     // on-target are not on the raw physics state).
