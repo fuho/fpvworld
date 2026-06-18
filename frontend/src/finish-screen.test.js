@@ -356,6 +356,33 @@ describe('keydown handler', () => {
     hideFinishScreen();
     expect((window._listeners.keydown || []).length).toBe(0);
   });
+
+  // BUG: the keydown listener was registered with { once: true }. The handler
+  // returns early on bare modifier keys (Shift/Ctrl/Alt/Meta) WITHOUT dismissing,
+  // but { once: true } removes the listener after the very first keydown event —
+  // including an ignored modifier tap. Result: after a stray Shift/Ctrl press,
+  // the "press any key to continue" keyboard path is silently dead.
+  //
+  // The hand-rolled stub above does not honor { once: true }, so it masks this.
+  // Use a real EventTarget as `window` to exercise the actual browser semantics.
+  it('still dismisses on a real key after an ignored modifier tap (once:true regression)', () => {
+    const realWindow = new EventTarget();
+    // Preserve the few non-event-listener props finish-screen reads off window.
+    realWindow.fpvArmRace = undefined;
+    realWindow.fpvOpenCoursePicker = undefined;
+    global.window = realWindow;
+
+    const onDismiss = vi.fn();
+    showFinishScreen({ ...baseResult }, onDismiss);
+
+    // User taps Shift (must be ignored, no dismiss)…
+    realWindow.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Shift' }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // …then presses a real key — this MUST dismiss.
+    realWindow.dispatchEvent(Object.assign(new Event('keydown'), { key: 'a' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ---------------------------------------------------------------------------

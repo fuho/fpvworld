@@ -59,12 +59,16 @@ export function showFinishScreen(result, onDismiss) {
   container.appendChild(overlayEl);
 
   // Key handler — stored so we can remove it on programmatic hide.
+  // NOTE: must NOT use { once: true } — the handler ignores bare modifier keys
+  // (Shift/Ctrl/Alt/Meta), but { once: true } would remove the listener after
+  // that ignored tap, silently killing the keyboard-dismiss path. _cleanup()
+  // removes the listener explicitly on every exit, so we manage removal here.
   _keyHandler = (e) => {
     // Ignore modifier-only keys so a bare Shift/Ctrl tap doesn't close it.
     if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
     _dismiss(onDismiss);
   };
-  window.addEventListener('keydown', _keyHandler, { once: true });
+  window.addEventListener('keydown', _keyHandler);
 
   // Auto-dismiss after 8 s.
   _dismissTimer = setTimeout(() => _dismiss(onDismiss), AUTO_DISMISS_MS);
