@@ -747,6 +747,9 @@ function runFrame(now) {
       }
     }
 
+    // Guard: skip gate detection when position is missing (pre-arm / mid-crash
+    // frames). Feeding [0,0,0] could register a false gate pass at the origin.
+    if (activeState.position) {
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
     if (event.lapCompleted && !raceFinished) {
@@ -834,6 +837,7 @@ function runFrame(now) {
         });
       }
     }
+    } // end if (activeState.position) — race gate detection
 
     const snap = race.snapshot(now);
     updateRaceHud(snap, now);
@@ -856,9 +860,13 @@ function runFrame(now) {
     // the first drill frame and torn down at runFrame top when the drill ends.
     if (race && race.gates && race.gates.length) {
       if (!_drillRace) _drillRace = new RaceTracker(race.gates, null);
-      const gp = activeState.position;
-      const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
-      if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
+      // Guard: skip gate detection when position is missing (pre-arm / mid-crash
+      // frames). Feeding [0,0,0] could register a false gate pass at the origin.
+      if (activeState.position) {
+        const gp = activeState.position;
+        const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
+        if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
+      }
     }
     // Hover drills: derive the per-frame on-target flag from a target box and
     // render that box as a green ghost volume. The box is anchored at the spawn
@@ -869,13 +877,17 @@ function runFrame(now) {
     if (_session && _session.stage.evalType === 'hover_hold') {
       const hp = _session.stage.params;
       const pos = activeState.position;
-      if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
-      const box = {
-        cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
-        hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
-      };
-      _hoverOnTarget = isInsideHoverBox(pos, box);
-      renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+      // Guard: only anchor the hover center and evaluate on-target when position
+      // is available; skip without deferring so the box reappears on next frame.
+      if (pos) {
+        if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
+        const box = {
+          cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
+          hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
+        };
+        _hoverOnTarget = isInsideHoverBox(pos, box);
+        renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+      }
     } else {
       // A non-hover drill is active — make sure no stale box is showing.
       _hoverCenter = null;
@@ -939,8 +951,17 @@ function runFrame(now) {
   let activeDoppler = getDopplerFactor(activeDroneId);
   if (activeState) {
     const listener = renderer.getListenerPositionPhysics();
-    if (listener) {
-      activeDoppler = dopplerFactor(listener, activeState.position, activeState.linear_velocity, FLYBY_DOPPLER_DRAMA);
+    // Guard: skip Doppler computation when position or velocity is missing
+    // (pre-arm / mid-crash frames). dopplerFactor() returns 1 for null args but
+    // explicit guard here prevents passing undefined into the helper unintentionally.
+    if (listener && activeState.position && activeState.linear_velocity) {
+      // FLYBY_DOPPLER_DRAMA is the `exaggeration` (5th) arg, NOT listenerVel (4th):
+      // the listener (camera) is treated as stationary, and the 2.4× factor scales
+      // the radial-velocity term so flybys read dramatically. Previously passed as
+      // the 4th arg, where it landed in listenerVel (a vector slot) — `(2.4)?.x`
+      // resolved to undefined→0, so exaggeration silently stayed at its default 1
+      // and the documented ~2.4× drama never applied.
+      activeDoppler = dopplerFactor(listener, activeState.position, activeState.linear_velocity, null, FLYBY_DOPPLER_DRAMA);
     }
   }
   updateMotorAudio(activeState, activeConfig, activeDoppler);
