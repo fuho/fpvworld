@@ -124,6 +124,15 @@ function ensureCountdownEl() {
 // before the first lap update populates it.
 export function initRaceHud() { ensureEl(); }
 
+/// Reset per-race throttle timestamps so the first update of a new race renders
+/// immediately rather than being silently skipped if the previous race's last
+/// HUD tick happened within the throttle window.
+/// Called by main.js _armRace() on every new race start.
+export function resetRaceHud() {
+  lastUpdateMs = 0;
+  lastSectorUpdateMs = 0;
+}
+
 /// Announce a completed lap once (called by main.js when update() reports one).
 export function flashLap(lapMs, isBest) {
   const t = formatLapTime(lapMs);

@@ -42,7 +42,7 @@ import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
-  updateRaceHud, flashLap, initRaceHud,
+  updateRaceHud, flashLap, initRaceHud, resetRaceHud,
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
@@ -462,6 +462,7 @@ async function main() {
     race.reset();
     raceFinished = false;
     raceGhostBuffer = null;
+    resetRaceHud(); // zero throttle timestamps so first update renders immediately
     hideFinishScreen();
     // Tell the ghost controller which course we're on so it loads the right PB.
     ghost.setCourseName(courseName);
