@@ -32,7 +32,7 @@ import { EvalType, DRILL_STAGES, evaluateDrillObjective } from './training-eval.
 export { MEDAL_GLYPH, MEDAL_COLOR, medalFor, nextTierDelta } from './training-medals.js';
 
 // Internal aliases used by _showResult() below.
-import { medalFor, nextTierDelta, MEDAL_GLYPH } from './training-medals.js';
+import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training-medals.js';
 import { loadProfile } from './player-profile.js';
 
 
@@ -182,14 +182,23 @@ function _escHtml(str) {
 /// @param {Array} sequenceStatus — result from getDrillSequenceStatus(profile)
 ///   Each entry: { id: string, title: string, index: number, status: 'locked'|'next'|'completed' }
 /// @param {number} [currentStageIndex] — index of the currently active drill (-1 if none)
+/// @param {object} [profile] — player profile object ({ records: { [drillId]: { bestMs } } }).
+///   When provided, completed drills show their earned medal glyph (🥇/🥈/🥉) and color.
 /// @returns {string} HTML string safe to set as innerHTML inside a container div
 ///
 /// Each row shows: status icon (🔒 locked | ✓ completed | ▶ next), drill title,
-/// medal badge if completed, and a "▶ Start" button for the next available drill.
-export function buildDrillLadderHtml(sequenceStatus, currentStageIndex = -1) {
+/// medal badge if completed (with glyph when profile record exists), and a
+/// "▶ Start" button for the next available drill.
+export function buildDrillLadderHtml(sequenceStatus, currentStageIndex = -1, profile = null) {
   if (!Array.isArray(sequenceStatus) || sequenceStatus.length === 0) {
     return '<div class="tr-ladder-empty">No drills available</div>';
   }
+
+  // Build a lookup map from drill id → DRILL_STAGES entry so we can access tiers.
+  const stageByIdMap = new Map(DRILL_STAGES.map((s) => [s.id, s]));
+
+  // Extract records from the profile (null-safe).
+  const records = (profile && typeof profile.records === 'object') ? profile.records : {};
 
   const rows = sequenceStatus.map((entry) => {
     const isActive = entry.index === currentStageIndex;
@@ -207,10 +216,23 @@ export function buildDrillLadderHtml(sequenceStatus, currentStageIndex = -1) {
     else if (isCompleted) icon = '<span class="tr-drill-done" aria-label="completed">✓</span>';
     else icon = '<span class="tr-drill-next-icon" aria-label="next">▶</span>';
 
-    // Medal badge (shown for completed entries that have a medal record)
-    const medalBadge = isCompleted
-      ? `<span class="tr-drill-medal" data-drill-id="${safeId}"></span>`
-      : '';
+    // Medal badge — shown for completed entries.
+    // When the player profile has a record for this drill, resolve the actual
+    // medal tier and render the corresponding glyph (🥇/🥈/🥉) with its color.
+    // Falls back to an empty badge span if no record or no earned medal.
+    let medalBadge = '';
+    if (isCompleted) {
+      const drillRecord = records[entry.id];
+      const stage = stageByIdMap.get(entry.id);
+      const medal = (drillRecord && stage && typeof drillRecord.bestMs === 'number')
+        ? medalFor(drillRecord.bestMs, stage.tiers)
+        : null;
+      const glyphContent = medal
+        ? `<span aria-label="${medal} medal">${MEDAL_GLYPH[medal]}</span>`
+        : '';
+      const colorStyle = medal ? ` style="color:${MEDAL_COLOR[medal]}"` : '';
+      medalBadge = `<span class="tr-drill-medal tr-drill-medal-${medal ?? 'none'}"${colorStyle} data-drill-id="${safeId}">${glyphContent}</span>`;
+    }
 
     // CTA button — only on the next (unlocked, not yet completed) drill
     const ctaBtn = isNext
@@ -310,7 +332,7 @@ function _buildOverlay(stage) {
     profile = loadProfile() || { records: {} };
   } catch { /* ignore — fall back to empty profile */ }
   const seqStatus = getDrillSequenceStatus(profile);
-  const ladderHtml = buildDrillLadderHtml(seqStatus, stageIndex);
+  const ladderHtml = buildDrillLadderHtml(seqStatus, stageIndex, profile);
 
   const el = document.createElement('div');
   el.id = 'training-overlay';
