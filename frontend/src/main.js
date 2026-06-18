@@ -173,6 +173,7 @@ let hadController = false;
 
 function flashCrash() {
   const el = document.getElementById('crash-flash');
+  if (!el) return;
   el.classList.add('active');
   // Re-flow with full opacity, then let the CSS transition fade it out.
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('active')));
@@ -473,7 +474,8 @@ async function main() {
   // the picker modal (used by Retry and Next-course affordances).
   window.fpvArmRace = _armRace;
 
-  document.getElementById('loading').style.display = 'none';
+  const loadingEl = document.getElementById('loading');
+  if (loadingEl) loadingEl.style.display = 'none';
 
   // First-ever visit: pop the onboarding guide once (localStorage flag); later
   // visits stay quiet (reopen via the 'tutorial' role / TX switch).
