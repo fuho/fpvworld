@@ -13,6 +13,7 @@ import {
   applyFpvProjection,
   formatAspect,
 } from './fpv-camera-helpers.js';
+import { bodyBoxHeight } from './drone-mesh-helpers.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -1357,17 +1358,9 @@ export class Renderer {
     return formatAspect(this.cameras.fpv.userData.format);
   }
 
-  // Physics-matching body-box height: inverts the drag silhouettes
-  // (ax = d*h, ay = w*h, az = w*d) exactly like drone.rs body_box_m, with
-  // the same wheelbase-relative clamps and fallback.
+  // Thin wrapper — delegates to the importable pure function bodyBoxHeight().
   _bodyBoxHeight(config) {
-    const wb = config.frame.wheelbase_m;
-    const a = config.drag_areas_m2;
-    let h = wb * 0.12;
-    if (a && a[0] > 0 && a[1] > 0 && a[2] > 0) {
-      h = Math.sqrt((a[0] * a[1]) / a[2]);
-    }
-    return Math.min(Math.max(h, wb * 0.08), wb * 0.6);
+    return bodyBoxHeight(config);
   }
 
   addDrone(id, config) {
