@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { scrubValueToTime, _download } from './replay-panel.js';
+import { scrubValueToTime, _download, _onExportClick } from './replay-panel.js';
 
 // ---------------------------------------------------------------------------
 // scrubValueToTime — scrubber position → seek time in seconds
@@ -10,6 +10,24 @@ import { scrubValueToTime, _download } from './replay-panel.js';
 // computation into scrubValueToTime() which mirrors the guard used in
 // _syncTime: `recorder ? recorder.getDuration() : 0`.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// _onExportClick — null-recorder guard (red→green)
+//
+// Bug: the export click handler called _recorder.exportSession() without a null
+// check. If the panel is opened before initReplayPanel() sets the recorder
+// (edge case), this throws TypeError.
+// Fix: _onExportClick() returns early when _recorder is null.
+// ---------------------------------------------------------------------------
+
+describe('_onExportClick — null-recorder guard', () => {
+  it('does NOT throw when _recorder is null (module initial state)', () => {
+    // _recorder starts as null (module level). No initReplayPanel() called here.
+    // Before fix: TypeError: Cannot read properties of null (reading 'exportSession')
+    // After fix: returns silently.
+    expect(() => _onExportClick()).not.toThrow();
+  });
+});
 
 describe('scrubValueToTime', () => {
   // Stub recorder with a known duration.

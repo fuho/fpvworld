@@ -55,6 +55,13 @@ const _fmt = (secs) => {
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 };
 
+/** Exported for unit tests — exercise the null-recorder guard directly. */
+export function _onExportClick() {
+  if (!_recorder) return;
+  const iso = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  _download(`fpvsim_replay_${iso}.json`, JSON.stringify(_recorder.exportSession()));
+}
+
 export function _download(filename, text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -160,10 +167,7 @@ function _buildPanel() {
   }
 
   // Export.
-  el.querySelector('#rp-export').addEventListener('click', () => {
-    const iso = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    _download(`fpvsim_replay_${iso}.json`, JSON.stringify(_recorder.exportSession()));
-  });
+  el.querySelector('#rp-export').addEventListener('click', () => _onExportClick());
 
   // Import.
   const fileEl = el.querySelector('#rp-file');
