@@ -10,12 +10,12 @@
 //     positive) is the single most actionable bit of information in a race —
 //     if the colours are swapped, pilots get anti-feedback.
 //
-// DOM strategy: race-hud.js caches element references in module-level vars
-// (let el, let countdownEl). We pre-create stub elements, return them via
-// document.getElementById on the FIRST call, and let the module cache them.
-// The same stubs are then inspected across all tests. Between tests we
-// manually reset the mutable properties (innerHTML, style.display etc.)
-// on those stubs so test state doesn't bleed.
+// DOM strategy: race-hud.js builds stable sub-row elements once via
+// ensureHudRows() rather than rebuilding node.innerHTML on every tick.
+// Tests pre-register stub elements for each row ID so getElementById returns
+// the right stub. The module caches the stubs internally after the first
+// updateRaceHud call, so tests inspect individual row stubs rather than a
+// monolithic innerHTML.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -62,32 +62,50 @@ vi.mock('./hud-colors.js', () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Persistent DOM stubs — created once; the module caches them after first use.
+// Persistent DOM stubs — one per element ID the module touches.
 // ---------------------------------------------------------------------------
 
-/** Make a minimal element stub. */
+/** Make a minimal element stub with the properties race-hud.js touches. */
 function makeEl(id = '') {
-  return {
+  const el = {
     id,
     innerHTML: '',
-    textContent: '',
     style: { cssText: '', display: '', fontSize: '' },
     appendChild: vi.fn(),
   };
+  // textContent setter mirrors the global document.createElement behaviour
+  // (HTML-escape + store in innerHTML so tests can inspect via innerHTML).
+  Object.defineProperty(el, 'textContent', {
+    set(v) { this.innerHTML = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+    get()  { return this.innerHTML; },
+  });
+  return el;
 }
 
-// These are the elements that race-hud.js will cache internally.
+// Top-level HUD container and countdown element.
 const hudEl      = makeEl('race-hud');
 const cdownEl    = makeEl('race-countdown');
+
+// Stable row stubs that ensureHudRows() will find via getElementById.
+const rowMode    = makeEl('race-hud-mode');
+const rowGate    = makeEl('race-hud-gate');
+const rowCur     = makeEl('race-hud-cur');
+const rowLast    = makeEl('race-hud-last');
+const rowBest    = makeEl('race-hud-best');
 const sectorsEl  = makeEl('race-hud-sectors');
 
-// Wire document stubs before the module is imported so the first call to
-// ensureEl() / ensureCountdownEl() finds our stubs via getElementById.
+// Wire document.getElementById before the module is imported so every call —
+// including the ensureHudRows() first-run — receives our stubs.
 global.document.getElementById = vi.fn((id) => {
-  if (id === 'race-hud')        return hudEl;
-  if (id === 'race-countdown')  return cdownEl;
-  if (id === 'race-hud-sectors') return sectorsEl;
-  if (id === 'ui-overlay')      return null;
+  if (id === 'race-hud')          return hudEl;
+  if (id === 'race-countdown')    return cdownEl;
+  if (id === 'race-hud-mode')     return rowMode;
+  if (id === 'race-hud-gate')     return rowGate;
+  if (id === 'race-hud-cur')      return rowCur;
+  if (id === 'race-hud-last')     return rowLast;
+  if (id === 'race-hud-best')     return rowBest;
+  if (id === 'race-hud-sectors')  return sectorsEl;
+  if (id === 'ui-overlay')        return null;
   return null;
 });
 global.document.body = { appendChild: vi.fn() };
@@ -122,25 +140,89 @@ function snap(overrides = {}) {
   };
 }
 
-/** Reset mutable element state between tests (but keep the same objects cached in the module). */
+/** Reset mutable element state between tests (keep same objects cached in module). */
 function resetEls() {
-  hudEl.innerHTML     = '';
-  hudEl.style.display = '';
-  cdownEl.innerHTML   = '';
-  cdownEl.style.display  = '';
-  cdownEl.style.fontSize = '';
-  cdownEl.textContent    = '';
-  sectorsEl.innerHTML = '';
+  hudEl.innerHTML      = '';
+  hudEl.style.display  = '';
+  cdownEl.innerHTML    = '';
+  cdownEl.style.display   = '';
+  cdownEl.style.fontSize  = '';
+  cdownEl.textContent     = '';
+  rowMode.innerHTML    = '';
+  rowMode.style.display = '';
+  rowGate.innerHTML    = '';
+  rowCur.innerHTML     = '';
+  rowLast.innerHTML    = '';
+  rowBest.innerHTML    = '';
+  sectorsEl.innerHTML  = '';
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Re-register getElementById after clearAllMocks clears the spy state.
+  global.document.getElementById = vi.fn((id) => {
+    if (id === 'race-hud')          return hudEl;
+    if (id === 'race-countdown')    return cdownEl;
+    if (id === 'race-hud-mode')     return rowMode;
+    if (id === 'race-hud-gate')     return rowGate;
+    if (id === 'race-hud-cur')      return rowCur;
+    if (id === 'race-hud-last')     return rowLast;
+    if (id === 'race-hud-best')     return rowBest;
+    if (id === 'race-hud-sectors')  return sectorsEl;
+    if (id === 'ui-overlay')        return null;
+    return null;
+  });
   resetEls();
   setRaceModeLabel('');
 });
 
 afterEach(() => {
   setRaceModeLabel('');
+});
+
+// ---------------------------------------------------------------------------
+// RED→GREEN regression test: sector content survives a subsequent updateRaceHud
+// ---------------------------------------------------------------------------
+// Bug: the old implementation rebuilt node.innerHTML on every updateRaceHud
+// tick, which destroyed the #race-hud-sectors child element and created a fresh
+// empty one. Any sector content written by a prior updateSectorHud call was
+// silently wiped — visible as blank sectors until the next 66 ms window.
+// Fix: updateRaceHud now uses stable sub-row elements and never touches
+// hudRowSectors, so sector content is preserved across HUD ticks.
+
+describe('regression: sector content survives updateRaceHud tick', () => {
+  it('sector content written by updateSectorHud is NOT wiped by a subsequent updateRaceHud', () => {
+    const T0 = 5_000_000;
+
+    // 1. First updateRaceHud tick — initialises the stable sub-rows.
+    updateRaceHud(snap(), T0);
+
+    // 2. updateSectorHud writes sector content into the sectors container.
+    updateSectorHud([{ sectorMs: 1234, deltaMs: -100 }], T0);
+    const sectorContentAfterWrite = sectorsEl.innerHTML;
+    // Sanity: sector content was actually written.
+    expect(sectorContentAfterWrite).toContain('S1:');
+
+    // 3. A subsequent updateRaceHud fires (after > 66 ms — new tick allowed).
+    updateRaceHud(snap({ currentMs: 9000 }), T0 + 100);
+
+    // 4. The sector content must survive — updateRaceHud must NOT wipe it.
+    expect(sectorsEl.innerHTML).toBe(sectorContentAfterWrite);
+  });
+
+  it('hudRowCur is updated by updateRaceHud without touching sectorsEl', () => {
+    const T0 = 6_000_000;
+    updateRaceHud(snap({ currentMs: 1000 }), T0);
+    updateSectorHud([{ sectorMs: 500, deltaMs: null }], T0);
+    const sectorSnapshot = sectorsEl.innerHTML;
+
+    updateRaceHud(snap({ currentMs: 2000 }), T0 + 100);
+
+    // Lap time row was updated (currentMs changed).
+    expect(rowCur.innerHTML).toContain('2.000');
+    // Sector row was NOT disturbed.
+    expect(sectorsEl.innerHTML).toBe(sectorSnapshot);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -286,36 +368,72 @@ describe('updateCountdownHud — racing phase', () => {
 // ---------------------------------------------------------------------------
 // updateRaceHud — throttle guard
 // ---------------------------------------------------------------------------
+// NOTE: timestamps here are deliberately much larger than the regression
+// tests above (which run first at T=5M/6M) so that the module-level throttle
+// clock never blocks these calls.
 
 describe('updateRaceHud — throttle guard', () => {
   it('skips the render when called again within 66 ms', () => {
-    // First call (fresh timestamp) — renders.
-    updateRaceHud(snap(), 10000);
-    hudEl.innerHTML = ''; // clear to detect if it renders again.
+    // First call (fresh timestamp well above any earlier test) — renders.
+    updateRaceHud(snap(), 10_000_000);
+    rowCur.innerHTML = ''; // clear to detect if it renders again.
 
     // Second call 30 ms later — should be skipped.
-    updateRaceHud(snap({ currentMs: 99999 }), 10030);
-    expect(hudEl.innerHTML).toBe('');
+    updateRaceHud(snap({ currentMs: 99999 }), 10_000_030);
+    expect(rowCur.innerHTML).toBe('');
   });
 
   it('renders when enough time has passed (>= 66 ms)', () => {
-    updateRaceHud(snap(), 20000);
-    hudEl.innerHTML = '';
+    updateRaceHud(snap(), 11_000_000);
+    rowCur.innerHTML = '';
 
     // 70 ms later — should render.
-    updateRaceHud(snap({ currentMs: 12345 }), 20070);
-    expect(hudEl.innerHTML).not.toBe('');
+    updateRaceHud(snap({ currentMs: 12345 }), 11_000_070);
+    expect(rowCur.innerHTML).not.toBe('');
   });
 
   it('skips when gateCount is 0', () => {
-    hudEl.innerHTML = 'untouched';
-    // Use a very large nowMs to skip throttle
-    updateRaceHud(snap({ gateCount: 0 }), 999999);
-    expect(hudEl.innerHTML).toBe('untouched');
+    rowCur.innerHTML = 'untouched';
+    updateRaceHud(snap({ gateCount: 0 }), 12_000_000);
+    expect(rowCur.innerHTML).toBe('untouched');
   });
 
   it('skips when snap is null (no crash)', () => {
-    expect(() => updateRaceHud(null, 999998)).not.toThrow();
+    expect(() => updateRaceHud(null, 12_000_001)).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// updateRaceHud — row content
+// ---------------------------------------------------------------------------
+
+describe('updateRaceHud — row content', () => {
+  it('writes CUR lap time to rowCur', () => {
+    updateRaceHud(snap({ currentMs: 5000 }), 13_000_000);
+    expect(rowCur.innerHTML).toContain('CUR');
+  });
+
+  it('hides mode row when no label is set', () => {
+    setRaceModeLabel('');
+    updateRaceHud(snap(), 14_000_000);
+    expect(rowMode.style.display).toBe('none');
+  });
+
+  it('shows mode row text when a label is set', () => {
+    setRaceModeLabel('Time Trial');
+    updateRaceHud(snap(), 15_000_000);
+    expect(rowMode.style.display).not.toBe('none');
+    expect(rowMode.innerHTML).toContain('TIME TRIAL');
+  });
+
+  it('gate row mentions "fly through gate 1 to start" when not running', () => {
+    updateRaceHud(snap({ running: false }), 16_000_000);
+    expect(rowGate.innerHTML).toContain('fly through gate 1 to start');
+  });
+
+  it('gate row shows next gate number when running', () => {
+    updateRaceHud(snap({ running: true, nextGate: 2, gateCount: 4 }), 17_000_000);
+    expect(rowGate.innerHTML).toContain('3 of 4');
   });
 });
 
@@ -327,28 +445,28 @@ describe('updateRaceHud — throttle guard', () => {
 
 describe('updateSectorHud — delta colour selection', () => {
   it('uses COLOR_OK (#00ff88) for a negative delta (sector faster than best)', () => {
-    updateSectorHud([{ sectorMs: 2000, deltaMs: -500 }], 2000000);
+    updateSectorHud([{ sectorMs: 2000, deltaMs: -500 }], 20_000_000);
     expect(sectorsEl.innerHTML).toContain('#00ff88');
   });
 
   it('uses COLOR_CRIT (#ff3344) for a positive delta (sector slower than best)', () => {
-    updateSectorHud([{ sectorMs: 2500, deltaMs: 300 }], 2100000);
+    updateSectorHud([{ sectorMs: 2500, deltaMs: 300 }], 21_000_000);
     expect(sectorsEl.innerHTML).toContain('#ff3344');
   });
 
   it('omits the delta span when deltaMs is null (no reference split)', () => {
-    updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 2200000);
+    updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 22_000_000);
     expect(sectorsEl.innerHTML).not.toContain('<span');
   });
 
   it('omits COLOR_CRIT and COLOR_OK when deltaMs is null', () => {
-    updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 2300000);
+    updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 23_000_000);
     expect(sectorsEl.innerHTML).not.toContain('#ff3344');
     expect(sectorsEl.innerHTML).not.toContain('#00ff88');
   });
 
   it('shows a delta span when deltaMs is defined and non-zero', () => {
-    updateSectorHud([{ sectorMs: 2000, deltaMs: 100 }], 2400000);
+    updateSectorHud([{ sectorMs: 2000, deltaMs: 100 }], 24_000_000);
     expect(sectorsEl.innerHTML).toContain('<span');
   });
 });
@@ -366,7 +484,7 @@ describe('updateSectorHud — sector indexing and display', () => {
       { sectorMs: 1300, deltaMs: null },
       { sectorMs: 1400, deltaMs: null },
     ];
-    updateSectorHud(sectors, 2500000);
+    updateSectorHud(sectors, 25_000_000);
     const divCount = (sectorsEl.innerHTML.match(/<div>/g) || []).length;
     expect(divCount).toBe(3);
   });
@@ -379,7 +497,7 @@ describe('updateSectorHud — sector indexing and display', () => {
       { sectorMs: 1300, deltaMs: null },
       { sectorMs: 1400, deltaMs: null },
     ];
-    updateSectorHud(sectors, 2600000);
+    updateSectorHud(sectors, 26_000_000);
     expect(sectorsEl.innerHTML).toContain('S3:');
     expect(sectorsEl.innerHTML).toContain('S4:');
     expect(sectorsEl.innerHTML).toContain('S5:');
@@ -391,7 +509,7 @@ describe('updateSectorHud — sector indexing and display', () => {
       { sectorMs: 1100, deltaMs: null },
       { sectorMs: 1200, deltaMs: null },
     ];
-    updateSectorHud(sectors, 2700000);
+    updateSectorHud(sectors, 27_000_000);
     expect(sectorsEl.innerHTML).toContain('S1:');
     expect(sectorsEl.innerHTML).toContain('S2:');
     expect(sectorsEl.innerHTML).toContain('S3:');
@@ -399,22 +517,22 @@ describe('updateSectorHud — sector indexing and display', () => {
 
   it('clears container when sectors array is empty', () => {
     sectorsEl.innerHTML = '<div>stale</div>';
-    updateSectorHud([], 2800000);
+    updateSectorHud([], 28_000_000);
     expect(sectorsEl.innerHTML).toBe('');
   });
 
   it('clears container when sectors is null', () => {
     sectorsEl.innerHTML = '<div>stale</div>';
-    updateSectorHud(null, 2900000);
+    updateSectorHud(null, 29_000_000);
     expect(sectorsEl.innerHTML).toBe('');
   });
 
   it('is throttled to 66 ms between updates (second call within window is skipped)', () => {
-    updateSectorHud([{ sectorMs: 1000, deltaMs: null }], 3000000);
+    updateSectorHud([{ sectorMs: 1000, deltaMs: null }], 30_000_000);
     sectorsEl.innerHTML = 'sentinel'; // mark to detect overwrite
 
     // 30 ms later — within throttle window — should not update.
-    updateSectorHud([{ sectorMs: 9999, deltaMs: null }], 3000030);
+    updateSectorHud([{ sectorMs: 9999, deltaMs: null }], 30_000_030);
     expect(sectorsEl.innerHTML).toBe('sentinel');
   });
 });
