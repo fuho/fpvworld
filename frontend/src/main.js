@@ -26,10 +26,13 @@ import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
 import { initOsd, updateOsd } from './osd.js';
 import { initMinimap, drawMinimap } from './minimap.js';
-import { GhostController } from './ghost.js';
+import {
+  GhostController,
+  newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES,
+} from './ghost.js';
 import { initHelpOverlay } from './help-overlay.js';
 import { maybeShowFirstRun } from './tutorial.js';
-import { initWeather, updateWeather } from './weather.js';
+import { initWeather, updateWeather, getWeatherWindSpeed } from './weather.js';
 import { SkyDome, buildRenderQualityPanel } from './sky.js';
 import {
   initRqPresetPanel, setPresetApplyHook, applyPreset,
@@ -50,7 +53,6 @@ import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFacto
 // How much to exaggerate flyby Doppler over physically-exact (1.0). At model
 // speeds the true shift is only ~5%; ~2.4× makes a pass clearly audible. Tunable.
 const FLYBY_DOPPLER_DRAMA = 2.4;
-import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
 import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
@@ -65,7 +67,6 @@ import {
 } from './leaderboard.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
 import { showCoursePicker } from './course-picker.js';
-import { newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES } from './ghost.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
@@ -77,8 +78,7 @@ import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
-import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox } from './training.js';
-import { saveDrillBest } from './training.js';
+import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 
