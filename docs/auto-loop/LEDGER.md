@@ -72,17 +72,26 @@ The pre-/clear physics+research agents partly survived. State now:
   merge — KEY_MAP/ROLE_ACTIONS/README/help-overlay). vitest 3567 green on dev.
   >> LESSON: parallel UI agents collide on hotkeys; assign distinct keys up front next wave.
 
-## WAVE 2 IN-FLIGHT (launched off dev 3ecece1, 2026-06-19 ~01:44) — CHECK ON RESUME
-- **racestart** RUNNING agent **ac22a08d677a7b171** (Opus, feat/race-racestart) — new module
-  frontend/src/race-start.js: Staging→Armed→RandomHold→Tone→Live + arm-lock + early-start DQ +
-  missed-gate penalty; teleport to start. Edits race.js ARMING/start region only.
-- **tinyrace** RUNNING agent **a2f486bce332f8168** (feat/race-tinyrace) — courseScale 1.0/0.25
-  on spacing+extent + min gate-opening clamp; selectable tiny course. Edits race.js COURSE-GEN
-  region only. BOTH touch race.js → EXPECT a merge conflict; hand-merge serially, verify vitest.
+## WAVE 2 DONE+MERGED to dev (both clean, no race.js conflict — both avoided editing race.js)
+- **racestart** MERGED `90011c4` — frontend/src/race-start.js (Staging→Armed→RandomHold→Tone→
+  Live + arm-lock via flight-actions toggleArm + main.js throttle clamp + early-start DQ).
+  NOTE: missed-gate +5s helpers shipped but NOT wired (RaceTracker's strict in-order backtrack
+  is the active behavior); owner can opt into +5s model. main.js auto-merged w/ tinyrace clean.
+- **tinyrace** MERGED — frontend/src/course-scale.js (0.25 scale + 0.40m min opening clamp) +
+  "Whoop Bowl" bundled challenge, selectable in course picker (advisory star for whoops).
+- dev now `90011c4`; vitest **3625 green**, vite build clean. All of owner B1/B2/B4/B5 shipped.
 
-## STILL STAGED (after wave 2 lands)
-- gate shapes #3 (square=flythrough vs round/turn semantics per race-design.md prefab table) +
-  iconic-track recreation #6 (MultiGP UTT "standard candle" first) — new worktrees.
+## WAVE 3 IN-FLIGHT (off dev 90011c4)
+- **gateshapes** RUNNING agent **a27ed19e59f85a056** (Opus, feat/race-gateshapes, worktree
+  ../oc_race_wt/gateshapes) — gate `type`/`shape` field (square/round fly-through vs flag/pylon
+  turn-marker scored by side); distinct rendering; turn-marker scoring in race.js; flag gates
+  authorable in course data. Backward-compatible (default = current square). Owner B3.
+  >> BLOCKS track-recreation (UTT needs flag turn-markers). Verify + merge before launching #7.
+
+## STILL STAGED (after gateshapes lands)
+- **track-recreation** #6 — iconic tracks as bundled challenges (MultiGP UTT "standard candle"
+  = 5 gates + 5 flags FIRST, then DRL archetypes). Additive to bundled-challenges/index.js.
+- Possible: gate-shape orientation variants (tower/dive/launch), DRL LED-gate aesthetics.
 
 DISJOINTNESS: keep gateviz (gate labels/course-viz) and racingline (prediction ribbon /
 new analyzer module) on separate modules; minimize renderer.js edits in both to avoid
