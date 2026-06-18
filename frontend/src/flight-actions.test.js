@@ -238,6 +238,45 @@ describe('handleActions — toggleArm', () => {
     expect(getSimRef().arm_drone).not.toHaveBeenCalled();
     expect(enableMotorAudio).not.toHaveBeenCalled();
   });
+
+  // --- JS↔sim desync guard: the sim call must succeed before JS state flips --
+  it('does NOT mark armed or enable audio when sim.arm_drone throws', () => {
+    droneState.armed = false;
+    const sim = getSimRef();
+    sim.arm_drone.mockImplementation(() => { throw new Error('Drone not found'); });
+
+    // Must not throw out of the handler (no outer try/catch in the loop).
+    expect(() => handleActions({ toggleArm: true }, makeCtx())).not.toThrow();
+
+    // JS state stays disarmed — mirrors the sim, which never armed.
+    expect(setArmed).not.toHaveBeenCalledWith(true);
+    expect(enableMotorAudio).not.toHaveBeenCalled();
+    expect(enableAmbientAudio).not.toHaveBeenCalled();
+    expect(enableWindAudio).not.toHaveBeenCalled();
+  });
+
+  it('does NOT clear armed when sim.disarm_drone throws', () => {
+    droneState.armed = true;
+    const sim = getSimRef();
+    sim.disarm_drone.mockImplementation(() => { throw new Error('Drone not found'); });
+
+    expect(() => handleActions({ toggleArm: true }, makeCtx())).not.toThrow();
+
+    // JS state stays armed — the sim craft is still armed, so JS must agree.
+    expect(setArmed).not.toHaveBeenCalledWith(false);
+  });
+
+  it('still continues the per-frame work after a failed arm (no early return)', () => {
+    droneState.armed = false;
+    const sim = getSimRef();
+    sim.arm_drone.mockImplementation(() => { throw new Error('boom'); });
+
+    handleActions({ toggleArm: true }, makeCtx());
+
+    // Per-frame FPS badge / auto-quality tick run regardless of the arm failure.
+    expect(updateFpsBadge).toHaveBeenCalled();
+    expect(tickAutoQuality).toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------
