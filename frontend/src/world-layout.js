@@ -16,6 +16,7 @@ import {
 } from './world-materials.js';
 import { mergeStaticMeshes } from './world-merge.js';
 import { resample, footprintOf } from './world-layout-helpers.js';
+import { anchorWorld, range, makeGroundHSampler } from './world-layout-math.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
 // power lines following the main roads, and a river traced downhill through
@@ -61,20 +62,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   if (terrain && simRef && typeof simRef.sample_height === 'function') {
     groundH = (x, y) => simRef.sample_height(x, y);
   } else if (terrain) {
-    const n   = terrain.cols   ?? terrain.samples;   // compat: old builds used samples
-    const sp  = terrain.spacing_m;
-    const size = terrain.width_m ?? terrain.size_m;   // square terrain: width=height
-    const { heights } = terrain;
-    const half = size / 2;
-    groundH = (x, y) => {
-      const fx = Math.min(Math.max((x + half) / sp, 0), n - 1.001);
-      const fy = Math.min(Math.max((y + half) / sp, 0), n - 1.001);
-      const ix = Math.floor(fx), iy = Math.floor(fy);
-      const tx = fx - ix, ty = fy - iy;
-      const h00 = heights[iy * n + ix], h10 = heights[iy * n + ix + 1];
-      const h01 = heights[(iy + 1) * n + ix], h11 = heights[(iy + 1) * n + ix + 1];
-      return (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
-    };
+    groundH = makeGroundHSampler(terrain);
   }
 
   // ==== placement =============================================================
@@ -560,14 +548,6 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // ==== power lines: poles face the run, wires hang between real anchors ====
 
-  // World-space (three frame) position of a pole-local anchor, computed by
-  // hand: localToWorld needs a matrix-world update the scene hasn't had yet.
-  function anchorWorld(placement, [ax, ay, az]) {
-    const { px, py, z, yaw } = placement;
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    return [px + ax * c + az * s, z + ay, -py + (-ax * s + az * c)];
-  }
-
   function powerRun(pts) {
     const poles = pts.map(([x, y], i) => {
       const pa = pts[Math.max(0, i - 1)];
@@ -687,7 +667,6 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     putGrass(seed + 6, { count: 480, radius: 22 }, hx, hy);
     return [hx, hy];
   }
-  function range(rng, lo, hi) { return lo + rng() * (hi - lo); }
 
   // Forest patch: dense golden-ratio tree scatter + rocks.
   function forest(seed, x, y, r, n) {
