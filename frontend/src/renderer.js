@@ -365,10 +365,8 @@ export class Renderer {
   // The default generated terrain is always square (cols === rows, width_m === height_m).
   addTerrain(terrain) {
     const cols = terrain.cols ?? terrain.samples;  // compat: old builds used samples
-    const rows = terrain.rows ?? terrain.samples;
     const spacing = terrain.spacing_m;
     const sizeW = terrain.width_m  ?? terrain.size_m;
-    const sizeH = terrain.height_m ?? terrain.size_m;
     const { heights } = terrain;
     // For the main renderer the terrain is square; use cols/sizeW throughout.
     const n = cols;
@@ -510,8 +508,6 @@ export class Renderer {
 
   _addWorldAxes() {
     const axisLength = 5;
-    const axisWidth = 0.05;
-    
     const xMat = new THREE.LineBasicMaterial({ color: 0xff0000, linewidth: 3 });
     const yMat = new THREE.LineBasicMaterial({ color: 0x00ff00, linewidth: 3 });
     const zMat = new THREE.LineBasicMaterial({ color: 0x0000ff, linewidth: 3 });
@@ -1585,6 +1581,7 @@ export class Renderer {
         }
       });
       this.droneMeshes.delete(id);
+      this.droneConfigs?.delete(id);
       // Removing the active drone takes its camera with it.
       this._bindActiveFpvCamera();
     }
@@ -1613,7 +1610,6 @@ export class Renderer {
         if (c.emissive) c.emissive.setHex(tint);
         return c;
       });
-      if (!Array.isArray(child.material)) child.material = child.material[0];
       child.castShadow = false; // a ghost throws no shadow
     });
     ghost.userData = { groundOffset: src.userData.groundOffset || 0 };
