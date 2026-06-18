@@ -232,7 +232,7 @@ export function applyZoneBrush(doc, col, row, radius, zone) {
  * @param {THREE.Scene}  scene    (unused here, kept for API parity)
  * @param {Function}     onDocChanged  — not used here; painting is via interaction.js
  */
-export function mount(container, doc, scene, onDocChanged) {
+export function mount(container, doc, _scene, _onDocChanged) {
   // ── Camera ───────────────────────────────────────────────────────────────
   const w = container.clientWidth  || window.innerWidth;
   const h = container.clientHeight || window.innerHeight;
@@ -327,7 +327,7 @@ export function mount(container, doc, scene, onDocChanged) {
     _camera.lookAt(_camera.position.x, 0, _camera.position.z);
   }
 
-  function onMouseUp(e) {
+  function onMouseUp(_e) {
     if (_panning) {
       _panning = false;
     }
@@ -350,7 +350,7 @@ export function mount(container, doc, scene, onDocChanged) {
  * Remove event listeners installed by mount() and save camera state.
  * @param {HTMLElement} container
  */
-export function unmount(container) {
+export function unmount(_container) {
   // Persist camera state for the next mount
   save2d(_camera);
 
