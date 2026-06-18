@@ -8,6 +8,11 @@ import {
 import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { RATE_CURVES as CURVE_KEYS, sampleCurve, maxRateDegS } from './rate-curve.js';
+import { listJsonDrones, getJsonDrone, getJsonDroneName } from './drone-library.js';
+import {
+  computeFcDiff, renderDiffTable,
+  RATE_FIELDS_DIFF, PID_FIELDS_DIFF,
+} from './tuning-diff.js';
 
 const AXES = ['roll', 'pitch', 'yaw'];
 const RATE_CURVES = ['betaflight', 'raceflight', 'kiss', 'actual', 'quick'];
@@ -236,8 +241,32 @@ function render(getConfig, applyConfig) {
 
   html += '<div class="panel-section">';
   html += '<button id="tuning-apply" class="tuning-btn">Apply</button> ';
-  html += '<button id="tuning-revert" class="tuning-btn">Reload</button>';
+  html += '<button id="tuning-revert" class="tuning-btn">Reload</button> ';
+  html += '<button id="tuning-reset-stock" class="tuning-btn">Reset to stock</button>';
   html += '<span id="tuning-status" class="tuning-status"></span>';
+  html += '</div>';
+
+  // CURRENT vs STOCK diff readout: shows per-axis rate and PID deltas so the
+  // pilot can see at a glance how far their tune has drifted from stock.
+  // Stock is obtained from the bundled drone-library JSON matched by drone name.
+  // Limitation: custom / imported drones that don't appear in the library will
+  // show "No stock config found for this drone." instead of a diff table.
+  const stockFc = _getStockFc(config.name);
+  html += '<div class="panel-section"><div class="panel-section-title">CURRENT vs STOCK</div>';
+  if (!stockFc) {
+    html += '<div class="tuning-hint" style="font-size:11px;opacity:0.7;">No stock config found for this drone.</div>';
+  } else {
+    const diffResult = computeFcDiff(fc, stockFc);
+    if (!diffResult.anyDiff) {
+      html += '<div class="tuning-hint" style="font-size:11px;color:#00ff88;">All values match stock.</div>';
+    } else {
+      html += '<div class="tuning-hint" style="font-size:11px;opacity:0.7;margin-bottom:4px;">Showing applied values. Hit Apply first to update.</div>';
+      html += '<div style="font-size:11px;font-weight:bold;margin:3px 0 1px;">Rates</div>';
+      html += renderDiffTable('rates', diffResult.rates, RATE_FIELDS_DIFF, ['RC Rate', 'Expo', 'Rate']);
+      html += '<div style="font-size:11px;font-weight:bold;margin:5px 0 1px;">PIDs</div>';
+      html += renderDiffTable('pid', diffResult.pid, PID_FIELDS_DIFF, ['P', 'I', 'D', 'FF']);
+    }
+  }
   html += '</div>';
 
   panelEl.innerHTML = html;
@@ -377,6 +406,52 @@ function render(getConfig, applyConfig) {
   panelEl.querySelector('#tuning-revert').addEventListener('click', () => {
     render(getConfig, applyConfig);
   });
+
+  panelEl.querySelector('#tuning-reset-stock').addEventListener('click', () => {
+    const cfg = getConfig();
+    const stockFc = _getStockFc(cfg.name);
+    const status = panelEl.querySelector('#tuning-status');
+    if (!stockFc) {
+      if (status) {
+        status.textContent = 'no stock config';
+        status.style.color = '#ff4444';
+      }
+      return;
+    }
+    // Deep-clone the live config, then overwrite rates and pid with stock values.
+    // Preserves all other config fields (frame, motors, esc, fc scalars, etc.).
+    const next = structuredClone(cfg);
+    if (stockFc.rates) next.fc.rates = structuredClone(stockFc.rates);
+    if (stockFc.pid)   next.fc.pid   = structuredClone(stockFc.pid);
+    try {
+      applyConfig(next);
+      if (status) {
+        status.textContent = 'reset to stock';
+        status.style.color = '#00ff88';
+      }
+      flashBanner('tune', 'Reset to stock rates+PIDs');
+    } catch (err) {
+      console.error('Failed to reset to stock:', err);
+      if (status) {
+        status.textContent = 'reset failed (see console)';
+        status.style.color = '#ff4444';
+      }
+    }
+    render(getConfig, applyConfig);
+  });
+}
+
+// Look up the stock fc object for a drone by matching its name against the
+// bundled drone-library JSONs. Returns the fc sub-object, or null when the
+// drone name is not found (custom / imported drones won't have an entry).
+function _getStockFc(droneName) {
+  if (!droneName) return null;
+  for (const key of listJsonDrones()) {
+    if (getJsonDroneName(key) === droneName) {
+      return getJsonDrone(key)?.fc || null;
+    }
+  }
+  return null;
 }
 
 // Read the live rate fields straight off the DOM inputs so the graph can update
