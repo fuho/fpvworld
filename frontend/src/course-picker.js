@@ -29,7 +29,7 @@ const PANEL_ID = 'course-picker-panel';
  * Return true if any leaderboard entry for (courseName × mode × *any drone*)
  * has a ghost array.
  */
-function _boardHasGhostForCourse(board, courseName, mode) {
+export function _boardHasGhostForCourse(board, courseName, mode) {
   if (!board || !board.entries) return false;
   const prefix = `${courseName}::${mode}::`;
   for (const key of Object.keys(board.entries)) {
@@ -44,7 +44,7 @@ function _boardHasGhostForCourse(board, courseName, mode) {
  * Return the ghost samples from the fastest leaderboard entry that has them,
  * across all drones, for (courseName × mode). Returns null if none found.
  */
-function _getBestGhostSamples(board, courseName, mode) {
+export function _getBestGhostSamples(board, courseName, mode) {
   if (!board || !board.entries) return null;
   const prefix = `${courseName}::${mode}::`;
   let bestMs = Infinity;
