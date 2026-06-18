@@ -374,6 +374,26 @@ describe('createDebugView', () => {
       expect(dv._motorCylinders).toHaveLength(QUAD_CONFIG.motors.length);
     });
 
+    it('disposes old meshes geometry+material on rebuild (no GPU leak)', () => {
+      // Capture the meshes from the first build and spy on their disposal.
+      const oldMeshes = [...dv._droneGroup.children];
+      expect(oldMeshes.length).toBeGreaterThan(0);
+      const geoSpies = [];
+      const matSpies = [];
+      for (const m of oldMeshes) {
+        if (m.geometry) geoSpies.push(vi.spyOn(m.geometry, 'dispose'));
+        if (m.material) matSpies.push(vi.spyOn(m.material, 'dispose'));
+      }
+      expect(geoSpies.length).toBeGreaterThan(0);
+      expect(matSpies.length).toBeGreaterThan(0);
+
+      // Rebuild for a different config — old GPU resources must be released.
+      dv.initDrone({ ...QUAD_CONFIG, name: 'Other' });
+
+      for (const s of geoSpies) expect(s).toHaveBeenCalled();
+      for (const s of matSpies) expect(s).toHaveBeenCalled();
+    });
+
     it('droneGroup is a THREE.Group with children', () => {
       expect(dv._droneGroup).toBeInstanceOf(THREE.Group);
       expect(dv._droneGroup.children.length).toBeGreaterThan(0);
@@ -536,6 +556,27 @@ describe('createDebugView', () => {
       const state = makeState();
       delete state.prop_damage;
       expect(() => dv.update(state, QUAD_CONFIG)).not.toThrow();
+    });
+
+    it('does not emit NaN scale when motor kv is missing/NaN (maxRpm guard)', () => {
+      // The code comment promises Math.max(1, ...) keeps a kv:0/cell_count:0
+      // config from producing NaN. But Math.max(1, NaN) === NaN, so a missing
+      // or NaN kv slips a NaN maxRpm through -> NaN rpmRatio -> NaN disc scale.
+      const badConfig = {
+        ...QUAD_CONFIG,
+        name: 'BadKv',
+        motors: QUAD_CONFIG.motors.map((m) => ({ ...m, kv: undefined })),
+      };
+      const state = makeState();
+      state.motors = state.motors.map((m) => ({ ...m, current_rpm: 1000 }));
+      dv.update(state, badConfig);
+
+      const disc = dv._propDiscs[0];
+      expect(Number.isNaN(disc.scale.x)).toBe(false);
+      expect(Number.isNaN(disc.scale.y)).toBe(false);
+      const col = dv._motorCylinders[0].material.color;
+      expect(Number.isNaN(col.r)).toBe(false);
+      expect(Number.isNaN(col.g)).toBe(false);
     });
 
     it('clamps rpmRatio to 1 (over-speed guard)', () => {
