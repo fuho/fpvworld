@@ -33,6 +33,7 @@ export { MEDAL_GLYPH, MEDAL_COLOR, medalFor, nextTierDelta } from './training-me
 
 // Internal aliases used by _showResult() below.
 import { medalFor, nextTierDelta, MEDAL_GLYPH } from './training-medals.js';
+import { loadProfile } from './player-profile.js';
 
 
 // ---------------------------------------------------------------------------
@@ -163,6 +164,79 @@ export function isDrillAvailable(index, profile) {
 }
 
 // ---------------------------------------------------------------------------
+// Drill ladder HTML builder (pure — no DOM access, exported for unit tests)
+// ---------------------------------------------------------------------------
+
+/// Escape a string for safe HTML attribute and text content interpolation.
+/// Prevents XSS if this helper is ever called with non-static data in future.
+function _escHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/// Build the HTML string for the drill sequence ladder section.
+///
+/// @param {Array} sequenceStatus — result from getDrillSequenceStatus(profile)
+///   Each entry: { id: string, title: string, index: number, status: 'locked'|'next'|'completed' }
+/// @param {number} [currentStageIndex] — index of the currently active drill (-1 if none)
+/// @returns {string} HTML string safe to set as innerHTML inside a container div
+///
+/// Each row shows: status icon (🔒 locked | ✓ completed | ▶ next), drill title,
+/// medal badge if completed, and a "▶ Start" button for the next available drill.
+export function buildDrillLadderHtml(sequenceStatus, currentStageIndex = -1) {
+  if (!Array.isArray(sequenceStatus) || sequenceStatus.length === 0) {
+    return '<div class="tr-ladder-empty">No drills available</div>';
+  }
+
+  const rows = sequenceStatus.map((entry) => {
+    const isActive = entry.index === currentStageIndex;
+    const isLocked = entry.status === 'locked';
+    const isCompleted = entry.status === 'completed';
+    const isNext = entry.status === 'next';
+
+    // Escape user-visible strings — currently static, but safe for future extensibility.
+    const safeTitle = _escHtml(entry.title ?? '');
+    const safeId    = _escHtml(entry.id ?? '');
+
+    // Status icon
+    let icon;
+    if (isLocked) icon = '<span class="tr-drill-lock" aria-label="locked">🔒</span>';
+    else if (isCompleted) icon = '<span class="tr-drill-done" aria-label="completed">✓</span>';
+    else icon = '<span class="tr-drill-next-icon" aria-label="next">▶</span>';
+
+    // Medal badge (shown for completed entries that have a medal record)
+    const medalBadge = isCompleted
+      ? `<span class="tr-drill-medal" data-drill-id="${safeId}"></span>`
+      : '';
+
+    // CTA button — only on the next (unlocked, not yet completed) drill
+    const ctaBtn = isNext
+      ? `<button class="tr-drill-start" data-drill-index="${entry.index}" aria-label="Start ${safeTitle}">▶ Start</button>`
+      : '';
+
+    const rowClass = [
+      'tr-drill-row',
+      isLocked ? 'tr-drill-row-locked' : '',
+      isCompleted ? 'tr-drill-row-completed' : '',
+      isNext ? 'tr-drill-row-next' : '',
+      isActive ? 'tr-drill-row-active' : '',
+    ].filter(Boolean).join(' ');
+
+    return `<div class="${rowClass}" data-drill-index="${entry.index}">
+      <span class="tr-drill-icon">${icon}</span>
+      <span class="tr-drill-name">${safeTitle}</span>
+      ${medalBadge}
+      ${ctaBtn}
+    </div>`;
+  });
+
+  return `<div class="tr-ladder">${rows.join('')}</div>`;
+}
+
+// ---------------------------------------------------------------------------
 // DOM overlay (deferred — never executed at import time)
 // ---------------------------------------------------------------------------
 
@@ -227,6 +301,17 @@ function _destroyOverlay() {
 function _buildOverlay(stage) {
   _injectStyles();
 
+  const stageIndex = DRILL_STAGES.findIndex((s) => s.id === stage.id);
+
+  // Build drill ladder from the canonical player profile (loadProfile reads the
+  // correct versioned storage key + guards corrupt/absent data → { records: {} }).
+  let profile = { records: {} };
+  try {
+    profile = loadProfile() || { records: {} };
+  } catch { /* ignore — fall back to empty profile */ }
+  const seqStatus = getDrillSequenceStatus(profile);
+  const ladderHtml = buildDrillLadderHtml(seqStatus, stageIndex);
+
   const el = document.createElement('div');
   el.id = 'training-overlay';
   el.innerHTML = `
@@ -248,6 +333,10 @@ function _buildOverlay(stage) {
         <div class="tr-meter-label" id="tr-meter-label">0.0 / 5.0 s</div>
       </div>
       <div class="tr-tips" id="tr-tips"></div>
+      <div class="tr-ladder-section">
+        <div class="tr-ladder-heading">DRILL SEQUENCE</div>
+        <div id="tr-drill-ladder">${ladderHtml}</div>
+      </div>
     </div>
   `;
 
@@ -262,6 +351,20 @@ function _buildOverlay(stage) {
 
   el.querySelector('.tr-quit').addEventListener('click', () => {
     stopTraining();
+  });
+
+  // Wire up "▶ Start" buttons in the ladder
+  el.querySelectorAll('.tr-drill-start').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.drillIndex, 10);
+      if (Number.isFinite(idx)) {
+        const cb = _onStopCallback;
+        _onStopCallback = null;
+        _activeSession = null;
+        _destroyOverlay();
+        startTraining(idx, cb);
+      }
+    });
   });
 
   const container = document.getElementById('ui-overlay') || document.body;
@@ -612,6 +715,89 @@ function _injectStyles() {
       font-size: 11px;
       color: #8a9cc0;
       margin-bottom: 6px;
+      font-style: italic;
+    }
+    /* Drill ladder section */
+    #training-overlay .tr-ladder-section {
+      margin-top: 10px;
+      border-top: 1px solid rgba(0, 255, 136, 0.15);
+      padding-top: 8px;
+    }
+    #training-overlay .tr-ladder-heading {
+      font-size: 9px;
+      letter-spacing: 0.14em;
+      color: rgba(0, 255, 136, 0.55);
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+    #training-overlay .tr-ladder {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    #training-overlay .tr-drill-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      transition: background 0.1s;
+    }
+    #training-overlay .tr-drill-row-locked {
+      opacity: 0.38;
+    }
+    #training-overlay .tr-drill-row-completed {
+      color: #8ecfa0;
+    }
+    #training-overlay .tr-drill-row-next {
+      background: rgba(0, 255, 136, 0.08);
+      border: 1px solid rgba(0, 255, 136, 0.22);
+      color: #d0ffe8;
+    }
+    #training-overlay .tr-drill-row-active {
+      background: rgba(0, 200, 255, 0.1);
+      border: 1px solid rgba(0, 200, 255, 0.3);
+    }
+    #training-overlay .tr-drill-icon {
+      width: 16px;
+      text-align: center;
+      flex-shrink: 0;
+      font-size: 10px;
+    }
+    #training-overlay .tr-drill-done {
+      color: #00cc66;
+      font-weight: bold;
+    }
+    #training-overlay .tr-drill-next-icon {
+      color: #00ff88;
+    }
+    #training-overlay .tr-drill-name {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #training-overlay .tr-drill-medal {
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    #training-overlay .tr-drill-start {
+      background: rgba(0, 255, 136, 0.75);
+      color: #04130b;
+      border: none;
+      border-radius: 3px;
+      font: inherit;
+      font-size: 10px;
+      font-weight: bold;
+      padding: 2px 7px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    #training-overlay .tr-drill-start:hover { filter: brightness(1.15); }
+    #training-overlay .tr-ladder-empty {
+      font-size: 11px;
+      color: #778;
       font-style: italic;
     }
   `;
