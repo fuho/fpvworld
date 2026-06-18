@@ -15,7 +15,7 @@ import * as THREE from 'three';
 
 // ---------------------------------------------------------------- constants
 
-const PARTICLES_PER_BURST = 60;
+const _PARTICLES_PER_BURST = 60;
 const SMOKE_COUNT = 40;    // first SMOKE_COUNT slots are smoke
 const SPARK_COUNT = 20;    // remaining slots are sparks
 

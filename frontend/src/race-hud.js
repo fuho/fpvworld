@@ -19,8 +19,30 @@ let countdownEl = null;
 // --- mode label state ---
 let raceModeLabel = '';
 
+/// Escape a string for safe interpolation into innerHTML.
+/// Replaces &, <, >, and " with their HTML entities.
+function _escHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 // --- sector HUD state ---
 let lastSectorUpdateMs = 0;
+
+// Stable sub-element references inside #race-hud. Populated by ensureHudRows()
+// so that updateRaceHud can update individual rows without rebuilding innerHTML
+// (which would destroy + recreate #race-hud-sectors, wiping sector content
+// written by the last updateSectorHud call and leaving it blank until the next
+// 66 ms tick fires).
+let hudRowMode = null;
+let hudRowGate = null;
+let hudRowCur  = null;
+let hudRowLast = null;
+let hudRowBest = null;
+let hudRowSectors = null;
 
 function ensureEl() {
   if (el) return el;
@@ -50,6 +72,31 @@ function ensureEl() {
   return el;
 }
 
+/** Build the stable row elements inside #race-hud on first use, so subsequent
+ *  updateRaceHud calls can mutate individual rows rather than rebuilding
+ *  innerHTML (which would destroy and recreate #race-hud-sectors on every tick,
+ *  wiping the sector content that updateSectorHud just wrote). */
+function ensureHudRows(node) {
+  if (hudRowSectors) return; // already initialised
+
+  function makeRow(id) {
+    let row = id ? document.getElementById(id) : null;
+    if (!row) {
+      row = document.createElement('div');
+      if (id) row.id = id;
+      node.appendChild(row);
+    }
+    return row;
+  }
+
+  hudRowMode    = makeRow('race-hud-mode');
+  hudRowGate    = makeRow('race-hud-gate');
+  hudRowCur     = makeRow('race-hud-cur');
+  hudRowLast    = makeRow('race-hud-last');
+  hudRowBest    = makeRow('race-hud-best');
+  hudRowSectors = makeRow('race-hud-sectors');
+}
+
 function ensureCountdownEl() {
   if (countdownEl) return countdownEl;
   countdownEl = document.getElementById('race-countdown');
@@ -77,6 +124,15 @@ function ensureCountdownEl() {
 // before the first lap update populates it.
 export function initRaceHud() { ensureEl(); }
 
+/// Reset per-race throttle timestamps so the first update of a new race renders
+/// immediately rather than being silently skipped if the previous race's last
+/// HUD tick happened within the throttle window.
+/// Called by main.js _armRace() on every new race start.
+export function resetRaceHud() {
+  lastUpdateMs = 0;
+  lastSectorUpdateMs = 0;
+}
+
 /// Announce a completed lap once (called by main.js when update() reports one).
 export function flashLap(lapMs, isBest) {
   const t = formatLapTime(lapMs);
@@ -91,34 +147,36 @@ export function updateRaceHud(snap, nowMs) {
   lastUpdateMs = nowMs;
 
   const node = ensureEl();
+  // Build stable sub-rows once (does not touch innerHTML of `node` after the
+  // first call, so #race-hud-sectors is never destroyed between ticks).
+  ensureHudRows(node);
+
   const cur = formatLapTime(snap.currentMs);
   const last = snap.lastLapMs !== null ? formatLapTime(snap.lastLapMs) : '--:--';
   const best = snap.bestLapMs !== null ? formatLapTime(snap.bestLapMs) : '--:--';
 
-  const { COLOR_OK, COLOR_WARN } = getHudColors();
+  const { COLOR_WARN } = getHudColors();
 
   // Mode name row (shown when a mode is active).
-  const modeRow = raceModeLabel
-    ? `<div style="color:#ffffff;font-weight:bold;letter-spacing:0.08em">${raceModeLabel.toUpperCase()}</div>`
-    : '';
-
-  // Gate status row — show how to start if not yet running, or next gate if running.
-  let gateRow;
-  if (!snap.running) {
-    gateRow = `<div style="color:${COLOR_WARN}">RACE — <span style="color:#ffcc00">fly through gate 1 to start</span></div>`;
+  if (raceModeLabel) {
+    hudRowMode.style.cssText = 'color:#ffffff;font-weight:bold;letter-spacing:0.08em';
+    hudRowMode.textContent = raceModeLabel.toUpperCase();
+    hudRowMode.style.display = '';
   } else {
-    const gateNum = `<span style="color:#00e0ff">${snap.nextGate + 1} of ${snap.gateCount}</span>`;
-    gateRow = `<div style="color:${COLOR_WARN}">RACE — next gate: ${gateNum}</div>`;
+    hudRowMode.style.display = 'none';
   }
 
-  node.innerHTML = [
-    modeRow,
-    gateRow,
-    `<div>CUR : ${cur}</div>`,
-    `<div>LAST: ${last}</div>`,
-    `<div>BEST: ${best}  (laps ${snap.lapCount})</div>`,
-    `<div id="race-hud-sectors"></div>`,
-  ].join('');
+  // Gate status row — show how to start if not yet running, or next gate if running.
+  if (!snap.running) {
+    hudRowGate.innerHTML = `<span style="color:${COLOR_WARN}">RACE — </span><span style="color:#ffcc00">fly through gate 1 to start</span>`;
+  } else {
+    hudRowGate.innerHTML = `<span style="color:${COLOR_WARN}">RACE — next gate: </span><span style="color:#00e0ff">${snap.nextGate + 1} of ${snap.gateCount}</span>`;
+  }
+
+  hudRowCur.textContent  = `CUR : ${cur}`;
+  hudRowLast.textContent = `LAST: ${last}`;
+  hudRowBest.textContent = `BEST: ${best}  (laps ${snap.lapCount})`;
+  // hudRowSectors is left untouched — updateSectorHud owns its content.
 }
 
 /// Show countdown phase in the HUD center of screen (large overlay text).
@@ -140,7 +198,7 @@ export function updateCountdownHud(phase, remaining) {
     node.textContent = String(digit);
   } else if (phase === 'go') {
     node.style.fontSize = '48px';
-    const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${raceModeLabel}</div>` : '';
+    const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${_escHtml(raceModeLabel)}</div>` : '';
     node.innerHTML = `GO!${subtitle}`;
   }
 }
@@ -157,9 +215,9 @@ export function updateSectorHud(sectors, nowMs) {
   if (nowMs - lastSectorUpdateMs < 66) return;
   lastSectorUpdateMs = nowMs;
 
-  // The sectors container is re-created each updateRaceHud call so look it up
-  // fresh each time rather than caching a stale reference.
-  const container = document.getElementById('race-hud-sectors');
+  // Use the stable module-level reference when available (set by ensureHudRows).
+  // Fall back to getElementById for calls that arrive before the first updateRaceHud tick.
+  const container = hudRowSectors || document.getElementById('race-hud-sectors');
   if (!container) return;
 
   if (!Array.isArray(sectors) || sectors.length === 0) {

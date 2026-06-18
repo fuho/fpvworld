@@ -272,6 +272,19 @@ export class WasmSimulation {
         }
     }
     /**
+     * Sample the terrain height at physics coordinates (x, y) in metres.
+     * Delegates to `Terrain::height_at` which clamps out-of-bounds coordinates
+     * to the grid boundary, so this never panics. Returns 0.0 on a flat world
+     * (the default before terrain is loaded).
+     * @param {number} x
+     * @param {number} y
+     * @returns {number}
+     */
+    sample_height(x, y) {
+        const ret = wasm.wasmsimulation_sample_height(this.__wbg_ptr, x, y);
+        return ret;
+    }
+    /**
      * @param {number} controller_id
      * @param {number} throttle
      * @param {number} yaw

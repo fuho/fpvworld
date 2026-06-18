@@ -82,6 +82,25 @@ describe('dopplerFactor', () => {
     expect(dopplerFactor(listener, { x: 10, y: 0, z: 0 }, null)).toBe(1);
   });
 
+  // Regression: main.js calls dopplerFactor(listener, activeState.position,
+  // activeState.linear_velocity, ...) — both fields can be null in pre-arm /
+  // mid-crash frames. The function must return the neutral factor 1.0 (no
+  // pitch shift) when either is absent, never NaN or throw. T1 guard fix.
+  it('returns neutral 1.0 (no NaN, no throw) when activeState.position or linear_velocity is null', () => {
+    const listenerPos = { x: 5, y: 0, z: 0 };
+    // Simulates activeState.position === null
+    expect(dopplerFactor(listenerPos, null, { x: 10, y: 0, z: 0 })).toBe(1);
+    // Simulates activeState.linear_velocity === null
+    expect(dopplerFactor(listenerPos, { x: 10, y: 0, z: 0 }, null)).toBe(1);
+    // Simulates both missing
+    expect(dopplerFactor(listenerPos, null, null)).toBe(1);
+    // All returned values must be finite (no NaN / Infinity)
+    [
+      dopplerFactor(listenerPos, null, { x: 10, y: 0, z: 0 }),
+      dopplerFactor(listenerPos, { x: 10, y: 0, z: 0 }, null),
+    ].forEach(f => expect(Number.isFinite(f)).toBe(true));
+  });
+
   it('works in 3D (diagonal approach)', () => {
     // Source at (10, 10, 0), moving toward (0,0,0) at 20 m/s each axis.
     // radial component = speed projected onto the listener→source unit vector.
@@ -150,5 +169,31 @@ describe('doppler registry', () => {
     expect(getDopplerFactor('d')).toBe(2.0);
     setDopplerFactor('d', 0.01);
     expect(getDopplerFactor('d')).toBe(0.5);
+  });
+});
+
+describe('dopplerFactor — exaggeration arg wiring (T1 regression)', () => {
+  // Guards the main.js flyby call: the drama factor MUST be the 5th arg
+  // (exaggeration), not the 4th (listenerVel). A scalar in the listenerVel slot
+  // resolves to 0 (`(2.4)?.x` → undefined → 0), silently leaving exaggeration=1.
+  const listener = { x: 0, y: 0, z: 0 };
+  const sourcePos = { x: 10, y: 0, z: 0 }; // source 10m along +x
+  const approaching = { x: -20, y: 0, z: 0 }; // moving toward listener (−x)
+
+  it('exaggeration (5th arg) amplifies the pitch shift', () => {
+    const plain = dopplerFactor(listener, sourcePos, approaching, null, 1);
+    const dramatic = dopplerFactor(listener, sourcePos, approaching, null, 2.4);
+    // Approaching → factor > 1; a bigger exaggeration pushes it further from 1.
+    expect(plain).toBeGreaterThan(1);
+    expect(dramatic).toBeGreaterThan(plain);
+  });
+
+  it('a scalar in the listenerVel (4th) slot does NOT exaggerate (the original bug)', () => {
+    // Reproduces the bug: passing the 2.4 drama factor as the 4th arg.
+    const buggy = dopplerFactor(listener, sourcePos, approaching, 2.4 /* wrong slot */);
+    const plain = dopplerFactor(listener, sourcePos, approaching, null, 1);
+    // (2.4)?.x → 0, so listenerVel contributes nothing and exaggeration stays 1:
+    // the buggy call is identical to the un-exaggerated call.
+    expect(buggy).toBeCloseTo(plain, 6);
   });
 });

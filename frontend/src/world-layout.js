@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
   createRocks, createContainer, createCar, createSquareGate, createGrassField,
@@ -7,163 +6,30 @@ import {
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
 } from './world-assets.js';
+import {
+  riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
+  findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
+} from './rivers.js';
+import {
+  drapeOffset,
+  ROAD_MAT, LANE_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT, RIVER_MAT, PLINTH_MAT,
+} from './world-materials.js';
+import { mergeStaticMeshes } from './world-merge.js';
+import { resample, footprintOf } from './world-layout-helpers.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
 // power lines following the main roads, and a river traced downhill through
 // the actual terrain valleys with bridges wherever a road crosses it.
 // Physics frame for placement: x east, y north, z up.
 
-// ---------------------------------------------------------------------------
-// Pure river geometry helpers (exported for testing, no THREE dependency)
-// ---------------------------------------------------------------------------
-
-/**
- * Width of the river channel at segment index `i` of `n` total segments.
- * The river widens from its source to its mouth.
- */
-export function riverWidthAt(i, n) {
-  return 4.5 + 6.5 * (i / Math.max(1, n - 1));
-}
-
-/**
- * Unit tangent of the river centerline at index `i` using centered differences.
- * `pts` is an array of [x, y] world-frame points.
- */
-export function riverTangentAt(pts, i) {
-  const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const l = Math.hypot(dx, dy) || 1;
-  return [dx / l, dy / l];
-}
-
-/**
- * Build the river-segment OBB descriptors for the Rust physics splash layer.
- * `pts` is the smoothed centerline [[x,y],...], `zs` is the monotone-decreasing
- * surface elevation at each point.
- *
- * Returns an array of objects matching `RiverSegment` in rust/src/world.rs:
- *   { cx, cy, half_along, half_across, yaw_rad, surface_z }
- */
-export function buildRiverSegmentsFromTrace(pts, zs) {
-  return pts.map((pt, i) => {
-    const [px, py] = pt;
-    const [tx, ty] = riverTangentAt(pts, i);
-    const w = riverWidthAt(i, pts.length);
-    // Heading: atan2(tx, ty) maps flow vector to compass yaw (0 = north/+y).
-    const yaw_rad = Math.atan2(tx, ty);
-    // half_along: half the arc distance to adjacent points, plus 1 m overlap.
-    const prev = pts[Math.max(0, i - 1)];
-    const next = pts[Math.min(pts.length - 1, i + 1)];
-    const half_along = (
-      Math.hypot(px - prev[0], py - prev[1]) +
-      Math.hypot(next[0] - px, next[1] - py)
-    ) / 2 + 1.0;
-    return { cx: px, cy: py, half_along, half_across: w / 2, yaw_rad, surface_z: zs[i] };
-  });
-}
-
-/**
- * Minimum elevation drop (metres) between adjacent river points to count as a
- * waterfall. Points with a smaller drop are rendered as a smooth slope instead.
- */
-export const WATERFALL_DROP_THRESHOLD_M = 0.8;
-
-/**
- * Find waterfall locations in the river trace. Returns an array of
- * { x, y, dropM } objects, one per detected waterfall, in downstream order.
- *
- * `pts` is [[x,y],...], `zs` is the monotone-decreasing surface height array.
- */
-export function findWaterfalls(pts, zs) {
-  const result = [];
-  for (let i = 1; i < pts.length; i++) {
-    const drop = zs[i - 1] - zs[i];
-    if (drop >= WATERFALL_DROP_THRESHOLD_M) {
-      result.push({ x: pts[i][0], y: pts[i][1], dropM: drop });
-    }
-  }
-  return result;
-}
-
-// Collapse the static layout into one mesh per distinct material. The raw
-// layout is ~5000 individual meshes; submitted twice per frame (shadow pass
-// + main pass) that is pure CPU draw-call overhead — measured at ~22 ms a
-// frame, the whole 60 fps budget. Everything here is static scenery, so the
-// world transforms are baked into one big geometry per material bucket
-// (~25 draw calls). Lines (power wires) and InstancedMesh (grass) already
-// render as one call each and pass through untouched.
-function mergeStaticMeshes(root) {
-  root.updateMatrixWorld(true);
-  const buckets = new Map();
-  const keepers = [];
-  root.traverse((o) => {
-    if (o.isInstancedMesh || o.isLine) {
-      keepers.push(o);
-      return;
-    }
-    if (!o.isMesh) return;
-    const m = o.material;
-    // Bucket by visual properties, not material identity: several
-    // generators construct an identical material per call (hay, flags,
-    // lamps) and those should still land in one draw call.
-    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading].join('|');
-    let bucket = buckets.get(key);
-    if (!bucket) {
-      bucket = { material: m, geos: [] };
-      buckets.set(key, bucket);
-    }
-    // Geometries are shared across meshes (wheels, gate bars), so always
-    // work on a copy; non-indexed everywhere makes the merge uniform.
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    g.applyMatrix4(o.matrixWorld);
-    // Only position + normal survive: no layout material uses uv, and the
-    // attribute sets must match across a bucket for mergeGeometries.
-    for (const name of Object.keys(g.attributes)) {
-      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-    }
-    bucket.geos.push(g);
-  });
-
-  const merged = new THREE.Group();
-  for (const { material, geos } of buckets.values()) {
-    const mesh = new THREE.Mesh(mergeGeometries(geos, false), material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    merged.add(mesh);
-  }
-  for (const k of keepers) {
-    // Re-parenting flattens the (identity-rooted) ancestor chain into the
-    // object's own transform.
-    k.matrixWorld.decompose(k.position, k.quaternion, k.scale);
-    merged.add(k);
-  }
-  return merged;
-}
-
-// Roads/markings/water are decals draped a few cm over the terrain. Their tiny
-// vertical lift falls below the depth buffer's resolution once the drone is high
-// and far, so they z-fight the ground and shimmer as the camera moves. A negative
-// polygon offset biases them toward the camera in *depth-buffer* units — which
-// the GL formula scales by the local depth resolution, so the bias stays
-// effective at any distance — pinning them reliably in front of the terrain.
-// Markings get a stronger offset so they keep winning over the road beneath them.
-function drapeOffset(mat, factor = -1, units = -1) {
-  mat.polygonOffset = true;
-  mat.polygonOffsetFactor = factor;
-  mat.polygonOffsetUnits = units;
-  return mat;
-}
-
-// Darker asphalt so roads read clearly from 30-100 m altitude.
-const ROAD_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x3a3830 }));
-const LANE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x4a453c }));
-// Centre-line dashes and edge striping: bright enough to see at altitude.
-const ROAD_MARK_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xf0e060 }), -2, -2);
-const ROAD_EDGE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xe8e8d0 }), -2, -2);
-// Matches the renderer's sea plane so river and lakes read as one water body.
-const RIVER_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 }));
-const PLINTH_MAT = new THREE.MeshLambertMaterial({ color: 0x9a958b });
+// The pure river-geometry helpers (riverWidthAt, riverTangentAt,
+// buildRiverSegmentsFromTrace, findWaterfalls, WATERFALL_DROP_THRESHOLD_M) live
+// in ./rivers.js. They are re-exported below for back-compat with importers
+// (rivers.test.js) that historically imported them from this module.
+export {
+  riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
+  findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
+};
 
 // POI registry for the minimap — export so callers don't re-parse the map.
 // Positions are physics frame (x east, y north). The launch pad is at origin.
@@ -178,15 +44,23 @@ export const WORLD_POIS = [
   { id: 'depot',    label: 'Yard',   x:  110, y:   24 },
 ];
 
-export function buildWorldLayout(terrain = null) {
+export function buildWorldLayout(terrain = null, simRef = null) {
   const root = new THREE.Group();
   const colliders = [];
 
   // Bilinear terrain height sampler (physics x, y -> ground z). Without
   // terrain data everything sits at z = 0 as before.
+  //
+  // When a live WasmSimulation reference (simRef) is provided it already has
+  // the terrain loaded into Rust — delegate to sample_height() so the JS
+  // closure and the physics engine use exactly the same f64 bilinear code
+  // path. Fall back to the JS closure for tests and callers that don't have
+  // a sim reference available.
   let groundH = () => 0;
   const waterLevel = terrain?.water_level_m ?? -1.0;
-  if (terrain) {
+  if (terrain && simRef && typeof simRef.sample_height === 'function') {
+    groundH = (x, y) => simRef.sample_height(x, y);
+  } else if (terrain) {
     const n   = terrain.cols   ?? terrain.samples;   // compat: old builds used samples
     const sp  = terrain.spacing_m;
     const size = terrain.width_m ?? terrain.size_m;   // square terrain: width=height
@@ -205,24 +79,6 @@ export function buildWorldLayout(terrain = null) {
 
   // ==== placement =============================================================
 
-  // XY bounding half-extents of an asset from its own colliders (physics
-  // local frame) — the footprint used for terrain sampling.
-  function footprintOf(asset) {
-    let hx = 0.5, hy = 0.5;
-    for (const c of asset.colliders ?? []) {
-      if (c.type === 'capsule') {
-        hx = Math.max(hx, Math.abs(c.a[0]) + c.radius, Math.abs(c.b[0]) + c.radius);
-        hy = Math.max(hy, Math.abs(c.a[1]) + c.radius, Math.abs(c.b[1]) + c.radius);
-      } else if (c.type === 'sphere') {
-        hx = Math.max(hx, Math.abs(c.center[0]) + c.radius);
-        hy = Math.max(hy, Math.abs(c.center[1]) + c.radius);
-      } else if (c.type === 'box') {
-        hx = Math.max(hx, Math.abs(c.center[0]) + c.half[0]);
-        hy = Math.max(hy, Math.abs(c.center[1]) + c.half[1]);
-      }
-    }
-    return { hx, hy };
-  }
 
   // Ground heights under the asset footprint: center plus 4 yawed corners.
   function footprintHeights(px, py, yaw, scale, { hx, hy }) {
@@ -360,6 +216,7 @@ export function buildWorldLayout(terrain = null) {
         if (h > seedH) { seedH = h; seed = [x, y]; }
       }
     }
+    if (!seed) return null; // terrain is flat or groundH returned non-finite for all sample points
     const pts = [];
     let [x, y] = seed;
     let dir = null;
@@ -581,7 +438,6 @@ export function buildWorldLayout(terrain = null) {
     }
 
     // Centre-line dashes: walk the pts arc-length and emit short quads.
-    let acc = 0;
     let inDash = true;
     let dashAcc = 0;
     const dashPos = [], dashIdx = [];
@@ -634,19 +490,6 @@ export function buildWorldLayout(terrain = null) {
     }
   }
 
-  // Resample a polyline at ~`step` m spacing (keeps corners, smooths joins).
-  function resample(waypoints, step = 3) {
-    const out = [waypoints[0]];
-    for (let i = 1; i < waypoints.length; i++) {
-      const [ax, ay] = waypoints[i - 1], [bx, by] = waypoints[i];
-      const len = Math.hypot(bx - ax, by - ay);
-      const n = Math.max(1, Math.round(len / step));
-      for (let k = 1; k <= n; k++) {
-        out.push([ax + (bx - ax) * (k / n), ay + (by - ay) * (k / n)]);
-      }
-    }
-    return out;
-  }
 
   // Index of the river point nearest to (x, y), with its distance.
   function nearestRiverPoint(x, y) {
@@ -889,10 +732,6 @@ export function buildWorldLayout(terrain = null) {
       ];
     };
 
-    // Build a flat ground height for all stacked containers (use the depot
-    // centre, not each slot, so the stack heights are consistent).
-    const baseZ = groundH(x, y);
-
     const placements = []; // { px, py, z, stackH } per ground slot
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
@@ -1009,7 +848,7 @@ export function buildWorldLayout(terrain = null) {
   const H800 = hamlet(800, -120, 90, -0.1);
   const H820 = hamlet(820, -40, 140, 0.5);
   const H840 = hamlet(840, 30, -120, -0.3);
-  const H860 = hamlet(860, 130, 80, 0.8);
+  const _H860 = hamlet(860, 130, 80, 0.8);
   const H880 = hamlet(880, -150, -130, 0.2);
   const H920 = hamlet(920, 145, -105, -0.5);
   const H3000 = hamlet(3000, -170, 30, 0.4);

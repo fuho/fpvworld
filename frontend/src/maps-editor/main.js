@@ -21,11 +21,11 @@ import { rebuild, updateRegion, getTerrainMesh } from './terrain-mesh.js';
 import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
-import { startTestFly, stopTestFly, registerRenderer } from './test-fly.js';
-import { createMap, toFile, fromFile, saveLocal, loadLocal, updateObject } from './map-doc.js';
+import { startTestFly, registerRenderer } from './test-fly.js';
+import { createMap, toFile, fromFile, saveLocal, updateObject } from './map-doc.js';
 import { loadBuiltInWorld } from './procedural-to-mapdoc.js';
 import { getState, setState, subscribe } from './editor-state.js';
-import { mountRail, unmountRail } from './tool-rail.js';
+import { mountRail } from './tool-rail.js';
 import { mountInteraction, unmountInteraction } from './interaction.js';
 import { createBrushCursor } from './brush-cursor.js';
 import { resetMemory } from './camera-memory.js';
@@ -35,6 +35,7 @@ import { mountProcGenPanel, refreshProcGenPanel } from './proc-gen-panel.js';
 import { mountHelpPanel, toggleHelpPanel } from './help-panel.js';
 import { mountOutliner, refreshOutliner, setSelectedRow, objectDisplayName } from './object-outliner.js';
 import { generatorLabel } from './palette.js';
+import { showEditorToast } from './editor-toast.js';
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -143,7 +144,7 @@ export function init(opts = {}) {
     onOpen: () => document.getElementById('btn-load')?.click(),
     onSave: () => {
       saveLocal(activeDoc);
-      _showToast('Saved to localStorage');
+      showEditorToast('Saved to localStorage');
     },
     onExport: () => toFile(activeDoc),
     onTestFly: () => document.getElementById('btn-test-fly')?.click(),
@@ -223,7 +224,7 @@ export function init(opts = {}) {
       setSelectedRow(-1);
       _updateObjectProps(-1);
       _updateStatus();
-      _showToast(`Loaded: ${doc.name}`);
+      showEditorToast(`Loaded: ${doc.name}`);
     },
   });
 
@@ -505,7 +506,7 @@ function _wireToolbar(container) {
   // Save (localStorage only — no download)
   document.getElementById('btn-save')?.addEventListener('click', () => {
     saveLocal(activeDoc);
-    _showToast('Saved to localStorage');
+    showEditorToast('Saved to localStorage');
   });
 
   // Export JSON alias
@@ -635,22 +636,6 @@ function _updateCursorStatus(col, row) {
     const elZ = document.getElementById('status-zone');
     if (elZ) elZ.textContent = `zone: ${ZONE_NAMES[z] ?? z}`;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Toast notification
-// ---------------------------------------------------------------------------
-
-function _showToast(msg) {
-  const toast = document.createElement('div');
-  toast.style.cssText = [
-    'position:fixed', 'bottom:40px', 'left:50%', 'transform:translateX(-50%)',
-    'background:#19f0a5', 'color:#07140f', 'padding:6px 16px',
-    'border-radius:4px', 'font-size:12px', 'z-index:999', 'pointer-events:none',
-  ].join(';');
-  toast.textContent = msg;
-  document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 2000);
 }
 
 // ---------------------------------------------------------------------------

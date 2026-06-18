@@ -56,7 +56,8 @@ let flying = true;         // scripted flythrough advancing
 let running = true;        // rAF loop renders (paused while a frame is pinned)
 let flyT = 0;
 
-let softTakeover = localStorage.getItem(TAKEOVER_KEY) === '1';
+let softTakeover = false;
+try { softTakeover = localStorage.getItem(TAKEOVER_KEY) === '1'; } catch { /* no storage */ }
 let pickup = new Array(8).fill(false);
 let lastKnob = new Array(8).fill(null);
 
@@ -240,7 +241,7 @@ function renderPresets() {
     row.querySelector('.p-name').addEventListener('click', () => { setFilterParams(presets[name]); paramsJumped(); });
     row.querySelector('.p-del').addEventListener('click', () => {
       delete presets[name];
-      localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+      try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); } catch { /* quota */ }
       renderPresets();
     });
     list.appendChild(row);
@@ -251,7 +252,7 @@ function savePreset() {
   const name = $('preset-name').value.trim() || `tuning ${new Date().toISOString().slice(0, 16)}`;
   const presets = loadPresets();
   presets[name] = getFilterParamValues();
-  localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); } catch { /* quota */ }
   $('preset-name').value = '';
   renderPresets();
 }

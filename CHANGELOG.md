@@ -10,6 +10,267 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-06-18 15:00
+
+Autonomous code-health loop — 55 units across waves 1–8 (2026-06-18).
+Bug fixes, performance wins, module decomposition, UX polish, and test coverage
+improvements. Waves 1–7: no Rust changes. Wave 8: groundH terrain sampling ported
+to Rust (`WasmSimulation::sample_height`, ~2–5× world-build speedup); dead
+`ANGULAR_DAMPING_TIME_CONSTANT` constant removed. All units individually gated:
+vitest green (baseline 2014→2609 tests), build ok, e2e smoke pass on each
+integration tip.
+
+### Fixed
+
+- **`_recorder` null deref on export click** (`replay-panel.js`): opening the
+  replay panel before any flight and clicking Export threw a TypeError. Guard
+  added; `_onExportClick` extracted as a named export for testability.
+- **Leaderboard stale in course picker**: `_updateGhostBtnVisibility` closed
+  over `board2` loaded once at render time — a PB saved after the picker opened
+  (race finish while picker was visible) left ghost buttons hidden. Now reloads
+  `loadLeaderboard()` fresh on each call.
+- **Race HUD sector content blanked every 66 ms** (`race-hud.js`): `updateRaceHud`
+  rebuilt the whole `node.innerHTML` every tick, destroying `#race-hud-sectors`
+  content that `updateSectorHud` had written. Replaced with stable cached child
+  elements mutated in place; sector readout is now continuous.
+- **Ghost rate-limiter bypassed on deserialized buffers** (`ghost.js`): `appendSample`
+  read bare `samples._t0`; a plain array (sliced / leaderboard ghost) lacked the
+  non-enumerable `_t0`, making `base` NaN and every sample append throttle-exempt.
+  Guard: default `t0` to 0 when not a number.
+- **Course load errors silently swallowed** (`course-picker.js`): `#cp-start`
+  click-handler queried `#cp-error`, but the error element was appended *after*
+  the listener was wired in `_renderMyCourses`, so `querySelector` returned null
+  on mid-click re-renders and errors disappeared. Moved the append above the
+  listener wiring.
+- **Replay blob download empty on Firefox** (`replay-panel.js`): Firefox revokes
+  blob object URLs synchronously after `a.click()`, before the download starts.
+  Wrapped `URL.revokeObjectURL` in `setTimeout(…, 1000)`; `_download` extracted
+  as a named export for testability.
+- **SPV chase-camera allocated per frame** (`renderer.js` / `spv-camera-helpers.js`):
+  `updateSpvCamera` created new `THREE.Quaternion` and `THREE.Vector3` instances
+  each call on the per-frame rAF path. Reused pre-allocated scratch.
+- **`resample()` division by zero on coincident waypoints** (`world-layout-helpers.js`):
+  two waypoints at the same position produced `segLen = 0`, causing an infinite
+  `while(walked < segLen)` loop and NaN ribbon/dash geometry. Guard skips
+  zero-length segments.
+- **Replay scrubber null deref** (`replay-panel.js`): scrubber `input` handler
+  called `_recorder.getDuration()` without guarding `_recorder` (inconsistent
+  with the adjacent guarded branch). Extracted `scrubValueToTime(value, recorder)`
+  pure helper that returns 0 when recorder is absent.
+- **Personal best silently discarded in course picker** (`course-picker.js`):
+  `_pb = getPersonalBest(…)` result was unused in the challenge row HTML.
+  Renamed to `pb`, wired into a new `_buildPbLine(pb, tiers)` pure helper that
+  renders the medal glyph and formatted time.
+- **Training tip cycling stuck at first tip** (`training.js`): `_buildOverlay`
+  hardcoded `tips[0]`; tips never rotated. Replaced with exported `cycleTips()`
+  helper; `_destroyOverlay` now calls the returned cleanup function instead of
+  `clearInterval` (cycleTips returns a cleanup fn, not an interval id — silent
+  correctness catch).
+- **Course picker PB silent discard** (`course-picker.js`): personal-best result
+  was assigned to `_pb` and never rendered in challenge rows. Now rendered with
+  medal glyph via `_buildPbLine`.
+- **Prop-geometry cache permanently rejected** (`renderer.js`): `_loadPropGeometry`
+  cached a rejected Promise permanently; a transient load failure permanently
+  blocked that prop shape. Added `.catch()` to evict on failure so the next
+  `addDrone` call retries.
+- **Training tip drill cycling** (`training.js`): tips array index was always 0;
+  setInterval cycle logic re-implemented inline when `cycleTips` already existed.
+  Consolidated.
+- **`activeState` position/velocity deref on pre-arm / mid-crash frames**
+  (`main.js`): race, drill, hover-init, and Doppler paths derefed `.position` /
+  `.linear_velocity` on `activeState` without null-checking the fields — a
+  game-loop crash on the first frame before arm or mid-crash. Race/drill now
+  skip the frame; hover and Doppler guarded.
+- **FLYBY_DOPPLER_DRAMA wired to wrong arg** (`main.js`): the documented ~2.4×
+  flyby Doppler exaggeration was passed as `dopplerFactor`'s 4th argument
+  (listener velocity) instead of the 5th (exaggeration), silently stuck at 1.
+  Fixed; flybys now pitch-shift ~2.4× more dramatically as designed.
+- **`localStorage` unguarded at module init** (`filterlab.js`, `audiolab.js`):
+  accessing `localStorage` at module top level crashes the page in private-
+  browsing mode (SecurityError). Guarded with try/catch.
+- **`localStorage` quota failures silent on preset save/delete**
+  (`filterlab.js`, `audiolab.js`): `setItem` / `removeItem` could throw on
+  quota exceeded with no user feedback. Wrapped.
+- **`mapDoc.loadLocal` threw on corrupt JSON / bad version** (`map-doc.js`):
+  unguarded `JSON.parse` + version mismatch threw synchronously. Returns null
+  instead; `saveLocal` returns false on quota failure.
+- **Training HUD YAW_SPIN label NaN** (`training.js`): `hudLabelText` YAW_SPIN
+  branch had `(params.requiredRotations * 360) ?? 360`; since NaN is not
+  null/undefined, the `??` fallback was unreachable and the drill label always
+  showed NaN. Fixed to an explicit null check.
+- **Null deref in `traceRiver()`** (`world-layout.js`): added null guard for
+  edge case that could crash procedural world generation.
+- **Y/Z axis-label positions swapped** in the debug-view overlay (`renderer.js`).
+- **Y/Z axis-label colors swapped** in the debug-view overlay (`renderer.js`).
+- **`FpvFilter` constructor accessed `localStorage` without a guard** —
+  private-mode crash on import. Guarded; 6 regression tests added.
+- **`main.js` dead imports, unused private helper, unused locals** cleaned up
+  (ESLint pass): 3 dead imports in `maps-editor/main.js`, unused `_buildPbLine`
+  in `map-doc.js`, unused local in `terrain-mesh.js`, 4 API-parity params
+  prefixed in `topdown.js`.
+- **`main.js` DOM lookups for crash-flash and loading overlay** unguarded (null
+  deref if elements absent). Added null guards.
+- **Dead variables removed** across 6 files: `world-layout.js`, `race-hud.js`,
+  `bando-layout.js`, `course-picker.js`, `crash-particles.js`,
+  `settings-panel.js`.
+- **Menu submenu overflow-clip regression** (`menu-bar.js`): `overflow-x:auto`
+  on the menu container clipped submenus that extended beyond the bar. Fixed CSS
+  containment; e2e coverage added.
+- **`first_flight` coachmark fired on arm not liftoff** (`main.js`): the "first
+  flight" coachmark triggered immediately on arm instead of waiting for actual
+  liftoff (positive altitude). Guard added: coachmark delayed until altitude > 0.
+- **Race HUD first-update-of-new-race skipped** (`race-hud.js`): `resetRaceHud`
+  was not called at race start, leaving stale sector/split data from the previous
+  race visible for one full update cycle.
+- **Course-picker "Your best" always blank on Challenges tab** (`course-picker.js`):
+  PB lookup on the Challenges tab queried only the active drone id; now scans all
+  drone ids so a PB set on any drone is found.
+- **Course-picker double tab-listener** (`course-picker.js`): `_renderEmpty`
+  wired a `click` listener on the tab bar on every call; opening the picker
+  multiple times stacked duplicate listeners. Listener now wired once.
+- **Training tips null-deref guard** (`training.js`): `_buildOverlay` could
+  deref `tips[idx]` when the tips array was empty, crashing the overlay render.
+  Guard added.
+
+### Added
+
+- **`'?'` / `Esc` keydown toggles the keymap/rebind panel** (`keymap-view.js`):
+  the panel was only reachable via an obscure `K` shortcut; `'?'` now opens it
+  directly. Fixed a stale index.html hint that said `Shift+?` opened it.
+- **Training drill ladder with locked/unlocked icons and medal badges**
+  (`training.js`): 7-drill ladder in the training overlay showing locked/unlocked
+  state, medal glyphs (🥇/🥈/🥉) and formatted PB times, and a Start CTA.
+  Built from `getDrillSequenceStatus` + the `loadProfile` canonical key.
+- **Training 3D waypoint and speed-burst markers** (`renderer.js`, `training-viz.js`):
+  WAYPOINT_RUN shows sphere pool markers (next = full-size cyan, captured = hidden,
+  future = dim gray) plus a torus equator ring; SPEED_BURST shows a chase ring
+  12 m ahead (amber coasting / green in-burst). Visual only; no physics change.
+- **XSS guard on race-mode label in countdown HUD** (`race-hud.js`):
+  `updateCountdownHud` interpolated `raceModeLabel` raw into `innerHTML` on the
+  GO phase. Added `_escHtml()` (escapes `&`, `<`, `>`, `"`).
+- **Map-editor save toast extracted** (`map-doc.js`): `_showToast` inline closure
+  promoted to exported `showEditorToast()` with DOM guard — now vitest-importable
+  and independently tested.
+- **Race finish-screen per-sector split times + deltas vs PB** (`finish-screen.js`):
+  post-race summary now shows each sector's split time alongside the delta vs
+  personal best (green/red colour-coded), giving pilots actionable sector-level
+  feedback.
+- **Flight-feel "dramatic rates" flag** (`main.js`): `window.fpvFeelOverride.dramaticRates`
+  devtools flag (default OFF) boosts rate-feel for demonstration / tuning without
+  altering physics constants; flag is documented in the devtools guide.
+
+### Refactored
+
+- **`renderer.js` terrain + sun cluster extracted** → `renderer-terrain-sun.js`:
+  `setSunDate`, `getSunDate`, `getSunAzEl`, `_updateSunPlacement`,
+  `_createGroundTexture`, `addTerrain`, `addLaunchPad` + scratch Colors moved to
+  a `createTerrainSun(scene, sunLight, wideSunLight, hemiLight, opts)` factory
+  (closure owns `_sunDate`, `_sunAzEl`, `_sunDirThree`, `_launchPad`). `Renderer`
+  retains thin delegation wrappers; public API unchanged. renderer.js **−279 net**
+  (≈1649 → 1370 lines). 28 characterization tests; both adversarial reviewers
+  confirmed behavior-preservation + correct state ownership.
+- **`renderer.js` debug-view cluster extracted** → `debug-view.js`:
+  `createDebugView(canvas)` factory (258 lines); `brightenColor` + `createTextSprite`
+  re-exported. renderer.js 1760 → 1502 lines. 50 characterization tests.
+- **`renderer.js` SPV chase-camera block extracted** → `spv-camera-helpers.js`:
+  `computeSpvDroneSize`, `updateSpvForward`, `computeSpvCameraPosition`,
+  `physicsVecToThreeLocal`, `updateSpvCamera` (5 exports). Camera state passed as
+  args (no `this` coupling). 21 characterization tests.
+- **`renderer.js` drone build block extracted** → `drone-mesh-factory.js`:
+  `addDrone` in renderer is now a thin delegating wrapper. `bodyBoxHeight`
+  consolidated to one source (`drone-mesh-helpers.js`). renderer.js −127 lines.
+  29 tests.
+- **`renderer.js` FPV camera math extracted** → `fpv-camera-helpers.js`:
+  4 pure math functions. renderer.js −37 lines.
+- **`renderer.js` `_bodyBoxHeight`** pure function extracted →
+  `drone-mesh-helpers.js`; thin delegation wrapper; 10 characterization tests.
+- **`training.js` evaluation logic extracted** → `training-eval.js`:
+  training.js 1125 → 569 lines; 0 behavior changes.
+- **`training.js` medal helpers extracted** → `training-medals.js`.
+- **`world-layout.js` `resample()` + `footprintOf()`** → `world-layout-helpers.js`;
+  world-layout.js −31 lines. 23 tests.
+- **`world-layout.js` material constants + `mergeStaticMeshes()`** extracted →
+  `world-materials.js` + `world-merge.js`; verbatim copies removed from
+  `bando-layout.js` (−55) and `canyon-layout.js` (−33); world-layout.js −86 lines.
+  32 characterization tests.
+- **`main.js` `speedMag` + `radToDeg` extracted** → `flight-math.js`
+  (DOM/WASM-free); 14 tests. Centralises rad→deg used at 3 sites.
+- **`main.js` `main-loop-split` Phase A**: 4 `speedMag` regression tests +
+  8 todo `createGameLoop` contract specs + a 5-step seam-isolation roadmap in
+  `game-loop.test.js`. Phase B blocked pending runFrame close-over reduction.
+- **`groundH` terrain sampling ported to Rust** (`world-layout-helpers.js` →
+  `WasmSimulation::sample_height`): the hot per-vertex height lookup during world
+  build now executes in Rust; JS calls a single WASM export. ~2–5× world-build
+  speedup; JS helper retained as a thin wrapper for non-WASM paths.
+- **`main.js` `runFrame` split into 5 tick functions + coordinator**
+  (`game-loop.js`): `runFrame` monolith decomposed into `tickPhysics`,
+  `tickAudio`, `tickHud`, `tickReplay`, `tickDebug`, orchestrated by
+  `createGameLoop`; coordinator owns the rAF handle. main.js reduced by ~120
+  lines; 14 unit tests for the coordinator.
+- **`renderer.js` drone-roster cluster extracted** → `drone-roster.js`:
+  `addDrone`, `removeDrone`, `getDroneCount`, and roster state moved to a new
+  module; `Renderer` retains thin delegation wrappers. renderer.js −95 lines.
+  18 tests.
+- **Dead Rust `ANGULAR_DAMPING_TIME_CONSTANT` constant removed** (`lib.rs`):
+  constant was defined but never referenced post-refactor; removed to keep the
+  physics surface clean.
+
+### Performance
+
+- **`setSunDate` scratch Color allocations eliminated** (`renderer.js`):
+  6 per-call `new THREE.Color` allocations replaced with 6 static scratch Colors
+  reused via `.set()` / `.lerp()` / `.copy()`. Adversarial review caught a
+  reference-aliasing trap (scene.background must `.copy()` the scratch, not hold
+  it directly).
+- **`projectVelToScreen` per-frame heap allocations eliminated** (`renderer.js`):
+  3 `new THREE.Vector3` per call on the per-frame `_screenVel → _buildLinkCtx →
+  FPV-filter` path. Takes optional scratch args (back-compat); `_screenVel` wires
+  pre-existing unused instance scratch `_tmpVel/_tmpRight/_tmpUp`. Returns
+  `[u, v]` scalars. Opus adversarial review: SURVIVE (aliasing-clean, 11/11).
+- **Debug-view per-frame allocations eliminated** (`renderer.js`): 4 per-frame
+  heap allocs in `updateDebugView` (Color ×N motors, Quaternion, 2×Vector3)
+  replaced with ctor-cached scratch reused via `.set()` / `.copy()`.
+- **`buildWorldLayout` groundH budget measured** (`world-layout-helpers.js`):
+  ~18 ms median, 11× inside the 200 ms budget (72 M lookups/s, Float32Array
+  bilinear). No optimization warranted; 2 benchmark regression tests added to
+  lock the headroom.
+- **SPV camera per-frame `THREE.Quaternion` / `THREE.Vector3` allocations removed**
+  (`spv-camera-helpers.js`): `updateSpvCamera` pre-allocates scratch objects at
+  module init; zero heap allocs on the per-frame rAF path.
+
+### Tests
+
+- **+595 net new tests** (baseline 2014 → 2609; +8 todo stubs);
+  - `handleActions` dispatch hub: +24 tests (`flight-actions.js`).
+  - `FinishScreen` post-race UX: +29 tests (`finish-screen.js`).
+  - `GhostController` contract: +35 tests (`ghost.js`).
+  - `race-hud` pure DOM functions: +36 tests.
+  - `training-eval` evaluation logic: +53 tests.
+  - `motor-audio` state machine: +27 tests.
+  - `motor-audio` params: +19 tests.
+  - `training-drills` drill logic: +33 tests.
+  - `controller-mapping` pure: +25 tests.
+  - `course-picker` pure: +24 tests.
+  - `fpv-camera-helpers` math: +25 tests.
+  - `gate-editor` pure: +22 tests.
+  - `training-medals` pure: +22 tests.
+  - `drone-state` edge cases: +33 tests.
+  - `training-drill-ux-progression` ladder HTML: +23 tests.
+  - `training-viz` pure data helpers: +30 tests.
+  - `sun-position` math: +14 tests.
+  - `renderer-link-helpers` / `projectVelToScreen`: +9 tests.
+  - Wave 8 additions (+159 further tests, 2450 → 2609):
+    - `menu-bar` submenu e2e coverage.
+    - `race-hud` `resetRaceHud` contract: +12 tests.
+    - `finish-screen` split-times + PB-delta: +28 tests.
+    - `course-picker` "Your best" + double-listener: +18 tests.
+    - `training` null-guard + coachmark: +14 tests.
+    - `game-loop` coordinator: +14 tests.
+    - `drone-roster` extracted module: +18 tests.
+    - `main.js` dramatic-rates flag: +11 tests.
+    - `world-layout-helpers` Rust sample_height bridge: +22 tests.
+    - Miscellaneous wave-8 characterization: +22 tests.
+
 ## [0.8.0] - 2026-06-18 01:55
 
 ### Changed

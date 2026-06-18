@@ -267,7 +267,6 @@ export function updateRegion(doc, scene, dirtyBounds) {
  * @param {number} rowMax
  */
 function _recomputeNormalsRegion(geo, doc, colMin, colMax, rowMin, rowMax) {
-  const pos = geo.attributes.position;
   const nrm = geo.attributes.normal;
   if (!nrm) {
     // First time: full recompute

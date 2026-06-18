@@ -35,7 +35,8 @@ let scopeBuf = null;
 // Soft-takeover per knob slot: hardware must reach the param before it
 // grabs. Off by default — first twist wins; toggleable in the knobs header.
 const TAKEOVER_KEY = 'fpvsim.audiolab.takeover';
-let softTakeover = localStorage.getItem(TAKEOVER_KEY) === '1';
+let softTakeover = false;
+try { softTakeover = localStorage.getItem(TAKEOVER_KEY) === '1'; } catch { /* no storage */ }
 let pickup = [false, false, false, false, false, false, false, false];
 let lastKnob = [null, null, null, null, null, null, null, null];
 
@@ -371,7 +372,7 @@ function renderPresets() {
     });
     row.querySelector('.p-del').addEventListener('click', () => {
       delete presets[name];
-      localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+      try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); } catch { /* quota */ }
       renderPresets();
     });
     list.appendChild(row);
@@ -382,7 +383,7 @@ function savePreset() {
   const name = $('preset-name').value.trim() || `tuning ${new Date().toISOString().slice(0, 16)}`;
   const presets = loadPresets();
   presets[name] = getAudioParamValues();
-  localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); } catch { /* quota */ }
   $('preset-name').value = '';
   renderPresets();
 }

@@ -15,8 +15,9 @@ import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
-import { MEDAL_GLYPH } from './training.js';
+import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
+import { MEDAL_GLYPH, medalFor } from './training.js';
+import { formatLapTime } from './race.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
@@ -29,7 +30,7 @@ const PANEL_ID = 'course-picker-panel';
  * Return true if any leaderboard entry for (courseName × mode × *any drone*)
  * has a ghost array.
  */
-function _boardHasGhostForCourse(board, courseName, mode) {
+export function _boardHasGhostForCourse(board, courseName, mode) {
   if (!board || !board.entries) return false;
   const prefix = `${courseName}::${mode}::`;
   for (const key of Object.keys(board.entries)) {
@@ -44,7 +45,7 @@ function _boardHasGhostForCourse(board, courseName, mode) {
  * Return the ghost samples from the fastest leaderboard entry that has them,
  * across all drones, for (courseName × mode). Returns null if none found.
  */
-function _getBestGhostSamples(board, courseName, mode) {
+export function _getBestGhostSamples(board, courseName, mode) {
   if (!board || !board.entries) return null;
   const prefix = `${courseName}::${mode}::`;
   let bestMs = Infinity;
@@ -169,6 +170,21 @@ function _render(onStart) {
   });
 }
 
+/**
+ * Build the "Your best:" HTML snippet for a challenge row.
+ * Pure function — no DOM/I/O, exported for unit testing.
+ *
+ * @param {object|null} pb   - leaderboard entry { lapMs, ... } or null
+ * @param {object}      tiers - { gold, silver, bronze } threshold ms
+ * @returns {string} HTML fragment, or '' if pb is null
+ */
+export function _buildPbLine(pb, tiers) {
+  if (!pb || typeof pb.lapMs !== 'number') return '';
+  const medal = medalFor(pb.lapMs, tiers);
+  const glyph = medal ? MEDAL_GLYPH[medal] + ' ' : '';
+  return `<div style="font-size:10px;color:#c8e6c9;margin-top:2px">Your best: ${glyph}${formatLapTime(pb.lapMs)}</div>`;
+}
+
 /** Render the Challenges tab. */
 function _renderChallenges(onStart, tabBarHTML) {
   // Load leaderboard once for ghost affordance detection.
@@ -179,7 +195,8 @@ function _renderChallenges(onStart, tabBarHTML) {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
-    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const pb = getBestEntryForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
+    const pbLine = _buildPbLine(pb, c.tiers);
     // PB may be keyed to any drone — scan all keys for this course.
     const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
     const ghostBtn = hasGhost
@@ -199,6 +216,7 @@ function _renderChallenges(onStart, tabBarHTML) {
         </div>
         <div style="font-size:10px;color:#aac;margin:3px 0">${c.description}</div>
         <div style="font-size:10px;color:#7a9cc2">${tiersStr}</div>
+        ${pbLine}
       </div>
     `;
   }).join('');
@@ -312,6 +330,10 @@ function _renderMyCourses(onStart, tabBarHTML) {
   const ghostBtn = panelEl.querySelector('#cp-ghost');
 
   function _updateGhostBtnVisibility() {
+    // Reload the leaderboard on each call so ghost-button visibility stays
+    // accurate even if the picker remains open across a race finish.
+    let board2;
+    try { board2 = loadLeaderboard(); } catch { board2 = { entries: {} }; }
     const cn = courseSelect ? courseSelect.value : '';
     const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
     const [modeKey] = modeVal.split(':');
@@ -324,6 +346,20 @@ function _renderMyCourses(onStart, tabBarHTML) {
   for (const radio of panelEl.querySelectorAll('input[name="cp-mode"]')) {
     radio.addEventListener('change', _updateGhostBtnVisibility);
   }
+
+  // Append the error line BEFORE wiring the #cp-start click listener so that
+  // panelEl.querySelector('#cp-error') inside the handler always finds the element.
+  // (Previously errLine was appended after the listener, causing the error to be
+  // silently swallowed on a mid-click re-render: querySelector returned null.)
+  const errLine = document.createElement('div');
+  errLine.id = 'cp-error';
+  Object.assign(errLine.style, {
+    color: '#ff4455',
+    fontSize: '11px',
+    marginTop: '6px',
+    minHeight: '14px',
+  });
+  panelEl.appendChild(errLine);
 
   // Wire events.
   panelEl.querySelector('#cp-start').addEventListener('click', () => {
@@ -365,17 +401,6 @@ function _renderMyCourses(onStart, tabBarHTML) {
   }
 
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  // Append an error line (hidden by default).
-  const errLine = document.createElement('div');
-  errLine.id = 'cp-error';
-  Object.assign(errLine.style, {
-    color: '#ff4455',
-    fontSize: '11px',
-    marginTop: '6px',
-    minHeight: '14px',
-  });
-  panelEl.appendChild(errLine);
 }
 
 /** Render the empty-state (no saved courses), with tab bar. */
@@ -396,16 +421,11 @@ function _renderEmpty(tabBarHTML, onStart) {
   `;
   _styleInputs(panelEl);
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  // Re-wire tab buttons since innerHTML was replaced
-  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
-    activeTab = 'challenges';
-    _render(onStart);
-  });
-  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
-    activeTab = 'mycourses';
-    _render(onStart);
-  });
+  // Tab-button listeners are intentionally NOT wired here.
+  // _render() always calls _renderEmpty (via _renderMyCourses) and then
+  // immediately wires the tab listeners itself (lines 163-170), so adding
+  // them here too would register each button twice — causing every tab click
+  // to fire _render twice and double-invoke loadLeaderboard/loadCourses.
 }
 
 /** Apply shared input/button/select styles (matches gate-editor.js look). */

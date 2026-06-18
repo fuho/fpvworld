@@ -135,6 +135,27 @@ export function getPersonalBest(board, courseName, mode, droneName) {
   return top.length > 0 ? top[0] : null;
 }
 
+/// Get the single fastest entry across ALL drones for a (courseName, mode) pair.
+/// Scans every key whose prefix matches `"${courseName}::${mode}::"` and returns
+/// the entry with the lowest lapMs. Returns null if no entries exist.
+/// Use this instead of getPersonalBest when the active drone is unknown (e.g.
+/// the Challenges tab, where the PB should surface regardless of which drone
+/// the pilot flew that lap).
+export function getBestEntryForCourse(board, courseName, mode) {
+  if (!board || !board.entries) return null;
+  const prefix = `${courseName}::${mode}::`;
+  let best = null;
+  for (const key of Object.keys(board.entries)) {
+    if (!key.startsWith(prefix)) continue;
+    const list = board.entries[key];
+    if (!Array.isArray(list) || list.length === 0) continue;
+    // list[0] is already rank-1 (fastest) for this drone key.
+    const candidate = list[0];
+    if (best === null || candidate.lapMs < best.lapMs) best = candidate;
+  }
+  return best;
+}
+
 /// Format a leaderboard row for display, e.g. '#1  0:23.456  Shendrones Squirt'.
 /// Uses formatLapTime from race.js for the time portion.
 export function formatLeaderboardRow(rank, entry) {
