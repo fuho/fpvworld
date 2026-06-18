@@ -53,6 +53,10 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
 
   // Private state owned by this closure
   let _ghostMesh = null;
+  // The drone id the live ghost was cloned from. A ghost SHARES its source's
+  // geometry by reference (THREE clone doesn't deep-clone BufferGeometry), so
+  // removeDrone must drop the ghost before disposing that geometry.
+  let _ghostSrcId = null;
   const _propGeometryCache = propGeometryCache || new Map();
 
   // -------------------------------------------------------------------------
@@ -144,6 +148,10 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
   function removeDrone(id) {
     const mesh = droneMeshes.get(id);
     if (mesh) {
+      // A ghost cloned from this drone shares its geometry by reference; tear
+      // the ghost down first so the dispose() below can't free buffers the
+      // still-rendered ghost points at (use-after-dispose / vanishing ghost).
+      if (_ghostSrcId === id) removeGhostDrone();
       scene.remove(mesh);
       mesh.traverse((child) => {
         // Blade clones reference cache-owned geometry shared across drones.
@@ -189,6 +197,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
     ghost.visible = false; // shown once playback feeds it a pose
     scene.add(ghost);
     _ghostMesh = ghost;
+    _ghostSrcId = srcId; // so removeDrone(srcId) can drop the ghost first
     return true;
   }
 
@@ -220,6 +229,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
       }
     });
     _ghostMesh = null;
+    _ghostSrcId = null;
   }
 
   return {
