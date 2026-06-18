@@ -29,10 +29,6 @@ export const ZONE = Object.freeze({
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-function clampInt(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, Math.floor(v)));
-}
-
 /** Default origin metadata — all zeros / nulls. */
 function defaultOrigin() {
   return { lat: null, lon: null, alt_m: 0, x_m: 0, y_m: 0 };
