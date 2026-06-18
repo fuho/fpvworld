@@ -1010,6 +1010,149 @@ export class Renderer {
     if (this._hoverTarget) this._hoverTarget.visible = false;
   }
 
+  // ---------------------------------------------------------------------------
+  // Waypoint-run markers — one sphere per waypoint; the next-to-capture is
+  // rendered larger and brighter; already-captured ones are hidden.
+  // Coordinate convention: physics (x east, y north, z up) → Three.js (x, z, -y).
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Show or refresh waypoint spheres for a WAYPOINT_RUN drill.
+   *
+   * @param {{ x: number, y: number, z: number }[]} waypoints — all waypoints
+   * @param {number} nextIndex — index of the next waypoint still to capture
+   * @param {number} [captureRadius=3.0] — radius in metres (scales the sphere)
+   */
+  showWaypointMarkers(waypoints, nextIndex, captureRadius = 3.0) {
+    if (!this._waypointMarkers) this._waypointMarkers = [];
+
+    const markers = this._waypointMarkers;
+
+    // Grow the pool if new drill has more waypoints than the previous one.
+    while (markers.length < waypoints.length) {
+      const geo = new THREE.SphereGeometry(1, 16, 12);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x00ffff,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+      });
+      const sphere = new THREE.Mesh(geo, mat);
+      sphere.renderOrder = 6;
+      // Thin ring around the equator so it reads even in fpv view.
+      const ringGeo = new THREE.TorusGeometry(1, 0.04, 8, 32);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      sphere.add(ring);
+      this.scene.add(sphere);
+      markers.push({ sphere, ring, mat, ringMat, geo, ringGeo });
+    }
+
+    for (let i = 0; i < waypoints.length; i++) {
+      const wp = waypoints[i];
+      const { sphere, mat, ring, ringMat } = markers[i];
+
+      if (i < nextIndex) {
+        // Already captured — hide.
+        sphere.visible = false;
+        continue;
+      }
+
+      const isNext = i === nextIndex;
+      // Physics → Three.js: three.x = phys.x, three.y = phys.z, three.z = -phys.y
+      sphere.position.set(wp.x, wp.z, -wp.y);
+      // Active marker: full capture-radius size.  Future markers: 60% smaller.
+      const scale = captureRadius * (isNext ? 1.0 : 0.55);
+      sphere.scale.setScalar(scale);
+
+      if (isNext) {
+        mat.color.setHex(0x00ffff);
+        mat.opacity = 0.30;
+        ringMat.color.setHex(0x00ffff);
+      } else {
+        mat.color.setHex(0xaaaaaa);
+        mat.opacity = 0.12;
+        ringMat.color.setHex(0x888888);
+      }
+      mat.needsUpdate = true;
+      sphere.visible = true;
+    }
+
+    // Hide any excess markers from a previous (longer) drill.
+    for (let i = waypoints.length; i < markers.length; i++) {
+      markers[i].sphere.visible = false;
+    }
+  }
+
+  /** Hide all waypoint markers. */
+  hideWaypointMarkers() {
+    if (!this._waypointMarkers) return;
+    for (const { sphere } of this._waypointMarkers) sphere.visible = false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Speed-burst indicator — a glowing ring that appears in world space ahead of
+  // the drone when a SPEED_BURST drill is active.  Because speed drills have no
+  // fixed target position, the indicator is a floating disc at a fixed look-ahead
+  // distance from the drone, oriented to face it.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Show the speed-burst visual aid.
+   *
+   * @param {{ x: number, y: number, z: number }} pos — drone position (physics)
+   * @param {{ x: number, y: number, z: number }|null} forward — unit forward (physics)
+   * @param {boolean} inBurst — true while speed is at or above the target
+   */
+  showSpeedBurstIndicator(pos, forward, inBurst) {
+    if (!this._speedRing) {
+      const geo = new THREE.TorusGeometry(1, 0.07, 8, 40);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffaa00, transparent: true, opacity: 0.55, depthWrite: false,
+      });
+      const ring = new THREE.Mesh(geo, mat);
+      ring.renderOrder = 6;
+      this._speedRing = ring;
+      this._speedRingMat = mat;
+      this.scene.add(ring);
+    }
+
+    const ring = this._speedRing;
+    const mat = this._speedRingMat;
+
+    // Place 12 m ahead of the drone in the forward direction (or straight ahead
+    // along +y if no forward vector is available).
+    const LOOK_AHEAD_M = 12;
+    const fx = forward?.x ?? 0;
+    const fy = forward?.y ?? 1;
+    const fz = forward?.z ?? 0;
+    const len = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
+    const px = (pos?.x ?? 0) + (fx / len) * LOOK_AHEAD_M;
+    const py = (pos?.y ?? 0) + (fy / len) * LOOK_AHEAD_M;
+    const pz = (pos?.z ?? 0) + (fz / len) * LOOK_AHEAD_M;
+
+    // Physics → Three.js
+    ring.position.set(px, pz, -py);
+    // Face the drone (look toward drone position converted to Three.js coords).
+    ring.lookAt((pos?.x ?? 0), (pos?.z ?? 0), -(pos?.y ?? 0));
+
+    // Active burst: bright green.  Coasting: amber.
+    if (inBurst) {
+      mat.color.setHex(0x33ff66);
+      mat.opacity = 0.70;
+    } else {
+      mat.color.setHex(0xffaa00);
+      mat.opacity = 0.45;
+    }
+    mat.needsUpdate = true;
+    ring.visible = true;
+  }
+
+  /** Hide the speed-burst indicator ring. */
+  hideSpeedBurstIndicator() {
+    if (this._speedRing) this._speedRing.visible = false;
+  }
+
   // World position of the audio listener in PHYSICS frame (x east, y north,
   // z up), used for active-drone Doppler. Returns null in fpv/spv where the
   // listener rides the drone (no self-Doppler), and the camera position in the
