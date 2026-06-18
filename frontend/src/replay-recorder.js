@@ -40,7 +40,7 @@ function buildSample(state, nowMs, peakRpm) {
   if (!state || !state.position || !state.orientation) return null;
   const p = state.position;
   const o = state.orientation;
-  const v = state.velocity || {};
+  const v = state.linear_velocity || {};
   const motorRpm = packMotors(state.motors);
   const mean = meanRpm(state.motors);
   // throttle is normalized against the running peak; safe to divide later when

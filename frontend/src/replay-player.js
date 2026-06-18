@@ -132,7 +132,7 @@ export function interpolateSamples(sA, sB, t) {
   return {
     position,
     orientation,
-    velocity,
+    linear_velocity: velocity,
     motors,
     armed: sA.armed,
     flight_mode: sA.flightMode,
