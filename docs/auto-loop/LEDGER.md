@@ -9,6 +9,7 @@
 > verification → checkpoint. If you reach for git/grep/sed/npm/Edit, you've overstepped.
 
 ## Window status
+- **2026-06-18 ~10:10Z — BETWEEN-RUNS CHECKPOINT (owner-driven).** auto/integration @ 8e13a4e MERGED into dev (merge `ea83517`, `--no-ff`, local only, NOT pushed); gate re-verified on the merged dev tree (1955/1955, build ok). Prompt then UPGRADED to the **ambition regime** (dev @ `313f936` — new §4a tracks/proof-bars, §6 e2e gate, §1 Research/Product lead). Owner will clear context + restart with a fresh usage read. dev tip = `313f936`, clean tree, nothing pushed.
 - captured at: 2026-06-17T23:44Z · window_end: 2026-06-18T02:24Z (≈ capture + "resets in 2h40m") · % used: 13
 - window_start (= end − 5h): 2026-06-17T21:24Z
 - derived: mins to reset = window_end − now · source: owner-reported snapshot
@@ -22,23 +23,24 @@
 - 2026-06-18T09:22Z (Director wave-5 of new 10-wave batch): Playwright skipped. VALUE THIN — honest assessment: discovery found only 2 real units remaining. Shipped both: (1) fix-training-yaw-deg-fallback (real ESLint ERROR — constant nullishness in hudLabelText YAW_SPIN branch, silent NaN bug); (2) fix-dead-vars-cleanup (dead vars in world-layout/race-hud/bando-layout/course-picker/crash-particles/settings-panel). FM for training fix conflicted (branched from 622aa0c, targeted pre-refactor _updateHud); Director applied 1-line fix directly to integration's hudLabelText instead. Both merged; 1955/1955; build ok. **REMAINING VALUE IS VERY THIN** — see honest assessment below. No half-done worktrees; all removed. Director exiting.
 
 ## Baselines (frontend/)
-- vitest: 1955/1955 pass · 85 files · build: ok · captured 2026-06-18T09:22Z (integration after wave-5 of new batch)
-- branch base: dev @ 622aa0c6d17687f514af1cdc7cbe32b3c9b288a5 (PINNED — do not move even though dev tip is now 9b63271, docs-only)
-- integration branch: auto/integration @ **8e13a4e** (worktree ../oc_auto_wt/integration) — **1955/1955 tests**, build ok, **36 units merged** (34 prior + 2 wave-5-batch2), merge-base verified = dev 622aa0c. NOT pushed/merged to dev — awaits owner.
+- vitest: **1955/1955 pass · 85 files · build ok** — now ON DEV (post-merge, verified 2026-06-18T10:05Z).
+- **NEXT-RUN pinned base: dev @ `313f936`** (= `ea83517` merge of the 36-unit batch + the upgraded prompt). Old pin 622aa0c (v0.8.0) is SUPERSEDED — its units are now in dev. Next Director: re-pin to current dev HEAD, verify merge-base, start a FRESH auto/integration off it.
+- integration branch: **auto/integration @ 8e13a4e is CONSUMED (merged to dev `ea83517`).** The `../oc_auto_wt/integration` worktree still points at the stale 8e13a4e — next Director resets/recreates it off the new dev base.
 - note: master = last tagged release (v0.8.0); dev = live mainline the loop builds on
 - node: v25.8.1 · test cmd: `npm test` (= vitest run) from frontend/
 - NOTE: this checkout's frontend/node_modules had a broken vitest symlink; fixed via `npm install`
   2026-06-17T23:43Z. Fresh worktrees off dev will need their own `npm install` (each does, harmless 0.4.0→0.8.0 package-lock version bump — units revert it to keep diffs clean).
 
 ## In-flight (the concurrent pool — one row per active unit)
-- (none) — wave-5 of 10-wave batch complete; all worktrees removed except integration. Director exited.
+- (none) — between-runs checkpoint after a 5-wave measured batch + owner merge to dev. Only the stale integration worktree remains (reset it next run).
 
 ## Queue (prioritized)
-- [ ] test-buildLinkCtx — _buildLinkCtx has 6+ class-state dependencies (linkStation, signalSmoother, signalTarget, signalLastMs, frameDt, activeState); no safe pure extraction under 20-line budget; deferred by wave-5 FM — M, needs full Renderer mock or further refactor first
-- [ ] test-fpv-filter-dsp — deeper DSP/class coverage (FpvFilter constructor instantiates THREE.js objects; not testable without WebGL mock) — M, only if class is testable w/o WebGL
-- [ ] extract-renderer-hotspot — renderer.js still ~1865 lines after wave-3 camera extraction; drone-mesh build cluster (addDrone/removeDrone/loadPropGeometry/attachPropBlades, ~200 lines) and ghost drone cluster (addGhostDrone/updateGhostPose/hasGhost/removeGhostDrone, ~54 lines) are both class-bound (use this.scene etc.); OSD/link cluster also class-bound; no clean pure extraction available — defer or redesign as class-internal refactor only
-- [ ] test-flight-actions-edge — flight-actions.js is a pure side-effect dispatcher, mostly untestable in isolation — low value, defer
-- [ ] discovery: run fresh pass — wave-4 consumed gate-editor, fpv-camera-helpers, training-medals pure test gaps; remaining coverage targets less obvious; check race-hud pure formatting fns, audio-mixer, or re-examine eslint findings for untested logic
+- [ ] **FIRST WAVE — run OPPORTUNITY discovery** (Research/Product lead, §1): seed a T2–T4 backlog (features/perf/refactors as SPECS with acceptance criteria). The static DEFECT well is dry (§3a — 3 bugless waves), so new value is forward-looking under the §4a ambition regime.
+- [ ] **Stand up the RED-TEAM runtime bug hunt** (§3 defect stream): drive the app via Playwright to break it (fuzz inputs, malformed save/replay data, rapid mode switches) — doesn't deplete like static reading.
+- [ ] (carried, T3) extract-renderer-hotspot — renderer.js ~1865 lines; drone-mesh/ghost/OSD clusters are class-bound → now ELIGIBLE as a **T3 harden-then-change** refactor (characterization tests → decompose), no longer a blocker.
+- [ ] (carried, T0) test-buildLinkCtx — 6+ class-state deps; needs a Renderer mock or the T3 refactor above first.
+- [ ] (carried, T0) test-fpv-filter-dsp — FpvFilter ctor instantiates THREE.js; needs WebGL mock; only if testable.
+- [ ] (carried) discovery: fresh defect pass — remaining coverage targets less obvious (race-hud pure fns, audio-mixer).
 
 ## Discovery findings (2026-06-18, from Sonnet pass — source units)
 - #1 yaw-spin-drill-stuck (bug, main.js): trainingState omits yawRateDegSec → evaluateYawSpin always 0% → in main-bug-fixes
@@ -98,8 +100,8 @@
 - [x] main-bug-fixes — wired yawRateDegSec for yaw_spin drill (was stuck 0%) + speedMag DRY helper; commit bb47941
 
 ## Flags for human (e.g. needed Rust change, risky finding)
-- **auto/integration @ 8e13a4e** (36 units, 1955/1955, build ok; merge-base = pinned dev 622aa0c). Owner pushes/merges to dev when ready. NOT paused — new 10-wave batch in progress (wave-5 of 10 done).
-- **REMAINING VALUE IS VERY THIN** (honest assessment after wave-5): 36 units done; real bugs are largely exhausted; test coverage is broad; remaining lint warnings are mostly unused args in procedural generators (seed, rng parameters kept for API conformity — _-prefix-only, no logic change) and test-file import cleanup (low value). The two solid items still in queue (test-buildLinkCtx, FpvFilter WebGL tests) are explicitly blocked by class mocks. Waves 6–10 would mostly be cosmetic lint cleanup unless new features land on dev. Recommend: **consider pausing the loop** and letting the owner merge auto/integration to dev first; resume after the next feature wave adds testable surface.
+- **DONE + MERGED TO DEV:** the 36-unit code-health batch (1955/1955) is merged into dev @ `ea83517` (local `--no-ff`, NOT pushed); the prompt is upgraded to the ambition regime @ `313f936`. Owner pushes dev when ready. Loop is BETWEEN RUNS — next start re-baselines off dev @ `313f936` and runs the new §4a track-mix.
+- **CODE-HEALTH VALUE THIN — now ADDRESSED by the ambition regime** (§4a: features/perf/refactors + §3 red-team). Honest assessment after wave-5: 36 units done; real bugs are largely exhausted; test coverage is broad; remaining lint warnings are mostly unused args in procedural generators (seed, rng parameters kept for API conformity — _-prefix-only, no logic change) and test-file import cleanup (low value). The two solid items still in queue (test-buildLinkCtx, FpvFilter WebGL tests) are explicitly blocked by class mocks. Waves 6–10 would mostly be cosmetic lint cleanup unless new features land on dev. Recommend: **consider pausing the loop** and letting the owner merge auto/integration to dev first; resume after the next feature wave adds testable surface.
 - WAVE-5 BATCH-2: fixed real ESLint ERROR in training.js hudLabelText (silent NaN in yaw-spin HUD when requiredRotations absent); 6-file dead variable cleanup (world-layout, race-hud, bando-layout, course-picker, crash-particles, settings-panel).
 - WAVE-4 BATCH-2 NEW: +25 tests for fpv-camera-helpers (FPV camera math helpers extracted in wave-3, finally tested); +22 tests for training-medals pure helpers (medalFor/nextTierDelta); +22 gate-editor edge-case tests (existing 47 tests extended with OOB/boundary/atan2 cases).
 - WAVE-3 BATCH-2: renderer.js extraction — FPV camera math cluster (normalizeCameraConfig/makeFpvCamera/applyFpvProjection/formatAspect) extracted to fpv-camera-helpers.js, renderer.js down 37 lines; +25 tests for applyDeadzone + valueToColor (controller-mapping.js); +24 tests for ghost-board query helpers (course-picker.js).
