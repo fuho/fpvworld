@@ -14,6 +14,7 @@ import { refreshConfiguratorPanel } from './configurator-panel.js';
 import { refreshDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
 import { getJsonDrone } from './drone-library.js';
+import { getDramaticRatesOverride } from './feel-overrides.js';
 
 let sim = null;
 let renderer = null;
@@ -84,6 +85,18 @@ export function spawnZ() {
 // Shared apply path for the tuning and configurator panels. Rebuilds the
 // drone mesh: physical edits (wheelbase, props) change the visuals too.
 export function applyActiveConfig(cfg) {
+  // owner-gated feel experiment: dramaticRates flag (default OFF, behavior-neutral).
+  // When on, overrides per-axis rc_rate/rc_expo/super_rate before the wasm round-trip.
+  const drama = getDramaticRatesOverride();
+  if (drama && cfg.fc && cfg.fc.rates) {
+    for (const axis of ['roll', 'pitch', 'yaw']) {
+      if (cfg.fc.rates[axis]) {
+        cfg.fc.rates[axis].rc_rate    = drama.rc_rate;
+        cfg.fc.rates[axis].rc_expo    = drama.rc_expo;
+        cfg.fc.rates[axis].super_rate = drama.super_rate;
+      }
+    }
+  }
   sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
   const fresh = sim.get_drone_config(activeDroneId);
   droneConfigs.set(activeDroneId, fresh);
