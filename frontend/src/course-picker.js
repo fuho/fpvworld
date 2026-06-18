@@ -330,6 +330,10 @@ function _renderMyCourses(onStart, tabBarHTML) {
   const ghostBtn = panelEl.querySelector('#cp-ghost');
 
   function _updateGhostBtnVisibility() {
+    // Reload the leaderboard on each call so ghost-button visibility stays
+    // accurate even if the picker remains open across a race finish.
+    let board2;
+    try { board2 = loadLeaderboard(); } catch { board2 = { entries: {} }; }
     const cn = courseSelect ? courseSelect.value : '';
     const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
     const [modeKey] = modeVal.split(':');
