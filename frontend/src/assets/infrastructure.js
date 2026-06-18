@@ -1,7 +1,7 @@
 // Infrastructure world assets.
 
 import * as THREE from 'three';
-import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
+import { makeRng, range, threeToPhys, mesh, MAT, catenaryY } from './_kit.js';
 
 // --- 3. power pole + wire span -----------------------------------------------
 
@@ -34,7 +34,7 @@ export function createWireSpan(from, to, { sag = 0.8, segments = 16 } = {}) {
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const x = from[0] + (to[0] - from[0]) * t;
-    const y = from[1] + (to[1] - from[1]) * t - sag * 4 * t * (1 - t);
+    const y = catenaryY(from, to, sag, t);
     const z = from[2] + (to[2] - from[2]) * t;
     pts.push(new THREE.Vector3(x, y, z));
     if (i > 0) {
