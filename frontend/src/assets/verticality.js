@@ -1,7 +1,7 @@
 // Verticality world assets.
 
 import * as THREE from 'three';
-import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
+import { makeRng, range, threeToPhys, mesh, MAT, hyperboloidR } from './_kit.js';
 
 // --- 26. chimney (tall tapering brick stack, power-loop target) ---------------
 
@@ -486,13 +486,8 @@ export function createCoolingTower(seed = 1, { height = 18, radius = 5 } = {}) {
   const waistR = radius * range(rng, 0.62, 0.72);
   const topR = radius * range(rng, 0.78, 0.90);
 
-  // Hyperboloid radius at normalised height t in [0,1].
-  // Blend a 2-point lerp through waist using a smooth quadratic.
-  function hyperR(t) {
-    // r(t) = lerp based on distance to waist, creating the curved profile.
-    const d = (t - waistFrac) / Math.max(waistFrac, 1 - waistFrac);
-    return waistR + (d * d) * (t < waistFrac ? radius - waistR : topR - waistR);
-  }
+  // Bind the per-instance parameters into a local alias for brevity.
+  const hyperR = (t) => hyperboloidR(t, waistFrac, waistR, topR, radius);
 
   const concreteColor = range(rng, 0, 1) < 0.5 ? 0xb0a898 : 0x9e9488;
   const mat = new THREE.MeshLambertMaterial({ color: concreteColor });
