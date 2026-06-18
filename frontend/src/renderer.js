@@ -7,6 +7,12 @@ import { computeSignal, prepareColliders, SignalSmoother, DEFAULT_SIGNAL_PARAMS 
 import { CineCam } from './cine-cam.js';
 import { PostFx } from './post-fx.js';
 import { initCrashParticles, updateCrashParticles } from './crash-particles.js';
+import {
+  normalizeCameraConfig,
+  makeFpvCamera,
+  applyFpvProjection,
+  formatAspect,
+} from './fpv-camera-helpers.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -1320,25 +1326,12 @@ export class Renderer {
   }
 
   // Tolerates undefined/partial camera config sections (older saves).
-  _normalizeCameraConfig(camera) {
-    return {
-      fovDeg: Number.isFinite(camera?.fov_deg) ? camera.fov_deg : 120,
-      format: camera?.format === '4:3' || camera?.format === '16:9'
-        ? camera.format : 'screen',
-      angleDeg: Number.isFinite(camera?.angle_deg) ? camera.angle_deg : 30,
-    };
-  }
+  // Delegates to the extracted pure helper.
+  _normalizeCameraConfig(camera) { return normalizeCameraConfig(camera); }
 
   // A drone's own FPV camera, lens/format from its config's camera section.
-  _makeFpvCamera(camera) {
-    // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
-    const cam = new THREE.PerspectiveCamera(60, 1, 0.003, 1200);
-    const { fovDeg, format } = this._normalizeCameraConfig(camera);
-    cam.userData.fovDeg = fovDeg;
-    cam.userData.format = format;
-    this._applyFpvProjection(cam, this._vw(), this._vh());
-    return cam;
-  }
+  // Delegates to the extracted pure helper.
+  _makeFpvCamera(camera) { return makeFpvCamera(camera, this._vw(), this._vh()); }
 
   // Apply a drone config's camera section ({ fov_deg, format }) to the
   // active drone's FPV camera, so configurator edits land live. The tilt
@@ -1346,35 +1339,22 @@ export class Renderer {
   // this runs every frame — it would stomp the pilot's setting.
   setFpvCameraConfig(camera) {
     const cam = this.cameras.fpv;
-    const { fovDeg, format } = this._normalizeCameraConfig(camera);
+    const { fovDeg, format } = normalizeCameraConfig(camera);
     if (fovDeg === cam.userData.fovDeg && format === cam.userData.format) return;
     cam.userData.fovDeg = fovDeg;
     cam.userData.format = format;
-    this._applyFpvProjection(cam, this._vw(), this._vh());
+    applyFpvProjection(cam, this._vw(), this._vh());
   }
 
-  // config fov_deg is the DIAGONAL field of view, the way real FPV cameras
-  // are specced (DJI O3 155°, analog nano cams ~160°). three.js wants the
-  // vertical FOV, so convert for the current aspect:
-  // tan(d/2)² = tan(h/2)² + tan(v/2)² with tan(h/2) = aspect·tan(v/2).
-  _applyFpvProjection(cam, w, h) {
-    const aspect = this._formatAspect(cam.userData.format) ?? w / h;
-    const d = THREE.MathUtils.degToRad(Math.min(cam.userData.fovDeg, 178));
-    const v = 2 * Math.atan(Math.tan(d / 2) / Math.sqrt(1 + aspect * aspect));
-    cam.aspect = aspect;
-    cam.fov = THREE.MathUtils.radToDeg(v);
-    cam.updateProjectionMatrix();
-  }
+  // Delegates to the extracted pure helper.
+  _applyFpvProjection(cam, w, h) { applyFpvProjection(cam, w, h); }
 
   // Numeric aspect of a fixed FPV format, or null for screen-fill.
-  _formatAspect(format) {
-    if (format === '4:3') return 4 / 3;
-    if (format === '16:9') return 16 / 9;
-    return null;
-  }
+  // Delegates to the extracted pure helper.
+  _formatAspect(format) { return formatAspect(format); }
 
   _fpvFormatAspect() {
-    return this._formatAspect(this.cameras.fpv.userData.format);
+    return formatAspect(this.cameras.fpv.userData.format);
   }
 
   // Physics-matching body-box height: inverts the drag silhouettes
