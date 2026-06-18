@@ -26,7 +26,7 @@ function makeState(x = 0, y = 0, z = 0) {
   return {
     position: { x, y, z },
     orientation: { x: 0, y: 0, z: 0, w: 1 },
-    velocity: { x: 0, y: 0, z: 0 },
+    linear_velocity: { x: 0, y: 0, z: 0 },
     motors: [{ target_rpm: 1000 }],
     armed: false,
     flight_mode: 'acro',
@@ -216,6 +216,33 @@ describe('createRecorder (ring buffer)', () => {
 
     const s = recorder.getSampleAt(0);
     expect(Array.from(s.motorRpm)).toEqual([1000, 0, 2000]);
+  });
+
+  it('velocity round-trip: non-zero linear_velocity records and replays as non-zero linear_velocity', () => {
+    // This test locks the fix for the silent-zero bug where recorder read
+    // state.velocity (nonexistent) instead of state.linear_velocity.
+    const stateA = makeState(0, 0, 0);
+    stateA.linear_velocity = { x: 10, y: 20, z: 30 };
+    recorder.sample(stateA, 1000);
+
+    const stateB = makeState(5, 5, 5);
+    stateB.linear_velocity = { x: 20, y: 40, z: 60 };
+    recorder.sample(stateB, 1020);
+
+    // Verify the samples stored non-zero vx/vy/vz.
+    const s0 = recorder.getSampleAt(0);
+    expect(s0.vx).toBe(10);
+    expect(s0.vy).toBe(20);
+    expect(s0.vz).toBe(30);
+
+    // Verify interpolateSamples produces linear_velocity (not velocity) in output.
+    const result = interpolateSamples(s0, recorder.getSampleAt(1), 0.5);
+    expect(result.linear_velocity).toBeDefined();
+    expect(result.linear_velocity.x).toBeCloseTo(15, 4); // midpoint of 10..20
+    expect(result.linear_velocity.y).toBeCloseTo(30, 4); // midpoint of 20..40
+    expect(result.linear_velocity.z).toBeCloseTo(45, 4); // midpoint of 30..60
+    // Confirm the old wrong field name is absent.
+    expect(result.velocity).toBeUndefined();
   });
 });
 
