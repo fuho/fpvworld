@@ -72,8 +72,8 @@
   "avionics_power_w": 2.0,
   "fc": {
     "rates": {
-      "roll": { "curve": "actual", "rc_rate": 7, "rc_expo": 30, "super_rate": 67 },
-      "pitch": { "curve": "actual", "rc_rate": 7, "rc_expo": 30, "super_rate": 67 },
+      "roll": { "curve": "actual", "rc_rate": 7, "rc_expo": 30, "super_rate": 62 },
+      "pitch": { "curve": "actual", "rc_rate": 7, "rc_expo": 30, "super_rate": 62 },
       "yaw": { "curve": "actual", "rc_rate": 7, "rc_expo": 25, "super_rate": 56 }
     },
     "pid": {

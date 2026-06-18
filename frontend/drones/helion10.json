@@ -72,9 +72,9 @@
   "avionics_power_w": 12.0,
   "fc": {
     "rates": {
-      "roll": { "curve": "actual", "rc_rate": 6, "rc_expo": 20, "super_rate": 50 },
-      "pitch": { "curve": "actual", "rc_rate": 6, "rc_expo": 20, "super_rate": 50 },
-      "yaw": { "curve": "actual", "rc_rate": 5, "rc_expo": 20, "super_rate": 35 }
+      "roll": { "curve": "actual", "rc_rate": 4, "rc_expo": 25, "super_rate": 35 },
+      "pitch": { "curve": "actual", "rc_rate": 4, "rc_expo": 25, "super_rate": 35 },
+      "yaw": { "curve": "actual", "rc_rate": 3, "rc_expo": 25, "super_rate": 28 }
     },
     "pid": {
       "roll": { "p": 48.0, "i": 85.0, "d": 7.0, "ff": 250.0 },
