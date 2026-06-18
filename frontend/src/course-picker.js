@@ -343,6 +343,20 @@ function _renderMyCourses(onStart, tabBarHTML) {
     radio.addEventListener('change', _updateGhostBtnVisibility);
   }
 
+  // Append the error line BEFORE wiring the #cp-start click listener so that
+  // panelEl.querySelector('#cp-error') inside the handler always finds the element.
+  // (Previously errLine was appended after the listener, causing the error to be
+  // silently swallowed on a mid-click re-render: querySelector returned null.)
+  const errLine = document.createElement('div');
+  errLine.id = 'cp-error';
+  Object.assign(errLine.style, {
+    color: '#ff4455',
+    fontSize: '11px',
+    marginTop: '6px',
+    minHeight: '14px',
+  });
+  panelEl.appendChild(errLine);
+
   // Wire events.
   panelEl.querySelector('#cp-start').addEventListener('click', () => {
     const courseName = panelEl.querySelector('#cp-course').value;
@@ -383,17 +397,6 @@ function _renderMyCourses(onStart, tabBarHTML) {
   }
 
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  // Append an error line (hidden by default).
-  const errLine = document.createElement('div');
-  errLine.id = 'cp-error';
-  Object.assign(errLine.style, {
-    color: '#ff4455',
-    fontSize: '11px',
-    marginTop: '6px',
-    minHeight: '14px',
-  });
-  panelEl.appendChild(errLine);
 }
 
 /** Render the empty-state (no saved courses), with tab bar. */
