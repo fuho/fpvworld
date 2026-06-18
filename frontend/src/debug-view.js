@@ -270,9 +270,13 @@ export function createDebugView(canvas) {
 
       if (cylinder) {
         // Floor at 1 so a config with kv:0 / cell_count:0 can't divide to
-        // NaN/Infinity and blank the prop visuals.
-        const maxRpm = Math.max(1, config.battery.cell_count * config.motors[i].kv * 3.7);
-        const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
+        // NaN/Infinity and blank the prop visuals. Note Math.max(1, NaN) === NaN,
+        // so a missing/NaN kv or cell_count would otherwise slip a NaN maxRpm
+        // through; coerce the product to a finite number before the floor.
+        const rawMaxRpm = config.battery.cell_count * config.motors[i].kv * 3.7;
+        const maxRpm = Math.max(1, Number.isFinite(rawMaxRpm) ? rawMaxRpm : 0);
+        const rpmRatioRaw = motor.current_rpm / maxRpm;
+        const rpmRatio = Number.isFinite(rpmRatioRaw) ? Math.min(rpmRatioRaw, 1) : 0;
 
         if (rpmRatio < 0.5) {
           cylinder.material.color.setRGB(rpmRatio * 2, 1, 0);
