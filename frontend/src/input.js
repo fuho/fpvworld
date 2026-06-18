@@ -154,6 +154,19 @@ function isTyping(e) {
   return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 }
 
+// Drop every held key. Called on focus loss / tab-hide because the browser
+// stops delivering keyup once the window is in the background: a key held at
+// the moment focus is lost would otherwise stay "down" forever, so the drone
+// keeps pitching/rolling/yawing (and the throttle keeps ramping) with no key
+// physically held. This is the keyboard analogue of the stale-gamepad-axis
+// startup bug. We clear only the transient held-key state and the just-pressed
+// buffer — keyboardThrottle is a deliberately sticky spring-less ramp and is
+// left untouched (W/S still resume from where they were).
+export function clearKeyboardState() {
+  for (const code of Object.keys(keyboardState)) keyboardState[code] = false;
+  for (const code of Object.keys(keyJustPressed)) delete keyJustPressed[code];
+}
+
 export function initInput() {
   window.addEventListener('keydown', (e) => {
     if (isTyping(e)) return;
@@ -166,6 +179,15 @@ export function initInput() {
   window.addEventListener('keyup', (e) => {
     keyboardState[e.code] = false;
   });
+
+  // Release stuck keys whenever the window loses focus or is hidden — keyup is
+  // not guaranteed to fire while backgrounded (alt-tab, OS switch, minimize).
+  window.addEventListener('blur', clearKeyboardState);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') clearKeyboardState();
+    });
+  }
 
   window.addEventListener('gamepadconnected', (e) => {
     bindGamepad(e.gamepad);
