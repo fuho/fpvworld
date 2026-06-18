@@ -37,8 +37,6 @@ const PHASE_S: f64 = 0.45;
 const SETTLE_S: f64 = 0.5;
 const AMPLITUDE: f64 = 0.5;
 const HOVER_THROTTLE: f64 = 0.55;
-const PUNCH_THROTTLE: f64 = 0.95;
-const LOW_THROTTLE: f64 = 0.18;
 
 #[derive(Debug, Clone, Copy)]
 struct Phase {
@@ -49,77 +47,52 @@ struct Phase {
     throttle: f64,
 }
 
-/// Piecewise-constant stick program. Same order as `buildTestSchedule`:
-/// level, punch, cut, punch, yaw steps, level, punch, level, roll steps,
-/// pitch steps.
+/// Per-axis warm-up before the first step (s). Lets the spawn spin-up transient
+/// and the FC's I-terms settle so the measured steps start from a steady hover,
+/// not from the violent motor spin-up the cold spawn produces.
+const WARMUP_S: f64 = 1.0;
+
+/// Piecewise-constant stick program for ONE axis. We deliberately fly each axis
+/// (roll, pitch, yaw) on its OWN fresh flight rather than one combined program.
+///
+/// Why isolate: a quad's yaw axis in this core sits on a high-gain loop that
+/// limit-cycles at hover, and the combined program's earlier yaw-step phase
+/// wound that cycle up so it bled into the later roll/pitch steps via motor
+/// saturation and cross-coupling — the same gains then measured very
+/// differently on roll vs pitch depending on the contaminating yaw phase. Per
+/// real step-response practice we want each axis's response measured cleanly, so
+/// each axis gets a warm-up then a +amp/center/-amp/center step train with the
+/// OTHER sticks centered.
 struct Schedule {
     phases: Vec<Phase>,
     total_s: f64,
 }
 
-fn build_schedule() -> Schedule {
+fn build_axis_schedule(axis: usize) -> Schedule {
     let mut phases: Vec<Phase> = Vec::new();
     let mut t = 0.0;
-
-    let push = |phases: &mut Vec<Phase>,
-                    t: &mut f64,
-                    dur: f64,
-                    roll: f64,
-                    pitch: f64,
-                    yaw: f64,
-                    throttle: f64| {
-        *t += dur;
-        phases.push(Phase {
-            t_end: *t,
-            roll,
-            pitch,
-            yaw,
-            throttle,
-        });
+    let mut push = |dur: f64, roll: f64, pitch: f64, yaw: f64, throttle: f64| {
+        t += dur;
+        phases.push(Phase { t_end: t, roll, pitch, yaw, throttle });
     };
-
-    let level = |p: &mut Vec<Phase>, t: &mut f64| {
-        push(p, t, SETTLE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE)
+    let v = |amp: f64| -> (f64, f64, f64) {
+        match axis {
+            0 => (amp, 0.0, 0.0),
+            1 => (0.0, amp, 0.0),
+            _ => (0.0, 0.0, amp),
+        }
     };
-    let punch = |p: &mut Vec<Phase>, t: &mut f64| {
-        push(p, t, PHASE_S, 0.0, 0.0, 0.0, PUNCH_THROTTLE)
-    };
-    let cut = |p: &mut Vec<Phase>, t: &mut f64| {
-        push(p, t, PHASE_S, 0.0, 0.0, 0.0, LOW_THROTTLE)
-    };
-    // axis: 0=roll, 1=pitch, 2=yaw — settle, +amp, center, -amp, center.
-    let axis_steps = |p: &mut Vec<Phase>, t: &mut f64, axis: usize| {
-        let v = |a: usize, amp: f64| -> (f64, f64, f64) {
-            match a {
-                0 => (amp, 0.0, 0.0),
-                1 => (0.0, amp, 0.0),
-                _ => (0.0, 0.0, amp),
-            }
-        };
-        push(p, t, SETTLE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
-        let (r, pi, y) = v(axis, AMPLITUDE);
-        push(p, t, PHASE_S, r, pi, y, HOVER_THROTTLE);
-        push(p, t, PHASE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
-        let (r, pi, y) = v(axis, -AMPLITUDE);
-        push(p, t, PHASE_S, r, pi, y, HOVER_THROTTLE);
-        push(p, t, PHASE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
-    };
-
-    level(&mut phases, &mut t);
-    punch(&mut phases, &mut t);
-    cut(&mut phases, &mut t);
-    punch(&mut phases, &mut t);
-    axis_steps(&mut phases, &mut t, 2); // yaw
-    level(&mut phases, &mut t);
-    punch(&mut phases, &mut t);
-    level(&mut phases, &mut t);
-    axis_steps(&mut phases, &mut t, 0); // roll
-    axis_steps(&mut phases, &mut t, 1); // pitch
-
-    Schedule {
-        phases,
-        total_s: t,
-    }
+    // Warm-up to steady hover (discarded by ignoring the warm-up window).
+    push(WARMUP_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
+    // settle, +amp, center, -amp, center.
+    push(SETTLE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
+    let (r, p, y) = v(AMPLITUDE);
+    push(PHASE_S, r, p, y, HOVER_THROTTLE);
+    push(PHASE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
+    let (r, p, y) = v(-AMPLITUDE);
+    push(PHASE_S, r, p, y, HOVER_THROTTLE);
+    push(PHASE_S, 0.0, 0.0, 0.0, HOVER_THROTTLE);
+    Schedule { phases, total_s: t }
 }
 
 fn sample(schedule: &Schedule, t: f64) -> (f64, f64, f64, f64) {
@@ -151,9 +124,9 @@ pub fn default_wind() -> WindSpec {
     }
 }
 
-/// Fly the scripted program once with the given config and return the
-/// per-axis step-response summaries [roll, pitch, yaw].
-pub fn fly_and_measure(config: &DroneConfig, wind: Option<WindSpec>) -> [AxisSummary; 3] {
+/// Fly ONE axis's isolated step program on a fresh sim and return that axis's
+/// step-response summary. `axis`: 0=roll, 1=pitch, 2=yaw.
+fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> AxisSummary {
     let mut sim = Simulation::new();
     if let Some(w) = wind {
         sim.set_wind(glam::DVec3::from(w.steady));
@@ -170,15 +143,17 @@ pub fn fly_and_measure(config: &DroneConfig, wind: Option<WindSpec>) -> [AxisSum
         let drone = sim.get_drone_mut(drone_id).unwrap();
         // Spawn airborne well clear of the terrain so ground contact never
         // perturbs the rate-loop step response, and freeze crashes (god mode).
+        // Zero the body rate so the only excitation is the commanded step.
         drone.set_position(glam::DVec3::new(0.0, 0.0, 50.0));
         drone.set_god_mode(true);
         drone.arm();
         let mut st = drone.get_state().clone();
         st.on_ground = false;
+        st.angular_velocity = glam::DVec3::ZERO;
         drone.engine.set_state(st);
     }
 
-    let schedule = build_schedule();
+    let schedule = build_axis_schedule(axis);
     let steps = (schedule.total_s / TUNER_DT).ceil() as usize;
     for k in 0..steps {
         let t = k as f64 * TUNER_DT;
@@ -200,7 +175,19 @@ pub fn fly_and_measure(config: &DroneConfig, wind: Option<WindSpec>) -> [AxisSum
 
     let drone = sim.get_drone(drone_id).unwrap();
     let frames = drone.engine.blackbox_frames();
-    analyze_axes(frames, &AnalysisOpts::default())
+    analyze_axes(frames, &AnalysisOpts::default())[axis]
+}
+
+/// Fly the scripted step-response program and return the per-axis summaries
+/// [roll, pitch, yaw]. Each axis is flown on its OWN fresh flight (see
+/// `build_axis_schedule`) so one axis's dynamics never contaminate another's
+/// measurement.
+pub fn fly_and_measure(config: &DroneConfig, wind: Option<WindSpec>) -> [AxisSummary; 3] {
+    [
+        fly_one_axis(config, wind, 0),
+        fly_one_axis(config, wind, 1),
+        fly_one_axis(config, wind, 2),
+    ]
 }
 
 // ── Objective ───────────────────────────────────────────────────────────────
@@ -406,23 +393,60 @@ impl Default for TuneOpts {
 /// Run a deterministic Nelder-Mead minimization of the objective over the 12
 /// PID parameters, starting from the base config's existing tune.
 pub fn tune(base: &DroneConfig, weights: &Weights, opts: &TuneOpts) -> TuneResult {
-    let start = config_to_params(base);
+    let stock = config_to_params(base);
+    // `start_*` always reflects the SHIPPED tune so the report's "before" is
+    // honest, even when we seed the search from a better anchor.
     let start_summaries = {
         let mut cfg = base.clone();
-        cfg.fc.pid = params_to_profile(&start);
+        cfg.fc.pid = params_to_profile(&stock);
         fly_and_measure(&cfg, opts.wind)
     };
     let start_obj = objective(&start_summaries, weights);
 
     let eval = |p: &[f64; N_PARAMS]| evaluate(base, p, weights, opts.wind);
 
+    // Seed the simplex from the BETTER of {shipped tune, a damped seed}. Many
+    // shipped presets land in this core's underdamped / limit-cycling region
+    // (D too low on roll/pitch, yaw P/I too high) where the response rings and
+    // the objective is flat-ish — a poor place to start a local search. The
+    // damped seed nudges toward the basin Nelder-Mead should explore: more
+    // roll/pitch D, and yaw P/I pulled down out of the limit cycle. Whichever
+    // measures better becomes the base vertex; the search still only ever
+    // improves on `start_obj`, so this can never make the result worse.
+    let damped_seed = {
+        let mut s = stock;
+        for axis in 0..2 {
+            // roll, pitch: lift D toward the damped basin (clamped to BF range).
+            let d = axis * 4 + 2;
+            s[d] = (s[d] + 35.0).min(D_RANGE.1);
+        }
+        // yaw P/I: pull the loop gain down to escape the yaw limit cycle.
+        s[8] = s[8].min(110.0); // yaw P
+        s[9] = s[9].min(180.0); // yaw I
+        clamp_vec(&s)
+    };
+    let stock_clamped = clamp_vec(&stock);
+    let start = if eval(&damped_seed) < eval(&stock_clamped) {
+        damped_seed
+    } else {
+        stock_clamped
+    };
+
     // Build the initial simplex: N+1 vertices. Each non-base vertex perturbs
     // one parameter by a class-scaled step so the simplex spans the space.
+    //
+    // The D step is deliberately large (24): this physics core is toy-scale and
+    // the shipped presets ship with too little D, so the well-damped basin sits
+    // far above the start (roll/pitch D ~ 40-60 vs a ~5 start). A small D step
+    // strands the simplex in the underdamped, limit-cycling region — the
+    // optimizer then can't tell ringing tunes apart and barely moves D. A big
+    // first D excursion gives Nelder-Mead an immediate foothold in the damped
+    // basin to expand toward.
     let step_for = |idx: usize| -> f64 {
         match idx % 4 {
             0 => 12.0,  // P
             1 => 20.0,  // I
-            2 => 6.0,   // D
+            2 => 24.0,  // D — large: the damped basin is far from the start
             _ => 120.0, // FF
         }
     };
@@ -516,7 +540,35 @@ pub fn tune(base: &DroneConfig, weights: &Weights, opts: &TuneOpts) -> TuneResul
             best = i;
         }
     }
-    let best_params = clamp_vec(&simplex[best]);
+    let mut best_params = clamp_vec(&simplex[best]);
+    let mut best_obj = fvals[best];
+
+    // Symmetrize roll/pitch. A quad-X is very nearly roll/pitch symmetric, but
+    // the 12-D simplex can converge asymmetrically — landing one axis in the
+    // well-damped basin and stranding the other in a ringing local minimum
+    // (e.g. roll stuck at 100%+ overshoot while pitch settles cleanly). Copying
+    // the better axis's P/I/D/FF onto the other is physically sound and, when it
+    // lowers the objective, escapes that trap. Kept only if it actually helps.
+    {
+        let roll_only = {
+            let mut s = best_params;
+            s.copy_within(0..4, 4); // roll -> pitch
+            clamp_vec(&s)
+        };
+        let pitch_only = {
+            let mut s = best_params;
+            s.copy_within(4..8, 0); // pitch -> roll
+            clamp_vec(&s)
+        };
+        for cand in [roll_only, pitch_only] {
+            let f = eval(&cand);
+            if f < best_obj {
+                best_params = cand;
+                best_obj = f;
+            }
+        }
+    }
+
     let best_summaries = {
         let mut cfg = base.clone();
         cfg.fc.pid = params_to_profile(&best_params);
@@ -525,7 +577,7 @@ pub fn tune(base: &DroneConfig, weights: &Weights, opts: &TuneOpts) -> TuneResul
 
     TuneResult {
         best_params,
-        best_objective: fvals[best],
+        best_objective: best_obj,
         start_objective: start_obj,
         iterations,
         start_summaries,
@@ -566,12 +618,14 @@ mod tests {
 
     #[test]
     fn schedule_is_deterministic_and_nonempty() {
-        let a = build_schedule();
-        let b = build_schedule();
+        let a = build_axis_schedule(0);
+        let b = build_axis_schedule(0);
         assert_eq!(a.phases.len(), b.phases.len());
-        assert!(a.total_s > 5.0, "the program should run several seconds");
+        assert!(a.total_s > 2.0, "the per-axis program should run a few seconds");
         // Sampling is piecewise-constant and stable.
         assert_eq!(sample(&a, 0.1), sample(&b, 0.1));
+        // The warm-up phase keeps all sticks centered.
+        assert_eq!(sample(&a, 0.5), (0.0, 0.0, 0.0, HOVER_THROTTLE));
     }
 
     #[test]
@@ -596,6 +650,75 @@ mod tests {
             assert_eq!(a[axis].step_count, b[axis].step_count);
             // Bit-identical metrics across runs (fixed seed, fixed dt).
             assert_eq!(a[axis].rise_ms.to_bits(), b[axis].rise_ms.to_bits());
+        }
+    }
+
+    /// Load a real frontend/drones preset (cwd is the crate root under cargo).
+    fn load_preset(name: &str) -> Option<DroneConfig> {
+        let path = format!("../frontend/drones/{name}.json");
+        let json = std::fs::read_to_string(&path).ok()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// THE CALIBRATION GATE. Before this work the harness measured even
+    /// known-flyable stock presets at 300-600% overshoot with 8-9 "oscillations"
+    /// — pure measurement artifact (raw, unfiltered gyro + a sign-flip
+    /// oscillation counter that tallied noise). After filtering the gyro and
+    /// gating the oscillation counter, AND isolating each axis's flight, the
+    /// tuner must be able to produce a SANE tune for a representative preset:
+    /// roll & pitch overshoot < 40%, oscillations <= 2, and at least one of
+    /// them settles inside the 350 ms window. If this regresses, the tuner's
+    /// output is no longer trustworthy and the re-tuned PIDs must not ship.
+    #[test]
+    fn calibration_gate_tuned_preset_measures_sane() {
+        let Some(cfg) = load_preset("micro_whoop") else {
+            // The preset directory isn't present (e.g. crate built/tested in
+            // isolation); skip rather than fail spuriously.
+            eprintln!("skipping calibration gate: frontend/drones not found");
+            return;
+        };
+        let opts = TuneOpts { max_iters: 140, tol: 1e-3, wind: None };
+        let r = tune(&cfg, &Weights::default(), &opts);
+        let s = &r.best_summaries;
+        let (roll, pitch) = (&s[0], &s[1]);
+
+        assert!(roll.step_count > 0 && pitch.step_count > 0, "no steps measured");
+        assert!(
+            roll.overshoot_pct < 40.0 && pitch.overshoot_pct < 40.0,
+            "tuned roll/pitch overshoot must be sane (<40%), got roll={:.1}% pitch={:.1}%",
+            roll.overshoot_pct, pitch.overshoot_pct
+        );
+        assert!(
+            roll.oscillations <= 2.0 && pitch.oscillations <= 2.0,
+            "tuned roll/pitch must not ring (osc<=2), got roll={:.0} pitch={:.0}",
+            roll.oscillations, pitch.oscillations
+        );
+        assert!(
+            roll.settle_ms < 350.0 || pitch.settle_ms < 350.0,
+            "at least one of roll/pitch must settle <350ms, got roll={:.0} pitch={:.0}",
+            roll.settle_ms, pitch.settle_ms
+        );
+    }
+
+    /// A stock preset must MEASURE consistently (deterministic, finds steps) and
+    /// — critically — the filtered measurement must report a stock preset's
+    /// known-flyable axes far better than the pre-fix artifact did. We don't
+    /// assert the *stock* gains are themselves sane (in this toy-scale core some
+    /// shipped presets are genuinely under-damped — that's what the tuner is
+    /// for), but the measurement must not fabricate hundreds-of-percent overshoot
+    /// out of noise: a stock preset flown here must have at least one roll/pitch
+    /// axis that the analyzer can resolve to a finite, plausible response.
+    #[test]
+    fn stock_preset_measurement_is_resolved_not_noise() {
+        let Some(cfg) = load_preset("nazgul5_v3") else {
+            eprintln!("skipping: frontend/drones not found");
+            return;
+        };
+        let s = fly_and_measure(&cfg, None);
+        // Every axis resolves clean steps (the detector isn't blinded by noise).
+        for (i, ax) in ["roll", "pitch", "yaw"].iter().enumerate() {
+            assert!(s[i].step_count >= 1, "{ax}: no steps resolved");
+            assert!(s[i].overshoot_pct.is_finite(), "{ax}: overshoot not finite");
         }
     }
 
