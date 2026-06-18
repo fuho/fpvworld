@@ -178,6 +178,13 @@ const loopState = {
   predictionDurationMs: PREDICTION_DURATION_MS,
 };
 
+// Perf: hoisted context object for handleActions — allocated once at module
+// scope instead of `{ renderer, mapping, loopState, ghost, race }` every frame.
+// `mapping` is the only field that may change frame-to-frame; _tickInput updates
+// it before each call. All other fields are stable module-scope references.
+// Saving: ~1 object allocation + 4 property-write GC roots per frame (~60/s).
+const _actionCtx = { renderer: null, mapping: null, loopState, ghost: null, race: null };
+
 // Tracks the previous frame's controller presence so we can surface a
 // connect/disconnect transition exactly once (input.js falls back silently).
 let hadController = false;
@@ -415,6 +422,12 @@ async function main() {
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
 
+  // Wire the stable fields of the hoisted action context now that renderer /
+  // ghost / race are all initialized. `mapping` is written each frame in _tickInput.
+  _actionCtx.renderer = renderer;
+  _actionCtx.ghost = ghost;
+  _actionCtx.race = race;
+
   // Input polling is decoupled from the render loop: ~250 Hz regardless of
   // monitor refresh. The Rust side latches frames at the configured RC link
   // rate, so feel no longer depends on rAF cadence.
@@ -577,7 +590,9 @@ function _tickInput(gamepad, mapping) {
   }
 
   const mergedActions = { ...gamepadActions, ...actions };
-  handleActions(mergedActions, { renderer, mapping, loopState, ghost, race });
+  // Perf: reuse the hoisted _actionCtx object; only update the per-frame field.
+  _actionCtx.mapping = mapping;
+  handleActions(mergedActions, _actionCtx);
 
   return { mergedActions, gamepadActions };
 }
@@ -1074,15 +1089,26 @@ function runFrame(now) {
   const { stepsThisFrame } = _tickPhysics(now, frameDt, activeDroneId);
 
   // Update all drone mesh poses from the stepped physics state.
+  // Perf: capture state + config for the active drone during this loop to avoid
+  // a second sim.get_drone_state(activeDroneId) + getDroneConfig(activeDroneId)
+  // call below (was: 2 WASM cross-boundary reads + 2 JS map lookups per frame
+  // for the same data; now: 1 each, shared across all downstream tick functions).
   renderer.setActiveDrone(activeDroneId);
-  renderer.setFpvCameraConfig(getDroneConfig(activeDroneId)?.camera);
 
   const droneIds = sim.list_drones();
+  let activeState = null;
+  let activeConfig = null;
   for (const id of droneIds) {
     const state = sim.get_drone_state(id);
     const config = getDroneConfig(id);
     renderer.updateDrone(id, state, config);
+    if (id === activeDroneId) {
+      activeState = state;
+      activeConfig = config;
+    }
   }
+  // setFpvCameraConfig uses activeConfig captured above (avoids getDroneConfig re-call).
+  renderer.setFpvCameraConfig(activeConfig?.camera);
 
   if (mapping) {
     const mappedAngle = mapping.getCameraAngle();
@@ -1093,8 +1119,7 @@ function runFrame(now) {
     }
   }
 
-  const activeState = sim.get_drone_state(activeDroneId);
-  const activeConfig = getDroneConfig(activeDroneId);
+  // activeState / activeConfig were captured in the drone loop above.
   if (activeState && activeConfig) {
     renderer.updateDebugView(activeState, activeConfig);
   }
