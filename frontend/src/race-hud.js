@@ -95,7 +95,7 @@ export function updateRaceHud(snap, nowMs) {
   const last = snap.lastLapMs !== null ? formatLapTime(snap.lastLapMs) : '--:--';
   const best = snap.bestLapMs !== null ? formatLapTime(snap.bestLapMs) : '--:--';
 
-  const { COLOR_OK, COLOR_WARN } = getHudColors();
+  const { COLOR_WARN } = getHudColors();
 
   // Mode name row (shown when a mode is active).
   const modeRow = raceModeLabel
