@@ -19,6 +19,16 @@ let countdownEl = null;
 // --- mode label state ---
 let raceModeLabel = '';
 
+/// Escape a string for safe interpolation into innerHTML.
+/// Replaces &, <, >, and " with their HTML entities.
+function _escHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 // --- sector HUD state ---
 let lastSectorUpdateMs = 0;
 
@@ -179,7 +189,7 @@ export function updateCountdownHud(phase, remaining) {
     node.textContent = String(digit);
   } else if (phase === 'go') {
     node.style.fontSize = '48px';
-    const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${raceModeLabel}</div>` : '';
+    const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${_escHtml(raceModeLabel)}</div>` : '';
     node.innerHTML = `GO!${subtitle}`;
   }
 }

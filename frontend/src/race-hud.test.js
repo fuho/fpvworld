@@ -353,6 +353,37 @@ describe('updateCountdownHud — go phase', () => {
 });
 
 // ---------------------------------------------------------------------------
+// updateCountdownHud — XSS guard (red→green)
+// ---------------------------------------------------------------------------
+// raceModeLabel is user-supplied (course name). Without escaping, a label like
+// '<script>xss</script>' would be injected as a real DOM element via innerHTML.
+// After the fix, _escHtml() encodes it so no child <script> element is created.
+
+describe('updateCountdownHud — XSS guard for raceModeLabel', () => {
+  it('does NOT create a <script> child element when raceModeLabel contains script tags', () => {
+    setRaceModeLabel('<script>xss</script>');
+    updateCountdownHud('go', 0);
+    // The innerHTML must NOT contain a raw unescaped '<script' tag.
+    expect(cdownEl.innerHTML).not.toContain('<script');
+  });
+
+  it('escapes < and > so the label appears as literal text, not as HTML tags', () => {
+    setRaceModeLabel('<evil>');
+    updateCountdownHud('go', 0);
+    expect(cdownEl.innerHTML).toContain('&lt;evil&gt;');
+    expect(cdownEl.innerHTML).not.toContain('<evil>');
+  });
+
+  it('still includes the safe mode label text in the GO! output', () => {
+    setRaceModeLabel('Time Trial');
+    updateCountdownHud('go', 0);
+    // Plain text label is unaffected by escaping (no special chars).
+    expect(cdownEl.innerHTML).toContain('Time Trial');
+    expect(cdownEl.innerHTML).toContain('GO!');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // updateCountdownHud — racing phase
 // ---------------------------------------------------------------------------
 
