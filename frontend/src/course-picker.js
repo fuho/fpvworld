@@ -16,7 +16,8 @@ import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
-import { MEDAL_GLYPH } from './training.js';
+import { MEDAL_GLYPH, medalFor } from './training.js';
+import { formatLapTime } from './race.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
@@ -169,6 +170,21 @@ function _render(onStart) {
   });
 }
 
+/**
+ * Build the "Your best:" HTML snippet for a challenge row.
+ * Pure function — no DOM/I/O, exported for unit testing.
+ *
+ * @param {object|null} pb   - leaderboard entry { lapMs, ... } or null
+ * @param {object}      tiers - { gold, silver, bronze } threshold ms
+ * @returns {string} HTML fragment, or '' if pb is null
+ */
+export function _buildPbLine(pb, tiers) {
+  if (!pb || typeof pb.lapMs !== 'number') return '';
+  const medal = medalFor(pb.lapMs, tiers);
+  const glyph = medal ? MEDAL_GLYPH[medal] + ' ' : '';
+  return `<div style="font-size:10px;color:#c8e6c9;margin-top:2px">Your best: ${glyph}${formatLapTime(pb.lapMs)}</div>`;
+}
+
 /** Render the Challenges tab. */
 function _renderChallenges(onStart, tabBarHTML) {
   // Load leaderboard once for ghost affordance detection.
@@ -179,7 +195,8 @@ function _renderChallenges(onStart, tabBarHTML) {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
-    const _pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const pbLine = _buildPbLine(pb, c.tiers);
     // PB may be keyed to any drone — scan all keys for this course.
     const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
     const ghostBtn = hasGhost
@@ -199,6 +216,7 @@ function _renderChallenges(onStart, tabBarHTML) {
         </div>
         <div style="font-size:10px;color:#aac;margin:3px 0">${c.description}</div>
         <div style="font-size:10px;color:#7a9cc2">${tiersStr}</div>
+        ${pbLine}
       </div>
     `;
   }).join('');
