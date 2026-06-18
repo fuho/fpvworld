@@ -102,7 +102,7 @@ export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6,
 // Container color palette: red, blue, green, tan, grey, white, orange, dark-brown.
 const CONTAINER_COLORS = [0xb3503e, 0x3e6fb3, 0x4a7c3f, 0xc4a35a, 0x737b82, 0xcfccca, 0xc8621a, 0x5c3d2e];
 
-export function createContainer(seed = 1, {} = {}) {
+export function createContainer(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   // Standard 20ft: 6.06 x 2.44 x 2.59 m.
   const w = 2.44, h = 2.59, len = 6.06;
@@ -179,7 +179,7 @@ export function createContainer(seed = 1, {} = {}) {
 
 // --- 7. parked car ------------------------------------------------------------
 
-export function createCar(seed = 1, {} = {}) {
+export function createCar(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const w = 1.8, len = 4.4, bodyH = 0.7, cabinH = 0.55, clear = 0.25;

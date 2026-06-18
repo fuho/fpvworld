@@ -163,7 +163,7 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
 // Typical Azores/harbour skiff: ~3.6 m long, fibreglass or wood.
 // Hull is a tapered box stack; gunwales read as a rim. Single box collider
 // covers the solid hull — open interior is intentionally fly-through.
-export function createSmallBoat(seed = 1, {} = {}) {
+export function createSmallBoat(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
 
