@@ -73,6 +73,13 @@ export class WasmSimulation {
      */
     repair_drone(drone_id: number): void;
     reset_drone(drone_id: number): void;
+    /**
+     * Sample the terrain height at physics coordinates (x, y) in metres.
+     * Delegates to `Terrain::height_at` which clamps out-of-bounds coordinates
+     * to the grid boundary, so this never panics. Returns 0.0 on a flat world
+     * (the default before terrain is loaded).
+     */
+    sample_height(x: number, y: number): number;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
@@ -159,6 +166,7 @@ export interface InitOutput {
     readonly wasmsimulation_remove_drone: (a: number, b: number) => number;
     readonly wasmsimulation_repair_drone: (a: number, b: number) => [number, number];
     readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_sample_height: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];

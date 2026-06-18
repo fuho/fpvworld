@@ -383,6 +383,14 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&format!("Failed to serialize launch pad: {}", e)))
     }
 
+    /// Sample the terrain height at physics coordinates (x, y) in metres.
+    /// Delegates to `Terrain::height_at` which clamps out-of-bounds coordinates
+    /// to the grid boundary, so this never panics. Returns 0.0 on a flat world
+    /// (the default before terrain is loaded).
+    pub fn sample_height(&self, x: f32, y: f32) -> f32 {
+        self.sim.world().terrain.height_at(x as f64, y as f64) as f32
+    }
+
     pub fn list_presets() -> Vec<JsValue> {
         presets::list_presets()
             .into_iter()
