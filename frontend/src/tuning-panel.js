@@ -13,6 +13,7 @@ import {
   computeFcDiff, renderDiffTable,
   RATE_FIELDS_DIFF, PID_FIELDS_DIFF,
 } from './tuning-diff.js';
+import { builtinTunes, BUILTIN_PREFIX, isBuiltinValue, builtinIndex } from './builtin-tunes.js';
 
 const AXES = ['roll', 'pitch', 'yaw'];
 const RATE_CURVES = ['betaflight', 'raceflight', 'kiss', 'actual', 'quick'];
@@ -82,6 +83,10 @@ let panelEl = null;
 let visible = false;
 let lastGetConfig = null;
 let lastApplyConfig = null;
+// Active built-in tune index (0/1/2), or -1 when none.  Cleared when a user
+// tune or "unsaved/live" is selected.  Distinct from tune-store's activeIndex
+// because built-ins are ephemeral (not persisted to localStorage).
+let activeBuiltinIndex = -1;
 
 export function toggleTuningPanel(getConfig, applyConfig) {
   visible = !visible;
@@ -89,6 +94,7 @@ export function toggleTuningPanel(getConfig, applyConfig) {
   lastApplyConfig = applyConfig;
   if (!visible) {
     closeWindow('tuning-panel');
+    activeBuiltinIndex = -1;
     return;
   }
   if (!panelEl) {
@@ -131,19 +137,43 @@ function render(getConfig, applyConfig) {
   const droneName = config.name;
   const tunes = getTunes(droneName);
   const activeIdx = getActiveIndex(droneName);
+
+  // Built-in tunes are derived from the SHIPPED (stock) config so they always
+  // reflect the drone's known-good baseline, not any in-progress edits.
+  const stockFcForBuiltins = _getStockFc(droneName);
+  const builtins = stockFcForBuiltins ? builtinTunes(stockFcForBuiltins) : [];
+
+  // Determine which option is currently "selected" in the dropdown.
+  // activeBuiltinIndex takes precedence when a built-in is selected; otherwise
+  // defer to the tune-store's activeIndex.
+  const isBuiltinSelected = activeBuiltinIndex >= 0 && activeBuiltinIndex < builtins.length;
+  const isUserSelected    = !isBuiltinSelected && activeIdx !== -1;
+
+  // Mutation buttons are disabled when no user tune is active OR a built-in is
+  // selected (built-ins are read-only).
+  const mutDisabled = isBuiltinSelected || activeIdx === -1;
+
   html += '<div class="panel-section"><div class="panel-section-title">TUNES <span class="tuning-hint">(J to cycle)</span></div>';
   html += '<div class="config-row">';
   html += '<select id="tune-select" class="tuning-input" style="flex:1">';
-  html += `<option value="-1"${activeIdx === -1 ? ' selected' : ''}>— unsaved / live —</option>`;
+  // "— unsaved / live —" is selected when neither a builtin nor a user tune is active.
+  html += `<option value="-1"${!isBuiltinSelected && !isUserSelected ? ' selected' : ''}>— unsaved / live —</option>`;
+  // Built-in tunes (read-only, prefixed with ★) come first.
+  builtins.forEach((t, i) => {
+    const val = `${BUILTIN_PREFIX}${i}`;
+    const sel = isBuiltinSelected && activeBuiltinIndex === i ? ' selected' : '';
+    html += `<option value="${val}"${sel}>${escapeHtml(t.name)}</option>`;
+  });
+  // User-saved tunes follow.
   tunes.forEach((t, i) => {
-    html += `<option value="${i}"${i === activeIdx ? ' selected' : ''}>${escapeHtml(t.name)}</option>`;
+    html += `<option value="${i}"${isUserSelected && i === activeIdx ? ' selected' : ''}>${escapeHtml(t.name)}</option>`;
   });
   html += '</select></div>';
   html += '<div class="config-row">';
   html += '<button id="tune-saveas" class="tuning-btn">Save as…</button> ';
-  html += '<button id="tune-update" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Update</button> ';
-  html += '<button id="tune-rename" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Rename</button> ';
-  html += '<button id="tune-delete" class="tuning-btn"' + (activeIdx === -1 ? ' disabled' : '') + '>Delete</button>';
+  html += '<button id="tune-update" class="tuning-btn"' + (mutDisabled ? ' disabled' : '') + '>Update</button> ';
+  html += '<button id="tune-rename" class="tuning-btn"' + (mutDisabled ? ' disabled' : '') + '>Rename</button> ';
+  html += '<button id="tune-delete" class="tuning-btn"' + (mutDisabled ? ' disabled' : '') + '>Delete</button>';
   html += '</div></div>';
 
   // BF rates_type applies to all axes; read it off roll.
@@ -277,15 +307,46 @@ function render(getConfig, applyConfig) {
   drawRateGraph(fc);
 
   // --- TUNES handlers ---
-  // Selecting a saved tune applies its rates+pid to the live config (the wasm
-  // round-trip preserves in-flight state), then re-renders so the grids match.
+  // Selecting a tune (built-in or user) applies its rates+pid to the live
+  // config (the wasm round-trip preserves in-flight state), then re-renders.
   panelEl.querySelector('#tune-select').addEventListener('change', (e) => {
-    const idx = parseInt(e.target.value, 10);
-    if (idx === -1) { setActiveIndex(droneName, -1); render(getConfig, applyConfig); return; }
+    const val = e.target.value;
+
+    if (val === '-1') {
+      // "— unsaved / live —": clear both active selections.
+      activeBuiltinIndex = -1;
+      setActiveIndex(droneName, -1);
+      render(getConfig, applyConfig);
+      return;
+    }
+
+    if (isBuiltinValue(val)) {
+      // Built-in tune selected (read-only apply; do not touch tune-store).
+      const bi = builtinIndex(val);
+      const stockFc = _getStockFc(droneName);
+      const tunes = stockFc ? builtinTunes(stockFc) : [];
+      const tune = tunes[bi];
+      if (!tune) { render(getConfig, applyConfig); return; }
+      try {
+        applyConfig(applyTuneToConfig(getConfig(), tune));
+        activeBuiltinIndex = bi;
+        setActiveIndex(droneName, -1); // deactivate any user tune
+        flashBanner('tune', `Tune: ${tune.name}`);
+      } catch (err) {
+        console.error('Failed to apply built-in tune:', err);
+      }
+      render(getConfig, applyConfig);
+      return;
+    }
+
+    // User tune selected.
+    const idx = parseInt(val, 10);
+    if (Number.isNaN(idx)) { render(getConfig, applyConfig); return; }
     const tune = getTunes(droneName)[idx];
     if (!tune) { render(getConfig, applyConfig); return; }
     try {
       applyConfig(applyTuneToConfig(getConfig(), tune));
+      activeBuiltinIndex = -1; // deactivate any built-in selection
       setActiveIndex(droneName, idx);
       flashBanner('tune', `Tune: ${tune.name}`);
     } catch (err) {
@@ -302,6 +363,8 @@ function render(getConfig, applyConfig) {
   });
 
   panelEl.querySelector('#tune-update').addEventListener('click', () => {
+    // Guard: built-ins are read-only.
+    if (activeBuiltinIndex >= 0) return;
     const idx = getActiveIndex(droneName);
     if (idx === -1) return;
     if (updateTune(droneName, idx, getConfig().fc)) {
@@ -311,6 +374,8 @@ function render(getConfig, applyConfig) {
   });
 
   panelEl.querySelector('#tune-rename').addEventListener('click', () => {
+    // Guard: built-ins are read-only.
+    if (activeBuiltinIndex >= 0) return;
     const idx = getActiveIndex(droneName);
     if (idx === -1) return;
     const name = window.prompt('Rename tune:', getTunes(droneName)[idx].name);
@@ -320,6 +385,8 @@ function render(getConfig, applyConfig) {
   });
 
   panelEl.querySelector('#tune-delete').addEventListener('click', () => {
+    // Guard: built-ins are read-only.
+    if (activeBuiltinIndex >= 0) return;
     const idx = getActiveIndex(droneName);
     if (idx === -1) return;
     deleteTune(droneName, idx);
