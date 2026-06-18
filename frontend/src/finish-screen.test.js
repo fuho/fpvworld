@@ -534,6 +534,21 @@ describe('formatSectorDeltaRow', () => {
     expect(str).toContain('S1:');
     expect(str).toContain('+0.300');
   });
+
+  it('formats a zero-delta sector with ±0.000 (no change vs PB)', () => {
+    // Equal to PB — neither faster nor slower, shows ±0.000.
+    const row = { sector: 3, sectorMs: 2000, deltaMs: 0, faster: false };
+    const str = formatSectorDeltaRow(row);
+    expect(str).toContain('S3:');
+    expect(str).toContain('±0.000');
+  });
+
+  it('includes the formatted lap time in the output', () => {
+    // 1234 ms → "1.234"
+    const row = { sector: 1, sectorMs: 1234, deltaMs: -100, faster: true };
+    const str = formatSectorDeltaRow(row);
+    expect(str).toContain('1.234');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -598,5 +613,126 @@ describe('sector splits section', () => {
     // At least one green span (faster S1) and one red span (slower S2).
     expect(sectorDeltaSpans.some((s) => s.style.color === '#00ff88')).toBe(true);
     expect(sectorDeltaSpans.some((s) => s.style.color === '#ff4455')).toBe(true);
+  });
+
+  it('renders the correct number of sector rows for a 5-sector course', () => {
+    // 5 cumulative splits → 5 sector rows (S1 through S5).
+    const splits = {
+      current: [1000, 2000, 3000, 4000, 5000],
+      pb:      [1050, 2100, 3150, 4200, 5250],
+    };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).toContain('S1:');
+    expect(text).toContain('S2:');
+    expect(text).toContain('S3:');
+    expect(text).toContain('S4:');
+    expect(text).toContain('S5:');
+    // Sector 6 must NOT appear — we only have 5 sectors.
+    expect(text).not.toContain('S6:');
+  });
+
+  it('sector time labels contain the formatted lap time for each sector', () => {
+    // Single sector: 1234 ms → "1.234" should appear in the DOM label.
+    const splits = { current: [1234], pb: [1300] };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).toContain('1.234');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// End-to-end behavioral scenario: realistic race finish with existing PB
+// ---------------------------------------------------------------------------
+
+describe('sector splits — realistic race finish with PB', () => {
+  // Simulates a 4-gate course where the pilot beats sectors 1 and 3 but loses
+  // sectors 2 and 4 vs their PB. The net delta is negative (new PB overall)
+  // but individual sector comparisons must show green/red correctly.
+  //
+  // current cumulative:  1000, 2200, 3100, 4400  (total 4.400s)
+  // pb cumulative:       1050, 2100, 3200, 4350  (total 4.350s) → not a new PB overall
+  //
+  // Sector times:
+  //   S1: current=1000  pb=1050 → delta=-50  (faster, green)
+  //   S2: current=1200  pb=1050 → delta=+150 (slower, red)
+  //   S3: current=900   pb=1100 → delta=-200 (faster, green)
+  //   S4: current=1300  pb=1150 → delta=+150 (slower, red)
+
+  const CURRENT = [1000, 2200, 3100, 4400];
+  const PB      = [1050, 2150, 3250, 4400];
+
+  it('computeSectorDeltas produces correct deltas for a mixed-sector run', () => {
+    const rows = computeSectorDeltas(CURRENT, PB);
+    expect(rows.length).toBe(4);
+
+    // S1: 1000 − 1050 = −50, faster
+    expect(rows[0]).toMatchObject({ sector: 1, sectorMs: 1000, deltaMs: -50, faster: true });
+    // S2: (2200−1000) − (2150−1050) = 1200 − 1100 = +100, slower
+    expect(rows[1]).toMatchObject({ sector: 2, sectorMs: 1200, deltaMs: 100, faster: false });
+    // S3: (3100−2200) − (3250−2150) = 900 − 1100 = −200, faster
+    expect(rows[2]).toMatchObject({ sector: 3, sectorMs: 900, deltaMs: -200, faster: true });
+    // S4: (4400−3100) − (4400−3250) = 1300 − 1150 = +150, slower
+    expect(rows[3]).toMatchObject({ sector: 4, sectorMs: 1300, deltaMs: 150, faster: false });
+  });
+
+  it('all four sector labels appear in the finish screen DOM', () => {
+    const splits = { current: CURRENT, pb: PB };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).toContain('SECTOR SPLITS');
+    expect(text).toContain('S1:');
+    expect(text).toContain('S2:');
+    expect(text).toContain('S3:');
+    expect(text).toContain('S4:');
+  });
+
+  it('faster sectors show green color and slower show red in the DOM', () => {
+    const splits = { current: CURRENT, pb: PB };
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const overlay = document.body.childNodes[0];
+
+    function collectColoredSpans(el, acc = []) {
+      if (el.tagName === 'SPAN' && el.style && el.style.color) acc.push(el);
+      for (const c of el.childNodes) collectColoredSpans(c, acc);
+      return acc;
+    }
+    const spans = collectColoredSpans(overlay).filter(
+      (s) => s.style.color === '#00ff88' || s.style.color === '#ff4455',
+    );
+    // S1 and S3 are faster → green; S2 and S4 are slower → red.
+    const greens = spans.filter((s) => s.style.color === '#00ff88');
+    const reds   = spans.filter((s) => s.style.color === '#ff4455');
+    expect(greens.length).toBeGreaterThanOrEqual(2);
+    expect(reds.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('zero-delta sector (equal to PB) shows neutral color (#7a9cc2)', () => {
+    // Both arrays identical → all sectors delta=0, all neutral.
+    const same = [1000, 2000, 3000];
+    showFinishScreen({ ...baseResult, splits: { current: same, pb: same } }, () => {});
+    const overlay = document.body.childNodes[0];
+
+    function collectColoredSpans(el, acc = []) {
+      if (el.tagName === 'SPAN' && el.style && el.style.color) acc.push(el);
+      for (const c of el.childNodes) collectColoredSpans(c, acc);
+      return acc;
+    }
+    const neutralSpans = collectColoredSpans(overlay).filter(
+      (s) => s.style.color === '#7a9cc2',
+    );
+    // All 3 delta spans must be neutral (equal to PB).
+    expect(neutralSpans.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('finish screen sector splits survive a hide/show cycle without leaking state', () => {
+    const splits = { current: CURRENT, pb: PB };
+    // Show, then hide, then show again — the second show must still work.
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    hideFinishScreen();
+    showFinishScreen({ ...baseResult, splits }, () => {});
+    const text = allText(document.body.childNodes[0]);
+    expect(text).toContain('SECTOR SPLITS');
+    expect(text).toContain('S4:');
   });
 });
