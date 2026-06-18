@@ -38,6 +38,18 @@ function _injectStyles() {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/**
+ * Convert a scrubber integer value (0–10000) to a seek time in seconds.
+ * Returns 0 if recorder is null or has no duration (avoids TypeError on null
+ * recorder — matches the guard pattern used at the _syncTime call site).
+ * @param {string|number} value   — raw scrubber element value
+ * @param {object|null}   recorder
+ * @returns {number} seek time in seconds
+ */
+export function scrubValueToTime(value, recorder) {
+  return (parseInt(value, 10) / 10000) * (recorder ? recorder.getDuration() : 0);
+}
+
 const _fmt = (secs) => {
   const s = Math.max(0, secs);
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -124,7 +136,7 @@ function _buildPanel() {
   });
   _scrubEl.addEventListener('input', () => {
     if (!_player || !_player.isActive()) return;
-    _player.seek((parseInt(_scrubEl.value, 10) / 10000) * _recorder.getDuration());
+    _player.seek(scrubValueToTime(_scrubEl.value, _recorder));
     _syncTime();
   });
   _scrubEl.addEventListener('pointerup', () => {
