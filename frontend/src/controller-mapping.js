@@ -50,6 +50,7 @@ export const ROLE_ACTIONS = {
   // (help opens on '?'); they're reachable via TX, the help overlay, or auto. ---
   osd: 'toggleOsd',
   minimap: 'toggleMinimap',
+  courseViz: 'toggleCourseViz',
   ambientAudio: 'toggleAmbientAudio',
   windAudio: 'toggleWindAudio',
   audioMixer: 'toggleAudioMixer',

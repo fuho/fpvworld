@@ -312,6 +312,14 @@ export function handleActions(mergedActions, ctx) {
     flashBanner('minimap', `Radar: ${toggleMinimap() ? 'ON' : 'OFF'}`);
   }
 
+  // Race-course guide overlay (gate numbers / next-gate highlight / arrow).
+  // Owned by main.js and exposed on window.fpvCourseViz; toggled here so it
+  // flows through the same hotkey/menu/TX path as every other overlay.
+  if (mergedActions.toggleCourseViz) {
+    const viz = (typeof window !== 'undefined') ? window.fpvCourseViz : null;
+    if (viz) flashBanner('course-viz', `Course guide: ${viz.toggle() ? 'ON' : 'OFF'}`);
+  }
+
   // Cinematic/spectator cameras: jump into cine mode if elsewhere, else cycle
   // the beauty presets. The banner names the active shot.
   if (mergedActions.cycleCinePreset) {

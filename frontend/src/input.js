@@ -37,6 +37,7 @@ export const KEY_MAP = {
   // all are also TX-mappable via ROLE_ACTIONS. ---
   'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
   'KeyI': 'toggleMinimap',            // corner radar / minimap
+  'Minus': 'toggleCourseViz',         // race-course guide (gate numbers / next-gate / arrow)
   // Per-bus audio (motor / environment / wind) is set in the Audio Mixer now;
   // the keyboard keeps only the master "mute all" on M. ";" is free again.
   'Quote': 'cycleCinePreset',         // cinematic spectator cameras
