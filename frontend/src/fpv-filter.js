@@ -383,7 +383,10 @@ const MODE_LINES = { analog: 480, digital: 720 };
 
 export class FpvFilter {
   constructor() {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    // Guard: localStorage may be absent in SSR/headless environments; treat as
+    // no saved preference (mode = 'none') rather than throwing a ReferenceError.
+    let saved = null;
+    try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* no storage */ }
     this.mode = FILTER_MODES.includes(saved) ? saved : 'none';
 
     this._quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+../rust/pkg/
+public/
+**/*.min.js
+**/*.bundle.js
+package-lock.json

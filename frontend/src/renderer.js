@@ -7,6 +7,12 @@ import { computeSignal, prepareColliders, SignalSmoother, DEFAULT_SIGNAL_PARAMS 
 import { CineCam } from './cine-cam.js';
 import { PostFx } from './post-fx.js';
 import { initCrashParticles, updateCrashParticles } from './crash-particles.js';
+import {
+  normalizeCameraConfig,
+  makeFpvCamera,
+  applyFpvProjection,
+  formatAspect,
+} from './fpv-camera-helpers.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -17,17 +23,17 @@ const RENDER_SCALE = 1.0;
 
 // Drone meshes are authored in the physics body frame, so the world rotation
 // is F * q_physics (body rotation first, then change of frame).
-function physicsQuatToThree(q, target) {
+export function physicsQuatToThree(q, target) {
   return target.set(q.x, q.y, q.z, q.w).premultiply(PHYS_TO_THREE);
 }
 
-function physicsVecToThree(v, target) {
+export function physicsVecToThree(v, target) {
   return target.set(v.x, v.z, -v.y);
 }
 
 // Lerp a packed 0xRRGGBB color toward white by `t` (0 = unchanged, 1 = white).
 // Used for the debug prop rim: a brighter shade of the same hue as the fill.
-function brightenColor(hex, t) {
+export function brightenColor(hex, t) {
   const r = (hex >> 16) & 0xff;
   const g = (hex >> 8) & 0xff;
   const b = hex & 0xff;
@@ -35,6 +41,18 @@ function brightenColor(hex, t) {
   const ng = Math.round(g + (255 - g) * t);
   const nb = Math.round(b + (255 - b) * t);
   return (nr << 16) | (ng << 8) | nb;
+}
+
+// Pure helper: project a physics-frame velocity onto the camera's screen axes.
+// vel      — {x, y, z} in physics frame (x east, y north, z up)
+// cameraQuat — THREE.Quaternion representing the camera's world orientation
+// Returns [u, v] each clamped to [-1, 1] with a 0.02 scale factor.
+export function projectVelToScreen(vel, cameraQuat) {
+  const v3 = new THREE.Vector3(vel.x, vel.z, -vel.y); // physics -> THREE frame
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cameraQuat);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cameraQuat);
+  const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
+  return [cl(right.dot(v3)), cl(up.dot(v3))];
 }
 
 export class Renderer {
@@ -365,10 +383,8 @@ export class Renderer {
   // The default generated terrain is always square (cols === rows, width_m === height_m).
   addTerrain(terrain) {
     const cols = terrain.cols ?? terrain.samples;  // compat: old builds used samples
-    const rows = terrain.rows ?? terrain.samples;
     const spacing = terrain.spacing_m;
     const sizeW = terrain.width_m  ?? terrain.size_m;
-    const sizeH = terrain.height_m ?? terrain.size_m;
     const { heights } = terrain;
     // For the main renderer the terrain is square; use cols/sizeW throughout.
     const n = cols;
@@ -510,8 +526,6 @@ export class Renderer {
 
   _addWorldAxes() {
     const axisLength = 5;
-    const axisWidth = 0.05;
-    
     const xMat = new THREE.LineBasicMaterial({ color: 0xff0000, linewidth: 3 });
     const yMat = new THREE.LineBasicMaterial({ color: 0x00ff00, linewidth: 3 });
     const zMat = new THREE.LineBasicMaterial({ color: 0x0000ff, linewidth: 3 });
@@ -538,12 +552,12 @@ export class Renderer {
     xLabel.position.set(axisLength + 0.3, 0, 0);
     this.scene.add(xLabel);
 
-    const zLabel = this._createTextSprite('Z', 0x00ff00, labelSize);
-    zLabel.position.set(0, axisLength + 0.3, 0);
+    const zLabel = this._createTextSprite('Z', 0x0000ff, labelSize);
+    zLabel.position.set(0, 0, axisLength + 0.3);
     this.scene.add(zLabel);
 
-    const yLabel = this._createTextSprite('Y', 0x0000ff, labelSize);
-    yLabel.position.set(0, 0, axisLength + 0.3);
+    const yLabel = this._createTextSprite('Y', 0x00ff00, labelSize);
+    yLabel.position.set(0, axisLength + 0.3, 0);
     this.scene.add(yLabel);
   }
 
@@ -1171,13 +1185,7 @@ export class Renderer {
   // axes, normalized to roughly [-1, 1] for the digital macroblock smear.
   _screenVel(vel) {
     if (!vel) return [0, 0];
-    // physics (x east, y north, z up) -> three (x, z, -y)
-    this._tmpVel.set(vel.x, vel.z, -vel.y);
-    const q = this.activeCamera.getWorldQuaternion(this._tmpQuat);
-    this._tmpRight.set(1, 0, 0).applyQuaternion(q);
-    this._tmpUp.set(0, 1, 0).applyQuaternion(q);
-    const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
-    return [cl(this._tmpRight.dot(this._tmpVel)), cl(this._tmpUp.dot(this._tmpVel))];
+    return projectVelToScreen(vel, this.activeCamera.getWorldQuaternion(this._tmpQuat));
   }
 
   switchCamera() {
@@ -1318,25 +1326,12 @@ export class Renderer {
   }
 
   // Tolerates undefined/partial camera config sections (older saves).
-  _normalizeCameraConfig(camera) {
-    return {
-      fovDeg: Number.isFinite(camera?.fov_deg) ? camera.fov_deg : 120,
-      format: camera?.format === '4:3' || camera?.format === '16:9'
-        ? camera.format : 'screen',
-      angleDeg: Number.isFinite(camera?.angle_deg) ? camera.angle_deg : 30,
-    };
-  }
+  // Delegates to the extracted pure helper.
+  _normalizeCameraConfig(camera) { return normalizeCameraConfig(camera); }
 
   // A drone's own FPV camera, lens/format from its config's camera section.
-  _makeFpvCamera(camera) {
-    // Near plane: a resting whoop's lens sits well under 1 cm off the ground.
-    const cam = new THREE.PerspectiveCamera(60, 1, 0.003, 1200);
-    const { fovDeg, format } = this._normalizeCameraConfig(camera);
-    cam.userData.fovDeg = fovDeg;
-    cam.userData.format = format;
-    this._applyFpvProjection(cam, this._vw(), this._vh());
-    return cam;
-  }
+  // Delegates to the extracted pure helper.
+  _makeFpvCamera(camera) { return makeFpvCamera(camera, this._vw(), this._vh()); }
 
   // Apply a drone config's camera section ({ fov_deg, format }) to the
   // active drone's FPV camera, so configurator edits land live. The tilt
@@ -1344,35 +1339,22 @@ export class Renderer {
   // this runs every frame — it would stomp the pilot's setting.
   setFpvCameraConfig(camera) {
     const cam = this.cameras.fpv;
-    const { fovDeg, format } = this._normalizeCameraConfig(camera);
+    const { fovDeg, format } = normalizeCameraConfig(camera);
     if (fovDeg === cam.userData.fovDeg && format === cam.userData.format) return;
     cam.userData.fovDeg = fovDeg;
     cam.userData.format = format;
-    this._applyFpvProjection(cam, this._vw(), this._vh());
+    applyFpvProjection(cam, this._vw(), this._vh());
   }
 
-  // config fov_deg is the DIAGONAL field of view, the way real FPV cameras
-  // are specced (DJI O3 155°, analog nano cams ~160°). three.js wants the
-  // vertical FOV, so convert for the current aspect:
-  // tan(d/2)² = tan(h/2)² + tan(v/2)² with tan(h/2) = aspect·tan(v/2).
-  _applyFpvProjection(cam, w, h) {
-    const aspect = this._formatAspect(cam.userData.format) ?? w / h;
-    const d = THREE.MathUtils.degToRad(Math.min(cam.userData.fovDeg, 178));
-    const v = 2 * Math.atan(Math.tan(d / 2) / Math.sqrt(1 + aspect * aspect));
-    cam.aspect = aspect;
-    cam.fov = THREE.MathUtils.radToDeg(v);
-    cam.updateProjectionMatrix();
-  }
+  // Delegates to the extracted pure helper.
+  _applyFpvProjection(cam, w, h) { applyFpvProjection(cam, w, h); }
 
   // Numeric aspect of a fixed FPV format, or null for screen-fill.
-  _formatAspect(format) {
-    if (format === '4:3') return 4 / 3;
-    if (format === '16:9') return 16 / 9;
-    return null;
-  }
+  // Delegates to the extracted pure helper.
+  _formatAspect(format) { return formatAspect(format); }
 
   _fpvFormatAspect() {
-    return this._formatAspect(this.cameras.fpv.userData.format);
+    return formatAspect(this.cameras.fpv.userData.format);
   }
 
   // Physics-matching body-box height: inverts the drag silhouettes
@@ -1585,6 +1567,7 @@ export class Renderer {
         }
       });
       this.droneMeshes.delete(id);
+      this.droneConfigs?.delete(id);
       // Removing the active drone takes its camera with it.
       this._bindActiveFpvCamera();
     }
@@ -1613,7 +1596,6 @@ export class Renderer {
         if (c.emissive) c.emissive.setHex(tint);
         return c;
       });
-      if (!Array.isArray(child.material)) child.material = child.material[0];
       child.castShadow = false; // a ghost throws no shadow
     });
     ghost.userData = { groundOffset: src.userData.groundOffset || 0 };

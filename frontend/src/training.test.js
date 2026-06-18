@@ -16,6 +16,8 @@ import {
   nextTierDelta,
   getDrillSequenceStatus,
   isDrillAvailable,
+  hudLabelText,
+  resultLineText,
 } from './training.js';
 
 // ---------------------------------------------------------------------------
@@ -820,5 +822,216 @@ describe('DRILL_STAGES new entries (yaw_spin, waypoint_run)', () => {
     );
     expect(r.status).toBe('active');
     expect(r.totalWaypoints).toBe(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// hudLabelText — HUD meter label per drill type (Bug A fix)
+// ---------------------------------------------------------------------------
+
+describe('hudLabelText', () => {
+  it('hover_hold: shows holdMs/holdDurationMs as seconds — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.HOVER_HOLD,
+      { holdMs: 2500, fraction: 0.5 },
+      { holdDurationMs: 5000 },
+    );
+    expect(result).toBe('2.5 / 5.0 s');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('hover_hold: zero holdMs shows 0.0, not NaN', () => {
+    const result = hudLabelText(
+      EvalType.HOVER_HOLD,
+      { holdMs: 0, fraction: 0 },
+      { holdDurationMs: 5000 },
+    );
+    expect(result).toBe('0.0 / 5.0 s');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('gate_pass: shows gates passed vs required — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.GATE_PASS,
+      { gatesPassed: 3, requiredGates: 5, fraction: 0.6 },
+      { requiredGates: 5 },
+    );
+    expect(result).toBe('3 / 5 gates');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('gate_pass: falls back to params.requiredGates if not in evalResult', () => {
+    const result = hudLabelText(
+      EvalType.GATE_PASS,
+      { gatesPassed: 1, fraction: 0.2 },
+      { requiredGates: 5 },
+    );
+    expect(result).toBe('1 / 5 gates');
+  });
+
+  it('speed_burst: shows holdMs / holdDurationMs as burst seconds — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.SPEED_BURST,
+      { holdMs: 1000, fraction: 0.33 },
+      { holdDurationMs: 3000 },
+    );
+    expect(result).toBe('1.0 / 3.0 s burst');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('yaw_spin: shows degrees accumulated vs required — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.YAW_SPIN,
+      { accumulatedDeg: 180, requiredDeg: 720, fraction: 0.25 },
+      { requiredRotations: 2 },
+    );
+    expect(result).toBe('180° / 720°');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('waypoint_run: shows waypoints reached vs total — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.WAYPOINT_RUN,
+      { waypointIndex: 2, totalWaypoints: 4, fraction: 0.5 },
+      { waypoints: [{}, {}, {}, {}] },
+    );
+    expect(result).toBe('2 / 4 waypoints');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('unknown evalType: falls back to hover_hold display — never NaN', () => {
+    const result = hudLabelText(
+      'unknown_type',
+      { holdMs: 0, fraction: 0 },
+      { holdDurationMs: 5000 },
+    );
+    expect(result).toBe('0.0 / 5.0 s');
+    expect(result).not.toContain('NaN');
+  });
+
+  it('handles missing holdMs in hover_hold (undefined) — never NaN', () => {
+    const result = hudLabelText(
+      EvalType.HOVER_HOLD,
+      { fraction: 0 },
+      { holdDurationMs: 8000 },
+    );
+    expect(result).not.toContain('NaN');
+    expect(result).toBe('0.0 / 8.0 s');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resultLineText — result card text per drill type (Bug B fix)
+// ---------------------------------------------------------------------------
+
+describe('resultLineText', () => {
+  it('hover_hold pass: shows held time and elapsed — never NaN', () => {
+    const text = resultLineText(
+      EvalType.HOVER_HOLD,
+      true,
+      { holdMs: 5000, elapsedMs: 12000 },
+    );
+    expect(text).toBe('Held for 5.0s in 12.0s');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('hover_hold fail: shows only hold time — never NaN', () => {
+    const text = resultLineText(
+      EvalType.HOVER_HOLD,
+      false,
+      { holdMs: 2000, elapsedMs: 60000 },
+    );
+    expect(text).toBe('Only held 2.0s — keep practicing');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('gate_pass pass: shows gate count and elapsed — never NaN', () => {
+    const text = resultLineText(
+      EvalType.GATE_PASS,
+      true,
+      { gatesPassed: 5, requiredGates: 5, elapsedMs: 18000 },
+    );
+    expect(text).toBe('Passed 5/5 gates in 18.0s');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('gate_pass fail: shows partial gate count — never NaN', () => {
+    const text = resultLineText(
+      EvalType.GATE_PASS,
+      false,
+      { gatesPassed: 3, requiredGates: 5, elapsedMs: 30000 },
+    );
+    expect(text).toBe('Passed 3/5 gates — keep practicing');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('speed_burst pass: shows sustained time and elapsed — never NaN', () => {
+    const text = resultLineText(
+      EvalType.SPEED_BURST,
+      true,
+      { holdMs: 3000, elapsedMs: 9000 },
+    );
+    expect(text).toBe('Sustained speed for 3.0s in 9.0s');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('speed_burst fail: shows partial burst time — never NaN', () => {
+    const text = resultLineText(
+      EvalType.SPEED_BURST,
+      false,
+      { holdMs: 1500, elapsedMs: 30000 },
+    );
+    expect(text).toBe('Only held burst for 1.5s — keep pushing');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('yaw_spin pass: shows degrees and elapsed — never NaN', () => {
+    const text = resultLineText(
+      EvalType.YAW_SPIN,
+      true,
+      { accumulatedDeg: 720, requiredDeg: 720, elapsedMs: 10000 },
+    );
+    expect(text).toBe('Completed 720° of spin in 10.0s');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('yaw_spin fail: shows partial degrees — never NaN', () => {
+    const text = resultLineText(
+      EvalType.YAW_SPIN,
+      false,
+      { accumulatedDeg: 450, requiredDeg: 720, elapsedMs: 45000 },
+    );
+    expect(text).toBe('Accumulated 450° / 720° — keep spinning');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('waypoint_run pass: shows total waypoints and elapsed — never NaN', () => {
+    const text = resultLineText(
+      EvalType.WAYPOINT_RUN,
+      true,
+      { waypointIndex: 4, totalWaypoints: 4, elapsedMs: 25000 },
+    );
+    expect(text).toBe('Hit all 4 waypoints in 25.0s');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('waypoint_run fail: shows partial progress — never NaN', () => {
+    const text = resultLineText(
+      EvalType.WAYPOINT_RUN,
+      false,
+      { waypointIndex: 2, totalWaypoints: 4, elapsedMs: 60000 },
+    );
+    expect(text).toBe('Reached 2/4 waypoints — keep going');
+    expect(text).not.toContain('NaN');
+  });
+
+  it('gate_pass with missing fields: never NaN', () => {
+    // Simulate what would previously produce NaN: no holdMs, no requiredGates etc.
+    const text = resultLineText(
+      EvalType.GATE_PASS,
+      false,
+      { elapsedMs: 30000 },
+    );
+    expect(text).not.toContain('NaN');
   });
 });

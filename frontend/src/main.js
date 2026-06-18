@@ -26,10 +26,13 @@ import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
 import { initOsd, updateOsd } from './osd.js';
 import { initMinimap, drawMinimap } from './minimap.js';
-import { GhostController } from './ghost.js';
+import {
+  GhostController,
+  newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES,
+} from './ghost.js';
 import { initHelpOverlay } from './help-overlay.js';
 import { maybeShowFirstRun } from './tutorial.js';
-import { initWeather, updateWeather } from './weather.js';
+import { initWeather, updateWeather, getWeatherWindSpeed } from './weather.js';
 import { SkyDome, buildRenderQualityPanel } from './sky.js';
 import {
   initRqPresetPanel, setPresetApplyHook, applyPreset,
@@ -50,7 +53,6 @@ import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFacto
 // How much to exaggerate flyby Doppler over physically-exact (1.0). At model
 // speeds the true shift is only ~5%; ~2.4× makes a pass clearly audible. Tunable.
 const FLYBY_DOPPLER_DRAMA = 2.4;
-import { getWeatherWindSpeed } from './weather.js';
 import { initMenuBar } from './menu-bar.js';
 import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
@@ -65,7 +67,6 @@ import {
 } from './leaderboard.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
 import { showCoursePicker } from './course-picker.js';
-import { newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES } from './ghost.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
@@ -77,8 +78,7 @@ import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
-import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox } from './training.js';
-import { saveDrillBest } from './training.js';
+import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 
@@ -113,6 +113,13 @@ const PREDICTION_SAMPLE_MS = PREDICTION_STRIDE * PHYSICS_DT * 1000;
 // window.fpvLoopState.predictionLeadMs / .predictionDurationMs.
 const PREDICTION_LEAD_MS = 500;
 const PREDICTION_DURATION_MS = 5000;
+
+// Pure helper: 3-D speed magnitude from a physics velocity vector.
+// Guards each component against undefined (|| 0) to match legacy call-sites.
+function speedMag(v) {
+  if (!v) return 0;
+  return Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2);
+}
 
 let sim = null;
 let renderer = null;
@@ -166,6 +173,7 @@ let hadController = false;
 
 function flashCrash() {
   const el = document.getElementById('crash-flash');
+  if (!el) return;
   el.classList.add('active');
   // Re-flow with full opacity, then let the CSS transition fade it out.
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('active')));
@@ -466,7 +474,8 @@ async function main() {
   // the picker modal (used by Retry and Next-course affordances).
   window.fpvArmRace = _armRace;
 
-  document.getElementById('loading').style.display = 'none';
+  const loadingEl = document.getElementById('loading');
+  if (loadingEl) loadingEl.style.display = 'none';
 
   // First-ever visit: pop the onboarding guide once (localStorage flag); later
   // visits stay quiet (reopen via the 'tutorial' role / TX switch).
@@ -644,10 +653,11 @@ function runFrame(now) {
       flashCrash();
       triggerTipsEvent('first_crash');
       const v = activeState.linear_velocity || { x: 0, y: 0, z: 0 };
-      triggerImpact(Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2));
+      const crashSpeed = speedMag(v);
+      triggerImpact(crashSpeed);
       // VFX: smoke/spark burst at crash site (physics → Three.js coords)
       const pos = activeState.position || { x: 0, y: 0, z: 0 };
-      spawnCrashBurst({ x: pos.x, y: pos.z, z: -pos.y }, Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2));
+      spawnCrashBurst({ x: pos.x, y: pos.z, z: -pos.y }, crashSpeed);
     }
     setWasCrashed(activeState.crashed);
   }
@@ -878,15 +888,17 @@ function runFrame(now) {
     }
     // Augment state for drill evaluators (gate-pass count + airspeed + hover
     // on-target are not on the raw physics state).
-    const drillAirspeedMs = (() => {
-      const v = activeState.linear_velocity;
-      return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
-    })();
+    const drillAirspeedMs = speedMag(activeState.linear_velocity);
     const trainingState = {
       ...activeState,
       gatesPassedThisFrame: _drillGatePassThisFrame,
       airspeedMs: drillAirspeedMs,
       onTarget: _hoverOnTarget,
+      // yaw_spin drill: angular velocity z-axis is yaw (vertical axis in this sim).
+      // Guard against angular_velocity missing (pre-arm / replay frames).
+      yawRateDegSec: activeState.angular_velocity
+        ? activeState.angular_velocity.z * (180 / Math.PI)
+        : 0,
     };
     updateTraining(
       trainingState,
@@ -940,10 +952,7 @@ function runFrame(now) {
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
   // Wind-rush audio: close-mic airflow on the active drone + weather howl.
   if (activeState) {
-    const airspeedMs = (() => {
-      const v = activeState.linear_velocity;
-      return v ? Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2) : 0;
-    })();
+    const airspeedMs = speedMag(activeState.linear_velocity);
     updateWindAudio(airspeedMs, getWeatherWindSpeed());
   }
   // Doppler: pitch factors for non-active drones. motor-audio only voices the

@@ -29,7 +29,7 @@ const PANEL_ID = 'course-picker-panel';
  * Return true if any leaderboard entry for (courseName × mode × *any drone*)
  * has a ghost array.
  */
-function _boardHasGhostForCourse(board, courseName, mode) {
+export function _boardHasGhostForCourse(board, courseName, mode) {
   if (!board || !board.entries) return false;
   const prefix = `${courseName}::${mode}::`;
   for (const key of Object.keys(board.entries)) {
@@ -44,7 +44,7 @@ function _boardHasGhostForCourse(board, courseName, mode) {
  * Return the ghost samples from the fastest leaderboard entry that has them,
  * across all drones, for (courseName × mode). Returns null if none found.
  */
-function _getBestGhostSamples(board, courseName, mode) {
+export function _getBestGhostSamples(board, courseName, mode) {
   if (!board || !board.entries) return null;
   const prefix = `${courseName}::${mode}::`;
   let bestMs = Infinity;
@@ -179,7 +179,7 @@ function _renderChallenges(onStart, tabBarHTML) {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
-    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const _pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
     // PB may be keyed to any drone — scan all keys for this course.
     const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
     const ghostBtn = hasGhost

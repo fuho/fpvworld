@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  createBuilding, createContainer, createFence, createRocks, createBarrels,
-  createPallets, createDumpster, createTrafficCones, createBandoWall, createDiveTube,
-  createSquareGate, createHoopGate, createFlagPylon, placeColliders, makeRng,
+  createContainer, createFence, createBarrels,
+  createPallets, createDumpster, createTrafficCones, createBandoWall,
+  createSquareGate, createHoopGate, createFlagPylon, placeColliders,
 } from './world-assets.js';
 import {
   createConcreteColumn, createMetalGirder, createWarehouseShell,

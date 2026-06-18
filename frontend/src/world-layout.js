@@ -7,83 +7,24 @@ import {
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
 } from './world-assets.js';
+import {
+  riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
+  findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
+} from './rivers.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
 // power lines following the main roads, and a river traced downhill through
 // the actual terrain valleys with bridges wherever a road crosses it.
 // Physics frame for placement: x east, y north, z up.
 
-// ---------------------------------------------------------------------------
-// Pure river geometry helpers (exported for testing, no THREE dependency)
-// ---------------------------------------------------------------------------
-
-/**
- * Width of the river channel at segment index `i` of `n` total segments.
- * The river widens from its source to its mouth.
- */
-export function riverWidthAt(i, n) {
-  return 4.5 + 6.5 * (i / Math.max(1, n - 1));
-}
-
-/**
- * Unit tangent of the river centerline at index `i` using centered differences.
- * `pts` is an array of [x, y] world-frame points.
- */
-export function riverTangentAt(pts, i) {
-  const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const l = Math.hypot(dx, dy) || 1;
-  return [dx / l, dy / l];
-}
-
-/**
- * Build the river-segment OBB descriptors for the Rust physics splash layer.
- * `pts` is the smoothed centerline [[x,y],...], `zs` is the monotone-decreasing
- * surface elevation at each point.
- *
- * Returns an array of objects matching `RiverSegment` in rust/src/world.rs:
- *   { cx, cy, half_along, half_across, yaw_rad, surface_z }
- */
-export function buildRiverSegmentsFromTrace(pts, zs) {
-  return pts.map((pt, i) => {
-    const [px, py] = pt;
-    const [tx, ty] = riverTangentAt(pts, i);
-    const w = riverWidthAt(i, pts.length);
-    // Heading: atan2(tx, ty) maps flow vector to compass yaw (0 = north/+y).
-    const yaw_rad = Math.atan2(tx, ty);
-    // half_along: half the arc distance to adjacent points, plus 1 m overlap.
-    const prev = pts[Math.max(0, i - 1)];
-    const next = pts[Math.min(pts.length - 1, i + 1)];
-    const half_along = (
-      Math.hypot(px - prev[0], py - prev[1]) +
-      Math.hypot(next[0] - px, next[1] - py)
-    ) / 2 + 1.0;
-    return { cx: px, cy: py, half_along, half_across: w / 2, yaw_rad, surface_z: zs[i] };
-  });
-}
-
-/**
- * Minimum elevation drop (metres) between adjacent river points to count as a
- * waterfall. Points with a smaller drop are rendered as a smooth slope instead.
- */
-export const WATERFALL_DROP_THRESHOLD_M = 0.8;
-
-/**
- * Find waterfall locations in the river trace. Returns an array of
- * { x, y, dropM } objects, one per detected waterfall, in downstream order.
- *
- * `pts` is [[x,y],...], `zs` is the monotone-decreasing surface height array.
- */
-export function findWaterfalls(pts, zs) {
-  const result = [];
-  for (let i = 1; i < pts.length; i++) {
-    const drop = zs[i - 1] - zs[i];
-    if (drop >= WATERFALL_DROP_THRESHOLD_M) {
-      result.push({ x: pts[i][0], y: pts[i][1], dropM: drop });
-    }
-  }
-  return result;
-}
+// The pure river-geometry helpers (riverWidthAt, riverTangentAt,
+// buildRiverSegmentsFromTrace, findWaterfalls, WATERFALL_DROP_THRESHOLD_M) live
+// in ./rivers.js. They are re-exported below for back-compat with importers
+// (rivers.test.js) that historically imported them from this module.
+export {
+  riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
+  findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
+};
 
 // Collapse the static layout into one mesh per distinct material. The raw
 // layout is ~5000 individual meshes; submitted twice per frame (shadow pass
@@ -360,6 +301,7 @@ export function buildWorldLayout(terrain = null) {
         if (h > seedH) { seedH = h; seed = [x, y]; }
       }
     }
+    if (!seed) return null; // terrain is flat or groundH returned non-finite for all sample points
     const pts = [];
     let [x, y] = seed;
     let dir = null;
@@ -581,7 +523,6 @@ export function buildWorldLayout(terrain = null) {
     }
 
     // Centre-line dashes: walk the pts arc-length and emit short quads.
-    let acc = 0;
     let inDash = true;
     let dashAcc = 0;
     const dashPos = [], dashIdx = [];
@@ -889,10 +830,6 @@ export function buildWorldLayout(terrain = null) {
       ];
     };
 
-    // Build a flat ground height for all stacked containers (use the depot
-    // centre, not each slot, so the stack heights are consistent).
-    const baseZ = groundH(x, y);
-
     const placements = []; // { px, py, z, stackH } per ground slot
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
@@ -1009,7 +946,7 @@ export function buildWorldLayout(terrain = null) {
   const H800 = hamlet(800, -120, 90, -0.1);
   const H820 = hamlet(820, -40, 140, 0.5);
   const H840 = hamlet(840, 30, -120, -0.3);
-  const H860 = hamlet(860, 130, 80, 0.8);
+  const _H860 = hamlet(860, 130, 80, 0.8);
   const H880 = hamlet(880, -150, -130, 0.2);
   const H920 = hamlet(920, 145, -105, -0.5);
   const H3000 = hamlet(3000, -170, 30, 0.4);

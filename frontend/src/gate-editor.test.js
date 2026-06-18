@@ -400,3 +400,161 @@ describe('courseToShareString / courseFromShareString cross-compatibility', () =
     expect(decoded[0].center).toEqual([5, 5, 5]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Additional edge-case coverage (supplementary tests)
+// ---------------------------------------------------------------------------
+
+describe('makeGate — additional', () => {
+  it('accepts an explicit non-zero yaw_rad', () => {
+    const g = makeGate([0, 0, 0], 'medium', Math.PI);
+    expect(g.yaw_rad).toBeCloseTo(Math.PI);
+  });
+
+  it('returns an object with all four required fields', () => {
+    const g = makeGate([1, 2, 3]);
+    expect(g).toHaveProperty('center');
+    expect(g).toHaveProperty('yaw_rad');
+    expect(g).toHaveProperty('radius_m');
+    expect(g).toHaveProperty('tube_radius_m');
+  });
+});
+
+describe('cloneGates — additional', () => {
+  it('returns an empty array for an empty input', () => {
+    expect(cloneGates([])).toEqual([]);
+  });
+
+  it('produces the same length as the source', () => {
+    const src = [g([0, 0, 0]), g([1, 0, 0]), g([2, 0, 0])];
+    expect(cloneGates(src)).toHaveLength(3);
+  });
+});
+
+describe('addGate — additional', () => {
+  it('works on an empty list', () => {
+    const gate = g([0, 0, 0]);
+    expect(addGate([], gate)).toEqual([gate]);
+  });
+
+  it('the appended gate is the last element', () => {
+    const gate = g([9, 9, 9]);
+    const next = addGate([g([0, 0, 0])], gate);
+    expect(next[next.length - 1]).toBe(gate);
+  });
+});
+
+describe('deleteGate — additional', () => {
+  it('deletes the first element', () => {
+    const gates = [g([0, 0, 0]), g([1, 1, 1])];
+    const next = deleteGate(gates, 0);
+    expect(next).toHaveLength(1);
+    expect(next[0].center).toEqual([1, 1, 1]);
+  });
+
+  it('deletes the last element', () => {
+    const gates = [g([0, 0, 0]), g([1, 1, 1])];
+    const next = deleteGate(gates, 1);
+    expect(next).toHaveLength(1);
+    expect(next[0].center).toEqual([0, 0, 0]);
+  });
+});
+
+describe('updateGate — additional', () => {
+  it('does not mutate the original gate object', () => {
+    const gate = g([0, 0, 0], 0);
+    const gates = [gate];
+    updateGate(gates, 0, { yaw_rad: 9 });
+    expect(gate.yaw_rad).toBe(0);
+  });
+
+  it('can patch the center field', () => {
+    const gates = [g([1, 2, 3])];
+    const next = updateGate(gates, 0, { center: [10, 20, 30] });
+    expect(next[0].center).toEqual([10, 20, 30]);
+  });
+});
+
+describe('moveGate — additional', () => {
+  it('handles a zero delta without changing center', () => {
+    const gates = [g([5, 6, 7])];
+    const next = moveGate(gates, 0, [0, 0, 0]);
+    expect(next[0].center).toEqual([5, 6, 7]);
+  });
+
+  it('handles negative deltas', () => {
+    const gates = [g([5, 5, 5])];
+    const next = moveGate(gates, 0, [-5, -5, -5]);
+    expect(next[0].center).toEqual([0, 0, 0]);
+  });
+});
+
+describe('reorderGate — additional', () => {
+  it('works correctly on a 2-element list (move 0→1)', () => {
+    const a = g([0, 0, 0]);
+    const b = g([1, 0, 0]);
+    const next = reorderGate([a, b], 0, 1);
+    expect(next).toEqual([b, a]);
+  });
+
+  it('does not mutate the input list', () => {
+    const gates = [g([0, 0, 0]), g([1, 0, 0])];
+    reorderGate(gates, 0, 1);
+    expect(gates[0].center).toEqual([0, 0, 0]);
+  });
+});
+
+describe('recomputeYaws — additional', () => {
+  it('computes south heading correctly (atan2(0,-1) = -π)', () => {
+    // Gate 0 at [0,0,0], gate 1 at [0,-1,0] — south
+    const gates = [g([0, 0, 0]), g([0, -1, 0])];
+    const next = recomputeYaws(gates);
+    expect(next[0].yaw_rad).toBeCloseTo(Math.PI);
+  });
+
+  it('computes west heading correctly (atan2(-1,0) = -π/2)', () => {
+    // Gate 0 at [0,0,0], gate 1 at [-1,0,0] — west
+    const gates = [g([0, 0, 0]), g([-1, 0, 0])];
+    const next = recomputeYaws(gates);
+    expect(next[0].yaw_rad).toBeCloseTo(-Math.PI / 2);
+  });
+});
+
+describe('deserializeCourse — additional', () => {
+  it('throws when a gate center contains Infinity', () => {
+    const obj = { schema: SCHEMA_VERSION, gates: [{ center: [0, Infinity, 0] }] };
+    expect(() => deserializeCourse(obj)).toThrow(/invalid center/i);
+  });
+
+  it('trims whitespace from the name', () => {
+    const obj = { schema: SCHEMA_VERSION, name: '  Padded  ', gates: [] };
+    const { name } = deserializeCourse(obj);
+    expect(name).toBe('Padded');
+  });
+
+  it('handles an empty gates array', () => {
+    const obj = { schema: SCHEMA_VERSION, name: 'Empty', gates: [] };
+    const { gates } = deserializeCourse(obj);
+    expect(gates).toHaveLength(0);
+  });
+});
+
+describe('serializeCourse — additional', () => {
+  it('converts a non-string name to string', () => {
+    const env = serializeCourse(42, []);
+    expect(typeof env.name).toBe('string');
+  });
+
+  it('uses SCHEMA_VERSION constant', () => {
+    const env = serializeCourse('x', []);
+    expect(env.schema).toBe(SCHEMA_VERSION);
+  });
+});
+
+describe('courseFromShareString — additional', () => {
+  it('round-trips an empty gate list', () => {
+    const str = courseToShareString('NoGates', []);
+    const { gates } = courseFromShareString(str);
+    expect(gates).toHaveLength(0);
+  });
+});
