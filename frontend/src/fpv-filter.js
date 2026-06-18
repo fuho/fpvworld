@@ -29,7 +29,15 @@ export const FILTER_MODES = ['none', 'digital', 'analog'];
 const STORAGE_KEY = 'fpv_filter_mode';
 const PARAMS_KEY = 'fpvsim.filterParams';
 
-function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+// NaN-safe clamp. A naive `v < lo ? lo : v > hi ? hi : v` lets NaN through
+// (NaN compares false against both bounds), which would then poison a shader
+// uniform (e.g. uSignal from a transient NaN drone-state) or a stored param
+// (the localStorage seed below bypasses setFilterParam's NaN guard). Map any
+// non-finite input to the low bound so the result is always in [lo, hi].
+function clamp(v, lo, hi) {
+  if (!(v >= lo)) return lo; // catches NaN and v < lo
+  return v > hi ? hi : v;
+}
 
 // Declarative registry of every tunable. `scope` ('shared' | 'analog' |
 // 'digital') and `bank` (rows of 8 for the future MIDI lab) are metadata for
@@ -590,7 +598,13 @@ export class FpvFilter {
   render(renderer, scene, camera, rect, fullW, fullH, ctx) {
     const mode = this.mode;
     const lines = MODE_LINES[mode];
-    const aspect = rect.w / rect.h;
+    // Guard a zero/degenerate viewport: a minimised window, a display:none
+    // canvas, or a pre-layout first frame can hand us rect.h === 0, which makes
+    // `rect.w / rect.h` Infinity/NaN. That non-finite aspect then poisons the
+    // link render-target width (Math.round(lines * aspect)) — fed straight into
+    // THREE.WebGLRenderTarget — and the camera shader's uAspect uniform. Fall
+    // back to a sane 16:9 so we allocate a valid (if unseen) frame instead.
+    const aspect = (rect.h > 0 && rect.w > 0) ? rect.w / rect.h : 16 / 9;
     const linkW = Math.max(16, Math.round(lines * aspect));
     const linkH = lines;
 

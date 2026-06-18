@@ -336,6 +336,9 @@ export function getAudioContext() {
 /// (the audiolab's real-vs-synth A/B). The analyser tap sits before this,
 /// so the synth spectrum stays visible while muted.
 export function setSynthMonitorGain(g) {
+  // A non-finite gain (NaN/±Infinity) throws on a real AudioParam, so reject it
+  // rather than corrupt the speaker feed. Negatives are valid (phase invert).
+  if (typeof g !== 'number' || !Number.isFinite(g)) return;
   if (!ctx) build();
   monitorGain.gain.setTargetAtTime(g, ctx.currentTime, 0.015);
 }
@@ -411,7 +414,12 @@ export function updateMotorAudio(state, config, dopplerFactor = 1.0) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;
   // Achievable RPM right now: terminal voltage * kv. Sag lowers the ceiling,
   // which both the loudness norm and the ESC effort term feel.
-  const maxRpm = Math.max(state.battery_voltage, 0.1) * config.motors[0].kv;
+  // Guard against non-finite telemetry: Math.max(NaN, 0.1) === NaN (not 0.1),
+  // and a NaN kv likewise yields NaN. That NaN survives the Math.max(maxRpm, 1)
+  // "guards" inside update() and reaches bp.Q / the whine gain, which throw on a
+  // real AudioParam. Coerce to a finite positive ceiling here.
+  const rawMaxRpm = Math.max(state.battery_voltage, 0.1) * config.motors[0].kv;
+  const maxRpm = Number.isFinite(rawMaxRpm) && rawMaxRpm > 0 ? rawMaxRpm : 1;
   const blades = config.props.blade_count;
   // Pole pairs aren't in the config; tiny whoop motors are typically 9N12P
   // (6 pairs), bigger quads 12N14P (7 pairs).

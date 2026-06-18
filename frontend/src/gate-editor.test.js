@@ -299,6 +299,33 @@ describe('course storage', () => {
     store.setItem(STORAGE_KEY, '{not valid json');
     expect(loadCourses(store)).toEqual({});
   });
+
+  // A JSON array passes `typeof === 'object'`, so a blob like `[...]` (or any
+  // other non-plain value smuggled in by a third party / older build) used to
+  // leak straight back out as an array. render() then does Object.keys().sort()
+  // and offers the array indices ('0', '1', …) as course names in the load
+  // dropdown, and saveCourse() into such a store silently loses the course on
+  // JSON.stringify (named props on an array don't serialize). loadCourses must
+  // only ever hand back a plain { name -> course } map.
+  it('returns an empty map (not the array) when the stored blob is a JSON array', () => {
+    store.setItem(STORAGE_KEY, JSON.stringify([{ a: 1 }, { b: 2 }]));
+    const courses = loadCourses(store);
+    expect(Array.isArray(courses)).toBe(false);
+    expect(courses).toEqual({});
+  });
+
+  it('returns an empty map when the stored blob is a JSON primitive', () => {
+    store.setItem(STORAGE_KEY, '42');
+    expect(loadCourses(store)).toEqual({});
+    store.setItem(STORAGE_KEY, '"a string"');
+    expect(loadCourses(store)).toEqual({});
+  });
+
+  it('saved courses survive even if a corrupt array blob was present first', () => {
+    store.setItem(STORAGE_KEY, JSON.stringify([{ a: 1 }]));
+    saveCourse(store, 'Recovered', [g([1, 2, 3])]);
+    expect(Object.keys(loadCourses(store))).toEqual(['Recovered']);
+  });
 });
 
 // ---------------------------------------------------------------------------

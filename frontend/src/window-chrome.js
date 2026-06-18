@@ -63,7 +63,7 @@ export function resolveStartOpen(opts = {}, saved = {}) {
 
 // --- persistence (injectable storage, never throws) ------------------------
 
-let storage = (() => { try { return window.localStorage; } catch { return null; } })();
+let storage = typeof window !== 'undefined' ? window.localStorage : null;
 export function setWindowStorage(s) { storage = s; } // test seam
 
 const keyFor = (id) => `fpvwin_${id}`;

@@ -155,7 +155,11 @@ export function loadCourses(store) {
     const raw = store.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    // Must be a plain { name -> course } map. A JSON array (or any other
+    // non-plain object) passes `typeof === 'object'` but would leak out as an
+    // array — render() would then list its indices as course names and a later
+    // saveCourse() would lose the course on JSON.stringify. Reject those.
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }

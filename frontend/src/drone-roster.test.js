@@ -399,6 +399,51 @@ describe('drone-roster characterization (Phase A)', () => {
       roster.removeDrone(1);
       expect(geo.dispose).not.toHaveBeenCalled();
     });
+
+    // Regression (use-after-dispose): a ghost is a THREE clone of its source
+    // drone and SHARES the source's geometry by reference (Object3D.clone does
+    // not deep-clone BufferGeometry). If the source drone is removed while its
+    // ghost is still live in the scene, removeDrone() disposes that shared
+    // geometry out from under the ghost — the ghost then renders freed GPU
+    // buffers (WebGL errors / vanishing ghost). Removing the source must take
+    // its now-orphaned ghost down first, BEFORE disposing the geometry.
+    test('removing a drone tears down its live ghost first (no use-after-dispose)', () => {
+      if (skip()) return;
+      const scene = makeMockScene();
+
+      // Source drone whose geometry the ghost clone will share by reference.
+      const sharedGeo = { dispose: vi.fn(), applyMatrix4: vi.fn() };
+      const child = makeMockMesh(sharedGeo, makeMockMaterial());
+      const source = makeMockGroup();
+      source.traverse = vi.fn(function (fn) { fn(source); fn(child); });
+      // Model real THREE clone semantics: the ghost shares the same geometry
+      // object as the source (only materials get cloned by addGhostDrone).
+      let ghost = null;
+      source.clone = vi.fn(() => {
+        ghost = makeMockGroup();
+        ghost.traverse = vi.fn(function (fn) { fn(ghost); fn(child); });
+        return ghost;
+      });
+
+      const roster = createDroneRoster(scene, makeGltfLoader(), 1.0, {
+        droneMeshes: new Map(),
+        droneConfigs: new Map(),
+        onDroneAdded: vi.fn(),
+        buildMesh: () => source,
+      });
+
+      roster.addDrone(7, makeConfig());
+      roster.addGhostDrone(7);
+      expect(roster.hasGhost()).toBe(true);
+      expect(scene.has(ghost)).toBe(true);
+
+      roster.removeDrone(7);
+
+      // The orphaned ghost must be gone, so it can never render the geometry
+      // that removeDrone is about to (or just did) dispose.
+      expect(roster.hasGhost()).toBe(false);
+      expect(scene.has(ghost)).toBe(false);
+    });
   });
 
   // -------------------------------------------------------------------------

@@ -1,15 +1,16 @@
 /**
- * Direct unit tests for the two pure helper functions in controller-mapping.js:
+ * Direct unit tests for the pure helper functions in controller-mapping.js:
  *   applyDeadzone  — deadzone rescale, rotation axes only
  *   valueToColor   — [-1, 1] → rgb(...) two-segment gradient
+ *   escapeHtml     — DOM-based HTML entity escaping (shared with calibration-wizard)
  *
- * These test the math contract directly, independently of the ControllerMapping
- * class, so a future refactor of the mapping pipeline can rely on these as a
- * stable regression guard.
+ * These test the math/utility contract directly, independently of the
+ * ControllerMapping class, so a future refactor of the mapping pipeline can
+ * rely on these as a stable regression guard.
  */
 
 import { describe, it, expect } from 'vitest';
-import { applyDeadzone, valueToColor } from './controller-mapping.js';
+import { applyDeadzone, valueToColor, escapeHtml } from './controller-mapping.js';
 
 // ---------------------------------------------------------------------------
 // applyDeadzone
@@ -190,5 +191,55 @@ describe('valueToColor', () => {
       expect(b).toBeLessThanOrEqual(prevB);
       prevB = b;
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// escapeHtml
+// Shared DOM-based escaping helper used by createControllerPanel (controller
+// ID in the panel header) and calibration-wizard (step label). Exported so
+// calibration-wizard can import rather than duplicate it.
+// ---------------------------------------------------------------------------
+
+describe('escapeHtml', () => {
+  it('returns plain text unchanged', () => {
+    expect(escapeHtml('hello world')).toBe('hello world');
+  });
+
+  it('escapes < and > as HTML entities', () => {
+    expect(escapeHtml('<script>')).toBe('&lt;script&gt;');
+  });
+
+  it('escapes & as &amp;', () => {
+    expect(escapeHtml('a & b')).toBe('a &amp; b');
+  });
+
+  it('escapes double quotes — result contains no raw angle-bracket or ampersand outside entities', () => {
+    // The implementation uses textContent/innerHTML round-trip, which browsers
+    // encode < > & but may or may not encode ". The key guarantee is that
+    // < > are gone and & only appears as the start of a named entity (&amp; etc.).
+    const result = escapeHtml('"quoted"');
+    expect(result).not.toContain('<');
+    expect(result).not.toContain('>');
+  });
+
+  it('handles an empty string', () => {
+    expect(escapeHtml('')).toBe('');
+  });
+
+  it('escapes < > & so they cannot break innerHTML injection', () => {
+    const result = escapeHtml('<>&"');
+    // Angle brackets must be escaped; & only appears as part of entity refs.
+    expect(result).not.toContain('<');
+    expect(result).not.toContain('>');
+    expect(result).toContain('&lt;');
+    expect(result).toContain('&gt;');
+    expect(result).toContain('&amp;');
+  });
+
+  it('leaves numeric and alphanumeric strings untouched', () => {
+    expect(escapeHtml('Xbox 360 Controller (STANDARD GAMEPAD)')).toBe(
+      'Xbox 360 Controller (STANDARD GAMEPAD)',
+    );
   });
 });

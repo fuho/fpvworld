@@ -181,4 +181,253 @@ describe('RaceTracker sequencing', () => {
     expect(ev.passedGate).toBe(null);
     expect(t.snapshot(0).gateCount).toBe(0);
   });
+
+  it('returns event structure for each update frame', () => {
+    const t = new RaceTracker(course, null);
+    const ev = t.update([0, 0, 0], 0);
+    expect(ev).toHaveProperty('passedGate');
+    expect(ev).toHaveProperty('lapCompleted');
+    expect(ev).toHaveProperty('lapMs');
+    expect(ev).toHaveProperty('isBest');
+    // passedGate is null or a number (gate index)
+    expect(typeof ev.passedGate === 'number' || ev.passedGate === null).toBe(true);
+    expect(typeof ev.lapCompleted).toBe('boolean');
+    // lapMs is null or a number
+    expect(typeof ev.lapMs === 'number' || ev.lapMs === null).toBe(true);
+    expect(typeof ev.isBest).toBe('boolean');
+  });
+});
+
+describe('RaceTracker DNF (Did Not Finish)', () => {
+  let course;
+  let tracker;
+  beforeEach(() => {
+    course = straightCourse();
+    tracker = new RaceTracker(course, null);
+  });
+
+  it('marks a run as invalid and stops lap timing', () => {
+    flyThrough(tracker, course[0], 1000);
+    expect(tracker.running).toBe(true);
+    const result = tracker.dnf();
+    expect(result.reason).toBe('DNF — crashed');
+    expect(tracker.isDnf).toBe(true);
+    expect(tracker.running).toBe(false);
+  });
+
+  it('prevents gate scoring after DNF', () => {
+    flyThrough(tracker, course[0], 0);
+    tracker.dnf();
+    const ev = flyThrough(tracker, course[1], 3000);
+    expect(ev.passedGate).toBe(null);
+    expect(ev.lapCompleted).toBe(false);
+  });
+
+  it('preserves lap count, best, and last lap after DNF', () => {
+    flyThrough(tracker, course[0], 0);
+    flyThrough(tracker, course[1], 3000);
+    flyThrough(tracker, course[2], 7000);
+    expect(tracker.lapCount).toBe(1);
+    expect(tracker.bestLapMs).toBe(7000);
+    tracker.dnf();
+    expect(tracker.lapCount).toBe(1);
+    expect(tracker.bestLapMs).toBe(7000);
+    expect(tracker.lastLapMs).toBe(7000);
+  });
+
+  it('reset() clears DNF flag', () => {
+    tracker.dnf();
+    expect(tracker.isDnf).toBe(true);
+    tracker.reset();
+    expect(tracker.isDnf).toBe(false);
+    expect(tracker.running).toBe(false);
+  });
+});
+
+describe('RaceTracker snapshot', () => {
+  let course;
+  let tracker;
+  beforeEach(() => {
+    course = straightCourse();
+    tracker = new RaceTracker(course, null);
+  });
+
+  it('snapshot includes all required fields', () => {
+    const snap = tracker.snapshot(0);
+    expect(snap).toHaveProperty('gateCount');
+    expect(snap).toHaveProperty('nextGate');
+    expect(snap).toHaveProperty('running');
+    expect(snap).toHaveProperty('currentMs');
+    expect(snap).toHaveProperty('lastLapMs');
+    expect(snap).toHaveProperty('bestLapMs');
+    expect(snap).toHaveProperty('lapCount');
+    expect(snap).toHaveProperty('splits');
+    expect(snap).toHaveProperty('lastSplits');
+    expect(snap).toHaveProperty('isDnf');
+    expect(snap).toHaveProperty('dnfReason');
+  });
+
+  it('snapshot returns slices (copies) of splits arrays', () => {
+    flyThrough(tracker, course[0], 0);
+    flyThrough(tracker, course[1], 3000);
+    const snap = tracker.snapshot(5000);
+    snap.splits.push(999);
+    // Original splits must not have the mutation.
+    expect(tracker.splits).not.toContain(999);
+  });
+
+  it('snapshot currentMs reflects live lap time', () => {
+    flyThrough(tracker, course[0], 1000);
+    const snap = tracker.snapshot(3500);
+    expect(snap.currentMs).toBe(2500);
+    const snap2 = tracker.snapshot(5000);
+    expect(snap2.currentMs).toBe(4000);
+  });
+
+  it('snapshot includes gate count and next gate to chase', () => {
+    const snap = tracker.snapshot(0);
+    expect(snap.gateCount).toBe(3);
+    expect(snap.nextGate).toBe(0);
+    flyThrough(tracker, course[0], 0);
+    const snap2 = tracker.snapshot(0);
+    expect(snap2.nextGate).toBe(1);
+  });
+
+  it('snapshot when not running shows currentMs as 0', () => {
+    const snap = tracker.snapshot(5000);
+    expect(snap.currentMs).toBe(0);
+    expect(snap.running).toBe(false);
+  });
+});
+
+describe('RaceTracker setGates', () => {
+  it('replaces gates and resets state', () => {
+    const t = new RaceTracker(straightCourse(), null);
+    flyThrough(t, straightCourse()[0], 0);
+    expect(t.running).toBe(true);
+    expect(t.nextGate).toBe(1);
+
+    // setGates resets the live run.
+    const newCourse = [
+      { center: [0, 0, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1 },
+      { center: [0, 5, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1 },
+    ];
+    t.setGates(newCourse);
+    expect(t.gateCount).toBe(2);
+    expect(t.running).toBe(false);
+    expect(t.nextGate).toBe(0);
+  });
+
+  it('handles empty gates array', () => {
+    const t = new RaceTracker([{ center: [0, 0, 0], yaw_rad: 0, radius_m: 2 }], null);
+    t.setGates([]);
+    expect(t.gateCount).toBe(0);
+    expect(t.gates).toEqual([]);
+  });
+
+  it('handles non-array gates input gracefully', () => {
+    const t = new RaceTracker(straightCourse(), null);
+    t.setGates(null);
+    expect(t.gates).toEqual([]);
+    t.setGates(undefined);
+    expect(t.gates).toEqual([]);
+  });
+});
+
+describe('RaceTracker constructor and bestLapMs', () => {
+  it('seeded with invalid bestLapMs becomes null', () => {
+    expect(new RaceTracker([], -100).bestLapMs).toBe(null);
+    expect(new RaceTracker([], 0).bestLapMs).toBe(null);
+    expect(new RaceTracker([], NaN).bestLapMs).toBe(null);
+    expect(new RaceTracker([], null).bestLapMs).toBe(null);
+  });
+
+  it('seeded with valid bestLapMs is retained', () => {
+    expect(new RaceTracker([], 5000).bestLapMs).toBe(5000);
+    expect(new RaceTracker([], 0.001).bestLapMs).toBe(0.001);
+  });
+});
+
+describe('RaceTracker gateAxis and planeSignedDistance', () => {
+  it('computes gate axis from yaw in physics frame', () => {
+    const gate0 = { center: [0, 0, 0], yaw_rad: 0, radius_m: 2 };
+    const axis0 = _internal.gateAxis(gate0);
+    // yaw=0: sin(0)=0, cos(0)=1 -> axis (0,1,0)
+    expect(axis0[0]).toBeCloseTo(0, 6);
+    expect(axis0[1]).toBeCloseTo(1, 6);
+    expect(axis0[2]).toBe(0);
+
+    const gate90 = { center: [0, 0, 0], yaw_rad: Math.PI / 2, radius_m: 2 };
+    const axis90 = _internal.gateAxis(gate90);
+    // yaw=π/2: sin(π/2)=1, cos(π/2)=0 -> axis (1,0,0)
+    expect(axis90[0]).toBeCloseTo(1, 6);
+    expect(axis90[1]).toBeCloseTo(0, 6);
+    expect(axis90[2]).toBe(0);
+  });
+
+  it('planeSignedDistance gives signed distance from gate plane', () => {
+    const gate = { center: [0, 0, 0], yaw_rad: 0, radius_m: 2 };
+    const axis = _internal.gateAxis(gate);
+    // On the -axis side: should be negative.
+    expect(_internal.planeSignedDistance(gate, axis, [0, -1, 0])).toBeLessThan(0);
+    // On the +axis side: should be positive.
+    expect(_internal.planeSignedDistance(gate, axis, [0, 1, 0])).toBeGreaterThan(0);
+    // On the plane: should be ~0.
+    expect(_internal.planeSignedDistance(gate, axis, [0, 0, 0])).toBeCloseTo(0, 6);
+  });
+
+  it('RING_SLACK is exported for tests', () => {
+    expect(typeof _internal.RING_SLACK).toBe('number');
+    expect(_internal.RING_SLACK).toBeGreaterThan(0);
+  });
+});
+
+describe('RaceTracker edge cases', () => {
+  let course;
+  beforeEach(() => {
+    course = straightCourse();
+  });
+
+  it('handles zero-length segment (same position two frames)', () => {
+    const t = new RaceTracker(course, null);
+    t.update([0, -0.1, 0], 0);
+    t.update([0, -0.1, 0], 1); // no movement, _prevPos set to [0, -0.1, 0]
+    // Now a crossing should work (from [0, -0.1, 0] to [0, 0.1, 0]).
+    const ev = t.update([0, 0.1, 0], 2);
+    expect(ev.passedGate).toBe(0);
+  });
+
+  it('handles diagonal approaches to gates', () => {
+    const t = new RaceTracker(course, null);
+    // Approach gate 0 diagonally from below-left.
+    seed(t, [-1, -1, 0], 0);
+    const ev = t.update([0, 1, 0], 1000);
+    // This should cross gate 0 (center at [0, 0, 0]).
+    expect(ev.passedGate).toBe(0);
+  });
+
+  it('currentLapMs returns 0 when not running', () => {
+    const t = new RaceTracker(course, null);
+    expect(t.currentLapMs(5000)).toBe(0);
+  });
+
+  it('handles very large lap times without overflow', () => {
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    flyThrough(t, course[1], 600000); // 10 minutes
+    const ev = flyThrough(t, course[2], 1200000); // 20 minutes
+    expect(ev.lapMs).toBe(1200000);
+    expect(t.lastLapMs).toBe(1200000);
+  });
+
+  it('split times are monotonically increasing', () => {
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    flyThrough(t, course[1], 3000);
+    flyThrough(t, course[2], 7000);
+    const splits = t.lastSplits;
+    for (let i = 1; i < splits.length; i++) {
+      expect(splits[i]).toBeGreaterThanOrEqual(splits[i - 1]);
+    }
+  });
 });

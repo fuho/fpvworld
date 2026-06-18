@@ -928,6 +928,15 @@ export class Renderer {
     if (opts.shadows != null) {
       const sz = opts.shadows;
       this.renderer.shadowMap.enabled = sz > 0;
+      if (sz <= 0) {
+        // Shadows off: free the live shadow-map textures instead of leaving
+        // them allocated on the GPU. (Disabling shadowMap.enabled stops them
+        // being used but does NOT release the existing render targets.)
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.wideSunLight.shadow.map?.dispose();
+        this.wideSunLight.shadow.map = null;
+      }
       if (sz > 0) {
         this.sunLight.shadow.mapSize.width = sz;
         this.sunLight.shadow.mapSize.height = sz;

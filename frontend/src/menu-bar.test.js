@@ -45,4 +45,11 @@ describe('menu bar', () => {
     expect(prettyKey('Backquote')).toBe('`');
     expect(prettyKey(undefined)).toBe('');
   });
+
+  it('prettyKey collapses left/right modifier variants (canonical merge from help-overlay)', () => {
+    expect(prettyKey('ShiftLeft')).toBe('Shift');
+    expect(prettyKey('ShiftRight')).toBe('Shift');
+    expect(prettyKey('ControlLeft')).toBe('Ctrl');
+    expect(prettyKey('ControlRight')).toBe('Ctrl');
+  });
 });

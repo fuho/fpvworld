@@ -141,3 +141,186 @@ describe('scrubWindow', () => {
     expect(i1).toBeGreaterThan(i0);
   });
 });
+
+describe('decimateMinMax — bucket assignment and correctness', () => {
+  it('assigns each sample to exactly one bucket', () => {
+    const data = Array.from({ length: 100 }, (_, i) => i);
+    const r = decimateMinMax(data, 7);
+    expect(r.min.length).toBe(7);
+    expect(r.max.length).toBe(7);
+    // All min/max values should come from the original data
+    for (let i = 0; i < 7; i++) {
+      expect(data.includes(r.min[i])).toBe(true);
+      expect(data.includes(r.max[i])).toBe(true);
+    }
+  });
+
+  it('handles very large bucket counts (more than samples)', () => {
+    const data = [1, 2, 3];
+    const r = decimateMinMax(data, 1000);
+    expect(r.min).toEqual([1, 2, 3]);
+    expect(r.max).toEqual([1, 2, 3]);
+  });
+
+  it('correctly reduces 1000 samples to exactly 25 buckets', () => {
+    const data = Array.from({ length: 1000 }, (_, i) => Math.sin(i * 0.1));
+    const r = decimateMinMax(data, 25);
+    expect(r.min.length).toBe(25);
+    expect(r.max.length).toBe(25);
+    expect(r.x.length).toBe(25);
+  });
+
+  it('min is always less than or equal to max in each bucket', () => {
+    const data = Array.from({ length: 500 }, (_, i) => Math.sin(i) * 1000 + Math.cos(i * 0.5) * 500);
+    const r = decimateMinMax(data, 30);
+    for (let i = 0; i < 30; i++) {
+      expect(r.min[i]).toBeLessThanOrEqual(r.max[i]);
+    }
+  });
+
+  it('x positions are strictly increasing within [0, 1]', () => {
+    const data = Array.from({ length: 2000 }, (_, i) => Math.random());
+    const r = decimateMinMax(data, 50);
+    for (let i = 1; i < r.x.length; i++) {
+      expect(r.x[i]).toBeGreaterThan(r.x[i - 1]);
+      expect(r.x[i]).toBeLessThanOrEqual(1);
+    }
+    expect(r.x[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('extrema cover the full data range', () => {
+    const data = Array.from({ length: 100 }, (_, i) => i * 10);
+    const r = decimateMinMax(data, 5);
+    const minOfMins = Math.min(...r.min);
+    const maxOfMaxs = Math.max(...r.max);
+    expect(minOfMins).toBe(0);
+    expect(maxOfMaxs).toBe(990);
+  });
+});
+
+describe('seriesRange — padding edge cases', () => {
+  it('handles very small padding (near zero)', () => {
+    const [lo, hi] = seriesRange([[0, 100]], 0.001);
+    const span = hi - lo;
+    expect(span).toBeCloseTo(100.1, 0); // span = 100 + 100*0.001 on each side
+  });
+
+  it('handles large padding (>50%)', () => {
+    const [lo, hi] = seriesRange([[0, 10]], 0.5);
+    expect(lo).toBe(-5); // 0 - 10*0.5
+    expect(hi).toBe(15); // 10 + 10*0.5
+  });
+
+  it('handles multiple series at different scales', () => {
+    const [lo, hi] = seriesRange([[1, 2], [100, 200]], 0);
+    expect(lo).toBe(1);
+    expect(hi).toBe(200);
+  });
+
+  it('handles negative ranges', () => {
+    const [lo, hi] = seriesRange([[-100, -50]], 0.1);
+    const span = (-50 - (-100)) * 0.1; // span = 5
+    expect(lo).toBe(-105); // -100 - 5
+    expect(hi).toBe(-45); // -50 + 5
+  });
+
+  it('handles mixed negative and positive', () => {
+    const [lo, hi] = seriesRange([[-50, 50]], 0);
+    expect(lo).toBe(-50);
+    expect(hi).toBe(50);
+  });
+
+  it('spans three empty series returns fallback', () => {
+    expect(seriesRange([[], [], []])).toEqual([-1, 1]);
+  });
+
+  it('clamped degenerate (all-equal) handles edge value 0', () => {
+    const [lo, hi] = seriesRange([[0, 0, 0]], 0);
+    expect(lo).toBe(-1);
+    expect(hi).toBe(1);
+  });
+
+  it('clamped degenerate handles negative values', () => {
+    const [lo, hi] = seriesRange([[-5, -5]], 0);
+    expect(lo).toBe(-6);
+    expect(hi).toBe(-4);
+  });
+});
+
+describe('valueToY — edge cases and clamping', () => {
+  const top = 50, h = 100; // Y from 50 to 150
+
+  it('clamps values far below range', () => {
+    expect(valueToY(-1000, 0, 10, top, h)).toBe(top + h);
+  });
+
+  it('clamps values far above range', () => {
+    expect(valueToY(1000, 0, 10, top, h)).toBe(top);
+  });
+
+  it('maps values proportionally in the middle range', () => {
+    // Value at 25% of the way from lo(0) to hi(100)
+    const y = valueToY(25, 0, 100, top, h);
+    expect(y).toBeCloseTo(top + h * 0.75, 1); // 25% from lo -> 75% down from top
+  });
+
+  it('handles negative range correctly', () => {
+    // Range [-100, 0], value -50 is 50% of the way
+    const y = valueToY(-50, -100, 0, top, h);
+    expect(y).toBeCloseTo(top + h / 2, 1);
+  });
+
+  it('handles very small ranges with precision', () => {
+    const y = valueToY(5.5, 5, 6, top, h);
+    expect(y).toBeCloseTo(top + h / 2, 0);
+  });
+
+  it('degenerate range with value exactly at the point', () => {
+    expect(valueToY(42, 42, 42, top, h)).toBe(top + h / 2);
+  });
+
+  it('degenerate range with value != the point still centers', () => {
+    expect(valueToY(99, 42, 42, top, h)).toBe(top + h / 2); // clamped & centered
+  });
+});
+
+describe('scrubWindow — edge cases and boundaries', () => {
+  it('handles negative center (clamped to 0)', () => {
+    const [i0, i1] = scrubWindow(100, -0.5, 0.2);
+    expect(i0).toBe(0);
+    expect(i1).toBe(20);
+  });
+
+  it('handles center > 1 (clamped to 1)', () => {
+    const [i0, i1] = scrubWindow(100, 2.0, 0.2);
+    expect(i1).toBe(100);
+  });
+
+  it('handles width > 1 (clamped to 1, shows full range)', () => {
+    const [i0, i1] = scrubWindow(1000, 0.5, 2.0);
+    expect(i0).toBe(0);
+    expect(i1).toBe(1000);
+  });
+
+  it('handles single sample', () => {
+    const [i0, i1] = scrubWindow(1, 0.5, 1);
+    expect(i0).toBe(0);
+    expect(i1).toBe(1);
+  });
+
+  it('always returns increasing bounds', () => {
+    for (let n = 1; n <= 100; n++) {
+      for (const c of [0, 0.25, 0.5, 0.75, 1]) {
+        for (const w of [0, 0.1, 0.5, 1]) {
+          const [i0, i1] = scrubWindow(n, c, w);
+          expect(i1).toBeGreaterThanOrEqual(i0);
+        }
+      }
+    }
+  });
+
+  it('respects the window width exactly (when possible)', () => {
+    const [i0, i1] = scrubWindow(1000, 0.5, 0.25); // 250 samples
+    expect(i1 - i0).toBe(250);
+  });
+});

@@ -139,8 +139,15 @@ function load() {
     if (!raw) return;
     const s = JSON.parse(raw);
     if (s && typeof s === 'object') {
+      // presetIndex must be a valid index into PRESETS or -1 (Custom). Reject
+      // out-of-range integers (corrupt/forward-incompatible storage): otherwise
+      // a stale index leaks into state, cycleWeather() jumps to an arbitrary
+      // preset ((idx+1) % len), and opening the panel dereferences
+      // PRESETS[idx].name in syncPanel() and throws. Fall back to Custom.
+      const pi = s.presetIndex;
+      const validPreset = Number.isInteger(pi) && pi >= 0 && pi < PRESETS.length;
       state = {
-        presetIndex: Number.isInteger(s.presetIndex) ? s.presetIndex : -1,
+        presetIndex: validPreset ? pi : -1,
         haze: clamp01(s.haze),
         cloud: clamp01(s.cloud),
         rain: clamp01(s.rain),
