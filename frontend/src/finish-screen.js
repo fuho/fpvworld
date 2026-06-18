@@ -59,12 +59,16 @@ export function showFinishScreen(result, onDismiss) {
   container.appendChild(overlayEl);
 
   // Key handler — stored so we can remove it on programmatic hide.
+  // NOTE: must NOT use { once: true } — the handler ignores bare modifier keys
+  // (Shift/Ctrl/Alt/Meta), but { once: true } would remove the listener after
+  // that ignored tap, silently killing the keyboard-dismiss path. _cleanup()
+  // removes the listener explicitly on every exit, so we manage removal here.
   _keyHandler = (e) => {
     // Ignore modifier-only keys so a bare Shift/Ctrl tap doesn't close it.
     if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
     _dismiss(onDismiss);
   };
-  window.addEventListener('keydown', _keyHandler, { once: true });
+  window.addEventListener('keydown', _keyHandler);
 
   // Auto-dismiss after 8 s.
   _dismissTimer = setTimeout(() => _dismiss(onDismiss), AUTO_DISMISS_MS);
@@ -237,11 +241,15 @@ function _buildOverlay(result, onDismiss) {
     // Inject keyframes once.
     _ensureFlashKeyframes();
   } else if (deltaMs !== null) {
+    // slower → red, faster → green, dead-heat tie (0) → neutral. A tie is not an
+    // improvement, so it must not borrow the green "faster" colour (matches the
+    // sector-split convention below, which renders a 0 delta in #7a9cc2).
     const formatted = formatSplitDelta(deltaMs);
-    const positive = deltaMs > 0;
-    deltaDiv.textContent = positive ? `+${formatted.replace(/^[+\-±]/, '')}` : formatted;
+    const slower = deltaMs > 0;
+    const faster = deltaMs < 0;
+    deltaDiv.textContent = formatted;
     Object.assign(deltaDiv.style, {
-      color: positive ? '#ff4455' : '#00ff88',
+      color: slower ? '#ff4455' : (faster ? '#00ff88' : '#7a9cc2'),
       fontSize: '20px',
       marginBottom: '20px',
     });
