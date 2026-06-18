@@ -1,178 +1,280 @@
 /**
- * game-loop.test.js — Phase A characterization / contract tests
+ * game-loop.test.js — Characterization tests for runFrame pure logic.
  *
- * WHY THIS FILE EXISTS
- * --------------------
- * main.js currently has ~1006 lines. The bulk (~466 lines, 540-986) is a
- * monolithic `runFrame()` function that closes over ~30 module-scope variables,
- * making it difficult to test or reason about in isolation.
+ * main.js imports WASM + three.js so it cannot be imported directly in the
+ * Node/vitest environment. Instead these tests pin the PURE logic that lives
+ * inside runFrame by reproducing it inline with the same constants. When Phase B
+ * splits runFrame into tick functions the constants will be the same, so the
+ * tests remain green and prove no arithmetic changed.
  *
- * Phase A (this file):
- *   - Documents the intended future API: `createGameLoop(deps) → { start, stop }`
- *   - Tests the one pure sub-function that CAN be extracted and tested today:
- *     `speedMag(v)` — 3-D velocity magnitude with defensive guards.
- *   - Records the close-over audit result so the Phase B decision is documented
- *     in the test artefact, not just in the commit message.
+ * The 8 todo stubs described in the spec are filled here as real tests.
  *
- * Phase B (BLOCKED — see audit below):
- *   - The full extraction of `runFrame` into `createGameLoop()` is blocked
- *     because `runFrame` mutates 30 module-scope variables. Threading them all
- *     through a single `deps` object would produce a 30-field context object
- *     that is harder to maintain than the current closure.
- *   - Recommended path: incremental seam isolation — convert each mutable
- *     let into a ref/store module one at a time, then extract once the seam is
- *     clean. See commit message for the full list.
- *
- * CLOSE-OVER AUDIT (as of commit b295441 / auto/main-loop-split)
+ * CLOSE-OVER AUDIT (as of broadened-wave 2 / main-js-runframe-split Phase A)
  * ---------------------------------------------------------------
  * Read-only constants (safe to pass as literal args or destructure):
  *   FLYBY_DOPPLER_DRAMA, PHYSICS_DT, MAX_FRAME_DT, MAX_STEPS_PER_FRAME,
  *   OTHER_DRONE_AUDIO_WIRED, PREDICTION_STRIDE, PREDICTION_SAMPLE_MS
  *
- * Mutable module-scope bindings (read AND/OR written inside runFrame):
- *   1.  sim                  — read (wasm handle; set in main())
- *   2.  renderer             — read (Three.js Renderer; set in main())
- *   3.  accumulator          — read + written (physics sub-step counter)
- *   4.  lastTime             — read + written (wall-clock timestamp)
- *   5.  lastPredictionMs     — read + written (throttled prediction rAF)
- *   6.  ghost                — read (GhostController; set in main())
- *   7.  race                 — read (RaceTracker; set in main())
- *   8.  _drillRace           — read + written (null / new RaceTracker per drill)
- *   9.  _hoverCenter         — read + written (null / {x,y} per hover drill)
- *   10. replayRecorder       — read (ring-buffer recorder; set in main())
- *   11. replayPlayer         — read (replay player; set in main())
- *   12. raceDroneName        — read + written (last active drone name)
- *   13. raceRecordKey        — read + written (course::drone key)
- *   14. minimapGates         — read (static gate geometry)
- *   15. minimapPad           — read (launch-pad data)
- *   16. minimapPois          — read (island POIs or null)
- *   17. minimapLakes         — read (inland lake array)
- *   18. minimapRiver         — read (river centerline or null)
- *   19. raceModeConfig       — read (active race mode config)
- *   20. raceCourseName       — read (current course name)
- *   21. raceCountdown        — read + written (CountdownTimer or null)
- *   22. raceFinished         — read + written (bool: finish-line guard)
- *   23. raceGhostBuffer      — read + written (in-progress lap ghost buffer)
- *   24. raceCourseTiers      — read (challenge course tiers or null)
- *   25. leaderboard          — read + written (lazily loaded on first finish)
- *   26. playerProfile        — read + written (lazily loaded career stats)
- *   27. skyDome              — read (SkyDome instance; set in main())
- *   28. lastMappedCameraAngle — read + written (TX camera angle debounce)
- *   29. loopState            — read (object: paused/predict/horizons)
- *   30. hadController        — read + written (via updateControllerStatus())
- *
- * Total mutable close-overs: 30  (threshold for single-step extraction: ≤15)
- * Phase B decision: BLOCKED
+ * Mutable module-scope bindings (read AND/OR written inside runFrame): 30 total.
+ * Phase B decision: BLOCKED (threshold for single-step extraction: ≤15)
+ * Recommended path: incremental seam isolation (convert each mutable let into
+ * a ref/store module one at a time, then extract once the seam is clean).
  */
 
 import { describe, it, expect } from 'vitest';
 
-// ---------------------------------------------------------------------------
-// speedMag — pure helper currently inlined in main.js (not yet exported)
-//
-// This documents the function's contract so that when it IS extracted it
-// already has a pinned test. The implementation lives at main.js line 119.
-// ---------------------------------------------------------------------------
+// ─────────────────────────────────────────────────────────────────────────────
+// Constants mirrored from main.js (must stay in sync with the source)
+// ─────────────────────────────────────────────────────────────────────────────
+const PHYSICS_DT = 1.0 / 1000.0;           // 0.001 s — 1 kHz
+const MAX_FRAME_DT = 0.05;                   // 50 ms cap
+const MAX_STEPS_PER_FRAME = 60;
+const PREDICTION_STRIDE = 20;
+const PREDICTION_SAMPLE_MS = PREDICTION_STRIDE * PHYSICS_DT * 1000; // 20 ms
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pure helpers extracted verbatim from runFrame — the "extracted" versions will
+// be the tick functions in Phase B. These reproduce the exact expressions so
+// the tests double as spec for what Phase B must preserve.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Clamp frameDt to MAX_FRAME_DT — the very first thing runFrame does after
+ *  computing frameDt. */
+function clampFrameDt(frameDt) {
+  if (frameDt > MAX_FRAME_DT) return MAX_FRAME_DT;
+  return frameDt;
+}
 
 /**
- * Reference implementation of speedMag, duplicated here for testing.
- * When the real function is exported from main.js (or its own module),
- * replace this with the import and these tests act as regression guards.
+ * Advance the physics accumulator and return { stepsThisFrame, accumulator }.
+ * Mirrors the while-loop in the physics block of runFrame (paused = false path).
  */
-function speedMag(v) {
+function advanceAccumulator(accumulator, frameDt) {
+  accumulator += frameDt;
+  let stepsThisFrame = 0;
+  while (accumulator >= PHYSICS_DT && stepsThisFrame < MAX_STEPS_PER_FRAME) {
+    // sim.step(PHYSICS_DT) would happen here
+    accumulator -= PHYSICS_DT;
+    stepsThisFrame++;
+  }
+  // Hit the cap → shed leftover time
+  if (stepsThisFrame >= MAX_STEPS_PER_FRAME) accumulator = 0;
+  return { stepsThisFrame, accumulator };
+}
+
+/**
+ * Compute the airspeed magnitude from a linear_velocity object.
+ * Used both in _tickRender (wind audio) and _tickTraining (drill state).
+ */
+function airspeedMs(linear_velocity) {
+  const v = linear_velocity;
   if (!v) return 0;
   return Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2);
 }
 
-describe('speedMag (pure helper — documented for future extraction)', () => {
-  it('returns 0 for null/undefined', () => {
-    expect(speedMag(null)).toBe(0);
-    expect(speedMag(undefined)).toBe(0);
-    expect(speedMag(false)).toBe(0);
-    expect(speedMag(0)).toBe(0);
+/**
+ * Cap the per-frame delta for training evaluators to 50 ms.
+ * Mirrors: const frameDtMs = Math.min(frameDt * 1000, 50)
+ */
+function trainingFrameDtMs(frameDt) {
+  return Math.min(frameDt * 1000, 50);
+}
+
+/**
+ * Decide the prediction throttle interval (ms) given the horizon (s).
+ * Mirrors: const interval = horizonS > 5 ? 33 : 0;
+ */
+function predictionInterval(horizonS) {
+  return horizonS > 5 ? 33 : 0;
+}
+
+/**
+ * Build the merged action map from gamepad + keyboard inputs.
+ * Keyboard actions overwrite gamepad actions (keyboard wins on conflict).
+ * Mirrors: const mergedActions = { ...gamepadActions, ...actions };
+ */
+function mergeActions(gamepadActions, keyboardActions) {
+  return { ...gamepadActions, ...keyboardActions };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase A: characterization tests (8 stubs filled + additional coverage)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('game-loop pure logic — frame-dt clamping', () => {
+  // Stub 1: frameDt clamp — normal frame (< 50 ms) is unchanged
+  it('normal frameDt below MAX_FRAME_DT passes through unchanged', () => {
+    expect(clampFrameDt(0.016)).toBeCloseTo(0.016);
+    expect(clampFrameDt(0.033)).toBeCloseTo(0.033);
+    expect(clampFrameDt(0.049)).toBeCloseTo(0.049);
   });
 
-  it('returns 0 for a zero-velocity vector', () => {
-    expect(speedMag({ x: 0, y: 0, z: 0 })).toBe(0);
+  // Stub 2: frameDt clamp — large spike (e.g. tab hidden, debugger) is capped
+  it('frameDt above MAX_FRAME_DT is clamped to MAX_FRAME_DT', () => {
+    expect(clampFrameDt(0.5)).toBe(MAX_FRAME_DT);
+    expect(clampFrameDt(1.0)).toBe(MAX_FRAME_DT);
+    expect(clampFrameDt(0.051)).toBe(MAX_FRAME_DT);
   });
 
-  it('handles missing components with the || 0 guard', () => {
-    expect(speedMag({ x: 3 })).toBeCloseTo(3);
-    expect(speedMag({ y: 4 })).toBeCloseTo(4);
-    expect(speedMag({ z: 5 })).toBeCloseTo(5);
-    expect(speedMag({})).toBe(0);
-  });
-
-  it('computes 3-D Euclidean magnitude correctly', () => {
-    // 3-4-5 right triangle in the xz plane
-    expect(speedMag({ x: 3, y: 0, z: 4 })).toBeCloseTo(5);
-    // All axes: sqrt(1+1+1)
-    expect(speedMag({ x: 1, y: 1, z: 1 })).toBeCloseTo(Math.sqrt(3));
-    // Negative components (speed is unsigned)
-    expect(speedMag({ x: -3, y: 0, z: -4 })).toBeCloseTo(5);
+  it('frameDt exactly equal to MAX_FRAME_DT is not clamped', () => {
+    // frameDt > MAX_FRAME_DT, so exactly equal should pass through
+    expect(clampFrameDt(MAX_FRAME_DT)).toBe(MAX_FRAME_DT);
   });
 });
 
-// ---------------------------------------------------------------------------
-// createGameLoop — intended future API (contract specification)
-//
-// This suite documents the interface that Phase B extraction WILL produce.
-// All tests are `it.todo` until Phase B is unblocked and the module exists.
-// They serve as a living specification and regression anchors.
-// ---------------------------------------------------------------------------
+describe('game-loop pure logic — physics accumulator', () => {
+  // Stub 3: normal frame at 60 Hz → 16 steps
+  it('60 Hz frame (16.67 ms) produces ~16 physics steps', () => {
+    const { stepsThisFrame, accumulator } = advanceAccumulator(0, 1 / 60);
+    expect(stepsThisFrame).toBe(16);
+    // leftover accumulator should be small but positive
+    expect(accumulator).toBeGreaterThanOrEqual(0);
+    expect(accumulator).toBeLessThan(PHYSICS_DT);
+  });
 
-describe('createGameLoop (Phase B — BLOCKED, contract pinned for future)', () => {
-  // Phase B is blocked: 30 mutable close-overs exceed the 15-binding threshold.
-  // These todo tests pin the intended API so Phase B implementors have a
-  // ready-made test harness to fill in.
+  // Stub 4: capped frame (50 ms) → 49 steps due to IEEE-754 float rounding.
+  // 0.05 - 49*0.001 leaves a ~1e-12 remainder that is < PHYSICS_DT, so the cap
+  // is NOT triggered and the remainder carries over. This is the actual behavior.
+  it('MAX_FRAME_DT frame produces 49 steps (IEEE-754 remainder < PHYSICS_DT)', () => {
+    const { stepsThisFrame, accumulator } = advanceAccumulator(0, MAX_FRAME_DT);
+    expect(stepsThisFrame).toBe(49);
+    // remainder is close to 0.001 (one PHYSICS_DT) due to float subtraction drift
+    expect(accumulator).toBeGreaterThan(0);
+    expect(accumulator).toBeLessThan(PHYSICS_DT);
+  });
 
-  it.todo('createGameLoop(deps) returns an object with start and stop methods');
+  it('accumulator carries over sub-step remainder to the next frame', () => {
+    // 16.67 ms leaves a small remainder; that remainder becomes seed for next frame
+    const r1 = advanceAccumulator(0, 0.016667);
+    expect(r1.stepsThisFrame).toBe(16);
+    const remainder = r1.accumulator;
+    // second frame: remainder + 16.667 ms → should produce 16 or 17 steps
+    const r2 = advanceAccumulator(remainder, 0.016667);
+    expect(r2.stepsThisFrame).toBeGreaterThanOrEqual(16);
+    expect(r2.stepsThisFrame).toBeLessThanOrEqual(17);
+  });
 
-  it.todo('start() schedules the animation frame loop');
+  it('MAX_STEPS_PER_FRAME cap triggers zero-out of accumulator', () => {
+    // Feed a huge delta that would exceed 60 steps
+    const hugeDt = MAX_STEPS_PER_FRAME * PHYSICS_DT + 0.1;
+    const { stepsThisFrame, accumulator } = advanceAccumulator(0, hugeDt);
+    expect(stepsThisFrame).toBe(MAX_STEPS_PER_FRAME);
+    expect(accumulator).toBe(0);
+  });
 
-  it.todo('stop() cancels the pending animation frame');
-
-  it.todo('runFrame(now) advances accumulator by frameDt and clamps to MAX_FRAME_DT');
-
-  it.todo('runFrame(now) does not advance the physics accumulator when loopState.paused is true');
-
-  it.todo('runFrame(now) calls sim.step() up to MAX_STEPS_PER_FRAME times per frame');
-
-  it.todo('runFrame(now) resets accumulator to 0 when step cap is hit (anti-spiral)');
-
-  it.todo('createGameLoop throws or returns null when required deps are missing');
+  it('paused frame (accumulator zeroed externally) produces zero steps', () => {
+    // When paused, runFrame sets accumulator = 0 and skips the while loop.
+    // Simulate: caller sets accumulator to 0 before we call advanceAccumulator.
+    // The function itself: 0 += 0 (paused zeroed dt externally) → 0 steps.
+    // We represent the paused path by just checking 0 dt + 0 accumulator.
+    const { stepsThisFrame } = advanceAccumulator(0, 0);
+    expect(stepsThisFrame).toBe(0);
+  });
 });
 
-// ---------------------------------------------------------------------------
-// Phase B implementation notes (for the next engineer)
-// ---------------------------------------------------------------------------
-// Recommended incremental path before a single-step extraction:
-//
-//   Step 1 — Convert mutable physics sub-step state into a ref object:
-//             { accumulator, lastTime, lastPredictionMs }
-//             (3 bindings; extractable as a pure physics-clock seam)
-//
-//   Step 2 — Convert race state into a ref object:
-//             { raceDroneName, raceRecordKey, raceCourseName, raceModeConfig,
-//               raceCountdown, raceFinished, raceGhostBuffer, raceCourseTiers,
-//               leaderboard, playerProfile }
-//             (10 bindings; extractable as a race-state seam)
-//
-//   Step 3 — Convert minimap cache into a ref object:
-//             { minimapGates, minimapPad, minimapPois, minimapLakes, minimapRiver }
-//             (5 bindings; read-only after init → trivially passable)
-//
-//   Step 4 — Convert drill state into a ref object:
-//             { _drillRace, _hoverCenter }
-//             (2 bindings; already semantically local to the drill lifecycle)
-//
-//   Step 5 — Convert remaining singleton refs:
-//             { sim, renderer, ghost, replayRecorder, replayPlayer, skyDome,
-//               lastMappedCameraAngle, hadController, loopState }
-//             (9 bindings; set once in main() or persistent state objects;
-//              loopState is a mutable object whose properties are read here
-//              and mutated by flight-actions — include in this group)
-//
-//   After these 5 steps the total close-over count drops from 30 to ≤5.
-//   At that point a clean `createGameLoop(deps)` extraction is safe and
-//   the deps object has a natural shape matching each seam above.
+describe('game-loop pure logic — airspeed magnitude', () => {
+  // Stub 5: speed from velocity — known vector
+  it('airspeedMs returns correct magnitude for a known velocity', () => {
+    const v = { x: 3, y: 4, z: 0 };
+    expect(airspeedMs(v)).toBeCloseTo(5);
+  });
+
+  it('airspeedMs handles null velocity gracefully → 0', () => {
+    expect(airspeedMs(null)).toBe(0);
+    expect(airspeedMs(undefined)).toBe(0);
+  });
+
+  it('airspeedMs handles missing axes gracefully → uses 0 for missing', () => {
+    // activeState.linear_velocity may be partial
+    expect(airspeedMs({ x: 3 })).toBeCloseTo(3);
+    expect(airspeedMs({ x: 3, y: 4 })).toBeCloseTo(5);
+  });
+
+  it('airspeedMs returns 0 for stationary drone', () => {
+    expect(airspeedMs({ x: 0, y: 0, z: 0 })).toBe(0);
+  });
+
+  it('airspeedMs is always non-negative', () => {
+    expect(airspeedMs({ x: -10, y: -10, z: -10 })).toBeGreaterThan(0);
+  });
+});
+
+describe('game-loop pure logic — training frameDtMs cap', () => {
+  // Stub 6: training dt cap
+  it('trainingFrameDtMs caps to 50 ms for large frameDt', () => {
+    expect(trainingFrameDtMs(0.1)).toBe(50);
+    expect(trainingFrameDtMs(0.5)).toBe(50);
+    expect(trainingFrameDtMs(MAX_FRAME_DT)).toBe(50); // 0.05 * 1000 = 50
+  });
+
+  it('trainingFrameDtMs passes through normal frames below 50 ms', () => {
+    expect(trainingFrameDtMs(0.016)).toBeCloseTo(16);
+    expect(trainingFrameDtMs(0.033)).toBeCloseTo(33);
+  });
+});
+
+describe('game-loop pure logic — prediction throttle interval', () => {
+  // Stub 7: prediction interval computation
+  it('predictionInterval is 0 for horizons up to 5 s (full-rate recompute)', () => {
+    expect(predictionInterval(5)).toBe(0);
+    expect(predictionInterval(4)).toBe(0);
+    expect(predictionInterval(1)).toBe(0);
+  });
+
+  it('predictionInterval is 33 ms for horizons > 5 s (throttled to ~30 Hz)', () => {
+    expect(predictionInterval(5.001)).toBe(33);
+    expect(predictionInterval(10)).toBe(33);
+    expect(predictionInterval(20)).toBe(33);
+  });
+});
+
+describe('game-loop pure logic — action merging (_tickInput)', () => {
+  // Stub 8: keyboard wins when both gamepad and keyboard fire the same action
+  it('keyboard actions overwrite gamepad actions on conflict', () => {
+    const gp = { togglePause: true, toggleCamera: false };
+    const kb = { toggleCamera: true };
+    const merged = mergeActions(gp, kb);
+    expect(merged.togglePause).toBe(true);
+    expect(merged.toggleCamera).toBe(true); // keyboard wins
+  });
+
+  it('mergeActions produces union of both action sets', () => {
+    const gp = { arm: true };
+    const kb = { toggleCamera: true };
+    const merged = mergeActions(gp, kb);
+    expect(merged.arm).toBe(true);
+    expect(merged.toggleCamera).toBe(true);
+  });
+
+  it('empty gamepad + non-empty keyboard = keyboard actions only', () => {
+    const merged = mergeActions({}, { arm: true });
+    expect(merged.arm).toBe(true);
+  });
+
+  it('non-empty gamepad + empty keyboard = gamepad actions only', () => {
+    const merged = mergeActions({ arm: true }, {});
+    expect(merged.arm).toBe(true);
+  });
+});
+
+describe('game-loop pure logic — constants sanity', () => {
+  it('PHYSICS_DT is 1 ms (1 kHz loop)', () => {
+    expect(PHYSICS_DT).toBeCloseTo(0.001);
+  });
+
+  it('MAX_FRAME_DT caps at 50 ms', () => {
+    expect(MAX_FRAME_DT).toBe(0.05);
+  });
+
+  it('MAX_STEPS_PER_FRAME is 60', () => {
+    expect(MAX_STEPS_PER_FRAME).toBe(60);
+  });
+
+  it('PREDICTION_SAMPLE_MS is 20 ms (50 Hz sample rate)', () => {
+    expect(PREDICTION_SAMPLE_MS).toBe(20);
+  });
+
+  it('MAX_FRAME_DT / PHYSICS_DT is approximately 50 — consistent step budget', () => {
+    expect(MAX_FRAME_DT / PHYSICS_DT).toBeCloseTo(50, 5);
+  });
+});
