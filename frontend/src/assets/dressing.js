@@ -136,7 +136,7 @@ export function createPallets(seed = 1, { count = 4 } = {}) {
 // Typical 4-yard skip: 1.8 m wide × 1.0 m deep × 1.2 m body + sloped lid.
 // Single box collider covers the solid shell — open top is intentionally left
 // non-colliding so a drone can dive in.
-export function createDumpster(seed = 1, {} = {}) {
+export function createDumpster(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
 
@@ -297,7 +297,7 @@ export function createRoadSign(seed = 1, { height = 2.5 } = {}) {
 
 // 2-3 overlapping icosahedron blobs; no collider — drones fly through freely.
 // Typical footprint 0.6-1.2 m, height 0.3-0.8 m.
-export function createBush(seed = 1, {} = {}) {
+export function createBush(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
 
@@ -330,7 +330,7 @@ export function createBush(seed = 1, {} = {}) {
 
 // Real-world ref: standard park picnic table ~1.8 m long × 0.75 m wide,
 // tabletop at 0.74 m, bench seats at 0.44 m. Legs splayed outward at ~25°.
-export function createPicnicTable(seed = 1, {} = {}) {
+export function createPicnicTable(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const colliders = [];
