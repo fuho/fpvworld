@@ -5,8 +5,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { BUNDLED_CHALLENGES, CHALLENGE_CATEGORIES } from './index.js';
+import {
+  BUNDLED_CHALLENGES, CHALLENGE_CATEGORIES,
+  isTinyDrone, TINY_DRONE_KEYS, TINY_COURSE_ID, TINY_WHEELBASE_MAX_M,
+} from './index.js';
 import { deserializeCourse, SCHEMA_VERSION } from '../gate-editor.js';
+import { MIN_GATE_OPENING_RADIUS_M } from '../course-scale.js';
 
 // ---------------------------------------------------------------------------
 // CHALLENGE_CATEGORIES
@@ -125,4 +129,78 @@ describe('BUNDLED_CHALLENGES', () => {
       });
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Tiny-whoop course + drone-class hint
+// ---------------------------------------------------------------------------
+
+describe('Whoop Bowl (tiny-scale course)', () => {
+  const whoop = BUNDLED_CHALLENGES.find((c) => c.id === TINY_COURSE_ID);
+
+  it('is registered as a bundled challenge', () => {
+    expect(whoop).toBeTruthy();
+    expect(whoop.course.name).toBe('Whoop Bowl');
+  });
+
+  it('has a tight footprint — full XY span fits a small room (~10 m)', () => {
+    const { gates } = deserializeCourse(whoop.course);
+    const xs = gates.map((g) => g.center[0]);
+    const ys = gates.map((g) => g.center[1]);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    expect(spanX).toBeLessThan(10); // 1:4 of a ~36 m authored width
+    expect(spanY).toBeLessThan(10);
+  });
+
+  it('gates are flyable: opening radius clamped at the micro minimum', () => {
+    const { gates } = deserializeCourse(whoop.course);
+    for (const g of gates) {
+      // At 1:4 the authored small gates shrink below the micro spec and clamp
+      // up — every gate must be at least the flyable minimum.
+      expect(g.radius_m).toBeGreaterThanOrEqual(MIN_GATE_OPENING_RADIUS_M - 1e-9);
+    }
+  });
+
+  it('sits low like an indoor track (all gates under ~2 m altitude)', () => {
+    const { gates } = deserializeCourse(whoop.course);
+    for (const g of gates) {
+      expect(g.center[2]).toBeLessThan(2);
+      expect(g.center[2]).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('isTinyDrone', () => {
+  it('matches curated library keys (case-insensitive)', () => {
+    for (const k of TINY_DRONE_KEYS) {
+      expect(isTinyDrone(k)).toBe(true);
+      expect(isTinyDrone(k.toUpperCase())).toBe(true);
+    }
+  });
+
+  it('rejects non-tiny library keys', () => {
+    expect(isTinyDrone('mini_freestyle')).toBe(false);
+    expect(isTinyDrone('ft5_mkii')).toBe(false);
+  });
+
+  it('matches a config object by wheelbase under the ceiling', () => {
+    expect(isTinyDrone({ frame: { wheelbase_m: 0.065 } })).toBe(true); // whoop
+    expect(isTinyDrone({ frame: { wheelbase_m: 0.142 } })).toBe(true); // cinelog35
+    expect(isTinyDrone({ frame: { wheelbase_m: TINY_WHEELBASE_MAX_M } })).toBe(true);
+  });
+
+  it('rejects a config object with a 5"-class wheelbase', () => {
+    expect(isTinyDrone({ frame: { wheelbase_m: 0.22 } })).toBe(false);
+    expect(isTinyDrone({ frame: { wheelbase_m: 0.232 } })).toBe(false);
+  });
+
+  it('is tolerant of garbage input', () => {
+    expect(isTinyDrone(null)).toBe(false);
+    expect(isTinyDrone(undefined)).toBe(false);
+    expect(isTinyDrone(42)).toBe(false);
+    expect(isTinyDrone({})).toBe(false);
+    expect(isTinyDrone({ frame: {} })).toBe(false);
+    expect(isTinyDrone({ frame: { wheelbase_m: 0 } })).toBe(false);
+  });
 });

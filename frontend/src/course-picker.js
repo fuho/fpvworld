@@ -14,7 +14,7 @@
 import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
-import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
+import { BUNDLED_CHALLENGES, TINY_COURSE_ID, isTinyDrone } from './bundled-challenges/index.js';
 import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
 import { MEDAL_GLYPH, medalFor } from './training.js';
 import { formatLapTime } from './race.js';
@@ -185,11 +185,32 @@ export function _buildPbLine(pb, tiers) {
   return `<div style="font-size:10px;color:#c8e6c9;margin-top:2px">Your best: ${glyph}${formatLapTime(pb.lapMs)}</div>`;
 }
 
+/**
+ * Decide whether the active drone is a sub-100 mm / cinewhoop class quad, so
+ * the tiny-whoop course can carry a soft "best for whoops" hint. Reads the
+ * window.fpvActiveDrone() hook main.js exposes; tolerant of it being absent
+ * (e.g. in unit tests) — returns false rather than throwing. Exported pure-ish
+ * for testing via an injected getter.
+ */
+export function _activeDroneIsTiny(getActiveDrone) {
+  const getter = getActiveDrone
+    || (typeof window !== 'undefined' ? window.fpvActiveDrone : null);
+  if (typeof getter !== 'function') return false;
+  try {
+    return isTinyDrone(getter());
+  } catch {
+    return false;
+  }
+}
+
 /** Render the Challenges tab. */
 function _renderChallenges(onStart, tabBarHTML) {
   // Load leaderboard once for ghost affordance detection.
   let board;
   try { board = loadLeaderboard(); } catch { board = { entries: {} }; }
+
+  // Soft suggestion: when a whoop-class drone is active, badge the tiny course.
+  const suggestTiny = _activeDroneIsTiny();
 
   const challengeItems = BUNDLED_CHALLENGES.map((c) => {
     const { gold, silver, bronze } = c.tiers;
@@ -202,12 +223,17 @@ function _renderChallenges(onStart, tabBarHTML) {
     const ghostBtn = hasGhost
       ? `<button class="cp-race-ghost" data-id="${c.id}" style="white-space:nowrap;font-size:10px;padding:3px 8px" title="Race your best ghost">Race ghost</button>`
       : '';
+    // Soft hint on the tiny course when a whoop-class drone is active. Purely
+    // advisory — the pilot can still pick any course on any drone.
+    const tinyHint = (suggestTiny && c.id === TINY_COURSE_ID)
+      ? `<span style="margin-left:6px;font-size:10px;color:#00e0ff" title="Best for your sub-100 mm drone">★ for whoops</span>`
+      : '';
     return `
       <div style="padding:6px 0;border-bottom:1px solid #2a2a4a">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
             <span style="font-weight:bold">${c.course.name}</span>
-            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>
+            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>${tinyHint}
           </div>
           <div style="display:flex;gap:4px;align-items:center">
             ${ghostBtn}
