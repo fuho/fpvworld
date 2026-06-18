@@ -9,7 +9,8 @@
 > verification → checkpoint. If you reach for git/grep/sed/npm/Edit, you've overstepped.
 
 ## Window status
-- **2026-06-18 ~10:10Z — BETWEEN-RUNS CHECKPOINT (owner-driven).** auto/integration @ 8e13a4e MERGED into dev (merge `ea83517`, `--no-ff`, local only, NOT pushed); gate re-verified on the merged dev tree (1955/1955, build ok). Prompt then UPGRADED to the **ambition regime** (dev @ `313f936` — new §4a tracks/proof-bars, §6 e2e gate, §1 Research/Product lead). Owner will clear context + restart with a fresh usage read. dev tip = `313f936`, clean tree, nothing pushed.
+- **2026-06-18T08:32Z — AMBITION-REGIME WAVE 1 START (re-baseline).** Owner fresh read: "resets in 2h11m, 33% used". `window_end = 2026-06-18T10:43Z`, `window_start = 05:43Z`, % used 33 (owner-reported). UNDER-PACING: 33% used vs ~56% elapsed → ran AGGRESSIVE 6-wide fleet + dual discovery. Pinned base RE-PINNED to **dev @ `b295441`** (dev had moved 313f936→b295441 via docs commit; merge-base verified == b295441). Stale `../oc_auto_wt/integration` (8e13a4e, consumed) DELETED + recreated fresh off b295441; merge-base verified. Thereafter compute mins-to-reset locally (window_end − now); no Playwright heartbeats (dashboard logged out per prior waves).
+- **PRIOR — 2026-06-18 ~10:10Z BETWEEN-RUNS CHECKPOINT (owner-driven).** auto/integration @ 8e13a4e MERGED into dev (merge `ea83517`, `--no-ff`, local only, NOT pushed); gate re-verified on the merged dev tree (1955/1955, build ok). Prompt then UPGRADED to the **ambition regime** (dev @ `313f936` — new §4a tracks/proof-bars, §6 e2e gate, §1 Research/Product lead). Owner will clear context + restart with a fresh usage read. dev tip = `313f936`, clean tree, nothing pushed.
 - captured at: 2026-06-17T23:44Z · window_end: 2026-06-18T02:24Z (≈ capture + "resets in 2h40m") · % used: 13
 - window_start (= end − 5h): 2026-06-17T21:24Z
 - derived: mins to reset = window_end − now · source: owner-reported snapshot
@@ -23,24 +24,35 @@
 - 2026-06-18T09:22Z (Director wave-5 of new 10-wave batch): Playwright skipped. VALUE THIN — honest assessment: discovery found only 2 real units remaining. Shipped both: (1) fix-training-yaw-deg-fallback (real ESLint ERROR — constant nullishness in hudLabelText YAW_SPIN branch, silent NaN bug); (2) fix-dead-vars-cleanup (dead vars in world-layout/race-hud/bando-layout/course-picker/crash-particles/settings-panel). FM for training fix conflicted (branched from 622aa0c, targeted pre-refactor _updateHud); Director applied 1-line fix directly to integration's hudLabelText instead. Both merged; 1955/1955; build ok. **REMAINING VALUE IS VERY THIN** — see honest assessment below. No half-done worktrees; all removed. Director exiting.
 
 ## Baselines (frontend/)
-- vitest: **1955/1955 pass · 85 files · build ok** — now ON DEV (post-merge, verified 2026-06-18T10:05Z).
-- **NEXT-RUN pinned base: dev @ `313f936`** (= `ea83517` merge of the 36-unit batch + the upgraded prompt). Old pin 622aa0c (v0.8.0) is SUPERSEDED — its units are now in dev. Next Director: re-pin to current dev HEAD, verify merge-base, start a FRESH auto/integration off it.
-- integration branch: **auto/integration @ 8e13a4e is CONSUMED (merged to dev `ea83517`).** The `../oc_auto_wt/integration` worktree still points at the stale 8e13a4e — next Director resets/recreates it off the new dev base.
+- vitest: **1955/1955 pass · 85 files · build ok** — verified on PINNED BASE dev @ `b295441` 2026-06-18T08:33Z (wave-1 ambition regime).
+- **PINNED base: dev @ `b295441`** (dev moved 313f936→b295441 = docs re-baseline commit; merge-base of fresh auto/integration verified == b295441).
+- integration branch: **auto/integration FRESHLY RECREATED @ `b295441`** off pinned base (stale 8e13a4e worktree deleted + recreated). Merged units land here serially.
 - note: master = last tagged release (v0.8.0); dev = live mainline the loop builds on
 - node: v25.8.1 · test cmd: `npm test` (= vitest run) from frontend/
 - NOTE: this checkout's frontend/node_modules had a broken vitest symlink; fixed via `npm install`
   2026-06-17T23:43Z. Fresh worktrees off dev will need their own `npm install` (each does, harmless 0.4.0→0.8.0 package-lock version bump — units revert it to keep diffs clean).
 
 ## In-flight (the concurrent pool — one row per active unit)
-- (none) — between-runs checkpoint after a 5-wave measured batch + owner merge to dev. Only the stale integration worktree remains (reset it next run).
+- (none) — ambition-regime wave-1 complete. All 7 units gated-green + merged serially into auto/integration @ `f6689f8`; all worktrees removed. Only the integration worktree remains. Director exiting.
 
-## Queue (prioritized)
-- [ ] **FIRST WAVE — run OPPORTUNITY discovery** (Research/Product lead, §1): seed a T2–T4 backlog (features/perf/refactors as SPECS with acceptance criteria). The static DEFECT well is dry (§3a — 3 bugless waves), so new value is forward-looking under the §4a ambition regime.
-- [ ] **Stand up the RED-TEAM runtime bug hunt** (§3 defect stream): drive the app via Playwright to break it (fuzz inputs, malformed save/replay data, rapid mode switches) — doesn't deplete like static reading.
-- [ ] (carried, T3) extract-renderer-hotspot — renderer.js ~1865 lines; drone-mesh/ghost/OSD clusters are class-bound → now ELIGIBLE as a **T3 harden-then-change** refactor (characterization tests → decompose), no longer a blocker.
-- [ ] (carried, T0) test-buildLinkCtx — 6+ class-state deps; needs a Renderer mock or the T3 refactor above first.
+## Queue (prioritized) — T2–T4 backlog seeded by Research/Product lead 2026-06-18 (line nums vs dev @ b295441; SHIFTED on integration — re-grep before use)
+### NOTE: 4 specs SHIPPED in wave-1 (renderer-debug-alloc→renderer-alloc, keymap-view, editor-toast, +renderer-bodybox). renderer.js line numbers below have shifted on integration.
+- [ ] (T4) renderer-sun-alloc — eliminate transient Color allocs in setSunDate / sun setup (renderer.js ~254-274 → class-static Color reused via .set/.copy). Proof: ctor-call spy + suite green. **renderer.js-locked — serialize against other renderer units.** Owner-gated: no.
+- [ ] (T3) renderer-drone-mesh-factory — extract buildDroneMesh(config,RENDER_SCALE)→Group from addDrone/_buildDroneMesh (renderer.js ~1373-1560, ~190 lines, no `this` in build block) → new drone-mesh-factory.js. Harden-then-change. **renderer.js-locked.** Owner-gated: no.
+- [ ] (T3) renderer-debug-view-extract — extract debug-view cluster (renderer.js ~668-916, ~248 lines) → debug-view.js createDebugView() factory. **renderer.js-locked.** Owner-gated: no.
+- [ ] (T2) training-drill-ux-progression — surface 7-drill ladder w/ unlock state + medal badges + Next CTA (getDrillSequenceStatus already pure). training.js _buildOverlay ~227-270 + training-medals.js. e2e: complete drill→Next appears. Owner-gated: no.
+- [ ] (T2) training-viz (speed-burst + waypoint markers) — add 3D viz for SPEED_BURST + WAYPOINT_RUN drills (only hover-hold has a marker today). training.js + renderer.showHoverTarget + new training-viz.js. Owner-gated: no (visual only).
+- [ ] (T3) world-layout-material-registry — extract 7 material consts + mergeStaticMeshes (world-layout.js ~36-107) → world-materials.js + world-merge.js (shared w/ bando/canyon layouts). Owner-gated: no.
+- [ ] (T3) main-loop-split — extract runFrame (main.js ~540-1006, ~466 lines) → game-loop.js createGameLoop() factory; main.js→≤350 lines. Riskier (~25 module-state bindings). Owner-gated: no (structural, no physics touch).
+- [ ] (carried, T0) test-buildLinkCtx — 6+ class-state deps; needs Renderer mock or further T3 extraction first.
 - [ ] (carried, T0) test-fpv-filter-dsp — FpvFilter ctor instantiates THREE.js; needs WebGL mock; only if testable.
-- [ ] (carried) discovery: fresh defect pass — remaining coverage targets less obvious (race-hud pure fns, audio-mixer).
+
+## Wave outcomes (§3a depletion tracking)
+- ambition-wave-1 (2026-06-18): real bugs found: **4** (red-team, all fixed in storage-guards) · tracks: T0×2 T1×1 T2×2 T3×1 T4×1 (7 units). Well is NOT dry under the ambition regime — Research lead seeded ~9 T2–T4 specs, red-team is a live non-depleting source. Static defect well remains thin but opportunity + runtime-fuzz streams are productive.
+
+## Red-team findings (2026-06-18, static fuzz pass — runtime hunt deferred, dev server was down)
+- ALL 4 FIXED this wave (storage-guards). The red-team ran STATIC because http://localhost:3000 was not up. **Next wave: if owner's dev server is running, run the LIVE Playwright fuzz** (extreme stick inputs, malformed save/replay, rapid mode switches, resize, arm/disarm cycles) — this source does not deplete.
+- Verified-clean (no bug): all JSON.parse in ghost/leaderboard/player-profile/training/keymap-view/gate-editor/settings-panel/configurator/weather/course-store/tune-store/controller-mapping/window-chrome/replay-panel/motor-audio/wind-audio/fpv-filter/audiolab-midi are properly wrapped; HUD/OSD NaN guards present (formatTimer/batteryFraction/throttlePercent/formatSplitDelta); ui.js velocity null-guarded.
 
 ## Discovery findings (2026-06-18, from Sonnet pass — source units)
 - #1 yaw-spin-drill-stuck (bug, main.js): trainingState omits yawRateDegSec → evaluateYawSpin always 0% → in main-bug-fixes
@@ -53,8 +65,16 @@
 - #8 droneConfigs-leak (renderer.js removeDrone missing delete, needs-verify) → in renderer-cleanup
 - #11 addterrain-dead-rows-sizeH (renderer.js:367-375, needs-verify) → in renderer-cleanup
 
-## Done (newest first) — all merged on auto/integration @ 8e13a4e, gate-green, NOT pushed
-### wave-5 of new 10-wave batch (2026-06-18) — 2 units, gate re-run on integration after each; no worktree conflicts (training FM fix conflicted — Director applied 1-line equivalent directly to integration; dead-vars merged cleanly)
+## Done (newest first)
+### AMBITION-REGIME WAVE 1 (2026-06-18) — 7 units on FRESH auto/integration @ `f6689f8` (off pinned dev `b295441`), gate re-run after EACH serial merge, NOT pushed. Track mix: T0×2 T1×1 T2×2 T3×1 T4×1. Final gate: 2014/2014 + build ok.
+- [x] storage-guards [T1] — guarded 4 unprotected localStorage sites (red-team finds): filterlab/audiolab module-init getItem (private-mode blank-page CRASH), filterlab/audiolab preset save/delete (silent quota fail), map-doc loadLocal (corrupt-JSON/bad-version throw), map-doc saveLocal (quota throw→now returns false). map-doc fixes have runtime red→green tests; filterlab/audiolab pattern-only (non-vitest-importable). +4 tests; commit 704a3ba; merge f6689f8; gate 2014/2014 + build ok
+- [x] keymap-view [T2] — wired '?'/Esc keydown to toggle the keymap/rebind panel (was only reachable via obscure 'K'); fixed index.html hint that wrongly said 'Shift+?' opened keymap (it opens controls-ref). 2 exported pure predicates + 8 tests; commit c72e02f; merge a97cb1e; gate 2010/2010 + build ok. e2e DEFERRED (dev server down) — manual: press '?' → keymap panel toggles.
+- [x] renderer-alloc [T4] — eliminated 4 per-frame heap allocs in updateDebugView (per-frame from main.js): Color (×N motors)→in-place setRGB; Quaternion + 2×Vector3→ctor-cached scratch reused via .set()/.copy(). +14 float-equivalence tests; commit 432f8b1; merge 28d6207; gate 2002/2002 + build ok. e2e DEFERRED (server down) — manual: enable debug view, fly, confirm overlay + no console errors. NOTE: branched pre-bodybox; git 3-way merge preserved BOTH the bodyBoxHeight extraction AND alloc fix (Director verified both present post-merge).
+- [x] editor-toast [T2/DRY] — extracted map-editor inline _showToast → tested importable showEditorToast() (guarded DOM, vitest-importable); save action uses it. +9 tests; commit 1a4bf95; merge 20e63ec; gate 1988/1988 + build ok. e2e DEFERRED (server down) — manual: /maps editor, Ctrl+S, expect green toast.
+- [x] eslint-cleanup [T0] — removed 3 dead imports (maps-editor/main.js), an unused private helper (map-doc.js), an unused local (terrain-mesh.js), prefixed 4 API-parity params (topdown.js); 66→57 warnings (rest are test destructures + intentional generator params); commit 0d1b340; merge eece5f2; gate 1979/1979 + build ok
+- [x] renderer-bodybox [T3] — extracted _bodyBoxHeight (pure config→number, zero `this`) → drone-mesh-helpers.js w/ thin delegating wrapper (no call-site churn); +10 characterization tests pinning numeric behavior (first clean renderer.js decomposition seam). commit beaeaf6; merge 91591da; gate 1979/1979 + build ok
+- [x] main-helpers [T0] — extracted speedMag + new radToDeg (centralizes rad→deg repeated at 3 sites) → flight-math.js (DOM/WASM-free, importable); +14 tests; commit 2d60b24; merge 9a54276; gate 1969/1969 + build ok
+### wave-5 of OLD 10-wave batch (2026-06-18) — superseded; merged on consumed auto/integration @ 8e13a4e (now in dev). 2 units, gate re-run on integration after each; no worktree conflicts (training FM fix conflicted — Director applied 1-line equivalent directly to integration; dead-vars merged cleanly)
 - [x] fix-dead-vars-cleanup — removed confirmed dead variables (H860→_H860, acc, baseZ in world-layout.js; COLOR_OK destructure in race-hud.js; 4 unused imports in bando-layout.js; _pb in course-picker.js; _PARTICLES_PER_BURST in crash-particles.js; SCALE_DEFAULT import in settings-panel.js); commit d36a740 (branch) + merge 8e13a4e; gate 1955/1955 + build ok
 - [x] fix-training-yaw-deg-fallback — REAL BUG: training.js hudLabelText YAW_SPIN branch had `(params.requiredRotations * 360) ?? 360` where the `?? 360` was unreachable (NaN is not null/undefined), silently producing NaN in the drill HUD label; fixed to explicit null check `params.requiredRotations != null ? params.requiredRotations * 360 : 360`; commit c797dc4 on integration directly (FM fix conflicted due to pre-refactor base); gate 1955/1955 + build ok
 ### wave-4 of new 10-wave batch (2026-06-18) — 3 units, merge-base all = pinned 622aa0c, gate re-run on integration after each merge; no conflicts (source files byte-identical on integration; package-lock auto-resolved)
@@ -100,7 +120,10 @@
 - [x] main-bug-fixes — wired yawRateDegSec for yaw_spin drill (was stuck 0%) + speedMag DRY helper; commit bb47941
 
 ## Flags for human (e.g. needed Rust change, risky finding)
-- **DONE + MERGED TO DEV:** the 36-unit code-health batch (1955/1955) is merged into dev @ `ea83517` (local `--no-ff`, NOT pushed); the prompt is upgraded to the ambition regime @ `313f936`. Owner pushes dev when ready. Loop is BETWEEN RUNS — next start re-baselines off dev @ `313f936` and runs the new §4a track-mix.
+- **WAVE-1 AMBITION REGIME COMPLETE (2026-06-18):** 7 units on FRESH `auto/integration @ f6689f8` (off pinned dev `b295441`), 2014/2014 + build ok, NOT pushed. Owner reviews/pushes auto/integration (or cherry-picks `auto/*` branches). Track mix T0×2 T1×1 T2×2 T3×1 T4×1. The 7 `auto/<slug>` branches remain for cherry-pick: storage-guards, keymap-view, renderer-alloc, editor-toast, eslint-cleanup, renderer-bodybox, main-helpers.
+- **e2e DEFERRED on 3 T2/T4 units (dev server was NOT running).** editor-toast, keymap-view, renderer-alloc passed vitest+build but their REQUIRED Playwright e2e couldn't run. Manual gestures recorded per-unit in Done. **Recommend the owner (or a verifier with the dev server up) smoke these before pushing**: (1) keymap '?' toggles panel, (2) map-editor Ctrl+S shows toast, (3) debug-view overlay renders + no console errors. None are risky (toast is DRY refactor of existing behavior; keymap adds a binding; alloc is float-equivalent) but the e2e bar wasn't met.
+- **3 new T2 features prepared/queued (none owner-gated):** training-drill-ux-progression, training-viz, + the 2 remaining renderer T3/T4 refactors. Owner-GATED items NOT touched this wave: anything changing flight FEEL, bulk JS→Rust.
+- **DONE + MERGED TO DEV (prior run):** the 36-unit code-health batch (1955/1955) is merged into dev @ `ea83517` (local `--no-ff`, NOT pushed); the prompt is upgraded to the ambition regime. Owner pushes dev when ready.
 - **CODE-HEALTH VALUE THIN — now ADDRESSED by the ambition regime** (§4a: features/perf/refactors + §3 red-team). Honest assessment after wave-5: 36 units done; real bugs are largely exhausted; test coverage is broad; remaining lint warnings are mostly unused args in procedural generators (seed, rng parameters kept for API conformity — _-prefix-only, no logic change) and test-file import cleanup (low value). The two solid items still in queue (test-buildLinkCtx, FpvFilter WebGL tests) are explicitly blocked by class mocks. Waves 6–10 would mostly be cosmetic lint cleanup unless new features land on dev. Recommend: **consider pausing the loop** and letting the owner merge auto/integration to dev first; resume after the next feature wave adds testable surface.
 - WAVE-5 BATCH-2: fixed real ESLint ERROR in training.js hudLabelText (silent NaN in yaw-spin HUD when requiredRotations absent); 6-file dead variable cleanup (world-layout, race-hud, bando-layout, course-picker, crash-particles, settings-panel).
 - WAVE-4 BATCH-2 NEW: +25 tests for fpv-camera-helpers (FPV camera math helpers extracted in wave-3, finally tested); +22 tests for training-medals pure helpers (medalFor/nextTierDelta); +22 gate-editor edge-case tests (existing 47 tests extended with OOB/boundary/atan2 cases).
