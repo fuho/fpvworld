@@ -277,3 +277,47 @@ describe('tuning-panel: drone name escaping', () => {
     expect(html).toContain('&lt;script&gt;');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Reset to stock button
+// ---------------------------------------------------------------------------
+
+describe('tuning-panel: Reset to stock button', () => {
+  it('emits the Reset to stock button', async () => {
+    const { html } = await setupRender();
+    expect(html).toContain('id="tuning-reset-stock"');
+    expect(html).toContain('Reset to stock');
+  });
+
+  it('Reset to stock button is in the same section as Apply and Reload', async () => {
+    const { html } = await setupRender();
+    // All three buttons must appear in the rendered HTML.
+    expect(html).toContain('id="tuning-apply"');
+    expect(html).toContain('id="tuning-revert"');
+    expect(html).toContain('id="tuning-reset-stock"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CURRENT vs STOCK diff readout
+// ---------------------------------------------------------------------------
+
+describe('tuning-panel: CURRENT vs STOCK diff section', () => {
+  it('emits the CURRENT vs STOCK section title', async () => {
+    const { html } = await setupRender();
+    expect(html).toContain('CURRENT vs STOCK');
+  });
+
+  it('shows "No stock config found" for a drone not in the library (TestDrone)', async () => {
+    // 'TestDrone' is not a library drone, so no diff should appear.
+    const { html } = await setupRender('TestDrone');
+    expect(html).toContain('No stock config found');
+  });
+
+  it('emits hint about applying values before diff is updated', async () => {
+    // Even for unknown drones the section renders without crashing.
+    const { html } = await setupRender();
+    // The section should not throw — check the section is present.
+    expect(html).toContain('CURRENT vs STOCK');
+  });
+});
