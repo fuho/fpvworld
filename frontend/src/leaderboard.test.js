@@ -6,6 +6,7 @@ import {
   addLeaderboardEntry,
   getTopEntries,
   getPersonalBest,
+  getBestEntryForCourse,
   formatLeaderboardRow,
 } from './leaderboard.js';
 
@@ -304,5 +305,78 @@ describe('formatLeaderboardRow', () => {
     const row = formatLeaderboardRow(10, entry({ lapMs: 99999, droneName: 'AOS 5' }));
     expect(row).toContain('#10');
     expect(row).toContain('AOS 5');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getBestEntryForCourse  (fixes course-picker-pb-empty-dronename bug)
+// ---------------------------------------------------------------------------
+
+describe('getBestEntryForCourse', () => {
+  it('returns null on empty board', () => {
+    expect(getBestEntryForCourse(emptyBoard(), 'Hippo', 'TIME_TRIAL')).toBeNull();
+  });
+
+  it('returns null when no entry exists for that course', () => {
+    const board = emptyBoard();
+    // Entry is for a different course.
+    addLeaderboardEntry(board, entry({ courseName: 'Other Track', mode: 'TIME_TRIAL', droneName: 'Racer 250' }));
+    expect(getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL')).toBeNull();
+  });
+
+  it('returns null when mode does not match', () => {
+    const board = emptyBoard();
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'race', droneName: 'Racer 250' }));
+    expect(getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL')).toBeNull();
+  });
+
+  it('returns the single entry when only one drone has flown the course', () => {
+    const board = emptyBoard();
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Racer 250', lapMs: 5000 }));
+    const best = getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL');
+    expect(best).not.toBeNull();
+    expect(best.lapMs).toBe(5000);
+    expect(best.droneName).toBe('Racer 250');
+  });
+
+  it('returns the fastest entry across multiple drones (drone B wins)', () => {
+    const board = emptyBoard();
+    // Drone A: slower
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Drone A', lapMs: 5000 }));
+    // Drone B: faster
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Drone B', lapMs: 4000 }));
+    const best = getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL');
+    expect(best).not.toBeNull();
+    expect(best.lapMs).toBe(4000);
+    expect(best.droneName).toBe('Drone B');
+  });
+
+  it('returns fastest even when each drone has multiple laps stored', () => {
+    const board = emptyBoard();
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Racer 250', lapMs: 6000 }));
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Racer 250', lapMs: 5500 }));
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Squirt', lapMs: 4800 }));
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Squirt', lapMs: 4900 }));
+    const best = getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL');
+    expect(best).not.toBeNull();
+    expect(best.lapMs).toBe(4800);
+    expect(best.droneName).toBe('Squirt');
+  });
+
+  // --- old-bug regression: proves getPersonalBest('') was always broken ---
+  it('getPersonalBest with empty droneName returns null even when real entries exist (old bug repro)', () => {
+    const board = emptyBoard();
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Racer 250', lapMs: 5000 }));
+    // The old call used '' as the drone name → key "Hippo::TIME_TRIAL::" never matches.
+    const oldResult = getPersonalBest(board, 'Hippo', 'TIME_TRIAL', '');
+    expect(oldResult).toBeNull(); // confirms the original bug
+  });
+
+  it('getBestEntryForCourse finds the entry that getPersonalBest("") missed (fix verification)', () => {
+    const board = emptyBoard();
+    addLeaderboardEntry(board, entry({ courseName: 'Hippo', mode: 'TIME_TRIAL', droneName: 'Racer 250', lapMs: 5000 }));
+    const fixed = getBestEntryForCourse(board, 'Hippo', 'TIME_TRIAL');
+    expect(fixed).not.toBeNull();
+    expect(fixed.lapMs).toBe(5000);
   });
 });

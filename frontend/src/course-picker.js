@@ -15,7 +15,7 @@ import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
+import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
 import { MEDAL_GLYPH, medalFor } from './training.js';
 import { formatLapTime } from './race.js';
 
@@ -195,7 +195,7 @@ function _renderChallenges(onStart, tabBarHTML) {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
-    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const pb = getBestEntryForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
     const pbLine = _buildPbLine(pb, c.tiers);
     // PB may be keyed to any drone — scan all keys for this course.
     const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
