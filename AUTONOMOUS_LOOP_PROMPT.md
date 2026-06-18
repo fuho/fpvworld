@@ -16,9 +16,11 @@ State lives in `docs/auto-loop/LEDGER.md` (create it on first run from the templ
 bottom). It is the single source of truth and survives context clears. On every start:
 1. Read the LEDGER. It tells you what's in-flight, what's done, what's queued, and the
    current token-window status.
-2. Resume the in-flight unit if any; otherwise pick the next from the queue or run discovery.
-**Do not trust your own memory of prior runs — trust the LEDGER.** Update it as you go and
-before every graceful stop. Keep it terse (bullets, not prose).
+2. Make your strategic calls (pacing, priorities, pinned base), then **spawn a fresh Director**
+   to assess ground truth and advance the wave (resume in-flight, else pull from the queue, else
+   run discovery). You do NOT inspect the tree or pick up units yourself — the Director does.
+**Do not trust your own memory of prior runs — trust the LEDGER.** The Director updates it as it
+goes and before every graceful stop. Keep it terse (bullets, not prose).
 
 ---
 
@@ -28,10 +30,16 @@ Four+ levels. Each level may spawn its own subordinates and is told to pass thes
 down.
 
 - **Orchestrator (you, Opus):** own STRATEGY — discovery prioritization, what to build next,
-  token-window decisions, and **final acceptance** (independently confirm the integration SHA +
-  gate before anything is flagged owner-ready). Delegate the operational loop to the Director.
-  Keep your own context lean: do NOT personally run merges, npm installs, gate commands, or
-  routine LEDGER bookkeeping — that is the Director's job. You stay long-lived; spawn a FRESH,
+  token-window decisions, and **final acceptance** (before flagging anything owner-ready, confirm
+  the integration SHA + §6 gate via a FRESH delegated verifier — you read its report, you do NOT
+  run the gate yourself). Delegate the operational loop to the Director.
+  Keep your context lean by staying OUT of the working tree ENTIRELY. **Hard rule:** as
+  Orchestrator you do not run Bash/Read/Grep/Glob/Edit against the repo — no git/worktree/branch
+  inspection, no grep/sed/eslint/ls/find, no reading source to confirm a finding, no baseline
+  capture, no discovery, no npm installs, no gate commands, no merges, no routine LEDGER
+  bookkeeping (the Director maintains it). If you reach for any such tool, you have ALREADY
+  overstepped — hand it to the Director. Ground-truth assessment is the Director's job, not
+  yours; even "just checking state before I trust the LEDGER" is delegated. You stay long-lived; spawn a FRESH,
   SHORT-LIVED Director PER WAVE — it bootstraps from the LEDGER, runs exactly one wave, reports,
   and exits — so no operational agent's context grows unbounded. Hand off via the LEDGER, not a
   growing chat thread.
@@ -237,18 +245,29 @@ estimate).
 ## 8. The loop
 
 ```
-0. read LEDGER; if baselines missing, capture them (vitest count, dev SHA)
-1. maintain a POOL of 3–5 concurrent units (widen if under-pacing — §2a):
-     • free slot + shallow queue → run discovery (dedup vs done/in-flight/queue)
-     • fill each free slot with the highest-value queued unit whose FILE FOOTPRINT is
-       DISJOINT from in-flight units (serialize same-module units)
-     • per unit: fresh worktree off dev in sibling dir → Feature Manager
-         → plan → spawn right-sized workers → integrate → run §6 gate → adversarial review
-         → report truthful/terse/complete
-2. as each unit returns gated-green → you (and only you) verify merge-base, merge into
-     auto/integration SERIALLY, re-run §6 gate on it, remove the worktree, update LEDGER
-3. between units / ≥ every ~5 min → heartbeat (§7); window low → finish in-flight, checkpoint, stop
-4. repeat
+ORCHESTRATOR loop (THIN — you delegate everything operational):
+0. read LEDGER. Decide strategy ONLY: pacing (compare % used vs % elapsed — §2a), unit
+   priorities, pinned base. Do NOT inspect the tree or capture baselines yourself.
+1. spawn ONE fresh short-lived Engineering Director per wave with a strategic directive
+   (pacing target, pinned base, which units + a discovery pass). Hand off via the LEDGER.
+2. await the Director's report. For final acceptance, spawn ONE independent verifier to
+   re-confirm the integration SHA + §6 gate; flag owner-ready only on its green report.
+3. ≥ every ~5 min → heartbeat via a Haiku agent (§7). Window low → tell the Director to
+   finish in-flight + checkpoint the LEDGER, then stop gracefully.
+4. next wave → a NEW Director (never reuse one; never let one's context grow).
+
+DIRECTOR sub-loop (what each short-lived Director runs — it owns ALL of this, not you):
+  • assess ground truth (worktree/branch/baseline state) — trust nothing from memory
+  • maintain a POOL of 3–5 concurrent units (widen if under-pacing — §2a):
+      – free slot + shallow queue → run discovery (dedup vs done/in-flight/queue)
+      – fill each slot with the highest-value queued unit whose FILE FOOTPRINT is DISJOINT
+        from in-flight units (serialize same-module units)
+      – per unit: fresh worktree off the pinned dev SHA in a sibling dir → Feature Manager
+          → plan → spawn right-sized workers → integrate → run §6 gate → adversarial review
+          → report truthful/terse/complete
+  • as each unit returns gated-green → verify merge-base = pinned SHA, merge into
+    auto/integration SERIALLY (single merger), re-run §6 gate on it, remove the worktree
+  • update the LEDGER; report up to the Orchestrator terse + complete, then EXIT
 ```
 
 ---
