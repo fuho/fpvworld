@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod attitude;
 pub mod battery;
 pub mod blackbox;
@@ -16,6 +17,7 @@ pub mod pid;
 pub mod presets;
 pub mod rates;
 pub mod simulation;
+pub mod tuner;
 pub mod wind;
 pub mod world;
 
