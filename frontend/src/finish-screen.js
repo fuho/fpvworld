@@ -241,11 +241,15 @@ function _buildOverlay(result, onDismiss) {
     // Inject keyframes once.
     _ensureFlashKeyframes();
   } else if (deltaMs !== null) {
+    // slower → red, faster → green, dead-heat tie (0) → neutral. A tie is not an
+    // improvement, so it must not borrow the green "faster" colour (matches the
+    // sector-split convention below, which renders a 0 delta in #7a9cc2).
     const formatted = formatSplitDelta(deltaMs);
-    const positive = deltaMs > 0;
-    deltaDiv.textContent = positive ? `+${formatted.replace(/^[+\-±]/, '')}` : formatted;
+    const slower = deltaMs > 0;
+    const faster = deltaMs < 0;
+    deltaDiv.textContent = formatted;
     Object.assign(deltaDiv.style, {
-      color: positive ? '#ff4455' : '#00ff88',
+      color: slower ? '#ff4455' : (faster ? '#00ff88' : '#7a9cc2'),
       fontSize: '20px',
       marginBottom: '20px',
     });

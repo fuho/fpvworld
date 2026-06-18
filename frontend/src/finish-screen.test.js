@@ -241,6 +241,25 @@ describe('delta badge', () => {
     expect(el.childNodes[2].textContent).toBe('+1.500');
     expect(el.childNodes[2].style.color).toBe('#ff4455');
   });
+
+  it('shows a negative (faster) non-best delta in green', () => {
+    showFinishScreen({ ...baseResult, deltaMs: -750 }, () => {});
+    const el = document.body.childNodes[0];
+    expect(el.childNodes[2].textContent).toBe('-0.750');
+    expect(el.childNodes[2].style.color).toBe('#00ff88');
+  });
+
+  // BUG: a dead-heat tie (deltaMs === 0, not flagged isBest) was rendered with
+  // the green "improvement" colour (#00ff88) — the same colour as NEW RECORD!
+  // and faster sectors. A tie is not an improvement; it should read as neutral,
+  // matching this file's own sector-split convention (#7a9cc2 for a 0 delta).
+  // The previous `positive = deltaMs > 0` split lumped 0 in with the faster case.
+  it('shows a tie (deltaMs === 0) in neutral colour, not green', () => {
+    showFinishScreen({ ...baseResult, isBest: false, deltaMs: 0 }, () => {});
+    const el = document.body.childNodes[0];
+    expect(el.childNodes[2].textContent).toBe('±0.000');
+    expect(el.childNodes[2].style.color).toBe('#7a9cc2');
+  });
 });
 
 // ---------------------------------------------------------------------------
