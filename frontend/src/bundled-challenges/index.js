@@ -13,6 +13,10 @@
  * Last gate copies yaw from the second-to-last.
  */
 
+// Tiny-whoop course scaling (pure data math, no DOM) — safe to import here:
+// course-scale.js has no dependency on gate-editor.js, so no circular dep.
+import { COURSE_SCALE, scaleCourseGates, courseCentroid } from '../course-scale.js';
+
 // ---------------------------------------------------------------------------
 // Helpers (pure math — no DOM, no window)
 // ---------------------------------------------------------------------------
@@ -172,6 +176,40 @@ const cliffDive = withYaw([
   gate([ 20,  40,  5], 'medium'),
 ]);
 
+/**
+ * 6. Whoop Bowl (beginner — TINY SCALE)
+ *
+ * A tiny-whoop indoor track for the sub-100 mm class (micro_whoop, air65,
+ * cinelog35). Authored as a normal 5"-class layout, then run through
+ * scaleCourseGates() at COURSE_SCALE.TINY (1:4) so the spacing + extent shrink
+ * to whoop proportions while the gate openings clamp to the micro minimum
+ * (~0.40 m), per docs/research/race-design.md §4.2 + Track B "Whoop Bowl".
+ *
+ * Source layout (full scale, x=east y=north z=up): a flat figure-8 / double
+ * loop — 4 gates on the east lobe, 4 on the west, crossing at center. At ÷4 the
+ * ~14 m authored footprint becomes ~3.5 m and the loops sit a hair above the
+ * floor (z ~0.5–1 m), the way a real gym whoop course flies.
+ */
+const whoopBowlFull = withYaw([
+  gate([ 14,  0, 3], 'small'),   // east lobe, entry
+  gate([ 18, 10, 4], 'small'),
+  gate([ 10, 16, 3], 'small'),
+  gate([  0,  8, 3], 'small'),   // cross toward center
+  gate([-10, 16, 3], 'small'),   // west lobe
+  gate([-18, 10, 4], 'small'),
+  gate([-14,  0, 3], 'small'),
+  gate([  0, -6, 3], 'small'),   // finish back through center
+]);
+// Anchor at the course's XY centroid but z=0, so spacing/extent pull IN toward
+// the course center while altitude shrinks toward the FLOOR — a real whoop gym
+// track sits low (~0.5–1 m), not floating at 5"-course altitude.
+const _bowlCentroid = courseCentroid(whoopBowlFull);
+const whoopBowl = scaleCourseGates(
+  whoopBowlFull,
+  COURSE_SCALE.TINY,
+  [_bowlCentroid[0], _bowlCentroid[1], 0],
+);
+
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
@@ -212,4 +250,47 @@ export const BUNDLED_CHALLENGES = [
     tiers: { gold: 14000, silver: 19000, bronze: 26000 },
     course: { schema: 1, name: 'Cliff Dive', gates: cliffDive },
   },
+  {
+    id: 'whoop-bowl',
+    category: 'beginner',
+    description: 'Tiny-whoop indoor track — a tight 1:4-scale figure-8 sized for sub-100 mm micros. Pick a whoop (micro_whoop / air65 / cinelog35).',
+    tiers: { gold: 10000, silver: 14000, bronze: 18000 },
+    course: { schema: 1, name: 'Whoop Bowl', gates: whoopBowl },
+  },
 ];
+
+// ---------------------------------------------------------------------------
+// Drone-class hint: which challenges suit a tiny (sub-100 mm) drone, so the UI
+// can SUGGEST (never force) the tiny course when such a drone is active.
+// ---------------------------------------------------------------------------
+
+/// Drone library keys in the sub-100 mm / cinewhoop class that race best on a
+/// tiny-scale course. Used by the picker to surface a soft hint; the pilot is
+/// always free to fly any course on any drone.
+export const TINY_DRONE_KEYS = ['micro_whoop', 'air65', 'cinelog35'];
+
+/// Wheelbase ceiling (m) for "tiny" class. Catches whoop/cinewhoop frames
+/// (air65 65 mm, micro_whoop 65 mm, cinelog35 142 mm) while excluding 5"
+/// freestyle/race quads (≥ 0.22 m). Display names are not stable keys, so the
+/// wheelbase is the reliable discriminator at runtime.
+export const TINY_WHEELBASE_MAX_M = 0.15;
+
+/// True if a drone is in the sub-100 mm / cinewhoop class that should be steered
+/// toward the tiny course. Accepts either a library key string (matched against
+/// TINY_DRONE_KEYS, case-insensitive) or a drone config object (matched on its
+/// frame wheelbase against TINY_WHEELBASE_MAX_M). The pilot is never forced —
+/// this only drives a soft UI hint.
+export function isTinyDrone(droneOrKey) {
+  if (typeof droneOrKey === 'string') {
+    return TINY_DRONE_KEYS.includes(droneOrKey.toLowerCase());
+  }
+  if (droneOrKey && typeof droneOrKey === 'object') {
+    const wb = droneOrKey.frame?.wheelbase_m ?? droneOrKey.wheelbase_m;
+    return Number.isFinite(wb) && wb > 0 && wb <= TINY_WHEELBASE_MAX_M;
+  }
+  return false;
+}
+
+/// The bundled challenge id for the tiny-whoop course (the one to suggest for a
+/// tiny drone). Kept as a named export so callers don't hard-code the string.
+export const TINY_COURSE_ID = 'whoop-bowl';

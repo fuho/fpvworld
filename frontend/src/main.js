@@ -435,6 +435,9 @@ async function main() {
   window.fpvGhost = ghost;
   window.fpvRace = race;
   window.fpvCourseViz = courseViz; // race-course guide overlay (toggleCourseViz action)
+  // Active drone config getter — the course picker reads this to softly SUGGEST
+  // (never force) the tiny-whoop course when a sub-100 mm class drone is flying.
+  window.fpvActiveDrone = () => getDroneConfig(getActiveDroneId()) || null;
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
 
