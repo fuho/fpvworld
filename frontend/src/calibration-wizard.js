@@ -17,6 +17,8 @@
 //   closeCalibrationWizard()
 //   isCalibrationWizardOpen()
 
+import { valueToColor, escapeHtml } from './controller-mapping.js';
+
 const WIZARD_STEPS = ['throttle', 'yaw', 'pitch', 'roll', 'arm_button'];
 const DETECTION_WINDOW_MS = 2000;
 // Axis must show variance above this threshold to be auto-detected (ignores
@@ -60,21 +62,6 @@ let stepStartMs = 0;
 let detectedOk = false;     // true once the axis/button has been found
 
 // ---- DOM helpers ------------------------------------------------------------
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-function valueToColor(val) {
-  const t = (val + 1) / 2;
-  const u = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
-  const [r, g, b] = t < 0.5
-    ? [0, Math.round(255 * u), Math.round(255 * (1 - u))]
-    : [Math.round(255 * u), Math.round(255 * (1 - u)), 0];
-  return `rgb(${r},${g},${b})`;
-}
 
 let stylesInjected = false;
 function injectStyles() {

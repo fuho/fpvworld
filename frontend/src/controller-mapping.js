@@ -533,12 +533,6 @@ export function valueToColor(val) {
   return `rgb(${r},${g},${b})`;
 }
 
-export function destroyControllerPanel() {
-  if (panelEl) {
-    panelEl.innerHTML = '';
-  }
-}
-
 export function showNoController() {
   let panel = document.getElementById('controller-panel');
   if (!panel) {
@@ -557,7 +551,7 @@ export function showNoController() {
   chromeControllerPanel(panel);
 }
 
-function escapeHtml(str) {
+export function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
   return div.innerHTML;
