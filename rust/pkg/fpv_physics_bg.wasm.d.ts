@@ -27,6 +27,7 @@ export const wasmsimulation_remove_controller: (a: number, b: number) => number;
 export const wasmsimulation_remove_drone: (a: number, b: number) => number;
 export const wasmsimulation_repair_drone: (a: number, b: number) => [number, number];
 export const wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
+export const wasmsimulation_sample_height: (a: number, b: number, c: number) => number;
 export const wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
 export const wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];

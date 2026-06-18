@@ -332,6 +332,15 @@ export function cycleTips(tips, tipsEl, intervalMs = 6000) {
   return () => clearInterval(id);
 }
 
+/// Null-safe tips initialiser: sets the first tip text and starts the cycle.
+/// Returns a cleanup function (or no-op). Safe when tipsEl is null (element
+/// not found) or when tips is empty — exported for unit tests.
+export function applyTipsToEl(tipsEl, tips) {
+  if (!tipsEl || !tips || tips.length === 0) return () => {};
+  tipsEl.textContent = tips[0];
+  return cycleTips(tips, tipsEl);
+}
+
 function _destroyOverlay() {
   if (_tipInterval) { _tipInterval(); _tipInterval = null; }
   if (_overlayEl && _overlayEl.parentNode) {
@@ -388,10 +397,7 @@ function _buildOverlay(stage) {
   // Tips cycle — rotate through all tips every 6 s while overlay is active.
   if (_tipInterval) { _tipInterval(); _tipInterval = null; }
   const tipsEl = el.querySelector('#tr-tips');
-  if (stage.tips && stage.tips.length > 0) {
-    tipsEl.textContent = stage.tips[0];
-    _tipInterval = cycleTips(stage.tips, tipsEl);
-  }
+  _tipInterval = applyTipsToEl(tipsEl, stage.tips);
 
   el.querySelector('.tr-quit').addEventListener('click', () => {
     stopTraining();

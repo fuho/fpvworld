@@ -7,8 +7,12 @@
 //   hideFinishScreen()
 //
 // result shape:
-//   { lapMs, isBest, deltaMs|null, mode, lapCount, leaderboard: Entry[] }
+//   { lapMs, isBest, deltaMs|null, mode, lapCount, leaderboard: Entry[],
+//     splits?: { current: number[], pb: number[] } }
 // Each Entry: { name, lapMs }
+// splits.current: cumulative gate times (ms) for the completed lap
+// splits.pb:      cumulative gate times (ms) from the previous personal best
+//                 (omit or pass null/undefined when no PB exists)
 
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
@@ -39,6 +43,11 @@ const MAX_LB_ROWS = 3;
  *   courseCtx  {object|undefined} Course context for Retry/Next buttons:
  *                                 { courseName, gates, modeConfig, tiers }
  *                                 If omitted, Retry/Next buttons are not shown.
+ *   splits     {object|undefined} Per-sector split data for comparison display:
+ *                                 { current: number[], pb: number[] }
+ *                                 current = cumulative gate times (ms) for this lap
+ *                                 pb      = cumulative gate times (ms) from prior PB
+ *                                 Omit (or pass falsy) when no PB exists.
  * @param {Function} onDismiss  Called once when the overlay is dismissed (Continue path).
  */
 export function showFinishScreen(result, onDismiss) {
@@ -93,6 +102,47 @@ function _cleanup(onDismiss) {
   if (typeof onDismiss === 'function') onDismiss();
 }
 
+// ---------------------------------------------------------------------------
+// Sector split helpers (pure — no DOM access, fully testable)
+// ---------------------------------------------------------------------------
+
+/**
+ * Compute per-sector display data from cumulative split arrays.
+ *
+ * Each entry in the returned array corresponds to one sector (gate-to-gate
+ * interval). Sector i occupies the time between gate i−1 and gate i; sector 0
+ * is from the start line to gate 1.
+ *
+ * @param {number[]} current  Cumulative ms at each gate for the completed lap.
+ * @param {number[]} pb       Cumulative ms at each gate for the personal best.
+ * @returns {{ sector: number, sectorMs: number, deltaMs: number, faster: boolean }[]}
+ *          Empty array when the sector arrays are incompatible or degenerate.
+ */
+export function computeSectorDeltas(current, pb) {
+  if (!Array.isArray(current) || !Array.isArray(pb)) return [];
+  if (current.length === 0 || pb.length === 0) return [];
+  if (current.length !== pb.length) return [];
+  return current.map((cumulMs, i) => {
+    const sectorMs  = i === 0 ? cumulMs : cumulMs - current[i - 1];
+    const pbSectorMs = i === 0 ? pb[0]  : pb[i]   - pb[i - 1];
+    const deltaMs   = sectorMs - pbSectorMs;
+    return { sector: i + 1, sectorMs, deltaMs, faster: deltaMs < 0 };
+  });
+}
+
+/**
+ * Format a single sector delta row label.
+ * e.g. "S1: 2.345  -0.123"
+ *
+ * @param {{ sector: number, sectorMs: number, deltaMs: number }} row
+ * @returns {string}
+ */
+export function formatSectorDeltaRow(row) {
+  const t     = formatLapTime(row.sectorMs);
+  const delta = formatSplitDelta(row.deltaMs);
+  return `S${row.sector}: ${t}  ${delta}`;
+}
+
 /** Map internal RaceMode values to human-readable labels. */
 function _modeLabel(mode, lapCount) {
   switch (mode) {
@@ -111,7 +161,7 @@ function _modeLabel(mode, lapCount) {
  * @returns {HTMLElement}
  */
 function _buildOverlay(result, onDismiss) {
-  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx } = result;
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx, splits } = result;
 
   const el = document.createElement('div');
   el.id = 'finish-screen';
@@ -236,6 +286,55 @@ function _buildOverlay(result, onDismiss) {
     }
   }
 
+  // --- Per-sector split deltas vs PB (only shown when both current + pb splits exist
+  //     and have the same sector count — hidden when no PB or layout mismatch) ---
+  const sectorSection = document.createElement('div');
+  if (!dnf && splits && Array.isArray(splits.current) && Array.isArray(splits.pb)) {
+    const sectorRows = computeSectorDeltas(splits.current, splits.pb);
+    if (sectorRows.length > 0) {
+      Object.assign(sectorSection.style, {
+        marginBottom: '18px',
+        textAlign: 'left',
+      });
+      const sectorHeader = document.createElement('div');
+      sectorHeader.textContent = 'SECTOR SPLITS';
+      Object.assign(sectorHeader.style, {
+        color: '#7a9cc2',
+        fontSize: '11px',
+        letterSpacing: '0.15em',
+        marginBottom: '5px',
+      });
+      sectorSection.appendChild(sectorHeader);
+
+      sectorRows.forEach((row) => {
+        const rowEl = document.createElement('div');
+        const t      = formatLapTime(row.sectorMs);
+        const delta  = formatSplitDelta(row.deltaMs);
+        const deltaColor = row.faster ? '#00ff88' : (row.deltaMs > 0 ? '#ff4455' : '#7a9cc2');
+        // Build row safely without innerHTML to avoid XSS.
+        const label = document.createElement('span');
+        label.textContent = `S${row.sector}: ${t}  `;
+        Object.assign(label.style, {
+          color: '#cfe3ff',
+          fontFamily: '"Courier New", monospace',
+        });
+        const deltaSpan = document.createElement('span');
+        deltaSpan.textContent = delta;
+        Object.assign(deltaSpan.style, {
+          color: deltaColor,
+          fontFamily: '"Courier New", monospace',
+        });
+        Object.assign(rowEl.style, {
+          fontSize: '13px',
+          lineHeight: '1.7',
+        });
+        rowEl.appendChild(label);
+        rowEl.appendChild(deltaSpan);
+        sectorSection.appendChild(rowEl);
+      });
+    }
+  }
+
   // --- Leaderboard (up to MAX_LB_ROWS rows) ---
   const lbSection = document.createElement('div');
   const rows = leaderboard.slice(0, MAX_LB_ROWS);
@@ -354,6 +453,7 @@ function _buildOverlay(result, onDismiss) {
   el.appendChild(timeDiv);
   el.appendChild(deltaDiv);
   if (medalDiv.childNodes.length > 0 || medalDiv.textContent) el.appendChild(medalDiv);
+  if (sectorSection.childNodes.length > 0) el.appendChild(sectorSection);
   if (rows.length > 0) el.appendChild(lbSection);
   el.appendChild(btnDiv);
   el.appendChild(hintDiv);

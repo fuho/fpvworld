@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { cycleTips } from './training.js';
+import { cycleTips, applyTipsToEl } from './training.js';
 
 describe('cycleTips', () => {
   beforeEach(() => {
@@ -76,5 +76,51 @@ describe('cycleTips', () => {
     expect(typeof cleanup).toBe('function');
     // Cleanup must be safely callable multiple times (idempotent clearInterval).
     expect(() => { cleanup(); cleanup(); }).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applyTipsToEl — null-guard for missing #tr-tips element
+// ---------------------------------------------------------------------------
+// These tests cover the defensive guard added to _buildOverlay: if the overlay
+// template ever lacks a #tr-tips element, applyTipsToEl (and therefore
+// _buildOverlay) must not throw.
+
+describe('applyTipsToEl', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('does not throw when tipsEl is null (element not found in overlay)', () => {
+    // This is the regression test for the training-tipsEl-null-guard fix.
+    // Before the fix, _buildOverlay would crash with
+    //   TypeError: Cannot set properties of null (setting 'textContent')
+    // when #tr-tips was absent from the overlay element.
+    expect(() => applyTipsToEl(null, ['tip one', 'tip two'])).not.toThrow();
+  });
+
+  it('returns a no-op cleanup when tipsEl is null', () => {
+    const cleanup = applyTipsToEl(null, ['tip one']);
+    expect(typeof cleanup).toBe('function');
+    expect(() => cleanup()).not.toThrow();
+  });
+
+  it('returns a no-op cleanup when tips array is empty', () => {
+    const el = { textContent: '' };
+    const cleanup = applyTipsToEl(el, []);
+    expect(typeof cleanup).toBe('function');
+    expect(el.textContent).toBe(''); // unchanged
+  });
+
+  it('sets first tip text when tipsEl and tips are both valid', () => {
+    const el = { textContent: '' };
+    applyTipsToEl(el, ['hello', 'world']);
+    expect(el.textContent).toBe('hello');
+  });
+
+  it('starts cycling when multiple tips and valid tipsEl provided', () => {
+    const el = { textContent: '' };
+    applyTipsToEl(el, ['a', 'b', 'c']);
+    vi.advanceTimersByTime(6000);
+    expect(el.textContent).toBe('b');
   });
 });

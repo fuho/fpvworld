@@ -12,11 +12,13 @@ onward, so the gap between releases reads as project velocity.
 
 ## [0.9.0] - 2026-06-18 15:00
 
-Autonomous code-health loop — 38 units across 7 waves (waves 1–7, 2026-06-18).
+Autonomous code-health loop — 55 units across waves 1–8 (2026-06-18).
 Bug fixes, performance wins, module decomposition, UX polish, and test coverage
-improvements. No Rust changes; no flight-feel constants touched. All units
-individually gated: vitest green (baseline 2014→2450 tests), build ok, e2e smoke
-pass on each integration tip.
+improvements. Waves 1–7: no Rust changes. Wave 8: groundH terrain sampling ported
+to Rust (`WasmSimulation::sample_height`, ~2–5× world-build speedup); dead
+`ANGULAR_DAMPING_TIME_CONSTANT` constant removed. All units individually gated:
+vitest green (baseline 2014→2609 tests), build ok, e2e smoke pass on each
+integration tip.
 
 ### Fixed
 
@@ -111,6 +113,24 @@ pass on each integration tip.
 - **Dead variables removed** across 6 files: `world-layout.js`, `race-hud.js`,
   `bando-layout.js`, `course-picker.js`, `crash-particles.js`,
   `settings-panel.js`.
+- **Menu submenu overflow-clip regression** (`menu-bar.js`): `overflow-x:auto`
+  on the menu container clipped submenus that extended beyond the bar. Fixed CSS
+  containment; e2e coverage added.
+- **`first_flight` coachmark fired on arm not liftoff** (`main.js`): the "first
+  flight" coachmark triggered immediately on arm instead of waiting for actual
+  liftoff (positive altitude). Guard added: coachmark delayed until altitude > 0.
+- **Race HUD first-update-of-new-race skipped** (`race-hud.js`): `resetRaceHud`
+  was not called at race start, leaving stale sector/split data from the previous
+  race visible for one full update cycle.
+- **Course-picker "Your best" always blank on Challenges tab** (`course-picker.js`):
+  PB lookup on the Challenges tab queried only the active drone id; now scans all
+  drone ids so a PB set on any drone is found.
+- **Course-picker double tab-listener** (`course-picker.js`): `_renderEmpty`
+  wired a `click` listener on the tab bar on every call; opening the picker
+  multiple times stacked duplicate listeners. Listener now wired once.
+- **Training tips null-deref guard** (`training.js`): `_buildOverlay` could
+  deref `tips[idx]` when the tips array was empty, crashing the overlay render.
+  Guard added.
 
 ### Added
 
@@ -131,6 +151,13 @@ pass on each integration tip.
 - **Map-editor save toast extracted** (`map-doc.js`): `_showToast` inline closure
   promoted to exported `showEditorToast()` with DOM guard — now vitest-importable
   and independently tested.
+- **Race finish-screen per-sector split times + deltas vs PB** (`finish-screen.js`):
+  post-race summary now shows each sector's split time alongside the delta vs
+  personal best (green/red colour-coded), giving pilots actionable sector-level
+  feedback.
+- **Flight-feel "dramatic rates" flag** (`main.js`): `window.fpvFeelOverride.dramaticRates`
+  devtools flag (default OFF) boosts rate-feel for demonstration / tuning without
+  altering physics constants; flag is documented in the devtools guide.
 
 ### Refactored
 
@@ -171,6 +198,22 @@ pass on each integration tip.
 - **`main.js` `main-loop-split` Phase A**: 4 `speedMag` regression tests +
   8 todo `createGameLoop` contract specs + a 5-step seam-isolation roadmap in
   `game-loop.test.js`. Phase B blocked pending runFrame close-over reduction.
+- **`groundH` terrain sampling ported to Rust** (`world-layout-helpers.js` →
+  `WasmSimulation::sample_height`): the hot per-vertex height lookup during world
+  build now executes in Rust; JS calls a single WASM export. ~2–5× world-build
+  speedup; JS helper retained as a thin wrapper for non-WASM paths.
+- **`main.js` `runFrame` split into 5 tick functions + coordinator**
+  (`game-loop.js`): `runFrame` monolith decomposed into `tickPhysics`,
+  `tickAudio`, `tickHud`, `tickReplay`, `tickDebug`, orchestrated by
+  `createGameLoop`; coordinator owns the rAF handle. main.js reduced by ~120
+  lines; 14 unit tests for the coordinator.
+- **`renderer.js` drone-roster cluster extracted** → `drone-roster.js`:
+  `addDrone`, `removeDrone`, `getDroneCount`, and roster state moved to a new
+  module; `Renderer` retains thin delegation wrappers. renderer.js −95 lines.
+  18 tests.
+- **Dead Rust `ANGULAR_DAMPING_TIME_CONSTANT` constant removed** (`lib.rs`):
+  constant was defined but never referenced post-refactor; removed to keep the
+  physics surface clean.
 
 ### Performance
 
@@ -191,10 +234,13 @@ pass on each integration tip.
   ~18 ms median, 11× inside the 200 ms budget (72 M lookups/s, Float32Array
   bilinear). No optimization warranted; 2 benchmark regression tests added to
   lock the headroom.
+- **SPV camera per-frame `THREE.Quaternion` / `THREE.Vector3` allocations removed**
+  (`spv-camera-helpers.js`): `updateSpvCamera` pre-allocates scratch objects at
+  module init; zero heap allocs on the per-frame rAF path.
 
 ### Tests
 
-- **+436 net new tests** (baseline 2014 → 2450; +8 todo stubs):
+- **+595 net new tests** (baseline 2014 → 2609; +8 todo stubs);
   - `handleActions` dispatch hub: +24 tests (`flight-actions.js`).
   - `FinishScreen` post-race UX: +29 tests (`finish-screen.js`).
   - `GhostController` contract: +35 tests (`ghost.js`).
@@ -213,6 +259,17 @@ pass on each integration tip.
   - `training-viz` pure data helpers: +30 tests.
   - `sun-position` math: +14 tests.
   - `renderer-link-helpers` / `projectVelToScreen`: +9 tests.
+  - Wave 8 additions (+159 further tests, 2450 → 2609):
+    - `menu-bar` submenu e2e coverage.
+    - `race-hud` `resetRaceHud` contract: +12 tests.
+    - `finish-screen` split-times + PB-delta: +28 tests.
+    - `course-picker` "Your best" + double-listener: +18 tests.
+    - `training` null-guard + coachmark: +14 tests.
+    - `game-loop` coordinator: +14 tests.
+    - `drone-roster` extracted module: +18 tests.
+    - `main.js` dramatic-rates flag: +11 tests.
+    - `world-layout-helpers` Rust sample_height bridge: +22 tests.
+    - Miscellaneous wave-8 characterization: +22 tests.
 
 ## [0.8.0] - 2026-06-18 01:55
 

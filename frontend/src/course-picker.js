@@ -15,7 +15,7 @@ import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { loadLeaderboard, getPersonalBest } from './leaderboard.js';
+import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
 import { MEDAL_GLYPH, medalFor } from './training.js';
 import { formatLapTime } from './race.js';
 
@@ -195,7 +195,7 @@ function _renderChallenges(onStart, tabBarHTML) {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
-    const pb = getPersonalBest(board, c.course.name, RaceMode.TIME_TRIAL, '');
+    const pb = getBestEntryForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
     const pbLine = _buildPbLine(pb, c.tiers);
     // PB may be keyed to any drone — scan all keys for this course.
     const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
@@ -421,16 +421,11 @@ function _renderEmpty(tabBarHTML, onStart) {
   `;
   _styleInputs(panelEl);
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  // Re-wire tab buttons since innerHTML was replaced
-  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
-    activeTab = 'challenges';
-    _render(onStart);
-  });
-  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
-    activeTab = 'mycourses';
-    _render(onStart);
-  });
+  // Tab-button listeners are intentionally NOT wired here.
+  // _render() always calls _renderEmpty (via _renderMyCourses) and then
+  // immediately wires the tab listeners itself (lines 163-170), so adding
+  // them here too would register each button twice — causing every tab click
+  // to fire _render twice and double-invoke loadLeaderboard/loadCourses.
 }
 
 /** Apply shared input/button/select styles (matches gate-editor.js look). */

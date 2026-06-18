@@ -201,6 +201,12 @@ export function initMenuBar() {
   const bar = document.createElement('div');
   bar.id = 'menu-bar';
 
+  // Inner scrollable row: contains only the button groups (not the dropdowns).
+  // overflow-x:auto here lets narrow viewports scroll the buttons without
+  // creating a clipping context that hides the absolutely-positioned submenus.
+  const inner = document.createElement('div');
+  inner.id = 'menu-bar-inner';
+
   for (const group of MENU) {
     const wrap = document.createElement('div');
     wrap.className = 'menu-group-wrap';
@@ -209,8 +215,12 @@ export function initMenuBar() {
     btn.className = 'menu-group';
     btn.textContent = group.title;
 
+    // Dropdown is appended to #menu-bar (position:fixed), NOT to .menu-group-wrap,
+    // so it is never clipped by #menu-bar-inner's overflow scroll container.
+    // Its left position is set dynamically via getBoundingClientRect on open.
     const dropdown = document.createElement('div');
     dropdown.className = 'menu-dropdown';
+    dropdown.dataset.group = group.title;
 
     for (const item of group.items) {
       const row = document.createElement('button');
@@ -229,6 +239,9 @@ export function initMenuBar() {
         if (item.href) window.open(item.href, '_blank', 'noopener');
         else if (item.onClick) item.onClick();
         else triggerAction(item.action);
+        // Close the submenu after the item fires (stopPropagation prevents the
+        // document-level closeAll listener from firing, so we call it explicitly).
+        closeAll();
         // The effect lands on the next frame; refresh the ✓ shortly after.
         setTimeout(() => refreshChecks(dropdown), 80);
       });
@@ -240,6 +253,10 @@ export function initMenuBar() {
       const wasOpen = dropdown.classList.contains('open');
       closeAll();
       if (!wasOpen) {
+        // Position the dropdown flush under the trigger button using its
+        // viewport-relative rect (works even when #menu-bar-inner is scrolled).
+        const rect = btn.getBoundingClientRect();
+        dropdown.style.left = `${rect.left}px`;
         dropdown.classList.add('open');
         btn.classList.add('active');
         refreshChecks(dropdown);
@@ -247,10 +264,12 @@ export function initMenuBar() {
     });
 
     wrap.appendChild(btn);
-    wrap.appendChild(dropdown);
-    bar.appendChild(wrap);
+    inner.appendChild(wrap);
+    // Dropdown lives in bar (not inner) to escape the overflow scroll context.
+    bar.appendChild(dropdown);
   }
 
+  bar.appendChild(inner);
   document.body.appendChild(bar);
   document.addEventListener('click', closeAll);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });

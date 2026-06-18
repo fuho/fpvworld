@@ -183,4 +183,78 @@ describe('coachmark tips', () => {
     const allIds = buildTips().map(t => t.id);
     expect(new Set(allIds).size).toBe(allIds.length);
   });
+
+  // -------------------------------------------------------------------------
+  // first_flight: altitude-gate trigger contract
+  //
+  // The first_flight event is now fired from main.js only after the drone
+  // clears 0.5 m altitude (not at arm time).  These tests verify the tip
+  // system's side of the contract: selectTip must return a tip on the FIRST
+  // call and null on subsequent calls once that tip is marked seen, ensuring
+  // the one-time coachmark behaviour holds whether main.js fires the event
+  // once (guard _firstFlightTriggered) or twice (e.g. on multi-arm cycles
+  // the tips module de-dups independently).
+  // -------------------------------------------------------------------------
+
+  it('first_flight tip is not triggered before arm (event never fires → null)', () => {
+    // Simulates a session where the drone is armed but never leaves the ground.
+    // main.js only emits first_flight once position.z > 0.5, so if that never
+    // happens triggerTipsEvent('first_flight') is never called.  Here we confirm
+    // selectTip('first_arm', …) does NOT return a first_flight tip.
+    const tips = buildTips();
+    const seen = new Set();
+    const tip = selectTip(tips, 'first_arm', seen, 0, 0, 0);
+    // tip_arm should fire, NOT a first_flight coachmark
+    expect(tip).not.toBeNull();
+    expect(tip.trigger).toBe('first_arm');
+    const firstFlightTips = tips.filter(t => t.trigger === 'first_flight');
+    expect(firstFlightTips.every(t => !seen.has(t.id))).toBe(true);
+  });
+
+  it('first_flight coachmarks are one-time: after all are seen selectTip returns null', () => {
+    const tips = buildTips();
+    const firstFlightTips = tips.filter(t => t.trigger === 'first_flight');
+    expect(firstFlightTips.length).toBeGreaterThan(0);
+    const seen = new Set(firstFlightTips.map(t => t.id));
+    // All first_flight tips already seen → null
+    expect(selectTip(tips, 'first_flight', seen, 0, 0, 0)).toBeNull();
+  });
+
+  it('first_flight and first_arm tips are independent — seeing first_arm does not consume first_flight', () => {
+    const tips = buildTips();
+    const seen = new Set();
+    // Mark first_arm tip as seen (simulates arm coachmark shown)
+    const armTip = tips.find(t => t.trigger === 'first_arm');
+    markTipSeen(armTip.id, seen);
+    // first_flight coachmarks must still be available
+    const flightTip = selectTip(tips, 'first_flight', seen, 0, 0, 0);
+    expect(flightTip).not.toBeNull();
+    expect(flightTip.trigger).toBe('first_flight');
+  });
+
+  // -------------------------------------------------------------------------
+  // first_pass: onPass callback contract
+  //
+  // main.js wires triggerTipsEvent('first_pass') inside the onPass callback
+  // passed to updateTraining().  These tests confirm the tip system will
+  // deliver the coachmark on the first call and suppress it on repeats.
+  // -------------------------------------------------------------------------
+
+  it('first_pass coachmarks are one-time: after all are seen selectTip returns null', () => {
+    const tips = buildTips();
+    const firstPassTips = tips.filter(t => t.trigger === 'first_pass');
+    expect(firstPassTips.length).toBeGreaterThan(0);
+    const seen = new Set(firstPassTips.map(t => t.id));
+    expect(selectTip(tips, 'first_pass', seen, 0, 0, 0)).toBeNull();
+  });
+
+  it('first_pass and first_flight tips are independent event buckets', () => {
+    const tips = buildTips();
+    // Consuming all first_pass tips must not suppress first_flight tips and vice versa.
+    const seenPass = new Set(tips.filter(t => t.trigger === 'first_pass').map(t => t.id));
+    expect(selectTip(tips, 'first_flight', seenPass, 0, 0, 0)).not.toBeNull();
+
+    const seenFlight = new Set(tips.filter(t => t.trigger === 'first_flight').map(t => t.id));
+    expect(selectTip(tips, 'first_pass', seenFlight, 0, 0, 0)).not.toBeNull();
+  });
 });

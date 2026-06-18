@@ -10,6 +10,19 @@
 
 import * as THREE from 'three';
 
+// ─── Module-level scratch objects (eliminate per-frame heap allocations) ──────
+//
+// updateSpvForward allocated a new Quaternion + Vector3 every call (~60 Hz).
+// computeSpvCameraPosition allocated a new Vector3 every call.
+// updateSpvCamera allocated a new Vector3 for the camera target every call.
+//
+// These scratch objects are reused across calls. Each is used only within its
+// own synchronous call path — no aliasing risk.
+const _scratchQ = new THREE.Quaternion();
+const _scratchFwd = new THREE.Vector3();
+const _scratchCamPhys = new THREE.Vector3();
+const _scratchCamThree = new THREE.Vector3();
+
 /**
  * Minimum chase distance in Three.js world units so the camera never sits
  * inside the ground cover on very small (true-scale) drones.
@@ -37,11 +50,11 @@ export function computeSpvDroneSize(wheelbase_m, renderScale) {
  */
 export function updateSpvForward(spvForward, orientation) {
   const { x, y, z, w } = orientation;
-  const physicsQ = new THREE.Quaternion(x, y, z, w);
-  const fwd = new THREE.Vector3(0, 1, 0).applyQuaternion(physicsQ);
-  fwd.z = 0; // project onto horizontal plane (physics z = up)
-  if (fwd.lengthSq() > 1e-4) {
-    spvForward.copy(fwd.normalize());
+  _scratchQ.set(x, y, z, w);
+  _scratchFwd.set(0, 1, 0).applyQuaternion(_scratchQ);
+  _scratchFwd.z = 0; // project onto horizontal plane (physics z = up)
+  if (_scratchFwd.lengthSq() > 1e-4) {
+    spvForward.copy(_scratchFwd.normalize());
   }
   return spvForward;
 }
@@ -55,10 +68,10 @@ export function updateSpvForward(spvForward, orientation) {
  * @param {{ x: number, y: number, z: number }} position - drone physics position
  * @param {THREE.Vector3} forward - yaw-only forward unit vector
  * @param {number} droneSize - chase distance (from computeSpvDroneSize)
- * @returns {THREE.Vector3} camera position in physics coords
+ * @returns {THREE.Vector3} camera position in physics coords (scratch — consume synchronously)
  */
 export function computeSpvCameraPosition(position, forward, droneSize) {
-  return new THREE.Vector3(
+  return _scratchCamPhys.set(
     position.x - forward.x * droneSize * 2,
     position.y - forward.y * droneSize * 2,
     position.z + droneSize,
@@ -104,8 +117,8 @@ export function updateSpvCamera(
   const droneSize = computeSpvDroneSize(wheelbase_m, renderScale);
   updateSpvForward(spvForward, orientation);
   const camPhys = computeSpvCameraPosition(dronePosition, spvForward, droneSize);
-  const camThree = physicsVecToThreeLocal(camPhys, new THREE.Vector3());
-  spvCam.position.lerp(camThree, 0.15);
+  physicsVecToThreeLocal(camPhys, _scratchCamThree);
+  spvCam.position.lerp(_scratchCamThree, 0.15);
   spvCam.up.set(0, 1, 0);
   spvCam.lookAt(meshPosition);
 }
