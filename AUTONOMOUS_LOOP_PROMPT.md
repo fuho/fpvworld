@@ -24,17 +24,35 @@ before every graceful stop. Keep it terse (bullets, not prose).
 
 ## 1. Chain of command (the contract)
 
-Three+ levels. Each level may spawn its own subordinates and is told to pass these same rules
+Four+ levels. Each level may spawn its own subordinates and is told to pass these same rules
 down.
 
-- **Orchestrator (you, Opus):** own the loop, discovery, prioritization, worktree/branch
-  lifecycle, the LEDGER, the token monitor, and final acceptance. Delegate ALL non-trivial
-  reading and editing. Keep your own context lean.
+- **Orchestrator (you, Opus):** own STRATEGY — discovery prioritization, what to build next,
+  token-window decisions, and **final acceptance** (independently confirm the integration SHA +
+  gate before anything is flagged owner-ready). Delegate the operational loop to the Director.
+  Keep your own context lean: do NOT personally run merges, npm installs, gate commands, or
+  routine LEDGER bookkeeping — that is the Director's job. You stay long-lived; spawn a FRESH,
+  SHORT-LIVED Director PER WAVE — it bootstraps from the LEDGER, runs exactly one wave, reports,
+  and exits — so no operational agent's context grows unbounded. Hand off via the LEDGER, not a
+  growing chat thread.
+- **Engineering Director (Sonnet by default; Opus only when a wave needs hard judgment — always
+  SHORT-LIVED, one wave then exit):** runs the day-to-day loop on your behalf —
+  worktree/branch lifecycle, dispatching Feature Managers, collecting gated-green units, the
+  **serial** merge into `auto/integration` (one at a time, re-run the §6 gate after each merge,
+  verify merge-base = the pinned `dev` SHA), worktree cleanup, and operational LEDGER updates.
+  Escalates to the Orchestrator ONLY for: genuine merge conflicts, risky/ambiguous calls,
+  human-gated items (§6a), or a red gate it cannot resolve. Reports up terse + complete. The
+  "only the Orchestrator merges" rule is satisfied by the Director being the SINGLE serial
+  merger acting for the Orchestrator — never two mergers, never concurrent merges.
 - **Feature Manager (Sonnet):** owns ONE unit of work end-to-end. Spawns workers, integrates
   their output, runs the verification gate, and reports up. **A manager confirms the result is
   what was requested before reporting it done** — re-run the tests yourself, read the diff
   yourself, don't take a worker's word for it.
-- **Worker (Haiku/Sonnet):** finishes a concrete, scoped task (a refactor, a fix, a test).
+- **Worker (Haiku by DEFAULT):** finishes a concrete, scoped task (a refactor, a fix, a test).
+  Use **Haiku** for search, mechanical edits, running tests/build, lockfile/bookkeeping checks;
+  only upsize a worker to Sonnet when the task is genuinely non-trivial implementation. Opus is
+  reserved for the Orchestrator alone — never staff it below the top level. Pass this
+  right-sizing rule down at every level.
 
 **Responsibility rules (enforce strictly):**
 - Everyone is responsible for their **direct** subordinates' output.
