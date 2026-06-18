@@ -159,7 +159,13 @@ export function createDebugView(canvas) {
    */
   function initDrone(config) {
     while (droneGroup.children.length > 0) {
-      droneGroup.remove(droneGroup.children[0]);
+      const child = droneGroup.children[0];
+      // Release GPU resources before detaching. Without this, every config
+      // switch leaks the prior build's geometries/materials (matching the
+      // dispose-on-remove convention used elsewhere in renderer.js).
+      child.geometry?.dispose();
+      child.material?.dispose();
+      droneGroup.remove(child);
     }
     motorCylinders = [];
     propDiscs = [];
