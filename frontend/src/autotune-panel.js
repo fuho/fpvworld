@@ -10,6 +10,13 @@ import { analyzeFrames, AXES } from './autotune.js';
 import { saveNewTune } from './tune-store.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { sampleCurve, maxRateDegS } from './rate-curve.js';
+
+// Rate-curve graph constants (mirrored from tuning-panel.js Q6).
+const AXIS_COLORS = { roll: '#ff5252', pitch: '#4caf50', yaw: '#42a5f5' };
+const RATE_GRAPH_W = 300;
+const RATE_GRAPH_H = 140;
+const AXES_LIST = ['roll', 'pitch', 'yaw'];
 
 let panelEl = null;
 let visible = false;
@@ -104,6 +111,8 @@ function render() {
   }
 
   panelEl.innerHTML = html;
+  // Draw the rate-curve graph after innerHTML is set (canvas must exist in DOM).
+  if (!report) drawAutotuneRateGraph();
   wire();
 }
 
@@ -213,6 +222,17 @@ function renderCurrentConfig() {
   }
   html += '</table>';
 
+  // Rate-curve graph — same DPR-scaled canvas pattern as tuning-panel.js Q6.
+  // Drawn after innerHTML is assigned (drawAutotuneRateGraph reads the canvas by id).
+  html += '<div class="panel-section-title" style="margin-top:6px;">RATE CURVE</div>';
+  html += '<div class="config-row" style="gap:10px;font-size:11px;">';
+  html += '<span style="color:' + AXIS_COLORS.roll + '">— roll</span>';
+  html += '<span style="color:' + AXIS_COLORS.pitch + '">— pitch</span>';
+  html += '<span style="color:' + AXIS_COLORS.yaw + '">— yaw</span>';
+  html += '</div>';
+  html += `<canvas id="autotune-rate-graph" width="${RATE_GRAPH_W}" height="${RATE_GRAPH_H}" `
+    + `style="width:${RATE_GRAPH_W}px;height:${RATE_GRAPH_H}px;display:block;"></canvas>`;
+
   // PID table.
   html += '<div class="at-axis-name" style="margin-top:4px;">PIDs</div>';
   html += '<table class="tuning-table"><tr><th></th><th>P</th><th>I</th><th>D</th><th>FF</th></tr>';
@@ -223,6 +243,93 @@ function renderCurrentConfig() {
   }
   html += '</table></div>';
   return html;
+}
+
+// Draw the rate-curve graph into #autotune-rate-graph (DPR-scaled canvas).
+// Mirrors drawRateGraph from tuning-panel.js — reads rates from ctx.getConfig()
+// rather than live DOM inputs (this section is read-only in the Autotune panel).
+// Guards every access: missing ctx / getConfig / canvas degrades gracefully.
+function drawAutotuneRateGraph() {
+  // Guard ctx before touching the canvas so callers with null ctx are clean.
+  if (!ctx || typeof ctx.getConfig !== 'function') return;
+
+  const canvas = panelEl && panelEl.querySelector('#autotune-rate-graph');
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  const g = canvas.getContext('2d');
+  if (!g) return;
+
+  // Build per-axis cfg objects from the current config.
+  let cfgByAxis;
+  try {
+    if (!ctx || typeof ctx.getConfig !== 'function') return;
+    const config = ctx.getConfig();
+    const fc = config && config.fc;
+    if (!fc || !fc.rates) return;
+    cfgByAxis = {};
+    for (const axis of AXES_LIST) {
+      const r = (fc.rates[axis]) || {};
+      cfgByAxis[axis] = {
+        curve: r.curve || 'actual',
+        rc_rate: Number(r.rc_rate) || 0,
+        rc_expo: Number(r.rc_expo) || 0,
+        super_rate: Number(r.super_rate) || 0,
+        quick_rates_rc_expo: r.quick_rates_rc_expo,
+      };
+    }
+  } catch (e) {
+    console.error('Autotune rate graph: could not read config:', e);
+    return;
+  }
+
+  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  if (canvas.width !== RATE_GRAPH_W * dpr) {
+    canvas.width = RATE_GRAPH_W * dpr;
+    canvas.height = RATE_GRAPH_H * dpr;
+  }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, RATE_GRAPH_W, RATE_GRAPH_H);
+
+  // Y range = max |rate| across all axes (min 100 so a zeroed curve still shows a scale).
+  let maxY = 100;
+  for (const axis of AXES_LIST) maxY = Math.max(maxY, maxRateDegS(cfgByAxis[axis]));
+
+  const padL = 6, padR = 6, padT = 6, padB = 14;
+  const plotW = RATE_GRAPH_W - padL - padR;
+  const plotH = RATE_GRAPH_H - padT - padB;
+  const xToPx = (x) => padL + ((x + 1) / 2) * plotW;
+  const yToPx = (y) => padT + (1 - (y + maxY) / (2 * maxY)) * plotH;
+
+  // Zero-line grid.
+  g.strokeStyle = 'rgba(255,255,255,0.18)';
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(xToPx(0), padT);
+  g.lineTo(xToPx(0), padT + plotH);
+  g.moveTo(padL, yToPx(0));
+  g.lineTo(padL + plotW, yToPx(0));
+  g.stroke();
+
+  // Scale labels.
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.font = '10px monospace';
+  g.fillText(`${Math.round(maxY)}°/s`, padL + 2, padT + 9);
+  g.fillText('-1', padL, RATE_GRAPH_H - 3);
+  g.fillText('+1', padL + plotW - 12, RATE_GRAPH_H - 3);
+
+  // Per-axis trace.
+  for (const axis of AXES_LIST) {
+    const pts = sampleCurve(cfgByAxis[axis], 81);
+    g.strokeStyle = AXIS_COLORS[axis];
+    g.lineWidth = 1.5;
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const px = xToPx(p.x);
+      const py = yToPx(p.y);
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    });
+    g.stroke();
+  }
 }
 
 function fmtCell(v) {

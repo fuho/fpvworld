@@ -325,3 +325,186 @@ describe('autotune-panel: graceful degradation — fc.rates or fc.pid missing', 
     expect(html).toContain('id="at-analyze"');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Rate-curve graph: new tests for the canvas section added to autotune-panel
+// ---------------------------------------------------------------------------
+
+describe('autotune-panel: rate-curve graph — canvas present in HTML', () => {
+  let html;
+
+  beforeEach(async () => {
+    ({ html } = await setupRender(makeCtx()));
+  });
+
+  it('renders the canvas element with id autotune-rate-graph', () => {
+    expect(html).toContain('id="autotune-rate-graph"');
+  });
+
+  it('canvas has width and height attributes matching RATE_GRAPH_W x RATE_GRAPH_H', () => {
+    expect(html).toContain('width="300"');
+    expect(html).toContain('height="140"');
+  });
+
+  it('renders the RATE CURVE section title', () => {
+    expect(html).toContain('RATE CURVE');
+  });
+
+  it('renders roll/pitch/yaw legend colour spans', () => {
+    // Axis legend colours are embedded as inline style attributes.
+    expect(html).toContain('#ff5252'); // roll
+    expect(html).toContain('#4caf50'); // pitch
+    expect(html).toContain('#42a5f5'); // yaw
+  });
+
+  it('renders "— roll", "— pitch", "— yaw" legend labels', () => {
+    expect(html).toContain('— roll');
+    expect(html).toContain('— pitch');
+    expect(html).toContain('— yaw');
+  });
+});
+
+describe('autotune-panel: rate-curve graph — canvas absent when config missing', () => {
+  it('does not render the canvas when ctx has no getConfig', async () => {
+    const ctx = {
+      applyConfig: vi.fn(),
+      getFrames: vi.fn(() => []),
+      runActiveTest: vi.fn(() => Promise.resolve([])),
+      getDroneName: vi.fn(() => 'TestDrone'),
+    };
+    const { html } = await setupRender(ctx);
+    expect(html).not.toContain('id="autotune-rate-graph"');
+    expect(html).not.toContain('RATE CURVE');
+  });
+
+  it('does not render the canvas when fc.rates is absent', async () => {
+    const ctx = makeCtx();
+    ctx.getConfig = vi.fn(() => ({
+      name: 'TestDrone',
+      fc: { pid: { roll:{p:45,i:80,d:30,ff:100}, pitch:{p:47,i:80,d:30,ff:100}, yaw:{p:40,i:80,d:0,ff:100} } },
+    }));
+    const { html } = await setupRender(ctx);
+    expect(html).not.toContain('id="autotune-rate-graph"');
+  });
+
+  it('does not render the canvas when getConfig throws', async () => {
+    const ctx = {
+      getConfig: vi.fn(() => { throw new Error('boom'); }),
+      applyConfig: vi.fn(),
+      getFrames: vi.fn(() => []),
+      runActiveTest: vi.fn(() => Promise.resolve([])),
+      getDroneName: vi.fn(() => 'TestDrone'),
+    };
+    const { html } = await setupRender(ctx);
+    expect(html).not.toContain('id="autotune-rate-graph"');
+    // Toolbar must still be present despite the error.
+    expect(html).toContain('id="at-analyze"');
+  });
+});
+
+describe('autotune-panel: drawAutotuneRateGraph — canvas drawing calls (unit)', () => {
+  // Build a minimal canvas mock with a 2D context spy so we can verify that
+  // drawing actually proceeds when a proper canvas is supplied.
+  function buildCanvasMock() {
+    const ctx2d = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fillText: vi.fn(),
+      // Properties assigned directly.
+      strokeStyle: '',
+      lineWidth: 0,
+      fillStyle: '',
+      font: '',
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => ctx2d),
+    };
+    return { canvas, ctx2d };
+  }
+
+  it('calls getContext and issues drawing calls when canvas and config are valid', async () => {
+    vi.resetModules();
+    applyMocks();
+    const { canvas, ctx2d } = buildCanvasMock();
+    const box = { value: '' };
+    let divCalls = 0;
+    const panelEl = makeEl('div');
+    panelEl.id = 'autotune-panel';
+    Object.defineProperty(panelEl, 'innerHTML', {
+      configurable: true,
+      get() { return box.value; },
+      set(v) { box.value = String(v); },
+    });
+    // Return the canvas mock for the #autotune-rate-graph query.
+    panelEl.querySelector = vi.fn((sel) => {
+      if (sel === '#autotune-rate-graph') return canvas;
+      // Return a plain stub for everything else (wire() queries).
+      return { value: '', disabled: false, textContent: '', style: {}, checked: false, addEventListener: vi.fn() };
+    });
+
+    global.document = {
+      createElement: vi.fn((tag) => {
+        if (tag === 'div') {
+          divCalls++;
+          return divCalls === 1 ? panelEl : makeEl('div');
+        }
+        return makeEl(tag);
+      }),
+      getElementById: vi.fn((id) => {
+        if (id === 'right-stack') return { appendChild: vi.fn() };
+        return null;
+      }),
+    };
+    global.window = { devicePixelRatio: 2, prompt: vi.fn(() => null) };
+    global.CSS = { escape: vi.fn(s => s) };
+
+    const { toggleAutotunePanel } = await import('./autotune-panel.js');
+    toggleAutotunePanel(makeCtx());
+
+    // getContext must have been called with '2d'.
+    expect(canvas.getContext).toHaveBeenCalledWith('2d');
+    // setTransform must have been called with DPR=2.
+    expect(ctx2d.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
+    // stroke() is called at least once for axes grid lines + 3 axis traces.
+    expect(ctx2d.stroke.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not call getContext when ctx is null', async () => {
+    vi.resetModules();
+    applyMocks();
+    const { canvas } = buildCanvasMock();
+    const box = { value: '' };
+    let divCalls = 0;
+    const panelEl = makeEl('div');
+    panelEl.id = 'autotune-panel';
+    Object.defineProperty(panelEl, 'innerHTML', {
+      configurable: true,
+      get() { return box.value; },
+      set(v) { box.value = String(v); },
+    });
+    panelEl.querySelector = vi.fn((sel) => {
+      if (sel === '#autotune-rate-graph') return canvas;
+      return { value: '', disabled: false, textContent: '', style: {}, checked: false, addEventListener: vi.fn() };
+    });
+    global.document = {
+      createElement: vi.fn((tag) => {
+        if (tag === 'div') { divCalls++; return divCalls === 1 ? panelEl : makeEl('div'); }
+        return makeEl(tag);
+      }),
+      getElementById: vi.fn((id) => id === 'right-stack' ? { appendChild: vi.fn() } : null),
+    };
+    global.window = { devicePixelRatio: 1, prompt: vi.fn(() => null) };
+    global.CSS = { escape: vi.fn(s => s) };
+
+    const { toggleAutotunePanel } = await import('./autotune-panel.js');
+    // ctx = null — drawAutotuneRateGraph should bail before getContext.
+    expect(() => toggleAutotunePanel(null)).not.toThrow();
+    expect(canvas.getContext).not.toHaveBeenCalled();
+  });
+});
