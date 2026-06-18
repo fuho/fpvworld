@@ -421,16 +421,11 @@ function _renderEmpty(tabBarHTML, onStart) {
   `;
   _styleInputs(panelEl);
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  // Re-wire tab buttons since innerHTML was replaced
-  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
-    activeTab = 'challenges';
-    _render(onStart);
-  });
-  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
-    activeTab = 'mycourses';
-    _render(onStart);
-  });
+  // Tab-button listeners are intentionally NOT wired here.
+  // _render() always calls _renderEmpty (via _renderMyCourses) and then
+  // immediately wires the tab listeners itself (lines 163-170), so adding
+  // them here too would register each button twice — causing every tab click
+  // to fire _render twice and double-invoke loadLeaderboard/loadCourses.
 }
 
 /** Apply shared input/button/select styles (matches gate-editor.js look). */
