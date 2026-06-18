@@ -119,5 +119,26 @@ describe('PostFx — toggles and state', () => {
   });
 });
 
+describe('PostFx — NaN guards into uniforms', () => {
+  it('setFocusDistance(NaN) does not store NaN', () => {
+    const fx = new PostFx(makeStubRenderer());
+    fx.setFocusDistance(NaN);
+    // A NaN focus distance feeds straight into the DoF `focusDepth` uniform,
+    // poisoning the shader (every pixel CoC becomes NaN → black/garbage frame).
+    expect(Number.isNaN(fx._focusMetres)).toBe(false);
+    expect(fx._focusMetres).toBeGreaterThan(0);
+  });
+
+  it('setMotionBlur(NaN) does not store NaN', () => {
+    const fx = new PostFx(makeStubRenderer());
+    fx.setMotionBlur(NaN);
+    // NaN amount feeds the motion-blur `amount` uniform → mix() returns NaN,
+    // permanently poisoning the temporal accumulator (rtB) for all future frames.
+    expect(Number.isNaN(fx._mbAmount)).toBe(false);
+    expect(fx._mbAmount).toBeGreaterThanOrEqual(0);
+    expect(fx._mbAmount).toBeLessThanOrEqual(1);
+  });
+});
+
 // buildRenderQualityPanel creates DOM elements and cannot run in the node
 // environment (no document). Its integration is verified manually. No tests here.

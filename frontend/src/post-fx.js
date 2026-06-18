@@ -299,11 +299,18 @@ export class PostFx {
 
   // Call each frame with the in-focus distance in metres.
   setFocusDistance(d) {
+    // Guard NaN/Infinity: a non-finite focus distance flows into the DoF
+    // `focusDepth` uniform and poisons every fragment's CoC computation.
+    if (!Number.isFinite(d)) return;
     this._focusMetres = Math.max(0.01, d);
   }
 
   // Call each frame from the cine cam with the desired blur amount [0..1].
   setMotionBlur(amount) {
+    // Guard NaN/Infinity: a non-finite amount flows into the motion-blur
+    // `amount` uniform; mix() then returns NaN and permanently poisons the
+    // temporal accumulator (rtB) for all subsequent frames.
+    if (!Number.isFinite(amount)) return;
     this._mbAmount = Math.max(0, Math.min(1, amount));
   }
 
