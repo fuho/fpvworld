@@ -13,6 +13,7 @@ import {
   applyFpvProjection,
   formatAspect,
 } from './fpv-camera-helpers.js';
+import { updateSpvCamera } from './spv-camera-helpers.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -1730,32 +1731,16 @@ export class Renderer {
     if (id !== this.activeDroneId) return;
 
     if (this.cameraMode === 'spv' && config) {
-      // True-size drones are small; keep a floor on the chase distance so
-      // the camera doesn't sit inside the grass.
-      const droneSize = Math.max(config.frame.wheelbase_m * RENDER_SCALE * 4, 0.6);
-
-      // Yaw-only forward (projected onto the horizontal plane) keeps the chase
-      // camera horizon-aligned regardless of drone roll/pitch.
-      const q = state.orientation;
-      const physicsQ = new THREE.Quaternion(q.x, q.y, q.z, q.w);
-      const fwd = new THREE.Vector3(0, 1, 0).applyQuaternion(physicsQ);
-      fwd.z = 0;
       if (!this._spvForward) this._spvForward = new THREE.Vector3(0, 1, 0);
-      if (fwd.lengthSq() > 1e-4) {
-        this._spvForward.copy(fwd.normalize());
-      }
-      const f = this._spvForward;
-
-      // Two drone-lengths behind, one above (computed in physics coords).
-      const camPhys = new THREE.Vector3(
-        state.position.x - f.x * droneSize * 2,
-        state.position.y - f.y * droneSize * 2,
-        state.position.z + droneSize,
+      updateSpvCamera(
+        this.cameras.spv,
+        this._spvForward,
+        state.position,
+        state.orientation,
+        config.frame.wheelbase_m,
+        RENDER_SCALE,
+        mesh.position,
       );
-      const camThree = physicsVecToThree(camPhys, new THREE.Vector3());
-      this.cameras.spv.position.lerp(camThree, 0.15);
-      this.cameras.spv.up.set(0, 1, 0);
-      this.cameras.spv.lookAt(mesh.position);
     }
 
     if (this.cameraMode === 'global') {
