@@ -18,7 +18,7 @@ import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import {
   LS_KEY_SCALE, LS_KEY_PALETTE,
-  SCALE_MIN, SCALE_MAX, SCALE_DEFAULT,
+  SCALE_MIN, SCALE_MAX,
   PALETTE_OPTIONS,
   loadScale, loadPalette,
   setScale, setPalette,

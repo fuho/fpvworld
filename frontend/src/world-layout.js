@@ -523,7 +523,6 @@ export function buildWorldLayout(terrain = null) {
     }
 
     // Centre-line dashes: walk the pts arc-length and emit short quads.
-    let acc = 0;
     let inDash = true;
     let dashAcc = 0;
     const dashPos = [], dashIdx = [];
@@ -831,10 +830,6 @@ export function buildWorldLayout(terrain = null) {
       ];
     };
 
-    // Build a flat ground height for all stacked containers (use the depot
-    // centre, not each slot, so the stack heights are consistent).
-    const baseZ = groundH(x, y);
-
     const placements = []; // { px, py, z, stackH } per ground slot
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
@@ -951,7 +946,7 @@ export function buildWorldLayout(terrain = null) {
   const H800 = hamlet(800, -120, 90, -0.1);
   const H820 = hamlet(820, -40, 140, 0.5);
   const H840 = hamlet(840, 30, -120, -0.3);
-  const H860 = hamlet(860, 130, 80, 0.8);
+  const _H860 = hamlet(860, 130, 80, 0.8);
   const H880 = hamlet(880, -150, -130, 0.2);
   const H920 = hamlet(920, 145, -105, -0.5);
   const H3000 = hamlet(3000, -170, 30, 0.4);
