@@ -333,7 +333,7 @@ export function cycleTips(tips, tipsEl, intervalMs = 6000) {
 }
 
 function _destroyOverlay() {
-  if (_tipInterval) { clearInterval(_tipInterval); _tipInterval = null; }
+  if (_tipInterval) { _tipInterval(); _tipInterval = null; }
   if (_overlayEl && _overlayEl.parentNode) {
     _overlayEl.parentNode.removeChild(_overlayEl);
   }
@@ -386,19 +386,11 @@ function _buildOverlay(stage) {
   el.querySelector('#tr-brief').textContent = stage.brief;
 
   // Tips cycle — rotate through all tips every 6 s while overlay is active.
-  if (_tipInterval) { clearInterval(_tipInterval); _tipInterval = null; }
+  if (_tipInterval) { _tipInterval(); _tipInterval = null; }
   const tipsEl = el.querySelector('#tr-tips');
   if (stage.tips && stage.tips.length > 0) {
     tipsEl.textContent = stage.tips[0];
-    if (stage.tips.length > 1) {
-      let tipIdx = 0;
-      _tipInterval = setInterval(() => {
-        tipIdx = (tipIdx + 1) % stage.tips.length;
-        if (tipsEl && tipsEl.isConnected !== false) {
-          tipsEl.textContent = stage.tips[tipIdx];
-        }
-      }, 6000);
-    }
+    _tipInterval = cycleTips(stage.tips, tipsEl);
   }
 
   el.querySelector('.tr-quit').addEventListener('click', () => {

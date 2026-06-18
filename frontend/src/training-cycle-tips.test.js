@@ -66,4 +66,15 @@ describe('cycleTips', () => {
     vi.advanceTimersByTime(6000);
     expect(el.textContent).toBe('a');
   });
+
+  // DRY refactor: _buildOverlay formerly duplicated the tip-cycle logic inline.
+  // It now delegates to cycleTips(), so the cleanup fn stored in _tipInterval
+  // is a function (not a raw interval id). Verify the contract here:
+  it('returns a callable cleanup function (not a raw interval id)', () => {
+    const el = { textContent: '' };
+    const cleanup = cycleTips(['a', 'b', 'c'], el);
+    expect(typeof cleanup).toBe('function');
+    // Cleanup must be safely callable multiple times (idempotent clearInterval).
+    expect(() => { cleanup(); cleanup(); }).not.toThrow();
+  });
 });
