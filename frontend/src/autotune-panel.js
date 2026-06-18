@@ -71,6 +71,14 @@ function render() {
   html += `<div class="at-status">${statusMsg ? escapeHtml(statusMsg) : 'Fly sharp stick moves then Analyze, or run the active test (hover first; god mode is forced on during it).'}</div>`;
   html += '</div>';
 
+  // Q9: before any test is run (report == null), show the live config's current
+  // rates + PIDs so the panel isn't just buttons + an instruction string. Gives
+  // a baseline to compare the eventual suggestion against. Guarded — getConfig
+  // may be absent in tests / partial contexts.
+  if (!report) {
+    html += renderCurrentConfig();
+  }
+
   if (report) {
     const q = Math.round(report.fitQuality * 100);
     html += '<div class="panel-section">';
@@ -172,6 +180,53 @@ function wire() {
     saveNewTune(ctx.getDroneName(), name, report.suggestedFc);
     flashBanner('autotune', `Saved tune: ${name || 'Autotune'}`);
   });
+}
+
+// Q9: render the live config's current rates + PIDs as a static read-only table.
+// Returns '' if no usable config is reachable (e.g. context lacks getConfig, or
+// the call throws) so the panel still renders its toolbar.
+function renderCurrentConfig() {
+  let fc;
+  try {
+    if (!ctx || typeof ctx.getConfig !== 'function') return '';
+    const config = ctx.getConfig();
+    fc = config && config.fc;
+  } catch (e) {
+    console.error('Autotune: could not read current config:', e);
+    return '';
+  }
+  if (!fc || !fc.rates || !fc.pid) return '';
+
+  const axes = ['roll', 'pitch', 'yaw'];
+  let html = '<div class="panel-section">';
+  html += '<div class="panel-section-title">CURRENT RATES / PIDS</div>';
+  html += '<div class="at-status">Live config — run a test to get suggestions.</div>';
+
+  // Rates table (raw Betaflight integers, as stored).
+  const curve = fc.rates.roll && fc.rates.roll.curve ? fc.rates.roll.curve : '—';
+  html += `<div class="at-axis-name" style="margin-top:4px;">Rates <span style="opacity:0.6;">(${escapeHtml(curve)})</span></div>`;
+  html += '<table class="tuning-table"><tr><th></th><th>RC Rate</th><th>Expo</th><th>Rate</th></tr>';
+  for (const axis of axes) {
+    const r = fc.rates[axis] || {};
+    html += `<tr><td class="tuning-axis">${axis}</td>`;
+    html += `<td>${fmtCell(r.rc_rate)}</td><td>${fmtCell(r.rc_expo)}</td><td>${fmtCell(r.super_rate)}</td></tr>`;
+  }
+  html += '</table>';
+
+  // PID table.
+  html += '<div class="at-axis-name" style="margin-top:4px;">PIDs</div>';
+  html += '<table class="tuning-table"><tr><th></th><th>P</th><th>I</th><th>D</th><th>FF</th></tr>';
+  for (const axis of axes) {
+    const p = fc.pid[axis] || {};
+    html += `<tr><td class="tuning-axis">${axis}</td>`;
+    html += `<td>${fmtCell(p.p)}</td><td>${fmtCell(p.i)}</td><td>${fmtCell(p.d)}</td><td>${fmtCell(p.ff)}</td></tr>`;
+  }
+  html += '</table></div>';
+  return html;
+}
+
+function fmtCell(v) {
+  return (v === undefined || v === null || Number.isNaN(v)) ? '—' : escapeHtml(String(v));
 }
 
 function escapeHtml(str) {

@@ -7,6 +7,7 @@ import {
 } from './tune-store.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { RATE_CURVES as CURVE_KEYS, sampleCurve, maxRateDegS } from './rate-curve.js';
 
 const AXES = ['roll', 'pitch', 'yaw'];
 const RATE_CURVES = ['betaflight', 'raceflight', 'kiss', 'actual', 'quick'];
@@ -23,6 +24,12 @@ const RATE_FIELDS = [
   ['rc_expo', 'Expo', 1],
   ['super_rate', 'Rate', 1],
 ];
+// Q6 rate-curve graph: per-axis trace colours + canvas dimensions (CSS px;
+// the canvas backing store is DPR-scaled in drawRateGraph).
+const AXIS_COLORS = { roll: '#ff5252', pitch: '#4caf50', yaw: '#42a5f5' };
+const RATE_GRAPH_W = 300;
+const RATE_GRAPH_H = 140;
+
 // Betaflight-configurator units (P=45-style numbers).
 const PID_FIELDS = [
   ['p', 'P', 1],
@@ -148,6 +155,15 @@ function render(getConfig, applyConfig) {
       html += ` <select id="tuning-rate-curve" class="tuning-input">${options}</select>`;
     }
     html += '</div>';
+    // Q5: the dropdown selects the curve TYPE; the table below shows the raw
+    // Betaflight integers (rcRate/expo/rate), whose *meaning* changes per curve.
+    // Switching curves doesn't move the numbers — it re-interprets them, which
+    // the graph below visualises. Note this so it doesn't read as "broken".
+    if (group === 'rates') {
+      html += '<div class="tuning-hint" style="margin:2px 0 4px;font-size:11px;opacity:0.7;">'
+        + 'Raw Betaflight integers — reinterpreted per curve. Switching the curve '
+        + 'reshapes the graph below, not these numbers.</div>';
+    }
     html += '<table class="tuning-table"><tr><th></th>';
     for (const [, label] of fields) html += `<th>${label}</th>`;
     html += '</tr>';
@@ -161,6 +177,20 @@ function render(getConfig, applyConfig) {
     }
     html += '</table></div>';
   }
+
+  // Q6: rate-curve graph — stick deflection x∈[-1,1] vs target rate (deg/s) for
+  // roll/pitch/yaw. Drawn to a raw DPR-scaled canvas (no charting lib). It
+  // re-renders on every render() pass, so editing a rate field or switching the
+  // curve dropdown (both of which re-render) updates it live.
+  html += '<div class="panel-section"><div class="panel-section-title">RATE CURVE</div>';
+  html += '<div class="config-row" style="gap:10px;font-size:11px;">';
+  html += '<span style="color:' + AXIS_COLORS.roll + '">— roll</span>';
+  html += '<span style="color:' + AXIS_COLORS.pitch + '">— pitch</span>';
+  html += '<span style="color:' + AXIS_COLORS.yaw + '">— yaw</span>';
+  html += '</div>';
+  html += `<canvas id="tuning-rate-graph" width="${RATE_GRAPH_W}" height="${RATE_GRAPH_H}" `
+    + `style="width:${RATE_GRAPH_W}px;height:${RATE_GRAPH_H}px;display:block;"></canvas>`;
+  html += '</div>';
 
   // FC LINK / LEVEL-MODE section: scalar knobs on fc.* fields.
   html += '<div class="panel-section"><div class="panel-section-title">FC LINK &amp; LEVEL</div>';
@@ -211,6 +241,11 @@ function render(getConfig, applyConfig) {
   html += '</div>';
 
   panelEl.innerHTML = html;
+
+  // Q6: draw the rate-curve graph from the freshly-read config (post-innerHTML
+  // so the canvas exists). Reads the live rate fields so it always matches what
+  // the table shows / what was just applied.
+  drawRateGraph(fc);
 
   // --- TUNES handlers ---
   // Selecting a saved tune applies its rates+pid to the live config (the wasm
@@ -274,6 +309,15 @@ function render(getConfig, applyConfig) {
     render(getConfig, applyConfig);
   });
 
+  // Q6: live graph update while editing rate fields. Redraw (not re-render) so
+  // the input keeps focus. The curve dropdown's own change handler re-renders.
+  for (const axis of AXES) {
+    for (const [key] of RATE_FIELDS) {
+      const el = panelEl.querySelector(`#${CSS.escape(fieldId('rates', axis, key))}`);
+      if (el) el.addEventListener('input', () => drawRateGraph(getConfig().fc));
+    }
+  }
+
   panelEl.querySelector('#tuning-apply').addEventListener('click', () => {
     const fresh = getConfig();
     for (const [group, fields] of [['rates', RATE_FIELDS], ['pid', PID_FIELDS]]) {
@@ -333,6 +377,98 @@ function render(getConfig, applyConfig) {
   panelEl.querySelector('#tuning-revert').addEventListener('click', () => {
     render(getConfig, applyConfig);
   });
+}
+
+// Read the live rate fields straight off the DOM inputs so the graph can update
+// as the user types, before Apply writes them back to the config. Falls back to
+// the config value when an input is missing/blank. Returns a per-axis cfg shaped
+// for rate-curve.js: { curve, rc_rate, rc_expo, super_rate, quick_rates_rc_expo }.
+function readRateCfgFromInputs(fc) {
+  const curveEl = panelEl && panelEl.querySelector('#tuning-rate-curve');
+  const curve = curveEl && CURVE_KEYS.includes(curveEl.value)
+    ? curveEl.value
+    : (fc.rates && fc.rates.roll ? fc.rates.roll.curve : 'actual');
+  const out = {};
+  for (const axis of AXES) {
+    const src = (fc.rates && fc.rates[axis]) || {};
+    const read = (key) => {
+      const el = panelEl && panelEl.querySelector(`#${CSS.escape(fieldId('rates', axis, key))}`);
+      const v = el ? parseFloat(el.value) : NaN;
+      return Number.isFinite(v) ? v : src[key];
+    };
+    out[axis] = {
+      curve,
+      rc_rate: read('rc_rate'),
+      rc_expo: read('rc_expo'),
+      super_rate: read('super_rate'),
+      quick_rates_rc_expo: src.quick_rates_rc_expo,
+    };
+  }
+  return out;
+}
+
+// Q6: render the three rate curves to the DPR-scaled canvas. Pattern copied from
+// telemetry-chart.js (DPR scale on a fresh context). No charting library.
+function drawRateGraph(fc) {
+  const canvas = panelEl && panelEl.querySelector('#tuning-rate-graph');
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  const g = canvas.getContext('2d');
+  if (!g) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== RATE_GRAPH_W * dpr) {
+    canvas.width = RATE_GRAPH_W * dpr;
+    canvas.height = RATE_GRAPH_H * dpr;
+  }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, RATE_GRAPH_W, RATE_GRAPH_H);
+
+  const cfgs = readRateCfgFromInputs(fc);
+
+  // Y range = max |rate| across all axes (min 100 so a zeroed curve still
+  // shows a sane scale). Symmetric about 0 since the curves are odd.
+  let maxY = 100;
+  for (const axis of AXES) maxY = Math.max(maxY, maxRateDegS(cfgs[axis]));
+
+  const padL = 6;
+  const padR = 6;
+  const padT = 6;
+  const padB = 14;
+  const plotW = RATE_GRAPH_W - padL - padR;
+  const plotH = RATE_GRAPH_H - padT - padB;
+  const xToPx = (x) => padL + ((x + 1) / 2) * plotW;
+  const yToPx = (y) => padT + (1 - (y + maxY) / (2 * maxY)) * plotH;
+
+  // Axes / grid: zero lines for stick-center and rate-zero.
+  g.strokeStyle = 'rgba(255,255,255,0.18)';
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(xToPx(0), padT);
+  g.lineTo(xToPx(0), padT + plotH);
+  g.moveTo(padL, yToPx(0));
+  g.lineTo(padL + plotW, yToPx(0));
+  g.stroke();
+
+  // Labels: peak deg/s (top) and stick extents.
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.font = '10px monospace';
+  g.fillText(`${Math.round(maxY)}°/s`, padL + 2, padT + 9);
+  g.fillText('-1', padL, RATE_GRAPH_H - 3);
+  g.fillText('+1', padL + plotW - 12, RATE_GRAPH_H - 3);
+
+  for (const axis of AXES) {
+    const pts = sampleCurve(cfgs[axis], 81);
+    g.strokeStyle = AXIS_COLORS[axis];
+    g.lineWidth = 1.5;
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const px = xToPx(p.x);
+      const py = yToPx(p.y);
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    });
+    g.stroke();
+  }
 }
 
 function escapeHtml(str) {
