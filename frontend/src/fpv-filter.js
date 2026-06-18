@@ -590,7 +590,13 @@ export class FpvFilter {
   render(renderer, scene, camera, rect, fullW, fullH, ctx) {
     const mode = this.mode;
     const lines = MODE_LINES[mode];
-    const aspect = rect.w / rect.h;
+    // Guard a zero/degenerate viewport: a minimised window, a display:none
+    // canvas, or a pre-layout first frame can hand us rect.h === 0, which makes
+    // `rect.w / rect.h` Infinity/NaN. That non-finite aspect then poisons the
+    // link render-target width (Math.round(lines * aspect)) — fed straight into
+    // THREE.WebGLRenderTarget — and the camera shader's uAspect uniform. Fall
+    // back to a sane 16:9 so we allocate a valid (if unseen) frame instead.
+    const aspect = (rect.h > 0 && rect.w > 0) ? rect.w / rect.h : 16 / 9;
     const linkW = Math.max(16, Math.round(lines * aspect));
     const linkH = lines;
 
