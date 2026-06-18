@@ -48,26 +48,36 @@ gyro lowpass before P/D); add one.
 5. Smaller-scale race for the tiny drones.
 6. Research real race events + recreate iconic tracks in-game.
 
-## IN-FLIGHT (launched 2026-06-19, off dev f6a3d77) — CHECK THESE ON RESUME
-Worktrees under ../oc_race_wt/<slug>, branches feat/race-<slug>:
-- **physics** (Opus) RUNNING — cinewhoop vibration root-cause + Rust fix (gyro LPF
-  hypothesis); empty-air IMU/motor/current traces via headless harness; before/after for
-  cinelog35_v2 (bad) vs nazgul5_v3 (good). Writes docs/research/cinewhoop-vibration.md.
-  Affects flight feel → owner-validate. Check feat/race-physics for commits + report.
-- **research** (Sonnet) RUNNING — writes docs/research/race-design.md (real racing rules,
-  gate types+sizes, numbering/path-viz, tiny-race scale, 3-6 iconic tracks). Feeds the
-  feature units below. Check feat/race-research.
+## SECOND-SESSION UPDATE (2026-06-19, after /clear resume) — current truth
+The pre-/clear physics+research agents partly survived. State now:
+- **research** DONE → `feat/race-research` @ `fa31a19` (docs/research/race-design.md:
+  rules, gate prefab table w/ sizes, tinywhoop 1:4 scale + min-opening clamp, 6 iconic
+  tracks incl. MultiGP UTT "standard candle" + DRL archetypes). Ready to feed features.
+- **physics** — gyro-LPF hypothesis DISPROVEN + REVERTED. The harness proved a global PT1
+  gyro LPF does NOT fix cinelog35_v2 vibration and makes it WORSE (pitch_rms 120→182,
+  overshoot 16.5→37.6%) + changes feel for all drones. KEPT the diagnostic harness:
+  `rust/examples/vibe_trace.rs` committed `3052747` on feat/race-physics (run:
+  `cd rust && cargo run --example vibe_trace --release -- ../frontend/drones/<d>.json`,
+  FPV_GYRO_LPF_HZ env for sweeps). REAL BUG (unsolved): cinelog35_v2 hover = PITCH-ONLY
+  limit cycle ~120 deg/s, motorSat 31%, 75A; roll stays ~0.6. Symmetric inertia (Ixx==Iyy),
+  symmetric mixer, and EVEN symmetric gains still blow up pitch only — energy injected
+  asymmetrically into pitch. Reproduces owner's exact complaint. Suspect: motor electrical
+  model (75A@45% is ~4x too high for a real cinewhoop) driving saturation→limit-cycle, or a
+  genuine engine pitch/roll asymmetry. Opus agent **a794975a02d77ae0c** RUNNING to root-cause
+  + fix + write docs/research/cinewhoop-vibration.md. Gate: pitch_rms ≤~5, sane current,
+  nazgul unchanged. VERIFY WITH HARNESS BEFORE MERGE — last fix was confidently wrong.
+- **gateviz** RUNNING agent **aa4ae9ddb2c50da5e** (feat/race-gateviz) — gate numbers,
+  next-gate highlight, directional cues, toggle; new module frontend/race-course-viz.js.
+- **racingline** RUNNING agent **a4e90922a4337cb12** (Opus, feat/race-racingline) — optimal
+  line + brake/accel gradient, reuse prediction ribbon; new module frontend/racing-line.js.
 
-## STAGED (worktrees exist, agents NOT yet launched — launch after research lands)
-Off dev f6a3d77, branches feat/race-<slug>, ../oc_race_wt/<slug>:
-- **gateviz** — gate numbering + path/next-gate visualization (race.js + new race-course-viz
-  module + renderer hooks). Self-contained; can launch now.
-- **racingline** (Opus, meaty) — optimal racing-line analyzer, toggleable, reuse path-
-  prediction ribbon (rust predict_trajectory + the JS ribbon renderer), color-gradient by
-  speed/throttle. Self-contained; can launch now.
-- **racestart** — teleport-to-start + arm-lock/countdown/DQ (needs race-design.md rules).
-- **tinyrace** — smaller-scale race course for tiny drones (needs race-design.md scale).
-- (gate shapes #3 + track recreation #6 — fold into research-informed units, new worktrees.)
+## STAGED next wave (worktrees exist, NOT launched) — launch using race-design.md fa31a19
+- **racestart** — Staging→Armed→RandomHold(0.5-3s)→Tone→Live state machine + early-start
+  detector (1st = warning/-1 lap, 2nd = DQ) + missed-gate penalty (+5s or re-clear);
+  teleport user to start + arm-lock until tone. ../oc_race_wt/racestart.
+- **tinyrace** — global `courseScale` (1.0 / 0.25) on spacing+extent + separate min gate-
+  opening clamp (~0.48m whoop square) per research. ../oc_race_wt/tinyrace.
+- (gate shapes #3 + iconic-track recreation #6 — new worktrees after the above land.)
 
 DISJOINTNESS: keep gateviz (gate labels/course-viz) and racingline (prediction ribbon /
 new analyzer module) on separate modules; minimize renderer.js edits in both to avoid
