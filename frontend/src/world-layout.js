@@ -360,6 +360,7 @@ export function buildWorldLayout(terrain = null) {
         if (h > seedH) { seedH = h; seed = [x, y]; }
       }
     }
+    if (!seed) return null; // terrain is flat or groundH returned non-finite for all sample points
     const pts = [];
     let [x, y] = seed;
     let dir = null;
