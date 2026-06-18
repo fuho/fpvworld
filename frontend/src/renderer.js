@@ -143,6 +143,12 @@ export class Renderer {
     this._tmpUp = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
 
+    // Scratch objects reused every frame by updateDebugView — eliminates
+    // per-frame heap allocation on the hot debug-view update path.
+    this._dbgScratchColor = new THREE.Color();
+    this._dbgScratchQuat = new THREE.Quaternion();
+    this._dbgScratchVec = new THREE.Vector3();
+
     this._setupScene();
     this._setupCameras();
     this._setupDebugView();
@@ -854,13 +860,11 @@ export class Renderer {
         const maxRpm = Math.max(1, config.battery.cell_count * config.motors[i].kv * 3.7);
         const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
 
-        const color = new THREE.Color();
         if (rpmRatio < 0.5) {
-          color.setRGB(rpmRatio * 2, 1, 0);
+          cylinder.material.color.setRGB(rpmRatio * 2, 1, 0);
         } else {
-          color.setRGB(1, 2 - rpmRatio * 2, 0);
+          cylinder.material.color.setRGB(1, 2 - rpmRatio * 2, 0);
         }
-        cylinder.material.color = color;
 
         // RPM drives the swept-disc size; the bright rim marks that full
         // extent. Damage shrinks only the inner fill, so the rim-to-fill gap
@@ -880,14 +884,14 @@ export class Renderer {
     // The debug scene is drawn directly in physics coordinates (x east, y north,
     // z toward the top-down camera), so the physics quaternion applies as-is.
     const q = state.orientation;
-    const physicsQ = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+    const physicsQ = this._dbgScratchQuat.set(q.x, q.y, q.z, q.w);
     this.debugDroneGroup.quaternion.copy(physicsQ);
 
     const vel = state.linear_velocity;
     const velLength = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
     const velHorizontal = Math.sqrt(vel.x * vel.x + vel.y * vel.y);
     if (velLength > 0.01 && velHorizontal > 1e-6) {
-      this.debugVelocityArrow.setDirection(new THREE.Vector3(vel.x / velHorizontal, vel.y / velHorizontal, 0));
+      this.debugVelocityArrow.setDirection(this._dbgScratchVec.set(vel.x / velHorizontal, vel.y / velHorizontal, 0));
       this.debugVelocityArrow.setLength(Math.min(velLength * 0.05, 0.15), 0.015, 0.008);
       this.debugVelocityArrow.visible = true;
     } else {
@@ -899,7 +903,7 @@ export class Renderer {
       totalThrust += motor.thrust;
     }
     if (totalThrust > 0.01) {
-      const thrustDir = new THREE.Vector3(0, 0, 1).applyQuaternion(physicsQ);
+      const thrustDir = this._dbgScratchVec.set(0, 0, 1).applyQuaternion(physicsQ);
       this.debugThrustArrow.setDirection(thrustDir);
       this.debugThrustArrow.setLength(Math.min(totalThrust * 0.02, 0.15), 0.015, 0.008);
       this.debugThrustArrow.visible = true;
