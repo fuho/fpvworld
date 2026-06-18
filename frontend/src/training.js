@@ -801,12 +801,88 @@ function _buildOverlay(stage) {
   _overlayEl = el;
 }
 
+/// Pure helper: return the meter-label text for a given drill type and eval result.
+/// No DOM access — exported so it can be unit-tested without a browser.
+///
+/// @param {string} evalType — EvalType constant
+/// @param {object} evalResult — result from evaluateDrillObjective
+/// @param {object} params — the stage's params object
+/// @returns {string}
+export function hudLabelText(evalType, evalResult, params) {
+  if (evalType === EvalType.GATE_PASS) {
+    const passed = evalResult.gatesPassed ?? 0;
+    const required = evalResult.requiredGates ?? params.requiredGates ?? '?';
+    return `${passed} / ${required} gates`;
+  }
+  if (evalType === EvalType.SPEED_BURST) {
+    const holdSec = ((evalResult.holdMs ?? 0) / 1000).toFixed(1);
+    const targetSec = (params.holdDurationMs / 1000).toFixed(1);
+    return `${holdSec} / ${targetSec} s burst`;
+  }
+  if (evalType === EvalType.YAW_SPIN) {
+    const accDeg = Math.round(evalResult.accumulatedDeg ?? 0);
+    const reqDeg = evalResult.requiredDeg ?? (params.requiredRotations * 360) ?? 360;
+    return `${accDeg}° / ${reqDeg}°`;
+  }
+  if (evalType === EvalType.WAYPOINT_RUN) {
+    const wpIdx = evalResult.waypointIndex ?? 0;
+    const total = evalResult.totalWaypoints ?? params.waypoints?.length ?? '?';
+    return `${wpIdx} / ${total} waypoints`;
+  }
+  // hover_hold (default): show time-on-target vs required hold time.
+  const holdSec = ((evalResult.holdMs ?? 0) / 1000).toFixed(1);
+  const targetSec = (params.holdDurationMs / 1000).toFixed(1);
+  return `${holdSec} / ${targetSec} s`;
+}
+
+/// Pure helper: return the result-line text for a given drill type, pass/fail status,
+/// and eval result. No DOM access — exported for unit tests.
+///
+/// @param {string} evalType — EvalType constant
+/// @param {boolean} isPass
+/// @param {object} evalResult — result from evaluateDrillObjective
+/// @returns {string}
+export function resultLineText(evalType, isPass, evalResult) {
+  const elapsed = (evalResult.elapsedMs / 1000).toFixed(1);
+  if (evalType === EvalType.GATE_PASS) {
+    const passed = evalResult.gatesPassed ?? 0;
+    const required = evalResult.requiredGates ?? '?';
+    return isPass
+      ? `Passed ${passed}/${required} gates in ${elapsed}s`
+      : `Passed ${passed}/${required} gates — keep practicing`;
+  }
+  if (evalType === EvalType.SPEED_BURST) {
+    const holdSec = ((evalResult.holdMs ?? 0) / 1000).toFixed(1);
+    return isPass
+      ? `Sustained speed for ${holdSec}s in ${elapsed}s`
+      : `Only held burst for ${holdSec}s — keep pushing`;
+  }
+  if (evalType === EvalType.YAW_SPIN) {
+    const accDeg = Math.round(evalResult.accumulatedDeg ?? 0);
+    const reqDeg = evalResult.requiredDeg ?? '?';
+    return isPass
+      ? `Completed ${accDeg}° of spin in ${elapsed}s`
+      : `Accumulated ${accDeg}° / ${reqDeg}° — keep spinning`;
+  }
+  if (evalType === EvalType.WAYPOINT_RUN) {
+    const wpIdx = evalResult.waypointIndex ?? 0;
+    const total = evalResult.totalWaypoints ?? '?';
+    return isPass
+      ? `Hit all ${total} waypoints in ${elapsed}s`
+      : `Reached ${wpIdx}/${total} waypoints — keep going`;
+  }
+  // hover_hold (default): show time-on-target vs elapsed.
+  const holdsec = ((evalResult.holdMs ?? 0) / 1000).toFixed(1);
+  return isPass
+    ? `Held for ${holdsec}s in ${elapsed}s`
+    : `Only held ${holdsec}s — keep practicing`;
+}
+
 /// Update the in-flight HUD elements each frame.
 function _updateHud(evalResult, params) {
   if (!_overlayEl) return;
-  const { fraction, inBand, holdMs, status } = evalResult;
-  const holdSec = (holdMs / 1000).toFixed(1);
-  const targetSec = (params.holdDurationMs / 1000).toFixed(1);
+  const { fraction, inBand, status } = evalResult;
+  const evalType = _activeSession?.stage?.evalType;
 
   const fill = _overlayEl.querySelector('#tr-meter-fill');
   const label = _overlayEl.querySelector('#tr-meter-label');
@@ -814,7 +890,7 @@ function _updateHud(evalResult, params) {
   const targetBox = _overlayEl.querySelector('#tr-target-box');
 
   if (fill) fill.style.width = `${Math.round(fraction * 100)}%`;
-  if (label) label.textContent = `${holdSec} / ${targetSec} s`;
+  if (label) label.textContent = hudLabelText(evalType, evalResult, params);
 
   if (indicator) {
     indicator.className = `tr-indicator${inBand ? ' tr-indicator-in' : ''}`;
@@ -833,12 +909,11 @@ function _showResult(status, evalResult) {
   const card = _overlayEl.querySelector('.tr-card');
   if (!card) return;
 
-  const holdsec = (evalResult.holdMs / 1000).toFixed(1);
-  const elapsed = (evalResult.elapsedMs / 1000).toFixed(1);
   const isPass = status === 'pass';
 
   // Medal computation (only on pass, use elapsedMs as the timed value).
   const stage = _activeSession?.stage;
+  const evalType = stage?.evalType;
   const tiers = stage?.tiers;
   let medalHtml = '';
   if (isPass && tiers) {
@@ -856,15 +931,16 @@ function _showResult(status, evalResult) {
     }
   }
 
+  // Build a drill-type-appropriate result line via the pure helper — never shows NaN.
+  const resultLine = resultLineText(evalType, isPass, evalResult);
+
   card.innerHTML = `
     <div class="tr-result-badge ${isPass ? 'tr-pass' : 'tr-fail'}">
       ${isPass ? 'PASS' : 'FAIL'}
     </div>
     ${medalHtml}
     <div class="tr-result-line">
-      ${isPass
-    ? `Held for ${holdsec}s in ${elapsed}s`
-    : `Only held ${holdsec}s — keep practicing`}
+      ${resultLine}
     </div>
     <button class="tr-retry" id="tr-retry">Try again</button>
     <button class="tr-quit-result" id="tr-quit-result">Exit training</button>
