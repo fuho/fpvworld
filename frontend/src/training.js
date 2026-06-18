@@ -14,41 +14,15 @@
 // in headless vitest. DOM work is deferred until startTraining() is called.
 
 // ---------------------------------------------------------------------------
-// Medal helpers — pure, exported, fully headless-testable
+// Medal helpers — extracted to training-medals.js; re-exported here for
+// back-compat so all existing callers (`import { medalFor } from './training.js'`)
+// continue to work unchanged.
 // ---------------------------------------------------------------------------
 
-/// Medal presentation — single source of truth for the medal emoji + tier
-/// colours, shared by every screen that renders a medal (finish-screen,
-/// player-profile, course-picker, and the drill banner below). Keep these here
-/// next to medalFor so a re-skin or a new tier touches exactly one place.
-export const MEDAL_GLYPH = { gold: '🥇', silver: '🥈', bronze: '🥉' };
-export const MEDAL_COLOR = { gold: '#ffd700', silver: '#c0c0c0', bronze: '#cd7f32' };
+export { MEDAL_GLYPH, MEDAL_COLOR, medalFor, nextTierDelta } from './training-medals.js';
 
-/// Medal thresholds. Each tier has a `max` value (inclusive upper bound).
-/// For time-based drills (lower is better): bronze/silver/gold thresholds are
-/// completion times in ms — a lower time earns a higher medal.
-/// Convention: { bronze: maxMs, silver: maxMs, gold: maxMs }
-/// Returns 'gold'|'silver'|'bronze'|null.
-export function medalFor(value, tiers) {
-  if (!tiers || typeof value !== 'number' || !Number.isFinite(value)) return null;
-  if (typeof tiers.gold === 'number' && value <= tiers.gold) return 'gold';
-  if (typeof tiers.silver === 'number' && value <= tiers.silver) return 'silver';
-  if (typeof tiers.bronze === 'number' && value <= tiers.bronze) return 'bronze';
-  return null;
-}
-
-/// Next-tier info: what medal is next and how far away?
-/// Returns { nextMedal: string, delta: number } or null if already gold or no tiers.
-export function nextTierDelta(value, tiers) {
-  if (!tiers || typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const current = medalFor(value, tiers);
-  if (current === 'gold') return null;
-  if (current === 'silver') return { nextMedal: 'gold', delta: value - tiers.gold };
-  if (current === 'bronze') return { nextMedal: 'silver', delta: value - tiers.silver };
-  // no medal yet
-  if (typeof tiers.bronze === 'number') return { nextMedal: 'bronze', delta: value - tiers.bronze };
-  return null;
-}
+// Internal aliases used by _showResult() below.
+import { medalFor, nextTierDelta, MEDAL_GLYPH } from './training-medals.js';
 
 // ---------------------------------------------------------------------------
 // Stage list (DATA-DRIVEN — add stages here, never write new evaluator code
