@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
   createRocks, createContainer, createCar, createSquareGate, createGrassField,
@@ -11,6 +10,11 @@ import {
   riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
   findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
 } from './rivers.js';
+import {
+  drapeOffset,
+  ROAD_MAT, LANE_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT, RIVER_MAT, PLINTH_MAT,
+} from './world-materials.js';
+import { mergeStaticMeshes } from './world-merge.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
 // power lines following the main roads, and a river traced downhill through
@@ -25,86 +29,6 @@ export {
   riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
   findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
 };
-
-// Collapse the static layout into one mesh per distinct material. The raw
-// layout is ~5000 individual meshes; submitted twice per frame (shadow pass
-// + main pass) that is pure CPU draw-call overhead — measured at ~22 ms a
-// frame, the whole 60 fps budget. Everything here is static scenery, so the
-// world transforms are baked into one big geometry per material bucket
-// (~25 draw calls). Lines (power wires) and InstancedMesh (grass) already
-// render as one call each and pass through untouched.
-function mergeStaticMeshes(root) {
-  root.updateMatrixWorld(true);
-  const buckets = new Map();
-  const keepers = [];
-  root.traverse((o) => {
-    if (o.isInstancedMesh || o.isLine) {
-      keepers.push(o);
-      return;
-    }
-    if (!o.isMesh) return;
-    const m = o.material;
-    // Bucket by visual properties, not material identity: several
-    // generators construct an identical material per call (hay, flags,
-    // lamps) and those should still land in one draw call.
-    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading].join('|');
-    let bucket = buckets.get(key);
-    if (!bucket) {
-      bucket = { material: m, geos: [] };
-      buckets.set(key, bucket);
-    }
-    // Geometries are shared across meshes (wheels, gate bars), so always
-    // work on a copy; non-indexed everywhere makes the merge uniform.
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    g.applyMatrix4(o.matrixWorld);
-    // Only position + normal survive: no layout material uses uv, and the
-    // attribute sets must match across a bucket for mergeGeometries.
-    for (const name of Object.keys(g.attributes)) {
-      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-    }
-    bucket.geos.push(g);
-  });
-
-  const merged = new THREE.Group();
-  for (const { material, geos } of buckets.values()) {
-    const mesh = new THREE.Mesh(mergeGeometries(geos, false), material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    merged.add(mesh);
-  }
-  for (const k of keepers) {
-    // Re-parenting flattens the (identity-rooted) ancestor chain into the
-    // object's own transform.
-    k.matrixWorld.decompose(k.position, k.quaternion, k.scale);
-    merged.add(k);
-  }
-  return merged;
-}
-
-// Roads/markings/water are decals draped a few cm over the terrain. Their tiny
-// vertical lift falls below the depth buffer's resolution once the drone is high
-// and far, so they z-fight the ground and shimmer as the camera moves. A negative
-// polygon offset biases them toward the camera in *depth-buffer* units — which
-// the GL formula scales by the local depth resolution, so the bias stays
-// effective at any distance — pinning them reliably in front of the terrain.
-// Markings get a stronger offset so they keep winning over the road beneath them.
-function drapeOffset(mat, factor = -1, units = -1) {
-  mat.polygonOffset = true;
-  mat.polygonOffsetFactor = factor;
-  mat.polygonOffsetUnits = units;
-  return mat;
-}
-
-// Darker asphalt so roads read clearly from 30-100 m altitude.
-const ROAD_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x3a3830 }));
-const LANE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x4a453c }));
-// Centre-line dashes and edge striping: bright enough to see at altitude.
-const ROAD_MARK_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xf0e060 }), -2, -2);
-const ROAD_EDGE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xe8e8d0 }), -2, -2);
-// Matches the renderer's sea plane so river and lakes read as one water body.
-const RIVER_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x2e6f9e, transparent: true, opacity: 0.82 }));
-const PLINTH_MAT = new THREE.MeshLambertMaterial({ color: 0x9a958b });
 
 // POI registry for the minimap — export so callers don't re-parse the map.
 // Positions are physics frame (x east, y north). The launch pad is at origin.

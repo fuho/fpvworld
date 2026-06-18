@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createTree, createRocks, createFlagPylon, createSquareGate, createHoopGate,
   createDiveTube, placeColliders, makeRng,
@@ -7,37 +6,7 @@ import {
 import {
   createConcreteColumn, createDebrisPile,
 } from './assets/bando.js';
-
-function mergeStaticMeshes(root) {
-  root.updateMatrixWorld(true);
-  const buckets = new Map();
-  const keepers = [];
-  root.traverse((o) => {
-    if (o.isInstancedMesh || o.isLine) { keepers.push(o); return; }
-    if (!o.isMesh) return;
-    const m = o.material;
-    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading].join('|');
-    let bucket = buckets.get(key);
-    if (!bucket) { bucket = { material: m, geos: [] }; buckets.set(key, bucket); }
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    g.applyMatrix4(o.matrixWorld);
-    for (const name of Object.keys(g.attributes)) {
-      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-    }
-    bucket.geos.push(g);
-  });
-  const merged = new THREE.Group();
-  for (const { material, geos } of buckets.values()) {
-    const mesh = new THREE.Mesh(mergeGeometries(geos, false), material);
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
-    merged.add(mesh);
-  }
-  for (const k of keepers) {
-    k.matrixWorld.decompose(k.position, k.quaternion, k.scale);
-    merged.add(k);
-  }
-  return merged;
-}
+import { mergeStaticMeshes } from './world-merge.js';
 
 export function buildCanyonLayout(_terrain = null) {
   const root = new THREE.Group();
