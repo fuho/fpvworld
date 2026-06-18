@@ -151,6 +151,12 @@ let raceCourseTiers = null; // tiers from challenge course; null for non-challen
 let leaderboard = null;     // loaded lazily on first finish
 let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
+// Guard: fire first_flight coachmarks once per session when the drone first
+// clears 0.5 m altitude (not at arm time — the pilot may throttle up and
+// immediately disarm without leaving the ground, which would be a false trigger).
+// Reset to false on disarm so a fresh arm→fly cycle can re-check (the tip
+// system's own seenIds de-dups the actual display, so reset is safe).
+let _firstFlightTriggered = false;
 // The radio's camera-angle value last seen; only an actual change pushes to
 // the renderer, so each drone keeps its config's mount angle until the pilot
 // really adjusts it. null = not sampled yet (first frame must not push).
@@ -648,11 +654,12 @@ function runFrame(now) {
   if (activeState) {
     if (isArmed() && !activeState.armed) {
       setArmed(false);
+      _firstFlightTriggered = false; // reset so next arm→fly attempt can trigger
     }
     if (!isArmed() && activeState.armed) {
-      // Just became armed: first-arm tip + first-flight coachmarks (panels)
+      // Just became armed: first-arm tip only.
+      // first_flight fires below once the drone clears 0.5 m altitude.
       triggerTipsEvent('first_arm');
-      triggerTipsEvent('first_flight');
     }
     if (activeState.crashed && !getWasCrashed()) {
       flashCrash();
@@ -665,6 +672,22 @@ function runFrame(now) {
       spawnCrashBurst({ x: pos.x, y: pos.z, z: -pos.y }, crashSpeed);
     }
     setWasCrashed(activeState.crashed);
+
+    // Fire first_flight coachmarks on the first frame the armed drone clears
+    // 0.5 m altitude (physics frame: z is the vertical axis). This defers the
+    // tip until the pilot has actually taken off, avoiding a false trigger for
+    // pilots who arm-then-immediately-disarm or whose throttle doesn't leave
+    // the ground. The seenIds set in tips.js ensures each coachmark only shows
+    // once across the full session even if _firstFlightTriggered were reset.
+    if (
+      !_firstFlightTriggered &&
+      activeState.armed &&
+      activeState.position &&
+      activeState.position.z > 0.5
+    ) {
+      triggerTipsEvent('first_flight');
+      _firstFlightTriggered = true;
+    }
   }
 
   // Feed the ghost recorder + advance any active replay (cheap when idle).
