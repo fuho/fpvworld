@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { buildDrillLadderHtml, getDrillSequenceStatus, DRILL_STAGES } from './training.js';
+import { MEDAL_GLYPH, MEDAL_COLOR } from './training-medals.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -209,5 +210,161 @@ describe('buildDrillLadderHtml — currentStageIndex', () => {
     // first row contains active and only once.
     const activeCount = (html.match(/tr-drill-row-active/g) || []).length;
     expect(activeCount).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildDrillLadderHtml — medal glyph wiring (T2: training-medal-glyphs)
+// ---------------------------------------------------------------------------
+//
+// These tests verify that when a player profile with completion records is
+// supplied as the third argument, the ladder renders the correct medal glyph
+// (🥇 / 🥈 / 🥉) and colour for each completed drill, and that drills with
+// no record or no earned medal show no glyph.
+
+/** Build a profile where the first drill was completed with a specific bestMs. */
+function profileWithFirstDrillAt(bestMs) {
+  return { records: { [DRILL_STAGES[0].id]: { bestMs } } };
+}
+
+describe('buildDrillLadderHtml — medal glyph population (profile supplied)', () => {
+  it('gold glyph appears in HTML when first drill beaten at gold threshold', () => {
+    const stage0 = DRILL_STAGES[0];
+    const goldMs = stage0.tiers.gold; // at exactly the threshold → gold
+    const profile = profileWithFirstDrillAt(goldMs);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_GLYPH.gold);
+  });
+
+  it('silver glyph appears when first drill beaten at silver (but not gold) threshold', () => {
+    const stage0 = DRILL_STAGES[0];
+    // silver threshold is higher ms than gold (slower time still earns silver)
+    const silverMs = stage0.tiers.silver;
+    const profile = profileWithFirstDrillAt(silverMs);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_GLYPH.silver);
+    expect(html).not.toContain(MEDAL_GLYPH.gold);
+  });
+
+  it('bronze glyph appears when first drill beaten at bronze (but not silver) threshold', () => {
+    const stage0 = DRILL_STAGES[0];
+    const bronzeMs = stage0.tiers.bronze;
+    const profile = profileWithFirstDrillAt(bronzeMs);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_GLYPH.bronze);
+    expect(html).not.toContain(MEDAL_GLYPH.silver);
+    expect(html).not.toContain(MEDAL_GLYPH.gold);
+  });
+
+  it('gold color style applied to badge for gold medal', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.gold);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_COLOR.gold);
+  });
+
+  it('silver color style applied to badge for silver medal', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.silver);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_COLOR.silver);
+  });
+
+  it('bronze color style applied to badge for bronze medal', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.bronze);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain(MEDAL_COLOR.bronze);
+  });
+
+  it('badge has tr-drill-medal-gold class for a gold record', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.gold);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain('tr-drill-medal-gold');
+  });
+
+  it('badge has tr-drill-medal-silver class for a silver record', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.silver);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain('tr-drill-medal-silver');
+  });
+
+  it('badge has tr-drill-medal-bronze class for a bronze record', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.bronze);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    expect(html).toContain('tr-drill-medal-bronze');
+  });
+
+  it('no medal glyph for a completed drill that failed all tiers (very slow bestMs)', () => {
+    const stage0 = DRILL_STAGES[0];
+    // A time far above the bronze threshold earns no medal
+    const tooSlowMs = stage0.tiers.bronze + 999999;
+    const profile = profileWithFirstDrillAt(tooSlowMs);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    // Still shows the badge span (drill is completed), but no glyph
+    expect(html).toContain('tr-drill-medal');
+    expect(html).not.toContain(MEDAL_GLYPH.gold);
+    expect(html).not.toContain(MEDAL_GLYPH.silver);
+    expect(html).not.toContain(MEDAL_GLYPH.bronze);
+  });
+
+  it('no medal glyph when no profile supplied (backward-compat — 2-arg call)', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.gold);
+    const seq = getDrillSequenceStatus(profile);
+    // Deliberately omit the profile argument — existing callers must still work
+    const html = buildDrillLadderHtml(seq, -1);
+    expect(html).not.toContain(MEDAL_GLYPH.gold);
+    expect(html).not.toContain(MEDAL_GLYPH.silver);
+    expect(html).not.toContain(MEDAL_GLYPH.bronze);
+  });
+
+  it('no medal glyph when profile is null', () => {
+    const stage0 = DRILL_STAGES[0];
+    const profile = profileWithFirstDrillAt(stage0.tiers.gold);
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, null);
+    expect(html).not.toContain(MEDAL_GLYPH.gold);
+  });
+
+  it('badge span has tr-drill-medal-none class when no record exists for a completed drill', () => {
+    // Construct a sequenceStatus manually — mark drill 0 as completed but provide no profile record
+    const seq = [{ id: DRILL_STAGES[0].id, title: DRILL_STAGES[0].title, index: 0, status: 'completed' }];
+    const html = buildDrillLadderHtml(seq, -1, null);
+    expect(html).toContain('tr-drill-medal-none');
+  });
+
+  it('all drills completed with gold records all show the gold glyph', () => {
+    const records = {};
+    for (const stage of DRILL_STAGES) {
+      records[stage.id] = { bestMs: stage.tiers.gold };
+    }
+    const profile = { records };
+    const seq = getDrillSequenceStatus(profile);
+    const html = buildDrillLadderHtml(seq, -1, profile);
+    // Every completed row should have a gold glyph — count occurrences
+    const goldGlyphCount = (html.match(new RegExp(MEDAL_GLYPH.gold, 'g')) || []).length;
+    expect(goldGlyphCount).toBe(DRILL_STAGES.length);
+  });
+
+  it('locked drills do not show any medal badge span', () => {
+    // Fresh profile — only drill 0 is 'next', rest are 'locked'
+    const seq = getDrillSequenceStatus({ records: {} });
+    const html = buildDrillLadderHtml(seq, -1, null);
+    // No medal badge spans at all — none completed
+    expect(html).not.toContain('tr-drill-medal');
   });
 });
