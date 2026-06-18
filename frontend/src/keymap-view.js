@@ -10,6 +10,8 @@
 //   saveCustomBindings(map, storage?) — writes it
 //   mergeBindings(defaultMap, customMap) — custom overrides default
 //   getActionForCode(code, defaultMap, customMap) — returns action or null
+//   shouldToggleKeymap(event, searchEl?) — true when '?' should open/close
+//   shouldCloseKeymap(event) — true when Escape should close
 //
 // DOM API:
 //   initKeymapView(keyMap, getMappingFn)  — call once before first open
@@ -303,11 +305,41 @@ function ensurePanel() {
 
 // ---- public API -------------------------------------------------------------
 
+// Pure predicate: true when a keydown event should toggle the keymap panel.
+// "?" is Shift+Slash on a US keyboard (key === '?'). We also accept the raw
+// Slash (unshifted) so layouts where Shift is implicit still work.
+// Not fired when the user is typing in a foreign input element (we allow our
+// own search box so that Esc still closes from inside it).
+export function shouldToggleKeymap(event, currentSearchEl = null) {
+  const tag = event.target && event.target.tagName;
+  const typingElsewhere = (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')
+    && event.target !== currentSearchEl;
+  if (typingElsewhere) return false;
+  return event.key === '?' || (event.key === '/' && event.code === 'Slash');
+}
+
+// Pure predicate: true when a keydown event should close the keymap panel.
+export function shouldCloseKeymap(event) {
+  return event.key === 'Escape';
+}
+
 // Call once before first open. keyMap = KEY_MAP from input.js.
 export function initKeymapView(keyMap, getMappingFnArg) {
   keyMapDefault = keyMap || {};
   if (typeof getMappingFnArg === 'function') getMappingFn = getMappingFnArg;
   customBindings = loadCustomBindings();
+  // Wire the global '?' shortcut so users can discover the keymap without
+  // knowing the K hotkey. Mirrors the pattern used by initHelpOverlay for '?'.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', (e) => {
+      if (shouldToggleKeymap(e, searchEl)) {
+        e.preventDefault();
+        toggleKeymapView();
+      } else if (shouldCloseKeymap(e) && visible) {
+        closeKeymapView();
+      }
+    });
+  }
 }
 
 export function openKeymapView() {

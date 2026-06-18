@@ -4,6 +4,8 @@ import {
   saveCustomBindings,
   mergeBindings,
   getActionForCode,
+  shouldToggleKeymap,
+  shouldCloseKeymap,
 } from './keymap-view.js';
 
 // Stub storage compatible with the Web Storage API
@@ -124,5 +126,53 @@ describe('getActionForCode', () => {
 
   it('returns null for empty maps', () => {
     expect(getActionForCode('Space', {}, {})).toBeNull();
+  });
+});
+
+// Helper: make a minimal KeyboardEvent-like object.
+function makeKeyEvent({ key, code = '', tagName = null, target = null }) {
+  const t = target ?? (tagName ? { tagName } : { tagName: 'BODY' });
+  return { key, code, target: t };
+}
+
+describe('shouldToggleKeymap', () => {
+  it('returns true for "?" key on a non-input element', () => {
+    expect(shouldToggleKeymap(makeKeyEvent({ key: '?' }))).toBe(true);
+  });
+
+  it('returns true for Slash key (unshifted "/")', () => {
+    expect(shouldToggleKeymap(makeKeyEvent({ key: '/', code: 'Slash' }))).toBe(true);
+  });
+
+  it('returns false when typing in a foreign INPUT element', () => {
+    const inputEl = { tagName: 'INPUT' };
+    expect(shouldToggleKeymap(makeKeyEvent({ key: '?', target: inputEl }))).toBe(false);
+  });
+
+  it('returns true for "?" when target is the keymap search box itself', () => {
+    const searchEl = { tagName: 'INPUT' };
+    expect(shouldToggleKeymap(makeKeyEvent({ key: '?', target: searchEl }), searchEl)).toBe(true);
+  });
+
+  it('returns false for unrelated keys', () => {
+    expect(shouldToggleKeymap(makeKeyEvent({ key: 'a' }))).toBe(false);
+    expect(shouldToggleKeymap(makeKeyEvent({ key: 'Escape' }))).toBe(false);
+    expect(shouldToggleKeymap(makeKeyEvent({ key: 'k' }))).toBe(false);
+  });
+
+  it('returns false for "/" with a non-Slash code (numpad or macro)', () => {
+    expect(shouldToggleKeymap(makeKeyEvent({ key: '/', code: 'NumpadDivide' }))).toBe(false);
+  });
+});
+
+describe('shouldCloseKeymap', () => {
+  it('returns true for Escape key', () => {
+    expect(shouldCloseKeymap(makeKeyEvent({ key: 'Escape' }))).toBe(true);
+  });
+
+  it('returns false for other keys', () => {
+    expect(shouldCloseKeymap(makeKeyEvent({ key: '?' }))).toBe(false);
+    expect(shouldCloseKeymap(makeKeyEvent({ key: 'Enter' }))).toBe(false);
+    expect(shouldCloseKeymap(makeKeyEvent({ key: 'k' }))).toBe(false);
   });
 });
