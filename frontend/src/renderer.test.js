@@ -1,6 +1,68 @@
 import { describe, test, expect } from 'vitest';
 import * as THREE from 'three';
-import { physicsVecToThree, physicsQuatToThree, brightenColor } from './renderer.js';
+import { physicsVecToThree, physicsQuatToThree, brightenColor, Renderer } from './renderer.js';
+
+// ---------------------------------------------------------------------------
+// setRenderQuality — shadow-map lifecycle. Renderer needs WebGL so we can't
+// construct it under vitest; instead we call the prototype method against a
+// hand-crafted `this` carrying only the fields the method touches.
+// ---------------------------------------------------------------------------
+describe('Renderer.setRenderQuality shadow lifecycle', () => {
+  function makeShadow(size) {
+    return {
+      mapSize: { width: size, height: size },
+      map: { dispose: () => {}, _disposed: false },
+    };
+  }
+  function makeCtx() {
+    return {
+      renderer: {
+        setPixelRatio: () => {},
+        shadowMap: { enabled: true },
+        toneMappingExposure: 1,
+      },
+      sunLight: { shadow: makeShadow(4096) },
+      wideSunLight: { shadow: makeShadow(2048) },
+      exposure: 1,
+      postFx: { setOptions: () => {} },
+    };
+  }
+
+  test('disabling shadows frees the live shadow-map textures (no GPU leak)', () => {
+    const ctx = makeCtx();
+    let nearDisposed = false;
+    let wideDisposed = false;
+    ctx.sunLight.shadow.map.dispose = () => { nearDisposed = true; };
+    ctx.wideSunLight.shadow.map.dispose = () => { wideDisposed = true; };
+
+    Renderer.prototype.setRenderQuality.call(ctx, { shadows: 0 });
+
+    expect(ctx.renderer.shadowMap.enabled).toBe(false);
+    // The previously-allocated shadow maps must be disposed and dropped, not
+    // left dangling on the GPU while shadows are turned off.
+    expect(nearDisposed).toBe(true);
+    expect(wideDisposed).toBe(true);
+    expect(ctx.sunLight.shadow.map).toBeNull();
+    expect(ctx.wideSunLight.shadow.map).toBeNull();
+  });
+
+  test('disabling shadows with no existing maps does not throw', () => {
+    const ctx = makeCtx();
+    ctx.sunLight.shadow.map = null;
+    ctx.wideSunLight.shadow.map = null;
+    expect(() => Renderer.prototype.setRenderQuality.call(ctx, { shadows: 0 })).not.toThrow();
+    expect(ctx.renderer.shadowMap.enabled).toBe(false);
+  });
+
+  test('re-enabling shadows still rebuilds the maps at the new size', () => {
+    const ctx = makeCtx();
+    Renderer.prototype.setRenderQuality.call(ctx, { shadows: 1024 });
+    expect(ctx.renderer.shadowMap.enabled).toBe(true);
+    expect(ctx.sunLight.shadow.mapSize.width).toBe(1024);
+    expect(ctx.sunLight.shadow.map).toBeNull();   // nulled to force rebuild
+    expect(ctx.wideSunLight.shadow.mapSize.width).toBe(512); // max(512, 1024>>1)
+  });
+});
 
 // The physics frame is x = right/east, y = forward/north, z = up.
 // The three.js frame is x = right/east, y = up, z = toward the default camera (south).
