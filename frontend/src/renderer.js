@@ -41,11 +41,21 @@ export { _brightenColor as brightenColor };
 // Pure helper: project a physics-frame velocity onto the camera's screen axes.
 // vel      — {x, y, z} in physics frame (x east, y north, z up)
 // cameraQuat — THREE.Quaternion representing the camera's world orientation
+// tmpVel/tmpRight/tmpUp — optional reusable Vector3 scratch to avoid per-call
+//   heap allocation on the hot render path. They are transient workspace only:
+//   the return value is a plain [u, v] number array, so nothing holds a
+//   reference to the scratch after the call returns (no aliasing risk).
 // Returns [u, v] each clamped to [-1, 1] with a 0.02 scale factor.
-export function projectVelToScreen(vel, cameraQuat) {
-  const v3 = new THREE.Vector3(vel.x, vel.z, -vel.y); // physics -> THREE frame
-  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cameraQuat);
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cameraQuat);
+export function projectVelToScreen(
+  vel,
+  cameraQuat,
+  tmpVel = new THREE.Vector3(),
+  tmpRight = new THREE.Vector3(),
+  tmpUp = new THREE.Vector3(),
+) {
+  const v3 = tmpVel.set(vel.x, vel.z, -vel.y); // physics -> THREE frame
+  const right = tmpRight.set(1, 0, 0).applyQuaternion(cameraQuat);
+  const up = tmpUp.set(0, 1, 0).applyQuaternion(cameraQuat);
   const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
   return [cl(right.dot(v3)), cl(up.dot(v3))];
 }
@@ -950,7 +960,15 @@ export class Renderer {
   // axes, normalized to roughly [-1, 1] for the digital macroblock smear.
   _screenVel(vel) {
     if (!vel) return [0, 0];
-    return projectVelToScreen(vel, this.activeCamera.getWorldQuaternion(this._tmpQuat));
+    // Reuse instance scratch vectors so this per-frame call allocates nothing.
+    // The result is a plain [u, v] array, so the scratch never escapes.
+    return projectVelToScreen(
+      vel,
+      this.activeCamera.getWorldQuaternion(this._tmpQuat),
+      this._tmpVel,
+      this._tmpRight,
+      this._tmpUp,
+    );
   }
 
   switchCamera() {
