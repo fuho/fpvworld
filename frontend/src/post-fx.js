@@ -196,6 +196,16 @@ function makeRenderTarget(w, h, { depth = false, half = false } = {}) {
   return rt;
 }
 
+// Dispose a render target AND any attached depth texture. In three r0.170,
+// WebGLRenderTarget.dispose() does NOT dispose an attached DepthTexture, so it
+// must be released explicitly or the depth texture's GPU memory leaks on every
+// resize / teardown.
+function disposeRenderTarget(rt) {
+  if (!rt) return;
+  rt.depthTexture?.dispose();
+  rt.dispose();
+}
+
 function makeShaderMaterial(frag, uniforms) {
   return new THREE.ShaderMaterial({
     vertexShader: BLIT_VERT,
@@ -322,9 +332,9 @@ export class PostFx {
   // Ensure render targets exist at (w, h). Called by render() and resize().
   _ensureTargets(w, h) {
     if (this._w === w && this._h === h) return;
-    // Dispose old targets.
+    // Dispose old targets (including the scene RT's depth texture).
     for (const rt of [this._rtScene, this._rtA, this._rtB, this._rtBloom, this._rtBloom2]) {
-      if (rt) rt.dispose();
+      disposeRenderTarget(rt);
     }
     this._rtScene  = makeRenderTarget(w, h, { depth: true, half: true });
     this._rtA      = makeRenderTarget(w, h, { half: true });
@@ -483,7 +493,7 @@ export class PostFx {
   // re-init). Idempotent: nulls the targets so a double-call no-ops.
   dispose() {
     for (const rt of [this._rtScene, this._rtA, this._rtB, this._rtBloom, this._rtBloom2]) {
-      rt?.dispose();
+      disposeRenderTarget(rt);
     }
     this._rtScene = this._rtA = this._rtB = this._rtBloom = this._rtBloom2 = null;
     this._fsGeo?.dispose();
