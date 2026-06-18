@@ -583,7 +583,10 @@ describe('drone-roster characterization (Phase A)', () => {
         ghost = makeMockGroup();
         ghost.visible = false;
         ghost.position = { set: vi.fn() };
-        ghost.quaternion = { set: vi.fn(), premultiply: vi.fn() };
+        // set() must return `this` so .premultiply() can chain on it
+        const quat = { premultiply: vi.fn() };
+        quat.set = vi.fn(() => quat);
+        ghost.quaternion = quat;
         return ghost;
       });
 

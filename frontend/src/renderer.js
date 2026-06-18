@@ -27,7 +27,7 @@ import {
   applyFpvProjection,
   formatAspect,
 } from './fpv-camera-helpers.js';
-import { buildDroneMesh } from './drone-mesh-factory.js';
+import { createDroneRoster } from './drone-roster.js';
 import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 import { updateSpvCamera } from './spv-camera-helpers.js';
 
@@ -124,6 +124,7 @@ export class Renderer {
     this.cameraMode = 'fpv';
 
     this.droneMeshes = new Map();
+    this.droneConfigs = new Map();
     // Gate meshes in course order; owned by addGates/clearGates so the gate
     // editor can swap the course or highlight a selection.
     this._gateMeshes = [];
@@ -170,6 +171,18 @@ export class Renderer {
 
     this._setupScene();
     this._setupCameras();
+
+    // Drone lifecycle cluster: owns addDrone/removeDrone/ghost/prop-cache logic.
+    // The Maps (droneMeshes, droneConfigs) are passed by reference so external
+    // callers (photo-mode.js, terrain-sun) continue to access the live data.
+    this._roster = createDroneRoster(this.scene, this._gltfLoader, RENDER_SCALE, {
+      droneMeshes:       this.droneMeshes,
+      droneConfigs:      this.droneConfigs,
+      propGeometryCache: this._propGeometryCache,
+      onDroneAdded:      () => this._bindActiveFpvCamera(),
+      getViewport:       () => ({ w: this._vw(), h: this._vh() }),
+    });
+
     this._debugView = createDebugView(document.getElementById('debug-canvas'));
     this._setupTrajectoryRibbon();
 
@@ -1004,155 +1017,15 @@ export class Renderer {
     return formatAspect(this.cameras.fpv.userData.format);
   }
 
-  addDrone(id, config) {
-    // Delegate mesh construction to the stateless factory; only scene
-    // registration and async prop loading belong here.
-    const group = buildDroneMesh(config, RENDER_SCALE, this._vw(), this._vh());
-
-    this.scene.add(group);
-    this.droneMeshes.set(id, group);
-    this.droneConfigs = this.droneConfigs || new Map();
-    this.droneConfigs.set(id, config);
-    // Configurator rebuilds re-add the active drone: re-point cameras.fpv.
-    this._bindActiveFpvCamera();
-
-    // The discs alone cover the frames until the blade glb arrives (and the
-    // armed look forever, if it never does).
-    this._attachPropBlades(id, group, config).catch((e) => {
-      console.warn('Prop blade model unavailable, keeping blur discs:', e);
-    });
-  }
-
-  // Blade geometry for a blade count, loaded once and shared by reference
-  // across all drones. Counts without an authored part fall back to 3-blade
-  // (what every current preset flies anyway).
-  _loadPropGeometry(bladeCount) {
-    const n = [2, 3, 4].includes(bladeCount) ? bladeCount : 3;
-    if (!this._propGeometryCache.has(n)) {
-      this._propGeometryCache.set(n, new Promise((resolve, reject) => {
-        this._gltfLoader.load(`/models/prop_${n}blade.glb`, (gltf) => {
-          let geo = null;
-          gltf.scene.updateMatrixWorld(true);
-          gltf.scene.traverse((c) => {
-            if (!geo && c.isMesh) {
-              geo = c.geometry;
-              geo.applyMatrix4(c.matrixWorld); // bake any node transform
-            }
-          });
-          if (geo) resolve(geo);
-          else reject(new Error(`no mesh in prop_${n}blade.glb`));
-        }, undefined, reject);
-      }));
-      this._propGeometryCache.get(n).catch(() => { this._propGeometryCache.delete(n); });
-    }
-    return this._propGeometryCache.get(n);
-  }
-
-  async _attachPropBlades(id, group, config) {
-    const geo = await this._loadPropGeometry(config.props.blade_count);
-    if (this.droneMeshes.get(id) !== group) return; // rebuilt/removed meanwhile
-    const d = config.props.diameter_m * RENDER_SCALE;
-    for (const v of group.userData.motorVisuals) {
-      const mat = new THREE.MeshLambertMaterial({
-        color: v.disc.material.color,
-        transparent: true,
-        side: THREE.DoubleSide, // mirrored clones flip the winding order
-        // depthWrite is driven per-frame in updateDrone: a solid (slow) plastic
-        // blade writes depth and fully occludes the ribbon; as it spools up and
-        // dissolves into the spin disc it stops writing depth so it no longer
-        // hard-hides what's behind. renderOrder 2 draws it after the ribbon.
-        depthWrite: true,
-      });
-      const blade = new THREE.Mesh(geo, mat);
-      blade.userData.sharedGeometry = true; // cache-owned: never dispose
-      blade.position.copy(v.disc.position);
-      // CW and CCW props are mirror-handed; flip one side across X.
-      blade.scale.set(v.direction < 0 ? -d : d, d, d);
-      blade.castShadow = true;
-      blade.renderOrder = 2;
-      group.add(blade);
-      v.bladeMesh = blade;
-    }
-  }
-
-  removeDrone(id) {
-    const mesh = this.droneMeshes.get(id);
-    if (mesh) {
-      this.scene.remove(mesh);
-      mesh.traverse((child) => {
-        // Blade clones reference cache-owned geometry shared across drones.
-        if (child.geometry && !child.userData.sharedGeometry) child.geometry.dispose();
-        if (child.material) {
-          const mats = Array.isArray(child.material) ? child.material : [child.material];
-          for (const m of mats) m.dispose();
-        }
-      });
-      this.droneMeshes.delete(id);
-      this.droneConfigs?.delete(id);
-      // Removing the active drone takes its camera with it.
-      this._bindActiveFpvCamera();
-    }
-  }
-
-  // --- Ghost replay support (race-your-ghost) -------------------------------
-  // A ghost is a translucent clone of an existing drone group, driven by a
-  // recorded pose stream instead of the live sim. Geometry is shared by
-  // reference (the clone never disposes it — see removeGhostDrone); materials
-  // are cloned per-mesh so dimming them never touches the source drone.
-  addGhostDrone(srcId, opacity = 0.28, tint = 0x44aaff) {
-    const src = this.droneMeshes.get(srcId);
-    if (!src) return false;
-    this.removeGhostDrone();
-
-    const ghost = src.clone(true);
-    ghost.traverse((child) => {
-      if (!child.material) return;
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      child.material = mats.map((m) => {
-        const c = m.clone();
-        c.transparent = true;
-        c.opacity = opacity;
-        c.depthWrite = false; // translucent: don't occlude the live drone
-        if (c.color) c.color.setHex(tint);
-        if (c.emissive) c.emissive.setHex(tint);
-        return c;
-      });
-      child.castShadow = false; // a ghost throws no shadow
-    });
-    ghost.userData = { groundOffset: src.userData.groundOffset || 0 };
-    ghost.visible = false; // shown once playback feeds it a pose
-    this.scene.add(ghost);
-    this._ghostMesh = ghost;
-    return true;
-  }
-
-  // Drive the ghost to a physics-frame pose { position:{x,y,z}, orientation:
-  // {x,y,z,w} }. Same frame mapping as updateDrone so live + ghost agree.
-  updateGhostPose(pose) {
-    const ghost = this._ghostMesh;
-    if (!ghost || !pose) return;
-    const off = ghost.userData.groundOffset || 0;
-    ghost.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
-    physicsQuatToThree(pose.orientation, ghost.quaternion);
-    ghost.visible = true;
-  }
-
-  hasGhost() { return !!this._ghostMesh; }
-
-  removeGhostDrone() {
-    const ghost = this._ghostMesh;
-    if (!ghost) return;
-    this.scene.remove(ghost);
-    ghost.traverse((child) => {
-      // Geometry is shared with the source drone (clone reuses it): never
-      // dispose. Materials are this clone's own clones, so free them.
-      if (child.material) {
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        for (const m of mats) m.dispose();
-      }
-    });
-    this._ghostMesh = null;
-  }
+  // ---------------------------------------------------------------------------
+  // Drone lifecycle — delegated to createDroneRoster() (see drone-roster.js)
+  // ---------------------------------------------------------------------------
+  addDrone(id, config)                       { return this._roster.addDrone(id, config); }
+  removeDrone(id)                            { return this._roster.removeDrone(id); }
+  addGhostDrone(srcId, opacity, tint)        { return this._roster.addGhostDrone(srcId, opacity, tint); }
+  removeGhostDrone()                         { return this._roster.removeGhostDrone(); }
+  updateGhostPose(pose)                      { return this._roster.updateGhostPose(pose); }
+  hasGhost()                                 { return this._roster.hasGhost(); }
 
   updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);
