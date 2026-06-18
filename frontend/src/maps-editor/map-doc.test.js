@@ -480,6 +480,37 @@ describe('saveLocal / loadLocal', () => {
     expect(loadLocal('custom-slot')).not.toBeNull();
     expect(loadLocal('MyMap')).toBeNull();
   });
+
+  // Bug #1 guard: loadLocal with corrupt JSON returns null, does not throw
+  it('loadLocal returns null for corrupt JSON (does not throw)', () => {
+    localStorage.setItem('fpvsim.mapdoc.corrupt', '{not valid json');
+    expect(() => loadLocal('corrupt')).not.toThrow();
+    expect(loadLocal('corrupt')).toBeNull();
+  });
+
+  // Bug #1 guard: loadLocal with unsupported version returns null, does not throw
+  it('loadLocal returns null for unsupported map version (does not throw)', () => {
+    localStorage.setItem('fpvsim.mapdoc.badver', JSON.stringify({ version: 999 }));
+    expect(() => loadLocal('badver')).not.toThrow();
+    expect(loadLocal('badver')).toBeNull();
+  });
+
+  // Bug #4 guard: saveLocal returns false when setItem throws (quota / blocked)
+  it('saveLocal returns false when storage throws (does not throw)', () => {
+    const origSetItem = localStorage.setItem;
+    localStorage.setItem = vi.fn(() => { throw new DOMException('QuotaExceededError'); });
+    const doc = createMap({ name: 'QuotaTest' });
+    let result;
+    expect(() => { result = saveLocal(doc); }).not.toThrow();
+    expect(result).toBe(false);
+    localStorage.setItem = origSetItem;
+  });
+
+  // Bug #4 guard: saveLocal returns true on success (happy path)
+  it('saveLocal returns true on success', () => {
+    const doc = createMap({ name: 'SuccessTest' });
+    expect(saveLocal(doc)).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------

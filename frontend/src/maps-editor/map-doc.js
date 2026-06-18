@@ -300,7 +300,13 @@ const LS_KEY_PREFIX = 'fpvsim.mapdoc.';
  */
 export function saveLocal(doc, key) {
   const k = LS_KEY_PREFIX + (key ?? doc.name);
-  localStorage.setItem(k, JSON.stringify(toJSON(doc)));
+  try {
+    localStorage.setItem(k, JSON.stringify(toJSON(doc)));
+    return true;
+  } catch {
+    /* quota exceeded or storage blocked */
+    return false;
+  }
 }
 
 /**
@@ -310,9 +316,15 @@ export function saveLocal(doc, key) {
  * @returns {MapDoc | null}
  */
 export function loadLocal(key) {
-  const raw = localStorage.getItem(LS_KEY_PREFIX + key);
+  let raw;
+  try { raw = localStorage.getItem(LS_KEY_PREFIX + key); } catch { return null; }
   if (!raw) return null;
-  return fromJSON(JSON.parse(raw));
+  try {
+    return fromJSON(JSON.parse(raw));
+  } catch {
+    /* corrupt JSON or unsupported version */
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
