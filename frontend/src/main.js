@@ -87,6 +87,11 @@ import {
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
 // --- Pure flight math helpers (no DOM / WASM / side-effects; vitest-safe) ---
 import { speedMag, radToDeg } from './flight-math.js';
+// --- Physics feel evaluation hook (owner-gated, default null = behavior-neutral) ---
+// Set window.fpvPhysicsOverride = { angularDamping: 0.04 } in devtools to evaluate.
+// getPhysicsOverride is imported here so it stays in the module graph; the
+// WASM set_angular_damping() call is a TODO once that method exists in Rust.
+import { getPhysicsOverride } from './physics-overrides.js'; // eslint-disable-line no-unused-vars
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
