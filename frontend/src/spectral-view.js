@@ -96,7 +96,16 @@ function ensurePanel() {
 // ---------------------------------------------------------------------------
 
 function render() {
-  const frames = getFramesFn ? getFramesFn() : [];
+  // getFramesFn is `() => sim.get_blackbox_frames(...)`, which can throw if the
+  // wasm sim isn't ready yet (e.g. during boot-restore). Degrade to an empty
+  // session instead of crashing the render — mirrors step-response-view.js.
+  let frames = [];
+  try {
+    if (getFramesFn) frames = getFramesFn() || [];
+  } catch (e) {
+    console.error('SpectralView: getFrames failed:', e);
+    frames = [];
+  }
   const hasFrames = frames && frames.length > 0;
 
   panelEl.innerHTML = `
