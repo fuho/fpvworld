@@ -14,6 +14,7 @@ import {
   formatAspect,
 } from './fpv-camera-helpers.js';
 import { buildDroneMesh } from './drone-mesh-factory.js';
+import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -32,17 +33,9 @@ export function physicsVecToThree(v, target) {
   return target.set(v.x, v.z, -v.y);
 }
 
-// Lerp a packed 0xRRGGBB color toward white by `t` (0 = unchanged, 1 = white).
-// Used for the debug prop rim: a brighter shade of the same hue as the fill.
-export function brightenColor(hex, t) {
-  const r = (hex >> 16) & 0xff;
-  const g = (hex >> 8) & 0xff;
-  const b = hex & 0xff;
-  const nr = Math.round(r + (255 - r) * t);
-  const ng = Math.round(g + (255 - g) * t);
-  const nb = Math.round(b + (255 - b) * t);
-  return (nr << 16) | (ng << 8) | nb;
-}
+// Re-export brightenColor from debug-view.js so external callers that
+// import it from renderer.js continue to work (back-compat shim).
+export { _brightenColor as brightenColor };
 
 // Pure helper: project a physics-frame velocity onto the camera's screen axes.
 // vel      — {x, y, z} in physics frame (x east, y north, z up)
@@ -152,15 +145,9 @@ export class Renderer {
     this._tmpUp = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
 
-    // Scratch objects reused every frame by updateDebugView — eliminates
-    // per-frame heap allocation on the hot debug-view update path.
-    this._dbgScratchColor = new THREE.Color();
-    this._dbgScratchQuat = new THREE.Quaternion();
-    this._dbgScratchVec = new THREE.Vector3();
-
     this._setupScene();
     this._setupCameras();
-    this._setupDebugView();
+    this._debugView = createDebugView(document.getElementById('debug-canvas'));
     this._setupTrajectoryRibbon();
 
     // Post-processing pipeline for the cine-cam view. All effects are off by
@@ -585,22 +572,10 @@ export class Renderer {
     this.scene.add(yLabel);
   }
 
+  // Delegates to the createTextSprite helper from debug-view.js so that both
+  // the main-scene axis labels and the debug-view labels use the same code.
   _createTextSprite(text, color, size) {
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    canvas.width = 64;
-    canvas.height = 64;
-    context.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
-    context.font = 'Bold 48px Arial';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(text, 32, 32);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    const material = new THREE.SpriteMaterial({ map: texture });
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.set(size, size, 1);
-    return sprite;
+    return createTextSprite(text, color, size);
   }
 
   // Gates come from the physics world (single source of truth), serialized
@@ -689,251 +664,18 @@ export class Renderer {
     this.orbitControls.enabled = false;
   }
 
-  _setupDebugView() {
-    const debugCanvas = document.getElementById('debug-canvas');
-    this.debugRenderer = new THREE.WebGLRenderer({ canvas: debugCanvas, antialias: true, alpha: true });
-    this.debugRenderer.setPixelRatio(window.devicePixelRatio);
-    this.debugRenderer.setSize(300, 300);
-    this.debugRenderer.setClearColor(0x1a1a2e, 1);
-
-    this.debugScene = new THREE.Scene();
-
-    this.debugCamera = new THREE.OrthographicCamera(-0.3, 0.3, 0.3, -0.3, 0.01, 10);
-    this.debugCamera.position.set(0, 0, 1);
-    this.debugCamera.lookAt(0, 0, 0);
-
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
-    this.debugScene.add(ambientLight);
-
-    this.debugDroneGroup = new THREE.Group();
-    this.debugScene.add(this.debugDroneGroup);
-
-    this.debugAxesGroup = new THREE.Group();
-    this.debugScene.add(this.debugAxesGroup);
-    this._createDebugAxes();
-
-    this.debugMotorCylinders = [];
-    this.debugPropDiscs = [];
-    this.debugPropRims = [];
-    this.debugMotorPositions = [];
-
-    this.debugVelocityArrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0.01), 0.1, 0x0088ff, 0.015, 0.008);
-    this.debugVelocityArrow.visible = false;
-    this.debugScene.add(this.debugVelocityArrow);
-
-    this.debugThrustArrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0.01), 0.1, 0xff4400, 0.015, 0.008);
-    this.debugThrustArrow.visible = false;
-    this.debugScene.add(this.debugThrustArrow);
-  }
-
   // Resize the bottom-right debug 3D view to its window's body (the debug-view
-  // window is now draggable/resizable). Keeps the ortho frustum square-true so
-  // the drone never stretches.
+  // window is now draggable/resizable). Delegates to the debug-view factory.
   resizeDebugView(w, h) {
-    if (!this.debugRenderer || w < 1 || h < 1) return;
-    this.debugRenderer.setSize(w, h, false);
-    const cam = this.debugCamera;
-    const half = 0.3;
-    const aspect = w / h;
-    if (aspect >= 1) {
-      cam.left = -half * aspect; cam.right = half * aspect; cam.top = half; cam.bottom = -half;
-    } else {
-      cam.left = -half; cam.right = half; cam.top = half / aspect; cam.bottom = -half / aspect;
-    }
-    cam.updateProjectionMatrix();
-  }
-
-  _createDebugAxes() {
-    const axisLength = 0.25;
-    const xMat = new THREE.LineBasicMaterial({ color: 0xff4444, linewidth: 2 });
-    const yMat = new THREE.LineBasicMaterial({ color: 0x44ff44, linewidth: 2 });
-
-    const xGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0, 0.001),
-      new THREE.Vector3(axisLength, 0, 0.001)
-    ]);
-    const yGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0, 0.001),
-      new THREE.Vector3(0, axisLength, 0.001)
-    ]);
-
-    this.debugAxesGroup.add(new THREE.Line(xGeo, xMat));
-    this.debugAxesGroup.add(new THREE.Line(yGeo, yMat));
-
-    const xLabel = this._createTextSprite('X', 0xff4444, 0.04);
-    xLabel.position.set(axisLength + 0.02, 0, 0.001);
-    this.debugAxesGroup.add(xLabel);
-
-    const yLabel = this._createTextSprite('Y', 0x44ff44, 0.04);
-    yLabel.position.set(0, axisLength + 0.02, 0.001);
-    this.debugAxesGroup.add(yLabel);
-  }
-
-  _initDebugDrone(config) {
-    while (this.debugDroneGroup.children.length > 0) {
-      this.debugDroneGroup.remove(this.debugDroneGroup.children[0]);
-    }
-    this.debugMotorCylinders = [];
-    this.debugPropDiscs = [];
-    this.debugPropRims = [];
-    this.debugMotorPositions = [];
-
-    const scale = 3.0;
-    const armMat = new THREE.LineBasicMaterial({ color: 0x888888, linewidth: 2 });
-
-    for (let i = 0; i < config.motors.length; i++) {
-      const motor = config.motors[i];
-      const physX = motor.position[0] * scale;
-      const physY = motor.position[1] * scale;
-
-      const armGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0.001),
-        new THREE.Vector3(physX, physY, 0.001)
-      ]);
-      const arm = new THREE.Line(armGeo, armMat);
-      this.debugDroneGroup.add(arm);
-    }
-
-    const propRadius = (config.props.diameter_m / 2) * scale;
-    const propColors = [0xff4444, 0xff4444, 0x44ff44, 0x44ff44];
-
-    for (let i = 0; i < config.motors.length; i++) {
-      const motor = config.motors[i];
-      const physX = motor.position[0] * scale;
-      const physY = motor.position[1] * scale;
-
-      const motorRadius = 0.008 * scale;
-      const motorGeo = new THREE.CircleGeometry(motorRadius, 16);
-      const motorMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
-      const motorMesh = new THREE.Mesh(motorGeo, motorMat);
-      motorMesh.position.set(physX, physY, 0.002);
-      this.debugDroneGroup.add(motorMesh);
-      this.debugMotorCylinders.push(motorMesh);
-
-      const propGeo = new THREE.CircleGeometry(propRadius, 48);
-      const propMat = new THREE.MeshBasicMaterial({ 
-        color: propColors[i], 
-        transparent: true, 
-        opacity: 0.6,
-        side: THREE.DoubleSide
-      });
-      const prop = new THREE.Mesh(propGeo, propMat);
-      prop.position.set(physX, physY, 0.003);
-      this.debugDroneGroup.add(prop);
-      this.debugPropDiscs.push(prop);
-
-      // Bright rim marking the prop's full swept disc. It tracks RPM (like the
-      // fill) but ignores damage, so a chipped prop reads as a shrunken fill
-      // sitting inside an intact rim — the gap is the lost blade.
-      const rimGeo = new THREE.RingGeometry(propRadius * 0.9, propRadius, 48);
-      const rimMat = new THREE.MeshBasicMaterial({
-        color: brightenColor(propColors[i], 0.55),
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      });
-      const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.set(physX, physY, 0.0032); // just above the fill disc
-      this.debugDroneGroup.add(rim);
-      this.debugPropRims.push(rim);
-
-      this.debugMotorPositions.push(new THREE.Vector3(physX, physY, 0));
-    }
-
-    const centerGeo = new THREE.CircleGeometry(0.006 * scale, 12);
-    const centerMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
-    const center = new THREE.Mesh(centerGeo, centerMat);
-    center.position.set(0, 0, 0.004);
-    this.debugDroneGroup.add(center);
-
-    // Nose indicator: forward is +Y in the physics frame.
-    const frontGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0, 0.005),
-      new THREE.Vector3(0, 0.02 * scale, 0.005)
-    ]);
-    const frontMat = new THREE.LineBasicMaterial({ color: 0xffff00, linewidth: 2 });
-    const frontLine = new THREE.Line(frontGeo, frontMat);
-    this.debugDroneGroup.add(frontLine);
+    this._debugView.resize(w, h);
   }
 
   updateDebugView(state, config) {
-    // Rebuild when the active drone changes (different motor layout/prop size).
-    if (!this.debugMotorCylinders.length || this._debugConfigName !== config.name) {
-      this._initDebugDrone(config);
-      this._debugConfigName = config.name;
-    }
-
-    const propDamage = state.prop_damage || [0, 0, 0, 0];
-    for (let i = 0; i < state.motors.length; i++) {
-      const motor = state.motors[i];
-      const cylinder = this.debugMotorCylinders[i];
-      const disc = this.debugPropDiscs[i];
-      const rim = this.debugPropRims[i];
-
-      if (cylinder) {
-        // Floor at 1 so a config with kv:0 / cell_count:0 can't divide to
-        // NaN/Infinity and blank the prop visuals.
-        const maxRpm = Math.max(1, config.battery.cell_count * config.motors[i].kv * 3.7);
-        const rpmRatio = Math.min(motor.current_rpm / maxRpm, 1);
-
-        if (rpmRatio < 0.5) {
-          cylinder.material.color.setRGB(rpmRatio * 2, 1, 0);
-        } else {
-          cylinder.material.color.setRGB(1, 2 - rpmRatio * 2, 0);
-        }
-
-        // RPM drives the swept-disc size; the bright rim marks that full
-        // extent. Damage shrinks only the inner fill, so the rim-to-fill gap
-        // grows as a prop chips away (0 damage = fill meets rim).
-        const rpmScale = 1 + rpmRatio * 0.5;
-        const dmg = Math.min(Math.max(propDamage[i] || 0, 0), 1);
-        const fillScale = rpmScale * (1 - dmg);
-        disc.scale.set(fillScale, fillScale, 1);
-        disc.material.opacity = 0.3 + rpmRatio * 0.4;
-        if (rim) {
-          rim.scale.set(rpmScale, rpmScale, 1);
-          rim.material.opacity = 0.35 + rpmRatio * 0.5;
-        }
-      }
-    }
-
-    // The debug scene is drawn directly in physics coordinates (x east, y north,
-    // z toward the top-down camera), so the physics quaternion applies as-is.
-    const q = state.orientation;
-    const physicsQ = this._dbgScratchQuat.set(q.x, q.y, q.z, q.w);
-    this.debugDroneGroup.quaternion.copy(physicsQ);
-
-    const vel = state.linear_velocity;
-    const velLength = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
-    const velHorizontal = Math.sqrt(vel.x * vel.x + vel.y * vel.y);
-    if (velLength > 0.01 && velHorizontal > 1e-6) {
-      this.debugVelocityArrow.setDirection(this._dbgScratchVec.set(vel.x / velHorizontal, vel.y / velHorizontal, 0));
-      this.debugVelocityArrow.setLength(Math.min(velLength * 0.05, 0.15), 0.015, 0.008);
-      this.debugVelocityArrow.visible = true;
-    } else {
-      this.debugVelocityArrow.visible = false;
-    }
-
-    let totalThrust = 0;
-    for (const motor of state.motors) {
-      totalThrust += motor.thrust;
-    }
-    if (totalThrust > 0.01) {
-      const thrustDir = this._dbgScratchVec.set(0, 0, 1).applyQuaternion(physicsQ);
-      this.debugThrustArrow.setDirection(thrustDir);
-      this.debugThrustArrow.setLength(Math.min(totalThrust * 0.02, 0.15), 0.015, 0.008);
-      this.debugThrustArrow.visible = true;
-    } else {
-      this.debugThrustArrow.visible = false;
-    }
+    this._debugView.update(state, config);
   }
 
   renderDebug() {
-    if (this.debugRenderer && this.debugScene && this.debugCamera) {
-      this.debugRenderer.render(this.debugScene, this.debugCamera);
-    }
+    this._debugView.render();
   }
 
   // Predicted-trajectory ribbon, fed each frame from the physics engine's
