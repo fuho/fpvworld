@@ -40,6 +40,7 @@ import {
 } from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
+import { computeRacingLine } from './racing-line.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
@@ -131,6 +132,10 @@ let renderer = null;
 let accumulator = 0;
 let lastTime = 0;
 let lastPredictionMs = 0;
+// Racing-line overlay: track the (drone, gate-set) the line was last built for
+// so the loop only recomputes when one of them actually changes — not per frame.
+let _racingLineDroneId = -1;
+let _racingLineGates = null;
 let ghost = null;          // race-your-ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
 let _drillRace = null;     // dedicated gate tracker for an active gate-pass drill
@@ -176,6 +181,8 @@ const loopState = {
   predict: false, // Y / menu toggles the trajectory ribbon on and off
   predictionLeadMs: PREDICTION_LEAD_MS,
   predictionDurationMs: PREDICTION_DURATION_MS,
+  racingLine: false,       // '-' / menu toggles the optimal racing-line overlay
+  _racingLineDirty: false, // forces a recompute next tick (toggle / drone / course)
 };
 
 // Perf: hoisted context object for handleActions — allocated once at module
@@ -647,9 +654,37 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   } else {
     renderer.setTrajectory(null);
   }
+  _updateRacingLine(activeDroneId);
   recordFrame(now, stepsThisFrame, performance.now() - simStart);
 
   return { stepsThisFrame };
+}
+
+/**
+ * Recompute + push the optimal racing line ONLY when it could have changed:
+ * the overlay just toggled on (_racingLineDirty), the active drone changed
+ * (different performance limits → different speed profile), or the course gates
+ * changed. Otherwise the line is static, so we leave the renderer's ribbon as-is
+ * (no per-frame work). Hidden when off or when there's no race course loaded.
+ * @param {number} activeDroneId
+ */
+function _updateRacingLine(activeDroneId) {
+  if (!loopState.racingLine) return;
+  const gates = race && race.gates && race.gates.length >= 2 ? race.gates : null;
+  const changed =
+    loopState._racingLineDirty ||
+    activeDroneId !== _racingLineDroneId ||
+    gates !== _racingLineGates;
+  if (!changed) return;
+  loopState._racingLineDirty = false;
+  _racingLineDroneId = activeDroneId;
+  _racingLineGates = gates;
+  if (!gates) {
+    renderer.setRacingLine(null);
+    return;
+  }
+  const line = computeRacingLine(gates, getDroneConfig(activeDroneId));
+  renderer.setRacingLine(line ? line.positions : null, line ? line.colors : null);
 }
 
 /**

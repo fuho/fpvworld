@@ -31,6 +31,7 @@ const ACTION_META = {
   toggleHud: { group: 'View', label: 'Toggle HUD' },
   cycleFpvFilter: { group: 'View', label: 'FPV filter' },
   cyclePrediction: { group: 'View', label: 'Trajectory prediction' },
+  toggleRacingLine: { group: 'View', label: 'Optimal racing line (race course)' },
   cameraAnglePresetUp: { group: 'View', label: 'Camera angle +' },
   cameraAnglePresetDown: { group: 'View', label: 'Camera angle −' },
 
@@ -81,6 +82,8 @@ export function prettyKey(code) {
   if (code.startsWith('Digit')) return code.slice(5);
   if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
   if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'Minus') return '-';
+  if (code === 'Equal') return '=';
   return code;
 }
 

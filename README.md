@@ -71,6 +71,7 @@ Rust/WASM and Three.js.
 | J | Cycle saved tunes (named PID+rates profiles, also TX-mappable) |
 | P | Pause (also mappable to a TX switch in the controller panel) |
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
+| - | Toggle optimal racing-line overlay (best line + brake/accel coloring through the race gates) |
 | U | Turtle mode (flip over after crash) |
 | G | God mode (no crashes, battery frozen) |
 | H | Hide HUD (clean feed — camera view + hint line only) |

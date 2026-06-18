@@ -76,6 +76,7 @@ export const ROLE_ACTIONS = {
   stepResponseView: 'toggleStepResponseView',
   spectralView: 'toggleSpectralView',
   coursePicker: 'openCoursePicker',
+  racingLine: 'toggleRacingLine',
   replayPanel: 'toggleReplayPanel',
   // --- Training mode ----------------------------------------------------------
   training: 'startTraining',
