@@ -265,6 +265,7 @@ export function buildDrillLadderHtml(sequenceStatus, currentStageIndex = -1, pro
 let _overlayEl = null;
 let _activeSession = null;
 let _onStopCallback = null;
+let _tipInterval = null;
 
 /// Start the training mode for a given stage index (default 0).
 /// @param {number} stageIndex   — index into DRILL_STAGES
@@ -313,7 +314,26 @@ export function updateTraining(droneState, dtMs, onPass, onFail) {
 // DOM helpers (all lazy — deferred until startTraining() is called)
 // ---------------------------------------------------------------------------
 
+/// Pure helper: cycles tips array on tipsEl using setInterval.
+/// Returns a cleanup function that clears the interval.
+/// No-op (returns no-op cleanup) if tips.length <= 1.
+/// Exported for unit tests.
+export function cycleTips(tips, tipsEl, intervalMs = 6000) {
+  if (!tips || tips.length <= 1) return () => {};
+  let idx = 0;
+  const id = setInterval(() => {
+    idx = (idx + 1) % tips.length;
+    // tipsEl.isConnected is false when detached from DOM; plain objects lack it
+    // (undefined), so the check is satisfied for test fakes.
+    if (tipsEl && tipsEl.isConnected !== false) {
+      tipsEl.textContent = tips[idx];
+    }
+  }, intervalMs);
+  return () => clearInterval(id);
+}
+
 function _destroyOverlay() {
+  if (_tipInterval) { clearInterval(_tipInterval); _tipInterval = null; }
   if (_overlayEl && _overlayEl.parentNode) {
     _overlayEl.parentNode.removeChild(_overlayEl);
   }
@@ -365,10 +385,20 @@ function _buildOverlay(stage) {
   el.querySelector('#tr-title').textContent = stage.title;
   el.querySelector('#tr-brief').textContent = stage.brief;
 
-  // Tips cycle — show one at a time, static for now.
+  // Tips cycle — rotate through all tips every 6 s while overlay is active.
+  if (_tipInterval) { clearInterval(_tipInterval); _tipInterval = null; }
   const tipsEl = el.querySelector('#tr-tips');
   if (stage.tips && stage.tips.length > 0) {
     tipsEl.textContent = stage.tips[0];
+    if (stage.tips.length > 1) {
+      let tipIdx = 0;
+      _tipInterval = setInterval(() => {
+        tipIdx = (tipIdx + 1) % stage.tips.length;
+        if (tipsEl && tipsEl.isConnected !== false) {
+          tipsEl.textContent = stage.tips[tipIdx];
+        }
+      }, 6000);
+    }
   }
 
   el.querySelector('.tr-quit').addEventListener('click', () => {
