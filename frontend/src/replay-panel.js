@@ -55,12 +55,14 @@ const _fmt = (secs) => {
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 };
 
-function _download(filename, text) {
+export function _download(filename, text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(a.href);
+  // Defer revoke so Firefox has time to initiate the download before the blob
+  // URL is invalidated.  Synchronous revoke causes an empty download in Firefox.
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function _notice(msg, err = false) {
