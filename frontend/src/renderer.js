@@ -538,11 +538,11 @@ export class Renderer {
     xLabel.position.set(axisLength + 0.3, 0, 0);
     this.scene.add(xLabel);
 
-    const zLabel = this._createTextSprite('Z', 0x00ff00, labelSize);
+    const zLabel = this._createTextSprite('Z', 0x0000ff, labelSize);
     zLabel.position.set(0, axisLength + 0.3, 0);
     this.scene.add(zLabel);
 
-    const yLabel = this._createTextSprite('Y', 0x0000ff, labelSize);
+    const yLabel = this._createTextSprite('Y', 0x00ff00, labelSize);
     yLabel.position.set(0, 0, axisLength + 0.3);
     this.scene.add(yLabel);
   }
