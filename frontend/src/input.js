@@ -50,6 +50,7 @@ export const KEY_MAP = {
   'BracketRight': 'toggleGhostPlay',  // race your ghost
   'Backslash': 'raceReset',           // restart the lap timer
   'KeyE': 'openCoursePicker',          // open race course picker (race-loop)
+  'Equal': 'toggleRacingLine',         // optimal racing-line overlay (race-racingline; '=' — deconflicted from '-' course guide)
   'KeyK': 'toggleKeymapView',         // keymap view + rebinding panel (ux)
   'Backquote': 'toggleReplayPanel',   // session replay scrubber (was T — deconflicted; T taken by telem)
   'Digit1': 'selectDrone0',

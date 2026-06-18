@@ -235,6 +235,22 @@ export function handleActions(mergedActions, ctx) {
     flashBanner('trajectory-predict', `Trajectory: ${loopState.predict ? 'ON' : 'OFF'}`);
   }
 
+  if (mergedActions.toggleRacingLine) {
+    // Optimal racing-line overlay. The flag flips here; the loop (main.js)
+    // owns the actual (re)compute so it can recompute only on drone/course
+    // change, not every frame. `_racingLineDirty` forces a rebuild next tick.
+    loopState.racingLine = !loopState.racingLine;
+    loopState._racingLineDirty = true;
+    if (!loopState.racingLine) renderer.setRacingLine(null);
+    const hasCourse = race && race.gates && race.gates.length >= 2;
+    flashBanner(
+      'racing-line',
+      loopState.racingLine
+        ? (hasCourse ? 'Racing line: ON' : 'Racing line: ON (no course gates)')
+        : 'Racing line: OFF',
+    );
+  }
+
   if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, spawnZ());

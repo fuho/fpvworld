@@ -89,6 +89,7 @@ export const MENU = [
     { label: 'Radar / minimap', action: 'toggleMinimap', active: () => isWindowOpen('minimap') },
     { label: 'FPV filter', action: 'cycleFpvFilter', info: fpvFilterLabel },
     { label: 'Trajectory predict', action: 'cyclePrediction', info: predictionLabel },
+    { label: 'Optimal racing line', action: 'toggleRacingLine', active: () => !!window.fpvLoopState?.racingLine },
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
     { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },

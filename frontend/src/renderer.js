@@ -185,6 +185,7 @@ export class Renderer {
 
     this._debugView = createDebugView(document.getElementById('debug-canvas'));
     this._setupTrajectoryRibbon();
+    this._setupRacingLineRibbon();
 
     // Post-processing pipeline for the cine-cam view. All effects are off by
     // default; the render-quality panel (sky.js) drives setPostOptions().
@@ -627,6 +628,89 @@ export class Renderer {
     pos.needsUpdate = true;
     col.needsUpdate = true;
     ribbon.geometry.setDrawRange(0, (m - 1) * 6);
+    ribbon.visible = true;
+  }
+
+  // Racing-line overlay ribbon. Same preallocated-strip approach as the
+  // trajectory ribbon, but it's a horizontal band laid along the optimal line
+  // through the gates (no per-sample attitude — the band lies flat, width set
+  // by the craft scale) and its color is supplied per point by racing-line.js
+  // (brake=blue / hold=white / accelerate=red). Reusing the trajectory ribbon's
+  // mesh layout keeps a single proven path-ribbon implementation.
+  _setupRacingLineRibbon() {
+    const MAX_S = this._trajMaxSamples; // share the longest-horizon ceiling
+    const geo = new THREE.BufferGeometry();
+    const pos = new THREE.BufferAttribute(new Float32Array(MAX_S * 2 * 3), 3);
+    const col = new THREE.BufferAttribute(new Float32Array(MAX_S * 2 * 3), 3);
+    pos.setUsage(THREE.DynamicDrawUsage);
+    col.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', pos);
+    geo.setAttribute('color', col);
+    const idx = new Uint32Array((MAX_S - 1) * 6);
+    for (let i = 0; i < MAX_S - 1; i++) {
+      const a = 2 * i;
+      idx.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], i * 6);
+    }
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.setDrawRange(0, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false, // a planning overlay: read it through gates/props
+    });
+    this.racingLine = new THREE.Mesh(geo, mat);
+    this.racingLine.frustumCulled = false;
+    this.racingLine.visible = false;
+    this.racingLine.renderOrder = 1;
+    this.scene.add(this.racingLine);
+    this._racingTmp = { cur: new THREE.Vector3(), nxt: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) };
+  }
+
+  // Draw (or hide) the optimal racing line. `positions` and `colors` are flat
+  // stride-3 arrays in the PHYSICS frame (x east, y north, z up) as produced by
+  // racing-line.js computeRacingLine(); pass null/empty to hide. The band is
+  // widened sideways (perpendicular to the path, in the horizontal plane) and
+  // lifted a hair off the terrain like the trajectory ribbon.
+  setRacingLine(positions, colors) {
+    const ribbon = this.racingLine;
+    const count = positions ? positions.length / 3 : 0;
+    if (!positions || count < 2) {
+      ribbon.visible = false;
+      return;
+    }
+    const n = Math.min(count, this._trajMaxSamples);
+    const { cur, nxt, right, up } = this._racingTmp;
+    const pos = ribbon.geometry.getAttribute('position');
+    const col = ribbon.geometry.getAttribute('color');
+    const wb = this.droneConfigs?.get(this.activeDroneId)?.frame?.wheelbase_m ?? 0.1;
+    const half = Math.max(wb * 1.5, 0.15); // a touch wider than the craft
+
+    for (let k = 0; k < n; k++) {
+      const o = k * 3;
+      // Physics (x,y,z) -> three (x, z, -y); +0.02 lift avoids z-fighting.
+      cur.set(positions[o], positions[o + 2] + 0.02, -positions[o + 1]);
+      // Tangent from this point to the next (wrap on the closed loop).
+      const o2 = ((k + 1) % count) * 3;
+      nxt.set(positions[o2], positions[o2 + 2] + 0.02, -positions[o2 + 1]);
+      right.subVectors(nxt, cur);
+      if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
+      // Band lies flat: width axis = tangent x up (horizontal, perpendicular).
+      right.cross(up);
+      if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
+      right.normalize().multiplyScalar(half);
+      pos.setXYZ(2 * k, cur.x - right.x, cur.y - right.y, cur.z - right.z);
+      pos.setXYZ(2 * k + 1, cur.x + right.x, cur.y + right.y, cur.z + right.z);
+      const r = colors ? colors[o] : 1;
+      const g = colors ? colors[o + 1] : 1;
+      const b = colors ? colors[o + 2] : 1;
+      col.setXYZ(2 * k, r, g, b);
+      col.setXYZ(2 * k + 1, r, g, b);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    ribbon.geometry.setDrawRange(0, (n - 1) * 6);
     ribbon.visible = true;
   }
 
