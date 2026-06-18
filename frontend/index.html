@@ -232,9 +232,24 @@
       font-size: 12px;
       pointer-events: auto;
       user-select: none;
-      overflow-x: auto;
+      /* overflow must remain visible so absolutely-positioned submenus can
+         escape the 26 px bar height. Narrow-viewport scrolling is handled by
+         #menu-bar-inner below. */
     }
-    .menu-group-wrap { position: relative; display: flex; }
+    /* Inner flex row — scrolls horizontally on narrow viewports without
+       creating an overflow context that clips the absolutely-positioned
+       .menu-dropdown submenus (those are children of #menu-bar, not this). */
+    #menu-bar-inner {
+      display: flex;
+      align-items: stretch;
+      flex: 1;
+      overflow-x: auto;
+      overflow-y: visible;
+    }
+    .menu-group-wrap { display: flex; }
+    /* Submenus are appended directly to #menu-bar (position:fixed) so they
+       are never clipped by #menu-bar-inner's overflow context.  Their left
+       offset is set dynamically in JS using getBoundingClientRect(). */
     .menu-group {
       background: none;
       border: none;
@@ -247,8 +262,8 @@
     .menu-group:hover, .menu-group.active { background: rgba(0, 255, 136, 0.16); color: #fff; }
     .menu-dropdown {
       display: none;
-      position: absolute;
-      top: 26px; left: 0;
+      position: fixed;
+      top: 26px;
       min-width: 200px;
       background: rgba(20, 20, 40, 0.98);
       border: 1px solid rgba(0, 255, 136, 0.3);
