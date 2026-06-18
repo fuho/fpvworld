@@ -289,7 +289,7 @@ export function hudLabelText(evalType, evalResult, params) {
   }
   if (evalType === EvalType.YAW_SPIN) {
     const accDeg = Math.round(evalResult.accumulatedDeg ?? 0);
-    const reqDeg = evalResult.requiredDeg ?? (params.requiredRotations * 360) ?? 360;
+    const reqDeg = evalResult.requiredDeg ?? (params.requiredRotations != null ? params.requiredRotations * 360 : 360);
     return `${accDeg}° / ${reqDeg}°`;
   }
   if (evalType === EvalType.WAYPOINT_RUN) {
