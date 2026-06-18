@@ -81,6 +81,8 @@ import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
+// --- Pure flight math helpers (no DOM / WASM / side-effects; vitest-safe) ---
+import { speedMag, radToDeg } from './flight-math.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -113,13 +115,6 @@ const PREDICTION_SAMPLE_MS = PREDICTION_STRIDE * PHYSICS_DT * 1000;
 // window.fpvLoopState.predictionLeadMs / .predictionDurationMs.
 const PREDICTION_LEAD_MS = 500;
 const PREDICTION_DURATION_MS = 5000;
-
-// Pure helper: 3-D speed magnitude from a physics velocity vector.
-// Guards each component against undefined (|| 0) to match legacy call-sites.
-function speedMag(v) {
-  if (!v) return 0;
-  return Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2);
-}
 
 let sim = null;
 let renderer = null;
@@ -897,7 +892,7 @@ function runFrame(now) {
       // yaw_spin drill: angular velocity z-axis is yaw (vertical axis in this sim).
       // Guard against angular_velocity missing (pre-arm / replay frames).
       yawRateDegSec: activeState.angular_velocity
-        ? activeState.angular_velocity.z * (180 / Math.PI)
+        ? radToDeg(activeState.angular_velocity.z)
         : 0,
     };
     updateTraining(
