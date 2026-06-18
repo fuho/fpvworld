@@ -60,6 +60,33 @@ describe('resample(waypoints, step)', () => {
     expect(result1).toEqual(result2);
   });
 
+  it('div-by-zero guard: coincident consecutive waypoints emit no duplicate or NaN', () => {
+    // Two identical waypoints → len=0 → the dead segment is skipped entirely.
+    const result = resample([[5, 5], [5, 5]], 3);
+    expect(result).toEqual([[5, 5]]);
+    for (const [x, y] of result) {
+      expect(Number.isFinite(x)).toBe(true);
+      expect(Number.isFinite(y)).toBe(true);
+    }
+  });
+
+  it('div-by-zero guard: coincident waypoint in the middle does not corrupt output', () => {
+    // [A, A, B] — the middle duplicate is skipped; the real A→B segment resamples.
+    const result = resample([[0, 0], [0, 0], [10, 0]], 5);
+    for (const [x, y] of result) {
+      expect(Number.isFinite(x)).toBe(true);
+      expect(Number.isFinite(y)).toBe(true);
+    }
+    const last = result[result.length - 1];
+    expect(last[0]).toBeCloseTo(10);
+    expect(last[1]).toBeCloseTo(0);
+  });
+
+  it('div-by-zero guard: all-coincident waypoints collapse to the single start point', () => {
+    const result = resample([[2, 2], [2, 2], [2, 2]], 3);
+    expect(result).toEqual([[2, 2]]);
+  });
+
   it('handles negative coordinates', () => {
     const result = resample([[-6, -6], [6, 6]], 12);
     // Distance = hypot(12, 12) ≈ 16.97, step = 12, n = 1 (rounds to 1)

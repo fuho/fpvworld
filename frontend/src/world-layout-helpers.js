@@ -32,6 +32,11 @@ export function resample(waypoints, step = 3) {
   for (let i = 1; i < waypoints.length; i++) {
     const [ax, ay] = waypoints[i - 1], [bx, by] = waypoints[i];
     const len = Math.hypot(bx - ax, by - ay);
+    // Coincident consecutive waypoints (len === 0) would otherwise emit a
+    // duplicate point; downstream ribbon/dash consumers then see segLen=0,
+    // spin in `while (walked < segLen)` (step stays 0, walked never advances)
+    // and compute t = walked/0 = NaN geometry vertices. Skip the dead segment.
+    if (len === 0) continue;
     const n = Math.max(1, Math.round(len / step));
     for (let k = 1; k <= n; k++) {
       out.push([ax + (bx - ax) * (k / n), ay + (by - ay) * (k / n)]);
