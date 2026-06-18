@@ -49,6 +49,7 @@ import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge, cycleRenderPreset, lockAutoQuality, setAutoQualityEnabled, tickAutoQuality } from './render-quality.js';
 import { getPerf } from './perf-meter.js';
 import { toggleFeatureFlagsPanel } from './feature-flags-panel.js';
+import { getActiveRaceStart } from './race-start.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -99,30 +100,46 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleArm) {
     if (!isArmed()) {
-      // Drive the sim FIRST, then mirror JS state only on success. If
-      // arm_drone() throws (e.g. the active drone was removed this frame),
-      // the old order left `armed` true and the three audio engines enabled
-      // for a craft the sim never armed — a JS↔sim desync that masked the
-      // real (disarmed) state and would block the next arm press. The sim
-      // failure is swallowed+logged so it can't abort the rest of the frame's
-      // actions (this handler has no outer try/catch).
-      let armedOk = false;
-      try {
-        sim.arm_drone(activeDroneId);
-        armedOk = true;
-      } catch (e) {
-        console.error('Arm failed:', e);
-      }
-      if (armedOk) {
-        setArmed(true);
-        enableMotorAudio(); // the arm keypress is the user gesture audio needs
-        enableAmbientAudio(); // same gesture brings the island soundscape up
-        enableWindAudio();    // and the drone-body airflow rush
-        // After an AFK reload the mode switch can read a stale 0; we're holding
-        // Acro/airmode-on until it's flipped. Tell the pilot so the held mode
-        // isn't a surprise.
-        if (mapping?.auxNeedsSync()) {
-          flashBanner('aux-sync', 'Flip your mode switch to sync flight mode');
+      // Race start arm-lock: during the Staging phase the race director hasn't
+      // called "ARM" yet. The FIRST arm press IS the "ARM" command — it promotes
+      // the start to the Armed phase (kicking off the random hold + tone) AND
+      // arms the sim, but the throttle stays capped (main.js input poll) until
+      // the tone, so the craft can spin props on the pad without lifting off.
+      // A DQ'd pilot (canArm() false even past Staging) is blocked from re-arming.
+      // Free-fly (no active race start) leaves arming untouched.
+      const raceStart = getActiveRaceStart();
+      const raceArmBlocked = raceStart && raceStart.dq;
+      if (raceArmBlocked) {
+        flashBanner('race-armlock', 'DISQUALIFIED — cannot arm');
+      } else {
+        if (raceStart && raceStart.isStaging) {
+          raceStart.armNow(performance.now()); // "ARM NOW": Armed phase + hold/tone
+        }
+        // Drive the sim FIRST, then mirror JS state only on success. If
+        // arm_drone() throws (e.g. the active drone was removed this frame),
+        // the old order left `armed` true and the three audio engines enabled
+        // for a craft the sim never armed — a JS↔sim desync that masked the
+        // real (disarmed) state and would block the next arm press. The sim
+        // failure is swallowed+logged so it can't abort the rest of the frame's
+        // actions (this handler has no outer try/catch).
+        let armedOk = false;
+        try {
+          sim.arm_drone(activeDroneId);
+          armedOk = true;
+        } catch (e) {
+          console.error('Arm failed:', e);
+        }
+        if (armedOk) {
+          setArmed(true);
+          enableMotorAudio(); // the arm keypress is the user gesture audio needs
+          enableAmbientAudio(); // same gesture brings the island soundscape up
+          enableWindAudio();    // and the drone-body airflow rush
+          // After an AFK reload the mode switch can read a stale 0; we're holding
+          // Acro/airmode-on until it's flipped. Tell the pilot so the held mode
+          // isn't a surprise.
+          if (mapping?.auxNeedsSync()) {
+            flashBanner('aux-sync', 'Flip your mode switch to sync flight mode');
+          }
         }
       }
     } else {

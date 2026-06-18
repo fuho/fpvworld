@@ -179,8 +179,25 @@ export function updateRaceHud(snap, nowMs) {
   // hudRowSectors is left untouched — updateSectorHud owns its content.
 }
 
-/// Show countdown phase in the HUD center of screen (large overlay text).
-/// phase: 'countdown' | 'go' | 'racing', remaining: ms
+/// Render the three DRL-style start LEDs. `lit` = how many of the 3 red lights
+/// are still on (3 → all red, 0 → all out, about to go green). Returns markup.
+function _ledRow(lit, green) {
+  const dot = (on, color) =>
+    `<span style="display:inline-block;width:34px;height:34px;margin:0 8px;border-radius:50%;` +
+    `background:${on ? color : '#2a2a2a'};` +
+    `box-shadow:${on ? `0 0 16px 4px ${color}` : 'none'};` +
+    `border:2px solid rgba(255,255,255,0.25);"></span>`;
+  if (green) return dot(true, '#22ff44') + dot(true, '#22ff44') + dot(true, '#22ff44');
+  return [0, 1, 2].map((i) => dot(i < lit, '#ff2222')).join('');
+}
+
+/// Show start-sequence phase in the HUD center of screen.
+/// phase: 'staging' | 'hold' | 'countdown' | 'go' | 'racing'
+///   'staging'   — disarmed on the pad; prompt to ARM.
+///   'hold'      — armed, holding for the tone; DRL LEDs extinguish (remaining ms).
+///   'countdown' — legacy 3-2-1 digit countdown (CountdownTimer path).
+///   'go'        — green flash + GO! (the start tone instant).
+///   'racing'    — hidden.
 export function updateCountdownHud(phase, remaining) {
   const node = ensureCountdownEl();
 
@@ -191,15 +208,35 @@ export function updateCountdownHud(phase, remaining) {
 
   node.style.display = 'block';
 
-  if (phase === 'countdown') {
+  if (phase === 'staging') {
+    node.style.fontSize = '40px';
+    const leds = _ledRow(3, false);
+    node.innerHTML =
+      `<div style="margin-bottom:14px">${leds}</div>` +
+      `<div style="font-size:28px;color:#ffcc00">PRESS ARM</div>` +
+      `<div style="font-size:16px;margin-top:6px;color:#aaccff">wait for the tone — no early launch</div>`;
+  } else if (phase === 'hold') {
+    // Armed, holding for the tone. Map the shrinking remaining window onto the
+    // 3 red LEDs extinguishing one by one (DRL countdown look).
+    node.style.fontSize = '40px';
+    // remaining is the ms left in the random hold; clamp to [0, ~3s] for the LED
+    // mapping so the lights visibly extinguish toward the tone.
+    const frac = Math.max(0, Math.min(1, remaining / 1500));
+    const lit = Math.ceil(frac * 3);
+    const leds = _ledRow(lit, false);
+    node.innerHTML =
+      `<div style="margin-bottom:14px">${leds}</div>` +
+      `<div style="font-size:24px;color:#ff8866">ARMED — hold…</div>`;
+  } else if (phase === 'countdown') {
     // remaining counts down from 3000 → 0; display 3, 2, 1.
     const digit = Math.ceil(remaining / 1000);
     node.style.fontSize = '80px';
     node.textContent = String(digit);
   } else if (phase === 'go') {
     node.style.fontSize = '48px';
+    const leds = _ledRow(0, true);
     const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${_escHtml(raceModeLabel)}</div>` : '';
-    node.innerHTML = `GO!${subtitle}`;
+    node.innerHTML = `<div style="margin-bottom:14px">${leds}</div>GO!${subtitle}`;
   }
 }
 

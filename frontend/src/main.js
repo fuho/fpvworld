@@ -11,7 +11,7 @@ import { isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './mo
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
-  addDroneFromLibrary, addDroneFromJson,
+  addDroneFromLibrary, addDroneFromJson, spawnX, spawnZ,
 } from './drone-state.js';
 import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
@@ -40,6 +40,9 @@ import {
 } from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
+import {
+  RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
+} from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
 import { computeRacingLine } from './racing-line.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
@@ -160,6 +163,7 @@ let minimapRiver = null;   // {pts,waterfalls} river centerline for the radar
 let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
 let raceCountdown = null;   // CountdownTimer | null while countdown active
+let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
@@ -453,9 +457,14 @@ async function main() {
   const inputPollId = setInterval(() => {
     sampleRcTimestamp();
     const input = readInput();
+    // Race START arm-lock (B1): before the start tone the throttle is capped to
+    // ARM_THROTTLE_CAP (~15%) so the armed craft can spin props on the pad but
+    // can't lift off / jump the gun. Live racing (or free-fly) leaves it open.
+    const rs = getActiveRaceStart();
+    const throttle = rs ? Math.min(input.throttle, rs.throttleCap()) : input.throttle;
     sim.set_controller_input(
       getControllerId(),
-      input.throttle,
+      throttle,
       input.yaw,
       input.pitch,
       input.roll,
@@ -501,8 +510,36 @@ async function main() {
     hideFinishScreen();
     // Tell the ghost controller which course we're on so it loads the right PB.
     ghost.setCourseName(courseName);
-    // Start countdown immediately.
-    raceCountdown = new CountdownTimer(performance.now());
+
+    // --- Race START sequence (B1): teleport to the launch pad, lock arming ---
+    // Stage the active drone on the pad just BEHIND gate 0's plane (on the
+    // -axis side, the natural approach), level + disarmed, resting on the pad
+    // top. The pilot must press arm to begin the Armed phase (throttle capped),
+    // then a random hold + tone opens the track. Until then arming is locked
+    // (flight-actions canArm()) and the throttle is capped (input poll).
+    const aid = getActiveDroneId();
+    try {
+      sim.reset_drone(aid);        // zero velocity/orientation, disarm
+      setArmed(false);             // mirror the disarm in JS state
+      const g0 = (gates && gates.length) ? gates[0] : null;
+      if (g0 && g0.center) {
+        // Gate axis = (sin yaw, cos yaw, 0); stage STAGING_BACK_M behind the plane.
+        const yaw = g0.yaw_rad || 0;
+        const ax = Math.sin(yaw), ay = Math.cos(yaw);
+        const STAGING_BACK_M = 6;
+        const sx = g0.center[0] - ax * STAGING_BACK_M;
+        const sy = g0.center[1] - ay * STAGING_BACK_M;
+        sim.set_drone_position(aid, sx, sy, spawnZ());
+      } else {
+        // No gates: stand on the pad at the usual spawn.
+        sim.set_drone_position(aid, spawnX(aid), 0, spawnZ());
+      }
+    } catch (e) {
+      console.error('Race staging teleport failed:', e); // don't abort arm setup
+    }
+    raceStart = new RaceStart();
+    setActiveRaceStart(raceStart); // flight-actions canArm() + input-poll throttleCap()
+    raceCountdown = null;          // superseded by RaceStart's staging→tone→live
     const modeLabels = {
       [RaceMode.TIME_TRIAL]: 'Time Trial',
       [RaceMode.N_LAPS]: `${modeConfig.laps}-Lap Race`,
@@ -755,23 +792,60 @@ function _tickRace(activeState, activeConfig, now) {
     raceFinished = true;
   }
 
-  // --- Countdown gating ---
-  let inCountdown = false;
-  if (raceCountdown) {
+  // --- Race START gating (B1): staging → armed/hold → tone → live ---
+  // RaceStart owns the sequence. While not Live the track is closed: gate
+  // detection is suspended and any lift-off / throttle-punch / gate-cross is a
+  // jump-start. Lap timing begins on the first start/finish-gate crossing AFTER
+  // the tone (RaceTracker, not the tone itself).
+  let preTone = false;
+  if (raceStart) {
+    const ss = raceStart.tick(now);
+    // Drive the existing DRL-style countdown HUD off the start phase.
+    if (ss.phase === StartPhase.STAGING) {
+      updateCountdownHud('staging', 0);
+    } else if (ss.phase === StartPhase.ARMED) {
+      // Holding for the tone: show the LED hold (remaining ms shrinking).
+      updateCountdownHud('hold', ss.remaining);
+    } else if (ss.phase === StartPhase.TONE) {
+      updateCountdownHud('go', 0);
+    } else {
+      updateCountdownHud('racing', 0);
+    }
+
+    // Early-start detection while still pre-tone. The throttle cap is already
+    // enforced in the input poll (the pilot physically cannot exceed it), so
+    // lift-off altitude above the pad is the meaningful jump-start signal here.
+    if (ss.preTone && activeState.position) {
+      const altAbovePadM = activeState.position.z - spawnZ();
+      const off = raceStart.checkEarlyStart({ altAbovePadM, gateCrossed: false });
+      if (off) {
+        // takeWarning() below flashes the message once; here just handle DQ side-effects.
+        if (off.dq) {
+          // 2nd offense: DQ the heat. Disarm and stop the run.
+          try { sim.disarm_drone(getActiveDroneId()); } catch (_) { /* drone gone */ }
+          setArmed(false);
+        }
+      }
+    }
+    if (ss.phase !== StartPhase.LIVE) preTone = true;
+  } else if (raceCountdown) {
+    // Legacy path (kept for any code that still uses the bare CountdownTimer).
     const cdState = raceCountdown.tick(now);
     updateCountdownHud(cdState.phase, cdState.remaining);
-    if (cdState.phase !== 'racing') {
-      inCountdown = true; // block gate detection below
-    } else {
-      raceCountdown = null; // countdown ended
-    }
+    if (cdState.phase !== 'racing') preTone = true;
+    else raceCountdown = null;
   } else {
     updateCountdownHud('racing', 0);
   }
 
-  if (inCountdown) {
+  if (preTone) {
+    // Surface a one-shot jump-start warning + the start phase on the HUD.
+    if (raceStart) {
+      const w = raceStart.takeWarning();
+      if (w) flashBanner('race-jump', w);
+    }
     updateRaceHud(race.snapshot(now), now);
-    // fall through to the bottom of the race block; rendering continues normally
+    // Track is closed: no gate detection / lap timing until the tone.
     return;
   }
 
@@ -869,12 +943,22 @@ function _tickRace(activeState, activeConfig, now) {
           ? { current: snap.lastSplits.slice(), pb: pbBefore.splits.slice() }
           : undefined;
 
+        // Jump-start penalty (B1): a 1st-offense early start deducts a lap from
+        // the heat result (research §1.2 / R1). The lap clock / PB are honest
+        // single-lap times; the penalty applies to the heat's scored lap count.
+        const lapPenalty = raceStart ? raceStart.lapPenalty : 0;
+        const scoredLaps = Math.max(0, snap.lapCount - lapPenalty);
+        if (lapPenalty > 0) {
+          flashBanner('race-penalty', `Jump-start penalty: -${lapPenalty} lap`);
+        }
+
         showFinishScreen({
           lapMs: event.lapMs,
           isBest: event.isBest,
           deltaMs,
           mode: raceModeConfig.mode,
-          lapCount: snap.lapCount,
+          lapCount: scoredLaps,
+          penaltyLaps: lapPenalty,
           leaderboard: topEntries,
           tiers: raceCourseTiers,
           courseCtx: finishCourseCtx,
