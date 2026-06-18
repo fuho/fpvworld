@@ -11,6 +11,7 @@ import {
   riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
   findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
 } from './rivers.js';
+import { resample, footprintOf } from './world-layout-helpers.js';
 
 // A logical map: a main settlement, hamlets, a road network connecting them,
 // power lines following the main roads, and a river traced downhill through
@@ -146,24 +147,6 @@ export function buildWorldLayout(terrain = null) {
 
   // ==== placement =============================================================
 
-  // XY bounding half-extents of an asset from its own colliders (physics
-  // local frame) — the footprint used for terrain sampling.
-  function footprintOf(asset) {
-    let hx = 0.5, hy = 0.5;
-    for (const c of asset.colliders ?? []) {
-      if (c.type === 'capsule') {
-        hx = Math.max(hx, Math.abs(c.a[0]) + c.radius, Math.abs(c.b[0]) + c.radius);
-        hy = Math.max(hy, Math.abs(c.a[1]) + c.radius, Math.abs(c.b[1]) + c.radius);
-      } else if (c.type === 'sphere') {
-        hx = Math.max(hx, Math.abs(c.center[0]) + c.radius);
-        hy = Math.max(hy, Math.abs(c.center[1]) + c.radius);
-      } else if (c.type === 'box') {
-        hx = Math.max(hx, Math.abs(c.center[0]) + c.half[0]);
-        hy = Math.max(hy, Math.abs(c.center[1]) + c.half[1]);
-      }
-    }
-    return { hx, hy };
-  }
 
   // Ground heights under the asset footprint: center plus 4 yawed corners.
   function footprintHeights(px, py, yaw, scale, { hx, hy }) {
@@ -575,19 +558,6 @@ export function buildWorldLayout(terrain = null) {
     }
   }
 
-  // Resample a polyline at ~`step` m spacing (keeps corners, smooths joins).
-  function resample(waypoints, step = 3) {
-    const out = [waypoints[0]];
-    for (let i = 1; i < waypoints.length; i++) {
-      const [ax, ay] = waypoints[i - 1], [bx, by] = waypoints[i];
-      const len = Math.hypot(bx - ax, by - ay);
-      const n = Math.max(1, Math.round(len / step));
-      for (let k = 1; k <= n; k++) {
-        out.push([ax + (bx - ax) * (k / n), ay + (by - ay) * (k / n)]);
-      }
-    }
-    return out;
-  }
 
   // Index of the river point nearest to (x, y), with its distance.
   function nearestRiverPoint(x, y) {
