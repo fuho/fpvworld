@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { scrubValueToTime } from './replay-panel.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { scrubValueToTime, _download } from './replay-panel.js';
 
 // ---------------------------------------------------------------------------
 // scrubValueToTime — scrubber position → seek time in seconds
@@ -50,5 +50,67 @@ describe('scrubValueToTime', () => {
   it('returns 0 at any scrubber position when recorder has zero duration', () => {
     const rec = makeRecorder(0);
     expect(scrubValueToTime('7500', rec)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// _download — deferred blob URL revoke (Firefox fix)
+//
+// Bug: URL.revokeObjectURL was called synchronously immediately after
+// a.click(), causing Firefox to receive an empty download because the blob URL
+// was already invalid by the time Firefox started the download.
+// Fix: revoke is wrapped in setTimeout(..., 1000) so Firefox has time to
+// initiate the download before the URL is invalidated.
+// ---------------------------------------------------------------------------
+
+describe('_download — deferred blob URL revoke', () => {
+  let revokeObjectURL;
+  let createObjectURL;
+  let originalDocument;
+  let originalURL;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+
+    // Stub URL on globalThis (node environment has no URL.createObjectURL).
+    createObjectURL = vi.fn(() => 'blob:fake-url');
+    revokeObjectURL = vi.fn();
+    originalURL = globalThis.URL;
+    globalThis.URL = class MockURL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    };
+
+    // Stub document.createElement so the anchor click does nothing.
+    originalDocument = globalThis.document;
+    const fakeAnchor = { href: '', download: '', click: vi.fn() };
+    globalThis.document = {
+      createElement: vi.fn(() => fakeAnchor),
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    globalThis.URL = originalURL;
+    globalThis.document = originalDocument;
+  });
+
+  it('does NOT call revokeObjectURL synchronously after click', () => {
+    _download('test.json', '{}');
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('calls revokeObjectURL with the blob URL after 1000 ms', () => {
+    _download('test.json', '{}');
+
+    // Still not called before the timeout fires.
+    vi.advanceTimersByTime(999);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    // Fires exactly at 1000 ms.
+    vi.advanceTimersByTime(1);
+    expect(revokeObjectURL).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake-url');
   });
 });
