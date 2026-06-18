@@ -115,7 +115,7 @@ const STICK_DEADZONE = 0.05;
 
 // Deadzone with rescale so output still spans the full [-1, 1] range.
 // Applied to rotation axes only -- never throttle.
-function applyDeadzone(v) {
+export function applyDeadzone(v) {
   const a = Math.abs(v);
   if (a < STICK_DEADZONE) return 0;
   return Math.sign(v) * (a - STICK_DEADZONE) / (1 - STICK_DEADZONE);
@@ -515,7 +515,7 @@ export function updateControllerPanel(gamepad, mapping) {
   }
 }
 
-function valueToColor(val) {
+export function valueToColor(val) {
   const t = (val + 1) / 2;
   let r, g, b;
   if (t < 0.5) {
