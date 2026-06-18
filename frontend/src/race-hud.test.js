@@ -345,11 +345,13 @@ describe('updateCountdownHud — go phase', () => {
     expect(cdownEl.innerHTML).toContain('Time Trial');
   });
 
-  it('GO! HTML has no subtitle div when no label is set', () => {
+  it('GO! HTML has no mode-label subtitle when no label is set', () => {
     setRaceModeLabel('');
     updateCountdownHud('go', 0);
-    // No subtitle → just the literal "GO!" string with no extra content.
-    expect(cdownEl.innerHTML).toBe('GO!');
+    // The DRL-style green LED row + "GO!" render; with no label there is no
+    // mode-label subtitle (the #aaccff subtitle color is absent).
+    expect(cdownEl.innerHTML).toContain('GO!');
+    expect(cdownEl.innerHTML).not.toContain('aaccff');
   });
 });
 
