@@ -37,6 +37,18 @@ export function brightenColor(hex, t) {
   return (nr << 16) | (ng << 8) | nb;
 }
 
+// Pure helper: project a physics-frame velocity onto the camera's screen axes.
+// vel      — {x, y, z} in physics frame (x east, y north, z up)
+// cameraQuat — THREE.Quaternion representing the camera's world orientation
+// Returns [u, v] each clamped to [-1, 1] with a 0.02 scale factor.
+export function projectVelToScreen(vel, cameraQuat) {
+  const v3 = new THREE.Vector3(vel.x, vel.z, -vel.y); // physics -> THREE frame
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cameraQuat);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cameraQuat);
+  const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
+  return [cl(right.dot(v3)), cl(up.dot(v3))];
+}
+
 export class Renderer {
   // Half-extent of the drone-following ortho shadow frustum (near / crisp).
   static SUN_SHADOW_RANGE_M = 70;
@@ -1167,13 +1179,7 @@ export class Renderer {
   // axes, normalized to roughly [-1, 1] for the digital macroblock smear.
   _screenVel(vel) {
     if (!vel) return [0, 0];
-    // physics (x east, y north, z up) -> three (x, z, -y)
-    this._tmpVel.set(vel.x, vel.z, -vel.y);
-    const q = this.activeCamera.getWorldQuaternion(this._tmpQuat);
-    this._tmpRight.set(1, 0, 0).applyQuaternion(q);
-    this._tmpUp.set(0, 1, 0).applyQuaternion(q);
-    const cl = (v) => Math.max(-1, Math.min(1, v * 0.02));
-    return [cl(this._tmpRight.dot(this._tmpVel)), cl(this._tmpUp.dot(this._tmpVel))];
+    return projectVelToScreen(vel, this.activeCamera.getWorldQuaternion(this._tmpQuat));
   }
 
   switchCamera() {
