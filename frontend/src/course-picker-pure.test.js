@@ -40,13 +40,33 @@ vi.mock('./bundled-challenges/index.js', () => ({
 
 vi.mock('./training.js', () => ({
   MEDAL_GLYPH: { gold: '🥇', silver: '🥈', bronze: '🥉' },
+  medalFor: (value, tiers) => {
+    if (!tiers || typeof value !== 'number') return null;
+    if (typeof tiers.gold === 'number' && value <= tiers.gold) return 'gold';
+    if (typeof tiers.silver === 'number' && value <= tiers.silver) return 'silver';
+    if (typeof tiers.bronze === 'number' && value <= tiers.bronze) return 'bronze';
+    return null;
+  },
 }));
 
 vi.mock('./race-modes.js', () => ({
   RaceMode: { TIME_TRIAL: 'TIME_TRIAL', N_LAPS: 'N_LAPS', GATE_RUSH: 'GATE_RUSH' },
 }));
 
-import { _boardHasGhostForCourse, _getBestGhostSamples } from './course-picker.js';
+vi.mock('./race.js', () => ({
+  formatLapTime: (ms) => {
+    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '--:--';
+    const totalMs = Math.max(0, Math.round(ms));
+    const minutes = Math.floor(totalMs / 60000);
+    const seconds = Math.floor((totalMs % 60000) / 1000);
+    const millis = totalMs % 1000;
+    const ss = String(seconds).padStart(2, '0');
+    const mmm = String(millis).padStart(3, '0');
+    return minutes > 0 ? `${minutes}:${ss}.${mmm}` : `${seconds}.${mmm}`;
+  },
+}));
+
+import { _boardHasGhostForCourse, _getBestGhostSamples, _buildPbLine } from './course-picker.js';
 
 // ---------------------------------------------------------------------------
 // Shared test data helpers
@@ -223,5 +243,54 @@ describe('_getBestGhostSamples', () => {
       { lapMs: 5000, ghost: VALID_GHOST },
     ]);
     expect(_getBestGhostSamples(board, COURSE, MODE)).toBeNull();
+  });
+});
+
+// ===========================================================================
+// _buildPbLine
+// ===========================================================================
+
+describe('_buildPbLine', () => {
+  it('returns empty string when pb is null', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    expect(_buildPbLine(null, tiers)).toBe('');
+  });
+
+  it('returns empty string when pb has no lapMs', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    expect(_buildPbLine({}, tiers)).toBe('');
+  });
+
+  it('includes medal glyph and formatted time when PB earns gold', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    const pb = { lapMs: 8000 };
+    const result = _buildPbLine(pb, tiers);
+    expect(result).toContain('🥇');
+    expect(result).toContain('8.000');
+  });
+
+  it('includes medal glyph and formatted time when PB earns silver', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    const pb = { lapMs: 12000 };
+    const result = _buildPbLine(pb, tiers);
+    expect(result).toContain('🥈');
+    expect(result).toContain('12.000');
+  });
+
+  it('includes "Your best:" label', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    const pb = { lapMs: 8000 };
+    const result = _buildPbLine(pb, tiers);
+    expect(result).toContain('Your best:');
+  });
+
+  it('shows time but no medal glyph when PB does not qualify for any medal', () => {
+    const tiers = { gold: 10000, silver: 15000, bronze: 20000 };
+    const pb = { lapMs: 25000 };
+    const result = _buildPbLine(pb, tiers);
+    expect(result).toContain('25.000');
+    expect(result).not.toContain('🥇');
+    expect(result).not.toContain('🥈');
+    expect(result).not.toContain('🥉');
   });
 });

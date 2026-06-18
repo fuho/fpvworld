@@ -38,17 +38,38 @@ function _injectStyles() {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/**
+ * Convert a scrubber integer value (0–10000) to a seek time in seconds.
+ * Returns 0 if recorder is null or has no duration (avoids TypeError on null
+ * recorder — matches the guard pattern used at the _syncTime call site).
+ * @param {string|number} value   — raw scrubber element value
+ * @param {object|null}   recorder
+ * @returns {number} seek time in seconds
+ */
+export function scrubValueToTime(value, recorder) {
+  return (parseInt(value, 10) / 10000) * (recorder ? recorder.getDuration() : 0);
+}
+
 const _fmt = (secs) => {
   const s = Math.max(0, secs);
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 };
 
-function _download(filename, text) {
+/** Exported for unit tests — exercise the null-recorder guard directly. */
+export function _onExportClick() {
+  if (!_recorder) return;
+  const iso = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  _download(`fpvsim_replay_${iso}.json`, JSON.stringify(_recorder.exportSession()));
+}
+
+export function _download(filename, text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(a.href);
+  // Defer revoke so Firefox has time to initiate the download before the blob
+  // URL is invalidated.  Synchronous revoke causes an empty download in Firefox.
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function _notice(msg, err = false) {
@@ -124,7 +145,7 @@ function _buildPanel() {
   });
   _scrubEl.addEventListener('input', () => {
     if (!_player || !_player.isActive()) return;
-    _player.seek((parseInt(_scrubEl.value, 10) / 10000) * _recorder.getDuration());
+    _player.seek(scrubValueToTime(_scrubEl.value, _recorder));
     _syncTime();
   });
   _scrubEl.addEventListener('pointerup', () => {
@@ -146,10 +167,7 @@ function _buildPanel() {
   }
 
   // Export.
-  el.querySelector('#rp-export').addEventListener('click', () => {
-    const iso = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    _download(`fpvsim_replay_${iso}.json`, JSON.stringify(_recorder.exportSession()));
-  });
+  el.querySelector('#rp-export').addEventListener('click', () => _onExportClick());
 
   // Import.
   const fileEl = el.querySelector('#rp-file');

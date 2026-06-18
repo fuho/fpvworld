@@ -79,8 +79,14 @@ import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
+import {
+  getWaypointPositions, getActiveWaypointIndex, getWaypointCaptureRadius,
+  isInSpeedBurst,
+} from './training-viz.js';
 // --- Player profile ---
 import { loadProfile, saveProfile, recordCompletion } from './player-profile.js';
+// --- Pure flight math helpers (no DOM / WASM / side-effects; vitest-safe) ---
+import { speedMag, radToDeg } from './flight-math.js';
 
 // Single source of truth for the FC/physics loop rate (1 kHz, matching a
 // real FC's PID loop). Changing it is a deliberate project, not a tweak:
@@ -113,13 +119,6 @@ const PREDICTION_SAMPLE_MS = PREDICTION_STRIDE * PHYSICS_DT * 1000;
 // window.fpvLoopState.predictionLeadMs / .predictionDurationMs.
 const PREDICTION_LEAD_MS = 500;
 const PREDICTION_DURATION_MS = 5000;
-
-// Pure helper: 3-D speed magnitude from a physics velocity vector.
-// Guards each component against undefined (|| 0) to match legacy call-sites.
-function speedMag(v) {
-  if (!v) return 0;
-  return Math.sqrt((v.x || 0) ** 2 + (v.y || 0) ** 2 + (v.z || 0) ** 2);
-}
 
 let sim = null;
 let renderer = null;
@@ -546,7 +545,13 @@ function runFrame(now) {
   let _drillGatePassThisFrame = 0;
   // Tear down the drill tracker whenever no drill is running so the next drill
   // starts its gate count fresh.
-  if (!getActiveTrainingSession()) { _drillRace = null; _hoverCenter = null; renderer.hideHoverTarget(); }
+  if (!getActiveTrainingSession()) {
+    _drillRace = null;
+    _hoverCenter = null;
+    renderer.hideHoverTarget();
+    renderer.hideWaypointMarkers();
+    renderer.hideSpeedBurstIndicator();
+  }
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
   accumulator += frameDt;
@@ -752,6 +757,9 @@ function runFrame(now) {
       }
     }
 
+    // Guard: skip gate detection when position is missing (pre-arm / mid-crash
+    // frames). Feeding [0,0,0] could register a false gate pass at the origin.
+    if (activeState.position) {
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
     if (event.lapCompleted && !raceFinished) {
@@ -839,6 +847,7 @@ function runFrame(now) {
         });
       }
     }
+    } // end if (activeState.position) — race gate detection
 
     const snap = race.snapshot(now);
     updateRaceHud(snap, now);
@@ -861,30 +870,69 @@ function runFrame(now) {
     // the first drill frame and torn down at runFrame top when the drill ends.
     if (race && race.gates && race.gates.length) {
       if (!_drillRace) _drillRace = new RaceTracker(race.gates, null);
-      const gp = activeState.position;
-      const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
-      if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
+      // Guard: skip gate detection when position is missing (pre-arm / mid-crash
+      // frames). Feeding [0,0,0] could register a false gate pass at the origin.
+      if (activeState.position) {
+        const gp = activeState.position;
+        const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
+        if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
+      }
     }
-    // Hover drills: derive the per-frame on-target flag from a target box and
-    // render that box as a green ghost volume. The box is anchored at the spawn
-    // XY (captured on the first drill frame) and the configured altitude, so it
-    // sits right where the pilot lifts off. No collider is added — purely visual.
+    // Drill 3D markers: per-frame visualization for each drill type.
+    //   hover_hold   → green ghost box (existing; see below)
+    //   waypoint_run → cyan spheres at each waypoint; next target highlighted
+    //   speed_burst  → amber/green direction ring 12 m ahead of the drone
+    //   others       → all markers hidden
     let _hoverOnTarget = false;
     const _session = getActiveTrainingSession();
-    if (_session && _session.stage.evalType === 'hover_hold') {
+    const _drillType = _session?.stage?.evalType;
+    if (_session && _drillType === 'hover_hold') {
       const hp = _session.stage.params;
       const pos = activeState.position;
-      if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
-      const box = {
-        cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
-        hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
-      };
-      _hoverOnTarget = isInsideHoverBox(pos, box);
-      renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
-    } else {
-      // A non-hover drill is active — make sure no stale box is showing.
+      // Guard: only anchor the hover center and evaluate on-target when position
+      // is available; skip without deferring so the box reappears on next frame.
+      if (pos) {
+        if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
+        const box = {
+          cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
+          hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
+        };
+        _hoverOnTarget = isInsideHoverBox(pos, box);
+        renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+        renderer.hideWaypointMarkers();
+        renderer.hideSpeedBurstIndicator();
+      }
+    } else if (_session && _drillType === 'waypoint_run') {
+      // WAYPOINT_RUN: show a sphere at each waypoint; highlight the next target.
       _hoverCenter = null;
       renderer.hideHoverTarget();
+      renderer.hideSpeedBurstIndicator();
+      const _waypoints = getWaypointPositions(_session);
+      const _nextIdx = getActiveWaypointIndex(_session);
+      const _captureR = getWaypointCaptureRadius(_session);
+      if (_waypoints.length > 0) {
+        renderer.showWaypointMarkers(_waypoints, _nextIdx, _captureR);
+      }
+    } else if (_session && _drillType === 'speed_burst') {
+      // SPEED_BURST: show a direction ring ahead of the drone so the pilot has
+      // a visual cue to chase.  No fixed target position exists for this drill;
+      // the ring tracks velocity direction in real-time.
+      _hoverCenter = null;
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      const _vel = activeState.linear_velocity;
+      const _drillInBurst = isInSpeedBurst(_session, speedMag(_vel));
+      // Derive forward direction from velocity; fall back to +y (world north).
+      const _forward = (_vel && (Math.abs(_vel.x) + Math.abs(_vel.y) + Math.abs(_vel.z)) > 0.5)
+        ? _vel
+        : null;
+      renderer.showSpeedBurstIndicator(activeState.position, _forward, _drillInBurst);
+    } else {
+      // No drill or drill type without a dedicated marker — ensure all markers hidden.
+      _hoverCenter = null;
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      renderer.hideSpeedBurstIndicator();
     }
     // Augment state for drill evaluators (gate-pass count + airspeed + hover
     // on-target are not on the raw physics state).
@@ -897,7 +945,7 @@ function runFrame(now) {
       // yaw_spin drill: angular velocity z-axis is yaw (vertical axis in this sim).
       // Guard against angular_velocity missing (pre-arm / replay frames).
       yawRateDegSec: activeState.angular_velocity
-        ? activeState.angular_velocity.z * (180 / Math.PI)
+        ? radToDeg(activeState.angular_velocity.z)
         : 0,
     };
     updateTraining(
@@ -944,8 +992,17 @@ function runFrame(now) {
   let activeDoppler = getDopplerFactor(activeDroneId);
   if (activeState) {
     const listener = renderer.getListenerPositionPhysics();
-    if (listener) {
-      activeDoppler = dopplerFactor(listener, activeState.position, activeState.linear_velocity, FLYBY_DOPPLER_DRAMA);
+    // Guard: skip Doppler computation when position or velocity is missing
+    // (pre-arm / mid-crash frames). dopplerFactor() returns 1 for null args but
+    // explicit guard here prevents passing undefined into the helper unintentionally.
+    if (listener && activeState.position && activeState.linear_velocity) {
+      // FLYBY_DOPPLER_DRAMA is the `exaggeration` (5th) arg, NOT listenerVel (4th):
+      // the listener (camera) is treated as stationary, and the 2.4× factor scales
+      // the radial-velocity term so flybys read dramatically. Previously passed as
+      // the 4th arg, where it landed in listenerVel (a vector slot) — `(2.4)?.x`
+      // resolved to undefined→0, so exaggeration silently stayed at its default 1
+      // and the documented ~2.4× drama never applied.
+      activeDoppler = dopplerFactor(listener, activeState.position, activeState.linear_velocity, null, FLYBY_DOPPLER_DRAMA);
     }
   }
   updateMotorAudio(activeState, activeConfig, activeDoppler);
