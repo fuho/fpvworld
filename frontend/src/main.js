@@ -257,7 +257,7 @@ async function main() {
     layout = buildCanyonLayout(sim.get_terrain());
   } else {
     const { buildWorldLayout, WORLD_POIS } = await import('./world-layout.js');
-    layout = buildWorldLayout(sim.get_terrain());
+    layout = buildWorldLayout(sim.get_terrain(), sim);
     minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
     minimapLakes = terrain.lakes ?? [];  // island inland lakes on the radar
   }

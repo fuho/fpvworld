@@ -44,15 +44,23 @@ export const WORLD_POIS = [
   { id: 'depot',    label: 'Yard',   x:  110, y:   24 },
 ];
 
-export function buildWorldLayout(terrain = null) {
+export function buildWorldLayout(terrain = null, simRef = null) {
   const root = new THREE.Group();
   const colliders = [];
 
   // Bilinear terrain height sampler (physics x, y -> ground z). Without
   // terrain data everything sits at z = 0 as before.
+  //
+  // When a live WasmSimulation reference (simRef) is provided it already has
+  // the terrain loaded into Rust — delegate to sample_height() so the JS
+  // closure and the physics engine use exactly the same f64 bilinear code
+  // path. Fall back to the JS closure for tests and callers that don't have
+  // a sim reference available.
   let groundH = () => 0;
   const waterLevel = terrain?.water_level_m ?? -1.0;
-  if (terrain) {
+  if (terrain && simRef && typeof simRef.sample_height === 'function') {
+    groundH = (x, y) => simRef.sample_height(x, y);
+  } else if (terrain) {
     const n   = terrain.cols   ?? terrain.samples;   // compat: old builds used samples
     const sp  = terrain.spacing_m;
     const size = terrain.width_m ?? terrain.size_m;   // square terrain: width=height
