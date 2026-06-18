@@ -1,0 +1,233 @@
+/**
+ * drone-roster.js
+ *
+ * Drone lifecycle cluster extracted from renderer.js (T3 refactor).
+ * Manages: addDrone / removeDrone / addGhostDrone / removeGhostDrone /
+ *          updateGhostPose / hasGhost / _loadPropGeometry / _attachPropBlades.
+ *
+ * The factory receives the shared Maps from Renderer rather than owning them,
+ * so external callers (photo-mode.js, renderer-terrain-sun.js) that hold a
+ * reference to renderer.droneMeshes continue to see live data without any
+ * getter indirection.
+ *
+ * @module drone-roster
+ */
+import * as THREE from 'three';
+import { buildDroneMesh } from './drone-mesh-factory.js';
+
+// Physics frame: x = right/east, y = forward/north, z = up.
+// Three.js frame: x = right/east, y = up, z = toward the default camera (south).
+// Change of basis maps physics (x, y, z) -> three (x, z, -y): -90deg about X.
+// Inlined here to avoid a circular dep on renderer.js (drone-roster is imported
+// by renderer.js). The authoritative export remains physicsQuatToThree in renderer.js.
+const _PHYS_TO_THREE = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+function _physicsQuatToThree(q, target) {
+  return target.set(q.x, q.y, q.z, q.w).premultiply(_PHYS_TO_THREE);
+}
+
+// ---------------------------------------------------------------------------
+// Factory
+// ---------------------------------------------------------------------------
+
+/**
+ * @param {THREE.Scene}   scene
+ * @param {object}        gltfLoader   — THREE GLTFLoader instance
+ * @param {number}        renderScale  — passed through to buildDroneMesh
+ * @param {object}        deps
+ * @param {Map}           deps.droneMeshes        — Renderer's live Map (mutated in-place)
+ * @param {Map}           deps.droneConfigs        — Renderer's live Map (mutated in-place)
+ * @param {Function}      deps.onDroneAdded        — called after add/remove to rebind FPV camera
+ * @param {Function}     [deps.buildMesh]          — override factory for tests
+ * @param {Map}          [deps.propGeometryCache]  — override cache for tests
+ * @param {Function}     [deps.getViewport]        — () => {w, h} override for tests
+ */
+export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
+  const {
+    droneMeshes,
+    droneConfigs,
+    onDroneAdded,
+    buildMesh = null,
+    propGeometryCache = null,
+    getViewport = null,
+  } = deps;
+
+  // Private state owned by this closure
+  let _ghostMesh = null;
+  const _propGeometryCache = propGeometryCache || new Map();
+
+  // -------------------------------------------------------------------------
+  // Private helpers
+  // -------------------------------------------------------------------------
+
+  /**
+   * Load and cache the prop geometry for a given blade count.
+   * Blade counts not in [2, 3, 4] clamp to 3 (default preset).
+   */
+  function _loadPropGeometry(bladeCount) {
+    const n = [2, 3, 4].includes(bladeCount) ? bladeCount : 3;
+    if (!_propGeometryCache.has(n)) {
+      _propGeometryCache.set(n, new Promise((resolve, reject) => {
+        gltfLoader.load(`/models/prop_${n}blade.glb`, (gltf) => {
+          let geo = null;
+          gltf.scene.updateMatrixWorld(true);
+          gltf.scene.traverse((c) => {
+            if (!geo && c.isMesh) {
+              geo = c.geometry;
+              geo.applyMatrix4(c.matrixWorld); // bake any node transform
+            }
+          });
+          if (geo) resolve(geo);
+          else reject(new Error(`no mesh in prop_${n}blade.glb`));
+        }, undefined, reject);
+      }));
+      // Evict the entry on rejection so the next attempt retries cleanly.
+      _propGeometryCache.get(n).catch(() => { _propGeometryCache.delete(n); });
+    }
+    return _propGeometryCache.get(n);
+  }
+
+  /**
+   * Attach Blender-sourced prop blade meshes to a freshly built drone group.
+   * The discs alone cover the frame until the GLB arrives; if it never does,
+   * the disc fallback is kept.
+   */
+  async function _attachPropBlades(id, group, config) {
+    const geo = await _loadPropGeometry(config.props.blade_count);
+    if (droneMeshes.get(id) !== group) return; // rebuilt or removed meanwhile
+    const d = config.props.diameter_m * renderScale;
+    for (const v of group.userData.motorVisuals) {
+      const mat = new THREE.MeshLambertMaterial({
+        color: v.disc.material.color,
+        transparent: true,
+        side: THREE.DoubleSide, // mirrored clones flip the winding order
+        // depthWrite driven per-frame in updateDrone: solid blade writes depth
+        // and occludes ribbon; as it dissolves into spin disc it stops writing
+        // depth so the ribbon bleeds through. renderOrder 2 draws it after the ribbon.
+        depthWrite: true,
+      });
+      const blade = new THREE.Mesh(geo, mat);
+      blade.userData.sharedGeometry = true; // cache-owned: never dispose
+      blade.position.copy(v.disc.position);
+      // CW and CCW props are mirror-handed; flip one side across X.
+      blade.scale.set(v.direction < 0 ? -d : d, d, d);
+      blade.castShadow = true;
+      blade.renderOrder = 2;
+      group.add(blade);
+      v.bladeMesh = blade;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Public API
+  // -------------------------------------------------------------------------
+
+  function addDrone(id, config) {
+    const w = getViewport ? getViewport().w : (typeof window !== 'undefined' ? window.innerWidth : 800);
+    const h = getViewport ? getViewport().h : (typeof window !== 'undefined' ? window.innerHeight : 600);
+
+    const group = buildMesh
+      ? buildMesh(config, renderScale, w, h)
+      : buildDroneMesh(config, renderScale, w, h);
+
+    scene.add(group);
+    droneMeshes.set(id, group);
+    droneConfigs.set(id, config);
+    // Configurator rebuilds re-add the active drone: re-point cameras.fpv.
+    onDroneAdded();
+
+    // Discs cover the frame until the blade GLB arrives.
+    _attachPropBlades(id, group, config).catch((e) => {
+      console.warn('Prop blade model unavailable, keeping blur discs:', e);
+    });
+  }
+
+  function removeDrone(id) {
+    const mesh = droneMeshes.get(id);
+    if (mesh) {
+      scene.remove(mesh);
+      mesh.traverse((child) => {
+        // Blade clones reference cache-owned geometry shared across drones.
+        if (child.geometry && !child.userData.sharedGeometry) child.geometry.dispose();
+        if (child.material) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) m.dispose();
+        }
+      });
+      droneMeshes.delete(id);
+      droneConfigs.delete(id);
+      // Removing the active drone takes its camera with it.
+      onDroneAdded();
+    }
+  }
+
+  // --- Ghost replay support (race-your-ghost) --------------------------------
+  // A ghost is a translucent clone of an existing drone group, driven by a
+  // recorded pose stream. Geometry is shared by reference; materials are cloned
+  // per-mesh so dimming them never touches the source drone.
+
+  function addGhostDrone(srcId, opacity = 0.28, tint = 0x44aaff) {
+    const src = droneMeshes.get(srcId);
+    if (!src) return false;
+    removeGhostDrone();
+
+    const ghost = src.clone(true);
+    ghost.traverse((child) => {
+      if (!child.material) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      child.material = mats.map((m) => {
+        const c = m.clone();
+        c.transparent = true;
+        c.opacity = opacity;
+        c.depthWrite = false; // translucent: don't occlude the live drone
+        if (c.color) c.color.setHex(tint);
+        if (c.emissive) c.emissive.setHex(tint);
+        return c;
+      });
+      child.castShadow = false; // a ghost throws no shadow
+    });
+    ghost.userData = { groundOffset: src.userData.groundOffset || 0 };
+    ghost.visible = false; // shown once playback feeds it a pose
+    scene.add(ghost);
+    _ghostMesh = ghost;
+    return true;
+  }
+
+  /**
+   * Drive the ghost to a physics-frame pose { position:{x,y,z}, orientation:{x,y,z,w} }.
+   * Same frame mapping as updateDrone so live + ghost agree.
+   */
+  function updateGhostPose(pose) {
+    const ghost = _ghostMesh;
+    if (!ghost || !pose) return;
+    const off = ghost.userData.groundOffset || 0;
+    ghost.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    _physicsQuatToThree(pose.orientation, ghost.quaternion);
+    ghost.visible = true;
+  }
+
+  function hasGhost() { return !!_ghostMesh; }
+
+  function removeGhostDrone() {
+    const ghost = _ghostMesh;
+    if (!ghost) return;
+    scene.remove(ghost);
+    ghost.traverse((child) => {
+      // Geometry is shared with the source drone: never dispose.
+      // Materials are this clone's own clones, so free them.
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) m.dispose();
+      }
+    });
+    _ghostMesh = null;
+  }
+
+  return {
+    addDrone,
+    removeDrone,
+    addGhostDrone,
+    removeGhostDrone,
+    updateGhostPose,
+    hasGhost,
+  };
+}
