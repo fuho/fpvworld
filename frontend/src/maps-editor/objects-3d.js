@@ -466,8 +466,7 @@ function _onClick(event) {
   if (objHit.length > 0) {
     // Find which doc index owns the hit object
     let hitGroup = objHit[0].object;
-    while (hitGroup.parent && !hitGroup.userData.docIndex !== undefined) {
-      if (hitGroup.userData.docIndex !== undefined) break;
+    while (hitGroup.parent && hitGroup.userData.docIndex === undefined) {
       hitGroup = hitGroup.parent;
     }
     // Walk up to find the top-level group with docIndex
