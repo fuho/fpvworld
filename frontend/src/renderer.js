@@ -13,7 +13,7 @@ import {
   applyFpvProjection,
   formatAspect,
 } from './fpv-camera-helpers.js';
-import { bodyBoxHeight } from './drone-mesh-helpers.js';
+import { buildDroneMesh } from './drone-mesh-factory.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -1362,129 +1362,10 @@ export class Renderer {
     return formatAspect(this.cameras.fpv.userData.format);
   }
 
-  // Thin wrapper — delegates to the importable pure function bodyBoxHeight().
-  _bodyBoxHeight(config) {
-    return bodyBoxHeight(config);
-  }
-
   addDrone(id, config) {
-    const group = new THREE.Group();
-
-    // Geometry is authored in the physics body frame: x = right, y = forward, z = up.
-    const s = RENDER_SCALE;
-    const wheelbase = config.frame.wheelbase_m * s;
-    const propRadius = (config.props.diameter_m / 2) * s;
-    // Body height mirrors the physics contact box (solved from the drag
-    // silhouettes in drone.rs body_box_m), so a resting craft stands on its
-    // visual bottom plate exactly where the contact solver puts it.
-    const bodyW = wheelbase * 0.3;
-    const bodyL = wheelbase * 0.45;
-    const bodyH = this._bodyBoxHeight(config) * s;
-    const motorRadius = wheelbase * 0.045;
-    const motorHeight = wheelbase * 0.12;
-    const propColors = [0xff3333, 0xff3333, 0x33ff33, 0x33ff33];
-    const motorVisuals = [];
-
-    for (let i = 0; i < config.motors.length; i++) {
-      const motor = config.motors[i];
-      // glam vectors serialize over WASM as [x, y, z] arrays.
-      const physX = motor.position[0] * s;
-      const physY = motor.position[1] * s;
-
-      const armLength = Math.sqrt(physX * physX + physY * physY);
-      const armGeo = new THREE.CylinderGeometry(wheelbase * 0.02, wheelbase * 0.02, armLength, 16);
-      const armMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
-      const arm = new THREE.Mesh(armGeo, armMat);
-      arm.castShadow = true;
-      arm.position.set(physX / 2, physY / 2, 0);
-      // Cylinder axis is +Y; spin it within the XY plane to point at the motor.
-      arm.rotation.z = Math.atan2(physY, physX) - Math.PI / 2;
-      group.add(arm);
-
-      const motorGeo = new THREE.CylinderGeometry(motorRadius, motorRadius, motorHeight, 24);
-      const motorMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
-      const motorMesh = new THREE.Mesh(motorGeo, motorMat);
-      motorMesh.castShadow = true;
-      motorMesh.position.set(physX, physY, motorHeight / 2);
-      motorMesh.rotation.x = Math.PI / 2; // cylinder axis +Y -> +Z
-      motorMesh.userData.motorIndex = i;
-      group.add(motorMesh);
-
-      // The disc is the motion-blur layer: invisible at rest, fading in as
-      // the motor spools while the blade mesh (attached async below)
-      // dissolves — real props vanish into a shimmer within a few k rpm.
-      const propGeo = new THREE.CircleGeometry(propRadius, 64);
-      const propMat = new THREE.MeshBasicMaterial({
-        color: propColors[i],
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0,
-        // The spin disc is a translucent blur, not a solid wall: it doesn't
-        // write depth, so it blends *over* whatever's behind (the trajectory
-        // ribbon, gates, …) rather than fully hiding it — you see through the
-        // rotating prop in proportion to the disc's alpha. renderOrder 2 keeps
-        // it drawn after the ribbon so the blend lands on top of it.
-        depthWrite: false,
-      });
-      const prop = new THREE.Mesh(propGeo, propMat); // circle already faces +Z
-      prop.position.set(physX, physY, motorHeight + wheelbase * 0.015);
-      prop.userData.motorIndex = i;
-      prop.renderOrder = 2;
-      group.add(prop);
-
-      motorVisuals.push({
-        disc: prop,
-        bladeMesh: null, // filled by _attachPropBlades once the glb lands
-        direction: Math.sign(motor.direction) || 1,
-        // Floor at 1 to guard the rpm-ratio divide against kv:0 / cell_count:0.
-        maxRpm: Math.max(1, config.battery.cell_count * motor.kv * 3.7),
-        spinAngle: 0,
-        baseColor: propColors[i], // pristine colour for damage lerp
-        propScale: config.props.diameter_m * RENDER_SCALE, // full blade scale
-      });
-    }
-
-    const bodyGeo = new THREE.BoxGeometry(bodyW, bodyL, bodyH);
-    const bodyMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    body.castShadow = true;
-    group.add(body);
-
-    // FPV camera rig on the nose: a gimbal pivot at the lens carries both
-    // the cone "actor" (apex at the lens, base — the field of view —
-    // opening outward) and this drone's own camera, so the depicted tilt,
-    // the rendered view, and any future per-drone lens effects always agree.
-    const camSize = wheelbase * 0.08;
-    const camAngleDeg = this._normalizeCameraConfig(config.camera).angleDeg;
-    const gimbal = new THREE.Group();
-    gimbal.position.set(0, bodyL / 2, bodyH * 0.4);
-    gimbal.rotation.x = THREE.MathUtils.degToRad(camAngleDeg);
-    const cameraGeo = new THREE.ConeGeometry(camSize, camSize * 2, 4);
-    const cameraMat = new THREE.MeshLambertMaterial({
-      color: 0x3399ff,
-      transparent: true,
-      opacity: 0.7,
-    });
-    const cameraMesh = new THREE.Mesh(cameraGeo, cameraMat);
-    cameraMesh.position.set(0, camSize, 0);
-    cameraMesh.rotation.x = Math.PI; // cone apex +Y -> backward into the lens
-    gimbal.add(cameraMesh);
-
-    const fpvCamera = this._makeFpvCamera(config.camera);
-    // three.js cameras look down -Z with +Y up; the body-frame view is +Y
-    // (forward) with +Z (body up) up.
-    fpvCamera.rotation.x = Math.PI / 2;
-    gimbal.add(fpvCamera);
-    group.add(gimbal);
-
-    // Rest the model on its body bottom when the physics CoG sits at z = 0.
-    group.userData.groundOffset = bodyH / 2 + wheelbase * 0.02;
-    group.userData.gimbal = gimbal;
-    group.userData.coneMesh = cameraMesh;
-    group.userData.fpvCamera = fpvCamera;
-    group.userData.targetCameraAngle = camAngleDeg;
-    group.userData.currentCameraAngle = camAngleDeg;
-    group.userData.motorVisuals = motorVisuals;
+    // Delegate mesh construction to the stateless factory; only scene
+    // registration and async prop loading belong here.
+    const group = buildDroneMesh(config, RENDER_SCALE, this._vw(), this._vh());
 
     this.scene.add(group);
     this.droneMeshes.set(id, group);
