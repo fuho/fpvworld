@@ -66,18 +66,23 @@ The pre-/clear physics+research agents partly survived. State now:
   genuine engine pitch/roll asymmetry. Opus agent **a794975a02d77ae0c** RUNNING to root-cause
   + fix + write docs/research/cinewhoop-vibration.md. Gate: pitch_rms ≤~5, sane current,
   nazgul unchanged. VERIFY WITH HARNESS BEFORE MERGE — last fix was confidently wrong.
-- **gateviz** RUNNING agent **aa4ae9ddb2c50da5e** (feat/race-gateviz) — gate numbers,
-  next-gate highlight, directional cues, toggle; new module frontend/race-course-viz.js.
-- **racingline** RUNNING agent **a4e90922a4337cb12** (Opus, feat/race-racingline) — optimal
-  line + brake/accel gradient, reuse prediction ribbon; new module frontend/racing-line.js.
+- **gateviz** DONE+MERGED to dev `7f10f54` — frontend/src/race-course-viz.js, toggle '-'.
+- **racingline** DONE+MERGED to dev `3ecece1` — frontend/src/racing-line.js, toggle '='
+  (HOTKEY DECONFLICTED: both viz agents claimed '-' in parallel; I moved racing-line to '=' at
+  merge — KEY_MAP/ROLE_ACTIONS/README/help-overlay). vitest 3567 green on dev.
+  >> LESSON: parallel UI agents collide on hotkeys; assign distinct keys up front next wave.
 
-## STAGED next wave (worktrees exist, NOT launched) — launch using race-design.md fa31a19
-- **racestart** — Staging→Armed→RandomHold(0.5-3s)→Tone→Live state machine + early-start
-  detector (1st = warning/-1 lap, 2nd = DQ) + missed-gate penalty (+5s or re-clear);
-  teleport user to start + arm-lock until tone. ../oc_race_wt/racestart.
-- **tinyrace** — global `courseScale` (1.0 / 0.25) on spacing+extent + separate min gate-
-  opening clamp (~0.48m whoop square) per research. ../oc_race_wt/tinyrace.
-- (gate shapes #3 + iconic-track recreation #6 — new worktrees after the above land.)
+## WAVE 2 IN-FLIGHT (launched off dev 3ecece1, 2026-06-19 ~01:44) — CHECK ON RESUME
+- **racestart** RUNNING agent **ac22a08d677a7b171** (Opus, feat/race-racestart) — new module
+  frontend/src/race-start.js: Staging→Armed→RandomHold→Tone→Live + arm-lock + early-start DQ +
+  missed-gate penalty; teleport to start. Edits race.js ARMING/start region only.
+- **tinyrace** RUNNING agent **a2f486bce332f8168** (feat/race-tinyrace) — courseScale 1.0/0.25
+  on spacing+extent + min gate-opening clamp; selectable tiny course. Edits race.js COURSE-GEN
+  region only. BOTH touch race.js → EXPECT a merge conflict; hand-merge serially, verify vitest.
+
+## STILL STAGED (after wave 2 lands)
+- gate shapes #3 (square=flythrough vs round/turn semantics per race-design.md prefab table) +
+  iconic-track recreation #6 (MultiGP UTT "standard candle" first) — new worktrees.
 
 DISJOINTNESS: keep gateviz (gate labels/course-viz) and racingline (prediction ribbon /
 new analyzer module) on separate modules; minimize renderer.js edits in both to avoid
