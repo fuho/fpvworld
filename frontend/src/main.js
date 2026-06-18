@@ -54,6 +54,7 @@ import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFacto
 // speeds the true shift is only ~5%; ~2.4× makes a pass clearly audible. Tunable.
 const FLYBY_DOPPLER_DRAMA = 2.4;
 import { initMenuBar } from './menu-bar.js';
+import { hydrateFeelOverridesFromStorage } from './feature-flags-panel.js';
 import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
 // --- Race loop epic ---
@@ -206,6 +207,7 @@ async function main() {
   installGlobalErrorHandlers();
 
   sim = await initWasm();
+  hydrateFeelOverridesFromStorage(); // apply persisted feature flags to fpvFeelOverride before first config apply
   initA11y(); // restore UI scale + colorblind palette from localStorage before first frame
   initInput();
   // '?' opens the controls/keybindings reference; the Radio column reads the
@@ -515,6 +517,7 @@ async function main() {
       ['sun-panel',           'toggleSunPanel'],
       ['weather-panel',       'toggleWeatherPanel'],
       ['settings-panel',      'toggleSettings'],
+      ['feature-flags-panel', 'toggleFeatureFlags'],
       ['blackbox-viewer',     'toggleBlackboxViewer'],
       ['step-response-view',  'toggleStepResponseView'],
       ['spectral-view',       'toggleSpectralView'],
