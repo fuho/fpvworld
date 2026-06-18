@@ -84,6 +84,37 @@ describe('appendSample', () => {
     expect(appendSample(buf, null)).toBe(false);
     expect(buf).toHaveLength(0);
   });
+
+  it('rate-limits correctly when _t0 is absent (plain array, sliced, deserialized ghost)', () => {
+    // Simulate a buffer without _t0 — e.g. a sliced or JSON-deserialized ghost.
+    // Without the guard, samples._t0 is undefined, pose.t - undefined = NaN,
+    // and (NaN < minDt) is always false, so the rate-limiter is silently bypassed
+    // and EVERY sample gets appended.
+    const buf = [{ t: 0, position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }];
+    // Confirm there is no _t0 on this buffer.
+    expect(buf._t0).toBeUndefined();
+
+    const minDt = 0.02;
+    // Fire samples 1 ms apart — all should be dropped by the rate-limiter.
+    const pose1 = poseFromState(state(1, 0, 0), 0.001);
+    const pose2 = poseFromState(state(2, 0, 0), 0.002);
+    const pose3 = poseFromState(state(3, 0, 0), 0.003);
+    const r1 = appendSample(buf, pose1, minDt);
+    const r2 = appendSample(buf, pose2, minDt);
+    const r3 = appendSample(buf, pose3, minDt);
+
+    // All three are below minDt threshold — rate-limiter must suppress them.
+    expect(r1).toBe(false);
+    expect(r2).toBe(false);
+    expect(r3).toBe(false);
+    // Buffer must still hold only the original seed sample.
+    expect(buf).toHaveLength(1);
+
+    // A sample far enough past minDt MUST be accepted.
+    const poseFar = poseFromState(state(4, 0, 0), 0.05);
+    expect(appendSample(buf, poseFar, minDt)).toBe(true);
+    expect(buf).toHaveLength(2);
+  });
 });
 
 describe('runDuration / runDistance', () => {

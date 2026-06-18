@@ -64,7 +64,10 @@ export function appendSample(samples, pose, minDt = SAMPLE_MIN_DT, maxSamples = 
     return true;
   }
   // Rebase against the run start (sample 0 is always t = 0).
-  const base = pose.t - samples._t0;
+  // Guard: if _t0 is absent (plain array, sliced buffer, deserialized ghost)
+  // treat the origin as 0 so the rate-limiter still fires correctly.
+  const t0 = typeof samples._t0 === 'number' ? samples._t0 : 0;
+  const base = pose.t - t0;
   const last = samples[samples.length - 1];
   if (base - last.t < minDt) return false;
   samples.push({ ...pose, t: base });
