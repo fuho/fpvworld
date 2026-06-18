@@ -336,6 +336,9 @@ export function getAudioContext() {
 /// (the audiolab's real-vs-synth A/B). The analyser tap sits before this,
 /// so the synth spectrum stays visible while muted.
 export function setSynthMonitorGain(g) {
+  // A non-finite gain (NaN/±Infinity) throws on a real AudioParam, so reject it
+  // rather than corrupt the speaker feed. Negatives are valid (phase invert).
+  if (typeof g !== 'number' || !Number.isFinite(g)) return;
   if (!ctx) build();
   monitorGain.gain.setTargetAtTime(g, ctx.currentTime, 0.015);
 }
