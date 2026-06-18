@@ -96,6 +96,38 @@ describe('FpvFilter.render — degenerate viewport', () => {
     expect(Number.isFinite(uAspect)).toBe(true);
   });
 
+  it('clamps a NaN ctx.signal to a finite uSignal uniform', () => {
+    // The renderer derives ctx.signal from a physics/occlusion model + smoother;
+    // a NaN drone position on an early frame can hand us NaN. clamp(NaN,0,1)
+    // returns NaN (NaN<0 and NaN>1 are both false), so the unguarded value
+    // flows into the link shader's uSignal AND into the digital freeze/q logic.
+    const f = new FpvFilter();
+    f.mode = 'analog';
+    const renderer = makeRenderer();
+    const rect = { x: 0, y: 0, w: 640, h: 360 };
+
+    f.render(renderer, {}, {}, rect, 640, 360, { time: 1, signal: NaN });
+
+    const uSignal = f._materials.analog.uniforms.uSignal.value;
+    expect(Number.isFinite(uSignal)).toBe(true);
+    expect(uSignal).toBeGreaterThanOrEqual(0);
+    expect(uSignal).toBeLessThanOrEqual(1);
+  });
+
+  it('does not let a NaN signal freeze the digital decoder forever', () => {
+    // _updateFreeze compares q < 0.7; with NaN signal, q is NaN and every
+    // comparison is false, so the freeze countdown can wedge. A clamped finite
+    // signal keeps the freeze state machine well-defined.
+    const f = new FpvFilter();
+    f.mode = 'digital';
+    const renderer = makeRenderer();
+    const rect = { x: 0, y: 0, w: 640, h: 360 };
+
+    f.render(renderer, {}, {}, rect, 640, 360, { time: 1, signal: NaN });
+    const uSignal = f._materials.digital.uniforms.uSignal.value;
+    expect(Number.isFinite(uSignal)).toBe(true);
+  });
+
   it('also survives a fully zero-size rect (0x0 canvas before first layout)', () => {
     const f = new FpvFilter();
     f.mode = 'analog';
