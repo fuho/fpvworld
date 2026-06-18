@@ -22,14 +22,20 @@ for (const [code, action] of Object.entries(KEY_MAP)) {
 }
 
 // Render a KeyboardEvent.code as the glyph a pilot sees on the key.
+// Canonical implementation — re-exported from help-overlay.js so there is one
+// source of truth for every caller (menu labels, help overlay, keymap view).
 export function prettyKey(code) {
   if (!code) return '';
+  // Punctuation keys whose code names don't match the printed glyph.
   const punct = {
     Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
     BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-',
     Equal: '=', Backquote: '`', Space: 'Space',
   };
   if (punct[code]) return punct[code];
+  // Left/right modifier variants collapse to the bare modifier name.
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
   return code.replace(/^Key/, '').replace(/^Digit/, '');
 }
 

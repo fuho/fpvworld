@@ -1,6 +1,23 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { nextBg, clampRect, serializeState, parseState, wasPersistedOpen, resolveStartOpen, setWindowStorage } from './window-chrome.js';
 
+// Guard: the module must import cleanly in a Node/non-DOM context (vitest
+// runs with environment:'node'). The typeof window !== 'undefined' guard on the
+// storage initialiser prevents a ReferenceError at module-load time even when
+// window is absent. This import-level test validates that contract — if the
+// guard regresses the entire test file will fail to load.
+describe('window-chrome module-load guard', () => {
+  it('pure helpers are callable without any DOM or window object', () => {
+    // If the module failed to load (e.g. unguarded window access) these would
+    // all be undefined and throw — the import itself is the real assertion.
+    expect(typeof nextBg).toBe('function');
+    expect(typeof clampRect).toBe('function');
+    expect(typeof serializeState).toBe('function');
+    expect(typeof parseState).toBe('function');
+    expect(typeof resolveStartOpen).toBe('function');
+  });
+});
+
 describe('nextBg', () => {
   it('cycles solid -> dim -> transparent -> solid', () => {
     expect(nextBg('solid')).toBe('dim');
