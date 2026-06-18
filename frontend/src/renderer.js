@@ -17,17 +17,17 @@ const RENDER_SCALE = 1.0;
 
 // Drone meshes are authored in the physics body frame, so the world rotation
 // is F * q_physics (body rotation first, then change of frame).
-function physicsQuatToThree(q, target) {
+export function physicsQuatToThree(q, target) {
   return target.set(q.x, q.y, q.z, q.w).premultiply(PHYS_TO_THREE);
 }
 
-function physicsVecToThree(v, target) {
+export function physicsVecToThree(v, target) {
   return target.set(v.x, v.z, -v.y);
 }
 
 // Lerp a packed 0xRRGGBB color toward white by `t` (0 = unchanged, 1 = white).
 // Used for the debug prop rim: a brighter shade of the same hue as the fill.
-function brightenColor(hex, t) {
+export function brightenColor(hex, t) {
   const r = (hex >> 16) & 0xff;
   const g = (hex >> 8) & 0xff;
   const b = hex & 0xff;
