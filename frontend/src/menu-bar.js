@@ -112,6 +112,7 @@ export const MENU = [
     { label: 'Gate / course editor', action: 'toggleGateEditor', active: () => isWindowOpen('gate-editor-panel') },
     { label: 'Controller mapping', action: 'toggleControllerPanel', active: () => isWindowOpen('controller-panel') },
     { label: 'Settings', action: 'toggleSettings', active: () => isWindowOpen('settings-panel') },
+    { label: 'Feature Flags', action: 'toggleFeatureFlags', active: () => isWindowOpen('feature-flags-panel') },
   ] },
   { title: 'World', items: [
     { label: 'Sun & time', action: 'toggleSunPanel', active: () => isWindowOpen('sun-panel') },

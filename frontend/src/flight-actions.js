@@ -48,6 +48,7 @@ import { showPlayerProfile } from './player-profile.js';
 import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge, cycleRenderPreset, lockAutoQuality, setAutoQualityEnabled, tickAutoQuality } from './render-quality.js';
 import { getPerf } from './perf-meter.js';
+import { toggleFeatureFlagsPanel } from './feature-flags-panel.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -465,6 +466,10 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.togglePlayerProfile) {
     showPlayerProfile();
+  }
+
+  if (mergedActions.toggleFeatureFlags) {
+    toggleFeatureFlagsPanel();
   }
 
   // A discrete action this frame may have flipped state that an open menu or

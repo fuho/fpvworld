@@ -96,6 +96,7 @@ export const ROLE_ACTIONS = {
   selectDrone9: 'selectDrone8',
   cameraAnglePresetUp: 'cameraAnglePresetUp',
   cameraAnglePresetDown: 'cameraAnglePresetDown',
+  featureFlags: 'toggleFeatureFlags',
 };
 
 // Axes additionally carry the analog flight/aux channels; every action role
