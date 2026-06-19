@@ -1150,6 +1150,11 @@ export class Renderer {
   removeGhostDrone()                         { return this._roster.removeGhostDrone(); }
   updateGhostPose(pose)                      { return this._roster.updateGhostPose(pose); }
   hasGhost()                                 { return this._roster.hasGhost(); }
+  // Coach ghost — optimal racing-line ghost (amber, distinct from PB ghost).
+  addCoachGhost(srcId, opacity, tint)        { return this._roster.addCoachGhost(srcId, opacity, tint); }
+  removeCoachGhost()                         { return this._roster.removeCoachGhost(); }
+  updateCoachPose(pose)                      { return this._roster.updateCoachPose(pose); }
+  hasCoach()                                 { return this._roster.hasCoach(); }
 
   updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);

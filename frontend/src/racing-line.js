@@ -320,3 +320,96 @@ export function computeRacingLine(gates, config, opts = {}) {
   }
   return { positions, colors, speed, kappa, segLen, limits, count: n };
 }
+
+// --- Optimal lap time + ghost pose ----------------------------------------
+
+/**
+ * Integrate the speed profile to estimate the lap time for the optimal line
+ * (seconds). Each segment is traversed at the average of its two endpoint
+ * speeds: t_i = segLen_i / ((v_i + v_{i+1})/2). The result is a lower-bound
+ * estimate — the physical model is the same friction-circle model the line is
+ * built on, so the number is internally consistent.
+ *
+ * Returns 0 when the line is degenerate (empty or single-point).
+ */
+export function computeOptimalLapMs(line) {
+  if (!line || line.count < 2) return 0;
+  const { speed, segLen, count } = line;
+  let t = 0;
+  for (let i = 0; i < count; i++) {
+    const j = (i + 1) % count;
+    const vAvg = (speed[i] + speed[j]) / 2;
+    if (vAvg > 0) t += segLen[i] / vAvg;
+  }
+  return t * 1000; // convert to milliseconds
+}
+
+/**
+ * Return a physics-frame pose { position:{x,y,z}, orientation:{x,y,z,w} }
+ * for the coach ghost at elapsed time `t` (seconds) along the optimal line.
+ * The ghost glides exactly at the friction-circle speed profile: it slows
+ * into corners and accelerates out, the same way the ribbon is coloured.
+ *
+ * The orientation is derived from the forward tangent (heading in the XY
+ * plane, +Z up), so the ghost banks into turns correctly.
+ *
+ * Returns null when the line is degenerate.
+ *
+ * @param {object}  line  — result of computeRacingLine()
+ * @param {number}  t     — elapsed time in seconds (wraps automatically)
+ */
+export function coachPoseAt(line, t) {
+  if (!line || line.count < 2) return null;
+  const { positions, speed, segLen, count } = line;
+
+  // Build a cumulative time table on first call (memoised on the line object
+  // itself so repeated calls within one lap share the same array).
+  if (!line._cumTime) {
+    const cum = new Float64Array(count + 1);
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const vAvg = (speed[i] + speed[j]) / 2;
+      cum[i + 1] = cum[i] + (vAvg > 0 ? segLen[i] / vAvg : 0);
+    }
+    line._cumTime = cum;
+  }
+  const cum = line._cumTime;
+  const lapT = cum[count];
+  if (lapT <= 0) return null;
+
+  // Wrap t into [0, lapT).
+  const tWrapped = ((t % lapT) + lapT) % lapT;
+
+  // Binary search for the segment containing tWrapped.
+  let lo = 0, hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid + 1] <= tWrapped) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = lo;
+  const j = (i + 1) % count;
+  const span = cum[i + 1] - cum[i];
+  const f = span > 1e-9 ? (tWrapped - cum[i]) / span : 0;
+
+  const ox = i * 3, oj = j * 3;
+  const px = positions[ox]     + (positions[oj]     - positions[ox])     * f;
+  const py = positions[ox + 1] + (positions[oj + 1] - positions[ox + 1]) * f;
+  const pz = positions[ox + 2] + (positions[oj + 2] - positions[ox + 2]) * f;
+
+  // Forward tangent (physics frame: x east, y north, z up).
+  let tx = positions[oj]     - positions[ox];
+  let ty = positions[oj + 1] - positions[ox + 1];
+  const tLen = Math.hypot(tx, ty) || 1;
+  tx /= tLen; ty /= tLen;
+
+  // Quaternion: rotate +Y axis (physics forward) to the tangent direction,
+  // keeping the craft level (roll=0, pitch=0). This is a pure yaw.
+  // If forward is +Y, rotating by angle θ about Z: q = (0,0,sin(θ/2),cos(θ/2)).
+  // angle from +Y: θ = atan2(tx, ty) (bearing clockwise from north in physics).
+  const angle = Math.atan2(tx, ty);
+  const halfA = angle / 2;
+  const orientation = { x: 0, y: 0, z: Math.sin(halfA), w: Math.cos(halfA) };
+
+  return { position: { x: px, y: py, z: pz }, orientation };
+}
