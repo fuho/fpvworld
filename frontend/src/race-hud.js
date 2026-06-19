@@ -37,11 +37,12 @@ let lastSectorUpdateMs = 0;
 // (which would destroy + recreate #race-hud-sectors, wiping sector content
 // written by the last updateSectorHud call and leaving it blank until the next
 // 66 ms tick fires).
-let hudRowMode = null;
-let hudRowGate = null;
-let hudRowCur  = null;
-let hudRowLast = null;
-let hudRowBest = null;
+let hudRowMode    = null;
+let hudRowGate    = null;
+let hudRowCur     = null;
+let hudRowLast    = null;
+let hudRowBest    = null;
+let hudRowPenalty = null;
 let hudRowSectors = null;
 
 function ensureEl() {
@@ -94,6 +95,7 @@ function ensureHudRows(node) {
   hudRowCur     = makeRow('race-hud-cur');
   hudRowLast    = makeRow('race-hud-last');
   hudRowBest    = makeRow('race-hud-best');
+  hudRowPenalty = makeRow('race-hud-penalty');
   hudRowSectors = makeRow('race-hud-sectors');
 }
 
@@ -141,7 +143,10 @@ export function flashLap(lapMs, isBest) {
 
 /// Render a RaceTracker.snapshot(). Throttled to ~15 Hz; the live lap clock
 /// still reads smoothly at that cadence.
-export function updateRaceHud(snap, nowMs) {
+/// @param {object} [opts]
+///   opts.timePenaltyMs {number} — accrued +5s missed-gate penalty (ms); shown
+///   in the HUD when nonzero so the pilot knows their penalty total.
+export function updateRaceHud(snap, nowMs, opts) {
   if (!snap || snap.gateCount === 0) return;
   if (nowMs - lastUpdateMs < 66) return;
   lastUpdateMs = nowMs;
@@ -176,6 +181,18 @@ export function updateRaceHud(snap, nowMs) {
   hudRowCur.textContent  = `CUR : ${cur}`;
   hudRowLast.textContent = `LAST: ${last}`;
   hudRowBest.textContent = `BEST: ${best}  (laps ${snap.lapCount})`;
+
+  // Time penalty row — only visible when +5s ruleset has accrued a penalty.
+  const penaltyMs = (opts && opts.timePenaltyMs > 0) ? opts.timePenaltyMs : 0;
+  if (hudRowPenalty) {
+    if (penaltyMs > 0) {
+      hudRowPenalty.innerHTML = `<span style="color:#ff8844">PEN : +${(penaltyMs / 1000).toFixed(0)}s</span>`;
+      hudRowPenalty.style.display = '';
+    } else {
+      hudRowPenalty.style.display = 'none';
+    }
+  }
+
   // hudRowSectors is left untouched — updateSectorHud owns its content.
 }
 
