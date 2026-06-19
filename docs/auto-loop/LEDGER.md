@@ -85,3 +85,13 @@ A freshly-spawned CEO reads this tail to inherit intent, not just status.
   merge; mandatory headless teardown; per-batch janitor; de-dup). Wound the run down cleanly instead
   of cranking more: 3 features shipped, stopped in-flight directors, cleaned all resources. Next
   window runs leaner.
+- 2026-06-19 15:46 — Board "don't waste it" in the final minutes: spent remaining budget on (a) lean
+  batch P14+P15 (branches auto/p14-tune-button, auto/p15-spec-class-lock — committed, likely NOT
+  merged before reset → reconcile next window) and (b) TWO research fan-outs writing reports to
+  docs/auto-loop/analysis/: TEST-AUDIT.md (keep/chuck/speed-up the suite) + PROCESS-RETRO.md (what
+  went wrong + the leaner redesign). POST-RESET CEO MUST: (1) git-add docs/auto-loop/analysis/* (the
+  *.md are untracked on disk — persist them); (2) if TEST-AUDIT.md / PROCESS-RETRO.md synthesis
+  didn't finish, finish it from the per-lens test-audit-*.md / retro-*.md files; (3) READ both
+  reports and fold their fixes into CHARTER before more feature work; (4) reconcile ALL surviving
+  auto/* branches (verify+merge the good ones under the new scoped-gate economics; drop the
+  p10 dup + empty p8). dev HEAD at checkpoint = 1ff8e4e (+ this commit).
