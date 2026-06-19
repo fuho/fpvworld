@@ -484,10 +484,13 @@ impl World {
             .enumerate()
             .map(|(i, &(x, y, size))| {
                 let (radius_m, tube_radius_m) = GATE_SIZES[size];
-                // Each opening faces the next gate on the loop. With yaw = 0
-                // the opening normal is +y, so offset the heading by -90 deg.
+                // Each opening faces the next gate on the loop. The opening
+                // normal is (sin yaw, cos yaw) (yaw = 0 → +y/north), so to aim
+                // it at the next gate the yaw is atan2(Δeast, Δnorth). (The old
+                // atan2(Δnorth, Δeast) − 90° form is the NEGATION of this and
+                // mirrored every gate's opening off the racing line.)
                 let (nx, ny, _) = WAYPOINTS[(i + 1) % WAYPOINTS.len()];
-                let yaw_rad = (ny - y).atan2(nx - x) - std::f64::consts::FRAC_PI_2;
+                let yaw_rad = (nx - x).atan2(ny - y);
                 // Sit the gate on the terrain (or the water surface when the
                 // ground below is flooded): ring bottom clears the surface.
                 let z = terrain.height_at(x, y).max(terrain.water_level_m)
