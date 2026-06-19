@@ -14,6 +14,7 @@ import { isPhotoMode } from './photo-mode.js';
 import { onUiRefresh } from './ui-bus.js';
 import { getDrillSequenceStatus } from './training.js';
 import { loadProfile } from './player-profile.js';
+import { getCampaignStatus, loadCampaignData } from './campaign.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -71,6 +72,21 @@ function _drillBadge(index) {
     if (entry.status === 'completed') return '✓';
     if (entry.status === 'next')      return 'NEXT';
     return '🔒';
+  } catch {
+    return '';
+  }
+}
+
+// Campaign progress badge — shown in the info column of the campaign menu item.
+// Returns a compact summary like "3/12" completed stages.
+function _campaignBadge() {
+  try {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+    const profile = loadProfile(ls);
+    const data = loadCampaignData(ls);
+    const statuses = getCampaignStatus(profile, data);
+    const done = statuses.filter(s => s.status === 'completed').length;
+    return `${done}/${statuses.length}`;
   } catch {
     return '';
   }
@@ -170,6 +186,9 @@ export const MENU = [
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
   { title: 'Train', items: [
+    // Campaign — ordered unlock ladder over drills + challenges.
+    { label: 'Azores Circuit (campaign)',        action: 'toggleCampaign', info: _campaignBadge,
+      active: () => !!document.getElementById('campaign-screen-panel') },
     // Drill items: `info` shows live progression badge (NEXT / ✓ / 🔒).
     // Badge is computed on dropdown open so it always reflects current career state.
     { label: 'Drill: Hover Hold',               action: 'startTraining0', info: () => _drillBadge(0) },
