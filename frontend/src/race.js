@@ -209,64 +209,80 @@ export class RaceTracker {
     this._prevPos = pos;
     if (!prev) return event; // need two frames to form a segment
 
-    const gate = this.gates[this.nextGate];
-    const axis = this._axes[this.nextGate];
+    // One tick's segment can cross several gate planes in sequence — a lag
+    // spike, a fast pass through closely-spaced gates, or a respawn/teleport.
+    // Credit every gate the segment crosses, in order, otherwise the lap
+    // silently stalls forever (only `nextGate` was ever re-tested, and once
+    // `_prevPos` is past gate N+1 its forward-crossing test can never fire
+    // again). Bound the work to one lap (`gateCount` credits) so a single-gate
+    // course or a course-spanning teleport can't double-credit / loop.
+    let credits = 0;
+    while (credits < this.gateCount) {
+      const gate = this.gates[this.nextGate];
+      const axis = this._axes[this.nextGate];
 
-    if (isTurnMarker(gate)) {
-      // Turn marker: round it on the correct side to advance. Wrong side =
-      // a cut: surface it but make no progress (the marker stays chased).
-      const r = segmentRoundsMarker(gate, axis, prev, pos);
-      if (!r.crossed) return event;
-      if (!r.correct) { event.wrongSide = true; return event; }
-    } else if (!segmentCrossesGate(gate, axis, prev, pos)) {
-      return event;
-    }
-
-    // Hit (or correctly rounded) the gate we were chasing.
-    const passed = this.nextGate;
-    event.passedGate = passed;
-
-    if (passed === 0 && this.lapStartMs === null) {
-      // First gate of a fresh lap starts the clock; no split recorded for the
-      // start line itself.
-      this.lapStartMs = nowMs;
-      this.splits = [];
-      this.nextGate = this.gateCount > 1 ? 1 : 0;
-      return event;
-    }
-
-    if (this.lapStartMs === null) {
-      // We crossed a non-start gate before ever starting a lap (e.g. drifting
-      // backwards through gate 0's plane). Ignore until gate 0 starts a lap.
-      return event;
-    }
-
-    // Record the cumulative split at this gate.
-    this.splits.push(nowMs - this.lapStartMs);
-
-    const lastGate = this.gateCount - 1;
-    if (passed === lastGate) {
-      // Lap complete — last gate is the finish line.
-      const lapMs = nowMs - this.lapStartMs;
-      this.lastLapMs = lapMs;
-      this.lastSplits = this.splits.slice();
-      this.lapCount += 1;
-      event.lapCompleted = true;
-      event.lapMs = lapMs;
-
-      if (this.bestLapMs === null || lapMs < this.bestLapMs) {
-        this.bestLapMs = lapMs;
-        event.isBest = true;
+      if (isTurnMarker(gate)) {
+        // Turn marker: round it on the correct side to advance. Wrong side =
+        // a cut: surface it but make no progress (the marker stays chased).
+        const r = segmentRoundsMarker(gate, axis, prev, pos);
+        if (!r.crossed) break;
+        if (!r.correct) { event.wrongSide = true; break; }
+      } else if (!segmentCrossesGate(gate, axis, prev, pos)) {
+        break;
       }
 
-      // Immediately roll into the next lap: crossing the finish is also
-      // crossing the start (gate 0 is implicitly the same line on a closed
-      // course). Restart the clock and chase gate 1.
-      this.lapStartMs = nowMs;
-      this.splits = [];
-      this.nextGate = this.gateCount > 1 ? 1 : 0;
-    } else {
-      this.nextGate = passed + 1;
+      // Hit (or correctly rounded) the gate we were chasing.
+      const passed = this.nextGate;
+      event.passedGate = passed;
+      credits += 1;
+
+      if (passed === 0 && this.lapStartMs === null) {
+        // First gate of a fresh lap starts the clock; no split recorded for the
+        // start line itself.
+        this.lapStartMs = nowMs;
+        this.splits = [];
+        this.nextGate = this.gateCount > 1 ? 1 : 0;
+        // Single-gate course: gate 0 is also the finish line — one plane
+        // crossing is one lap-start, never re-credit it within this tick.
+        if (this.gateCount === 1) break;
+        continue;
+      }
+
+      if (this.lapStartMs === null) {
+        // Crossed a non-start gate before ever starting a lap (e.g. drifting
+        // backwards through gate 0's plane). Ignore until gate 0 starts a lap.
+        break;
+      }
+
+      // Record the cumulative split at this gate.
+      this.splits.push(nowMs - this.lapStartMs);
+
+      const lastGate = this.gateCount - 1;
+      if (passed === lastGate) {
+        // Lap complete — last gate is the finish line.
+        const lapMs = nowMs - this.lapStartMs;
+        this.lastLapMs = lapMs;
+        this.lastSplits = this.splits.slice();
+        this.lapCount += 1;
+        event.lapCompleted = true;
+        event.lapMs = lapMs;
+
+        if (this.bestLapMs === null || lapMs < this.bestLapMs) {
+          this.bestLapMs = lapMs;
+          event.isBest = true;
+        }
+
+        // Immediately roll into the next lap: crossing the finish is also
+        // crossing the start (gate 0 is implicitly the same line on a closed
+        // course). Restart the clock and chase gate 1.
+        this.lapStartMs = nowMs;
+        this.splits = [];
+        this.nextGate = this.gateCount > 1 ? 1 : 0;
+        // A finish back to gate 1 won't re-cross the same planes legitimately;
+        // the `credits < gateCount` bound still caps a teleport spanning a lap.
+      } else {
+        this.nextGate = passed + 1;
+      }
     }
     return event;
   }

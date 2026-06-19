@@ -164,7 +164,19 @@ let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
 let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
+let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
+
+// Tear down the active start-sequence so its arm-lock / DQ state can't leak into
+// a later free-fly session (M3): a DQ'd heat otherwise leaves `dq` true and
+// blocks arming forever. Called when a race ends (finish / DNF dismissed).
+function _endRaceStart() {
+  if (raceStart) {
+    raceStart = null;
+    setActiveRaceStart(null);
+  }
+  _raceStartLastNow = null;
+}
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
@@ -801,6 +813,7 @@ function _tickRace(activeState, activeConfig, now) {
     }, () => {
       race.reset();
       raceFinished = false;
+      _endRaceStart();
     });
     raceFinished = true;
   }
@@ -812,6 +825,14 @@ function _tickRace(activeState, activeConfig, now) {
   // the tone (RaceTracker, not the tone itself).
   let preTone = false;
   if (raceStart) {
+    // Freeze the start sequence while paused: shift its wall-clock schedule
+    // forward by the paused frame's elapsed time so the random hold / GO tone
+    // aren't consumed while physics is frozen (M4). Early-start detection is
+    // also suspended while paused.
+    const lastNow = _raceStartLastNow;
+    _raceStartLastNow = now;
+    const racePaused = loopState.paused;
+    if (racePaused && lastNow != null) raceStart.pauseShift(now - lastNow);
     const ss = raceStart.tick(now);
     // Drive the existing DRL-style countdown HUD off the start phase.
     if (ss.phase === StartPhase.STAGING) {
@@ -828,7 +849,7 @@ function _tickRace(activeState, activeConfig, now) {
     // Early-start detection while still pre-tone. The throttle cap is already
     // enforced in the input poll (the pilot physically cannot exceed it), so
     // lift-off altitude above the pad is the meaningful jump-start signal here.
-    if (ss.preTone && activeState.position) {
+    if (!racePaused && ss.preTone && activeState.position) {
       const altAbovePadM = activeState.position.z - spawnZ();
       const off = raceStart.checkEarlyStart({ altAbovePadM, gateCrossed: false });
       if (off) {
@@ -985,6 +1006,7 @@ function _tickRace(activeState, activeConfig, now) {
         }, () => {
           raceFinished = false;
           race.reset();
+          _endRaceStart();
         });
       }
     }

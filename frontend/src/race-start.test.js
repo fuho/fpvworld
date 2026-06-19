@@ -122,18 +122,17 @@ describe('RaceStart early-start detection', () => {
     expect(rs.checkEarlyStart({ altAbovePadM: 5 })).toBeNull();
   });
 
-  it('second offense in a fresh window DQs the heat', () => {
-    // First offense in armed window 1.
+  it('a distinct second lift-off (after settling back on the pad) DQs the heat [M2]', () => {
+    // Real gameplay path — no manual flag poke. The de-dup only suppresses a
+    // single continuous lift; dropping back onto the pad re-arms detection so a
+    // genuinely separate second jump-start reaches DQ.
     const rs = fixedStart(1000);
     rs.armNow(0);
-    expect(rs.checkEarlyStart({ altAbovePadM: 1.0 }).offense).toBe(1);
-    // Simulate a re-arm window: reset the per-window de-dup by re-arming after
-    // a reset of phase to Staging is not how the heat works; instead the loop
-    // keeps the same instance and the 2nd lift in the SAME window is de-duped.
-    // To exercise DQ we force a fresh window by clearing the de-dup flag the way
-    // a re-stage would (offenses persist across windows — that is the heat rule).
-    rs._earlyThisWindow = false;
-    const off2 = rs.checkEarlyStart({ altAbovePadM: 1.0 });
+    expect(rs.checkEarlyStart({ altAbovePadM: 1.0 }).offense).toBe(1); // 1st jump
+    expect(rs.checkEarlyStart({ altAbovePadM: 1.0 })).toBeNull();      // still up → no compound
+    expect(rs.offenses).toBe(1);
+    expect(rs.checkEarlyStart({ altAbovePadM: 0 })).toBeNull();        // settled back → re-arms
+    const off2 = rs.checkEarlyStart({ altAbovePadM: 1.0 });            // 2nd distinct jump
     expect(off2.dq).toBe(true);
     expect(rs.dq).toBe(true);
     expect(rs.canArm()).toBe(false);
