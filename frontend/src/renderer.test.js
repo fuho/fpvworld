@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import * as THREE from 'three';
-import { physicsVecToThree, physicsQuatToThree, brightenColor, Renderer } from './renderer.js';
+import { physicsVecToThree, physicsQuatToThree, brightenColor, Renderer, gateChevronFromNdc } from './renderer.js';
 
 // ---------------------------------------------------------------------------
 // setRenderQuality — shadow-map lifecycle. Renderer needs WebGL so we can't
@@ -229,5 +229,101 @@ describe('_loadPropGeometry cache eviction', () => {
     const geo = await _loadPropGeometry.call(ctx, 3);
     expect(geo).toBeDefined();
     expect(callCount).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// gateChevronFromNdc — off-screen next-gate direction chevron geometry (P1).
+// The HUD parks a chevron on the viewport edge pointing toward the next gate
+// when it's off-screen. These assert the REAL contract: on-screen detection,
+// the behind-camera bearing flip, screen-frame y-down convention, and that the
+// clamped edge point stays inside the inset viewport rectangle.
+// ---------------------------------------------------------------------------
+describe('gateChevronFromNdc', () => {
+  // import lazily to keep the THREE-free pure helper test self-contained
+  test('a centered point in front of the camera is on-screen', () => {
+    const r = gateChevronFromNdc(0, 0, false);
+    expect(r.onScreen).toBe(true);
+  });
+
+  test('a point at NDC (0.5,0.5) in front is on-screen', () => {
+    expect(gateChevronFromNdc(0.5, 0.5, false).onScreen).toBe(true);
+  });
+
+  test('a point with |NDC| > 1 is off-screen', () => {
+    expect(gateChevronFromNdc(1.4, 0.2, false).onScreen).toBe(false);
+  });
+
+  test('a point BEHIND the camera is always off-screen even with small NDC', () => {
+    expect(gateChevronFromNdc(0.1, 0.1, true).onScreen).toBe(false);
+  });
+
+  test('NDC +y (up) maps to a chevron pointing UP (screen y-down → negative angle)', () => {
+    // gate directly above: ndcY = +1 → screen dy = -1 → angle ~ -pi/2 (up).
+    const r = gateChevronFromNdc(0, 1.5, false);
+    expect(r.angleRad).toBeCloseTo(-Math.PI / 2, 5);
+  });
+
+  test('a gate off to the right points right (angle ~ 0)', () => {
+    const r = gateChevronFromNdc(2.0, 0, false);
+    expect(r.angleRad).toBeCloseTo(0, 5);
+  });
+
+  test('behind-camera flips the bearing 180 degrees', () => {
+    // Projected at +x, but behind → true bearing is -x (angle ~ pi).
+    const r = gateChevronFromNdc(0.5, 0, true);
+    expect(Math.abs(r.angleRad)).toBeCloseTo(Math.PI, 5);
+  });
+
+  test('edge point is clamped inside the inset viewport (0.06 default inset)', () => {
+    const r = gateChevronFromNdc(5.0, 0.3, false);
+    expect(r.edgeX).toBeGreaterThanOrEqual(0.06 - 1e-6);
+    expect(r.edgeX).toBeLessThanOrEqual(0.94 + 1e-6);
+    expect(r.edgeY).toBeGreaterThanOrEqual(0.06 - 1e-6);
+    expect(r.edgeY).toBeLessThanOrEqual(0.94 + 1e-6);
+  });
+
+  test('a far-right gate clamps to the right inset edge (edgeX ~ 0.94)', () => {
+    const r = gateChevronFromNdc(10.0, 0, false);
+    expect(r.edgeX).toBeCloseTo(0.94, 5);
+    expect(r.edgeY).toBeCloseTo(0.5, 5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Renderer.projectGateToScreen — projects a PHYSICS-frame gate center onto the
+// active camera. Called against a hand-built `this` (no WebGL) carrying a real
+// THREE.PerspectiveCamera + the _tmpProj scratch the method uses.
+// ---------------------------------------------------------------------------
+describe('Renderer.projectGateToScreen', () => {
+  function makeCtx(cam) {
+    return { activeCamera: cam, _tmpProj: new THREE.Vector3() };
+  }
+  function camLookingDown(negZ = true) {
+    // Camera at origin looking down -Z in THREE space (default forward).
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.01, 1200);
+    cam.position.set(0, 0, 0);
+    cam.lookAt(0, 0, negZ ? -1 : 1);
+    cam.updateMatrixWorld(true);
+    return cam;
+  }
+
+  test('returns null when there is no active camera', () => {
+    expect(Renderer.prototype.projectGateToScreen.call(makeCtx(null), [1, 2, 3])).toBe(null);
+  });
+
+  test('a gate straight ahead (physics +y north) is on-screen', () => {
+    // physics (0,10,0) → three (0,0,-10): straight in front of a -Z camera.
+    const cam = camLookingDown();
+    const r = Renderer.prototype.projectGateToScreen.call(makeCtx(cam), [0, 10, 0]);
+    expect(r).not.toBeNull();
+    expect(r.onScreen).toBe(true);
+  });
+
+  test('a gate directly BEHIND the pilot (physics -y) is reported off-screen', () => {
+    // physics (0,-10,0) → three (0,0,+10): behind a -Z-looking camera.
+    const cam = camLookingDown();
+    const r = Renderer.prototype.projectGateToScreen.call(makeCtx(cam), [0, -10, 0]);
+    expect(r.onScreen).toBe(false);
   });
 });

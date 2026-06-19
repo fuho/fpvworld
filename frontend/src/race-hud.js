@@ -16,6 +16,10 @@ let lastUpdateMs = 0;
 // --- countdown overlay state ---
 let countdownEl = null;
 
+// --- prominent progress badge (top-center) + off-screen next-gate chevron ---
+let progressEl = null;
+let chevronEl = null;
+
 // --- mode label state ---
 let raceModeLabel = '';
 
@@ -125,6 +129,67 @@ function ensureCountdownEl() {
   return countdownEl;
 }
 
+/// Prominent "GATE n / N" progress badge, fixed to top-center. The small
+/// #race-hud panel already carries this text, but playtesters didn't notice it;
+/// this large, centered badge makes the count and current target obvious. Lives
+/// outside #ui-overlay's draggable window so it sits where the eye expects it,
+/// and hides itself when no race is running.
+function ensureProgressEl() {
+  if (progressEl) return progressEl;
+  progressEl = document.getElementById('race-progress');
+  if (progressEl) return progressEl;
+  progressEl = document.createElement('div');
+  progressEl.id = 'race-progress';
+  progressEl.style.cssText = [
+    'position:fixed',
+    'top:14px',
+    'left:50%',
+    'transform:translateX(-50%)',
+    'color:#ffffff',
+    'font:bold 18px "Courier New", monospace',
+    'letter-spacing:0.06em',
+    'text-align:center',
+    'padding:4px 14px',
+    'border-radius:6px',
+    'background:rgba(0,0,0,0.45)',
+    'text-shadow:1px 1px 3px rgba(0,0,0,0.9)',
+    'z-index:480',
+    'pointer-events:none',
+    'display:none',
+  ].join(';');
+  document.body.appendChild(progressEl);
+  return progressEl;
+}
+
+/// Off-screen next-gate direction chevron. A single triangle that parks against
+/// the viewport edge and rotates to point toward the next gate whenever that
+/// gate is off-screen (or behind the pilot). Hidden when the gate is on-screen
+/// (the in-world highlight ring is guidance enough then) or no race is running.
+function ensureChevronEl() {
+  if (chevronEl) return chevronEl;
+  chevronEl = document.getElementById('race-gate-chevron');
+  if (chevronEl) return chevronEl;
+  chevronEl = document.createElement('div');
+  chevronEl.id = 'race-gate-chevron';
+  // A right-pointing triangle via CSS borders; rotated by angleRad each update.
+  chevronEl.style.cssText = [
+    'position:fixed',
+    'width:0',
+    'height:0',
+    'border-top:14px solid transparent',
+    'border-bottom:14px solid transparent',
+    'border-left:24px solid #33ffff',
+    'filter:drop-shadow(0 0 3px rgba(0,0,0,0.9))',
+    'z-index:485',
+    'pointer-events:none',
+    'display:none',
+    // transform-origin centered so rotation pivots about the triangle's middle.
+    'transform-origin:8px 14px',
+  ].join(';');
+  document.body.appendChild(chevronEl);
+  return chevronEl;
+}
+
 // Create + register the race window at startup so the menu can toggle it even
 // before the first lap update populates it.
 export function initRaceHud() { ensureEl(); }
@@ -140,6 +205,13 @@ export function resetRaceHud() {
   if (hudRowCoach) hudRowCoach.style.display = 'none';
 }
 
+/// Hide the prominent progress badge and the next-gate chevron (e.g. when a
+/// race ends or the clean-feed/HUD is toggled off). Idempotent.
+export function hideRaceGuidance() {
+  if (progressEl) progressEl.style.display = 'none';
+  if (chevronEl) chevronEl.style.display = 'none';
+}
+
 /// Announce a completed lap once (called by main.js when update() reports one).
 export function flashLap(lapMs, isBest) {
   const t = formatLapTime(lapMs);
@@ -151,6 +223,14 @@ export function flashLap(lapMs, isBest) {
 /// @param {object} [opts]
 ///   opts.timePenaltyMs {number} — accrued +5s missed-gate penalty (ms); shown
 ///   in the HUD when nonzero so the pilot knows their penalty total.
+///   opts.chevron {object|null} — renderer.projectGateToScreen() result for the
+///   NEXT gate ({ onScreen, edgeX, edgeY, angleRad }); drives the off-screen
+///   direction chevron. Omit/null to leave the chevron hidden.
+///   opts.totalLaps {number} — race lap target (for the progress badge); omit
+///   for time-trial / open practice where there's no fixed lap count.
+///   opts.guidanceOn {boolean} — whether course gate-guidance is enabled (the
+///   courseViz overlay). When false the prominent badge + chevron stay hidden so
+///   the always-on world time-trial track doesn't clutter free flight.
 export function updateRaceHud(snap, nowMs, opts) {
   if (!snap || snap.gateCount === 0) return;
   if (nowMs - lastUpdateMs < 66) return;
@@ -199,6 +279,47 @@ export function updateRaceHud(snap, nowMs, opts) {
   }
 
   // hudRowSectors is left untouched — updateSectorHud owns its content.
+
+  // --- Prominent top-center progress badge (item 4) -------------------------
+  // The #race-hud panel above already shows the next-gate count, but it sits in
+  // a small draggable corner block testers overlooked. Mirror it big & centered.
+  // Only while gate guidance is on (so the always-on world track stays quiet in
+  // free flight); _armRace turns guidance on for every race.
+  const guidanceOn = !opts || opts.guidanceOn === undefined ? true : !!opts.guidanceOn;
+  const badge = ensureProgressEl();
+  if (!guidanceOn) {
+    badge.style.display = 'none';
+    if (chevronEl) chevronEl.style.display = 'none';
+    return;
+  }
+  if (!snap.running) {
+    badge.innerHTML = 'GATE <span style="color:#ffcc00">1</span> ' +
+      `/ ${snap.gateCount} &mdash; <span style="color:#ffcc00">fly through to start</span>`;
+  } else {
+    const lapPart = (opts && opts.totalLaps > 0)
+      ? `&nbsp;&nbsp;LAP <span style="color:#33ffff">${Math.min(snap.lapCount + 1, opts.totalLaps)}</span>/${opts.totalLaps}`
+      : (snap.lapCount > 0 ? `&nbsp;&nbsp;LAP <span style="color:#33ffff">${snap.lapCount + 1}</span>` : '');
+    badge.innerHTML = `GATE <span style="color:#33ffff">${snap.nextGate + 1}</span> / ${snap.gateCount}${lapPart}`;
+  }
+  badge.style.display = '';
+
+  // --- Off-screen next-gate direction chevron (item 3) ----------------------
+  // The in-world highlight ring (race-course-viz) marks the next gate, but it's
+  // useless when that gate is behind you or off the edge of the frame. Park a
+  // chevron on the viewport edge pointing toward it whenever it's off-screen.
+  const chev = ensureChevronEl();
+  const c = opts && opts.chevron;
+  if (snap.running && c && !c.onScreen) {
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 720;
+    // edgeX/edgeY are screen fractions [0,1]; place the triangle's pivot there.
+    chev.style.left = `${(c.edgeX * vw - 8).toFixed(1)}px`;
+    chev.style.top = `${(c.edgeY * vh - 14).toFixed(1)}px`;
+    chev.style.transform = `rotate(${c.angleRad}rad)`;
+    chev.style.display = '';
+  } else {
+    chev.style.display = 'none';
+  }
 }
 
 /// Render the three DRL-style start LEDs. `lit` = how many of the 3 red lights
