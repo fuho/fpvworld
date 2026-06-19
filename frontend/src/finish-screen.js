@@ -165,7 +165,7 @@ function _modeLabel(mode, lapCount) {
  * @returns {HTMLElement}
  */
 function _buildOverlay(result, onDismiss) {
-  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx, splits } = result;
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx, splits, timePenaltyMs = 0 } = result;
 
   const el = document.createElement('div');
   el.id = 'finish-screen';
@@ -259,6 +259,18 @@ function _buildOverlay(result, onDismiss) {
       color: '#7a9cc2',
       fontSize: '15px',
       marginBottom: '20px',
+    });
+  }
+
+  // --- Missed-gate time penalty (shown when +5s ruleset was active and gates were skipped) ---
+  const penaltyDiv = document.createElement('div');
+  if (!dnf && timePenaltyMs > 0) {
+    penaltyDiv.textContent = `+${(timePenaltyMs / 1000).toFixed(0)}s missed-gate penalty`;
+    Object.assign(penaltyDiv.style, {
+      color: '#ff8844',
+      fontSize: '15px',
+      marginBottom: '10px',
+      letterSpacing: '0.05em',
     });
   }
 
@@ -460,6 +472,7 @@ function _buildOverlay(result, onDismiss) {
   el.appendChild(modeDiv);
   el.appendChild(timeDiv);
   el.appendChild(deltaDiv);
+  if (penaltyDiv.textContent) el.appendChild(penaltyDiv);
   if (medalDiv.childNodes.length > 0 || medalDiv.textContent) el.appendChild(medalDiv);
   if (sectorSection.childNodes.length > 0) el.appendChild(sectorSection);
   if (rows.length > 0) el.appendChild(lbSection);

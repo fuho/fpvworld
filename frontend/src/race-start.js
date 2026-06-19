@@ -48,6 +48,13 @@ export const HOLD_MAX_MS = 3000;
 /// pilot opts not to backtrack. Research R2: "+5 second penalty per missed gate".
 export const MISSED_GATE_PENALTY_MS = 5000;
 
+/// Missed-gate ruleset options. 'strict' = traditional backtrack-required (default);
+/// '+5s' = MultiGP-style, skipping a gate accrues MISSED_GATE_PENALTY_MS per gate.
+export const RaceRuleset = {
+  STRICT: 'strict',
+  PLUS_5S: '+5s',
+};
+
 /// Penalty applied for a first jump-start, expressed as a lap deduction (the
 /// research's "−1 lap"). The loop subtracts this from the final lap count.
 export const EARLY_START_LAP_PENALTY = 1;
@@ -71,10 +78,12 @@ export class RaceStart {
   /// @param {object} opts
   ///   opts.rng {function} — returns [0,1); defaults to Math.random.
   ///   opts.holdMinMs / opts.holdMaxMs — override the random hold window.
+  ///   opts.ruleset {string} — RaceRuleset.STRICT (default) or RaceRuleset.PLUS_5S.
   constructor(opts = {}) {
     this._rng = typeof opts.rng === 'function' ? opts.rng : defaultRng;
     this._holdMinMs = Number.isFinite(opts.holdMinMs) ? opts.holdMinMs : HOLD_MIN_MS;
     this._holdMaxMs = Number.isFinite(opts.holdMaxMs) ? opts.holdMaxMs : HOLD_MAX_MS;
+    this.ruleset = opts.ruleset === RaceRuleset.PLUS_5S ? RaceRuleset.PLUS_5S : RaceRuleset.STRICT;
     this.reset();
   }
 
@@ -248,6 +257,7 @@ export class RaceStart {
       lapPenalty: this.lapPenalty,
       timePenaltyMs: this.timePenaltyMs,
       throttleCap: this.throttleCap(),
+      ruleset: this.ruleset,
     };
   }
 }

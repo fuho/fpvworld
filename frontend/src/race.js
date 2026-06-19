@@ -196,18 +196,41 @@ export class RaceTracker {
   /// Feed one frame. pos is [x,y,z] in the physics frame, nowMs a monotonic
   /// millisecond clock. Returns an event describing what happened this frame:
   ///   { passedGate: index|null, lapCompleted: bool, lapMs: number|null,
-  ///     isBest: bool, wrongSide: bool }
+  ///     isBest: bool, wrongSide: bool, missedGates: number }
   /// `wrongSide` is true only when the chased gate is a TURN MARKER and the
   /// drone crossed it on the wrong side (a cut) — no progress is made, but the
   /// caller can flash a "wrong side!" cue. A fly-through gate never sets it.
-  update(pos, nowMs) {
-    const event = { passedGate: null, lapCompleted: false, lapMs: null, isBest: false, wrongSide: false };
+  /// `missedGates` is nonzero only in '+5s' mode when the pilot crosses the
+  /// finish line while intermediate gates are still outstanding; the caller
+  /// should apply MISSED_GATE_PENALTY_MS × missedGates.
+  ///
+  /// @param {string} [ruleset] — 'strict' (default) or '+5s'. When '+5s', a
+  ///   finish-gate crossing while gates are outstanding auto-advances the lap
+  ///   and sets `event.missedGates` with the skipped count.
+  update(pos, nowMs, ruleset) {
+    const event = { passedGate: null, lapCompleted: false, lapMs: null, isBest: false, wrongSide: false, missedGates: 0 };
     if (this.isDnf) return event; // no gate scoring after DNF
     if (this.gateCount === 0) return event;
 
     const prev = this._prevPos;
     this._prevPos = pos;
     if (!prev) return event; // need two frames to form a segment
+
+    // +5s ruleset: if the pilot is mid-lap with outstanding gates and crosses
+    // the finish gate, advance nextGate to the finish so the standard crossing
+    // loop credits the lap. The skipped gate count is returned in event.missedGates
+    // so main.js can call applyMissedGatePenalty.
+    if (ruleset === '+5s' && this.lapStartMs !== null) {
+      const lastGate = this.gateCount - 1;
+      if (this.nextGate < lastGate) {
+        const finishAxis = this._axes[lastGate];
+        const finishGate = this.gates[lastGate];
+        if (segmentCrossesGate(finishGate, finishAxis, prev, pos)) {
+          event.missedGates = lastGate - this.nextGate;
+          this.nextGate = lastGate;
+        }
+      }
+    }
 
     // One tick's segment can cross several gate planes in sequence — a lag
     // spike, a fast pass through closely-spaced gates, or a respawn/teleport.
@@ -285,6 +308,21 @@ export class RaceTracker {
       }
     }
     return event;
+  }
+
+  /// Advance nextGate to the last gate, returning the number of skipped gates.
+  /// Used by the +5s ruleset: when the pilot crosses the finish plane while
+  /// intermediate gates are outstanding, call this first so the tracker credits
+  /// the finish crossing normally. Returns 0 when the tracker is not mid-lap,
+  /// the next gate IS already the last gate, or there are no gates.
+  advanceToFinish() {
+    const lastGate = this.gateCount - 1;
+    if (this.gateCount === 0) return 0;
+    if (this.lapStartMs === null) return 0; // lap hasn't started
+    if (this.nextGate >= lastGate) return 0; // already at or past the finish
+    const skipped = lastGate - this.nextGate;
+    this.nextGate = lastGate;
+    return skipped;
   }
 
   /// Snapshot for the HUD. nowMs drives the live lap clock.

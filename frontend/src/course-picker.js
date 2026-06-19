@@ -13,6 +13,7 @@
 
 import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { RaceMode } from './race-modes.js';
+import { RaceRuleset } from './race-start.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 import { BUNDLED_CHALLENGES, TINY_COURSE_ID, isTinyDrone } from './bundled-challenges/index.js';
 import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
@@ -65,6 +66,7 @@ export function _getBestGhostSamples(board, courseName, mode) {
 }
 
 let activeTab = 'challenges';
+let activeRuleset = RaceRuleset.STRICT; // persists across tab switches within a picker session
 
 // ---------------------------------------------------------------------------
 // Mode configuration options shown in the UI
@@ -104,6 +106,7 @@ export function showCoursePicker(onStart) {
   });
 
   activeTab = 'challenges';
+  activeRuleset = RaceRuleset.STRICT; // reset to default each time the picker opens
   _render(onStart);
   openWindow(PANEL_ID);
 }
@@ -139,6 +142,33 @@ function _buildPanel() {
   overlay.appendChild(panelEl);
 }
 
+/** Build the ruleset toggle HTML (radio pair: strict vs +5s). */
+function _rulesetHTML() {
+  const s = (v) => v === activeRuleset ? ' checked' : '';
+  return `
+    <div style="margin-bottom:12px">
+      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">MISSED GATE RULE</div>
+      <label style="display:block;padding:2px 0;cursor:pointer">
+        <input type="radio" name="cp-ruleset" value="${RaceRuleset.STRICT}"${s(RaceRuleset.STRICT)}
+          style="accent-color:#00e0ff;margin-right:6px">
+        Strict — backtrack to clear missed gates
+      </label>
+      <label style="display:block;padding:2px 0;cursor:pointer">
+        <input type="radio" name="cp-ruleset" value="${RaceRuleset.PLUS_5S}"${s(RaceRuleset.PLUS_5S)}
+          style="accent-color:#00e0ff;margin-right:6px">
+        +5s per missed gate (MultiGP style)
+      </label>
+    </div>
+  `;
+}
+
+/** Wire the ruleset radios after a render so activeRuleset stays in sync. */
+function _wireRulesetRadios() {
+  for (const r of panelEl.querySelectorAll('input[name="cp-ruleset"]')) {
+    r.addEventListener('change', () => { activeRuleset = r.value; });
+  }
+}
+
 /** Full re-render of the panel contents. */
 function _render(onStart) {
   if (!panelEl) return;
@@ -158,6 +188,7 @@ function _render(onStart) {
   }
 
   _styleInputs(panelEl);
+  _wireRulesetRadios();
 
   // Wire tab buttons
   panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
@@ -252,7 +283,8 @@ function _renderChallenges(onStart, tabBarHTML) {
       SELECT COURSE
     </div>
     ${tabBarHTML}
-    <div style="max-height:60vh;overflow-y:auto">
+    ${_rulesetHTML()}
+    <div style="max-height:55vh;overflow-y:auto">
       ${challengeItems}
     </div>
     <div style="margin-top:8px">
@@ -272,7 +304,7 @@ function _renderChallenges(onStart, tabBarHTML) {
         onStart(
           challenge.course.name,
           challenge.course.gates,
-          { mode: RaceMode.TIME_TRIAL, laps: 1 },
+          { mode: RaceMode.TIME_TRIAL, laps: 1, ruleset: activeRuleset },
           challenge.tiers,
           challenge.course.theme, // optional LED accent theme (0xRRGGBB) for gate frames
         );
@@ -341,6 +373,8 @@ function _renderMyCourses(onStart, tabBarHTML) {
       <div id="cp-modes">${modeRadios}</div>
     </div>
 
+    ${_rulesetHTML()}
+
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="cp-start" style="flex:1">Start Race</button>
       <button id="cp-ghost" style="flex:1">Race ghost</button>
@@ -395,7 +429,7 @@ function _renderMyCourses(onStart, tabBarHTML) {
     if (!courseName || !modeVal) return;
 
     const [modeKey, lapsStr] = modeVal.split(':');
-    const modeConfig = { mode: modeKey, laps: Number(lapsStr) };
+    const modeConfig = { mode: modeKey, laps: Number(lapsStr), ruleset: activeRuleset };
 
     let gates;
     try {

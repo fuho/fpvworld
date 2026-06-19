@@ -42,6 +42,7 @@ import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
+  RaceRuleset, missedGateCount,
 } from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
 import { computeRacingLine } from './racing-line.js';
@@ -561,13 +562,14 @@ async function main() {
     } catch (e) {
       console.error('Race staging teleport failed:', e); // don't abort arm setup
     }
-    raceStart = new RaceStart();
+    raceStart = new RaceStart({ ruleset: modeConfig.ruleset });
     setActiveRaceStart(raceStart); // flight-actions canArm() + input-poll throttleCap()
     raceCountdown = null;          // superseded by RaceStart's staging→tone→live
+    const penaltySuffix = modeConfig.ruleset === RaceRuleset.PLUS_5S ? ' (+5s)' : '';
     const modeLabels = {
-      [RaceMode.TIME_TRIAL]: 'Time Trial',
-      [RaceMode.N_LAPS]: `${modeConfig.laps}-Lap Race`,
-      [RaceMode.GATE_RUSH]: 'Gate Rush',
+      [RaceMode.TIME_TRIAL]: `Time Trial${penaltySuffix}`,
+      [RaceMode.N_LAPS]: `${modeConfig.laps}-Lap Race${penaltySuffix}`,
+      [RaceMode.GATE_RUSH]: `Gate Rush${penaltySuffix}`,
     };
     setRaceModeLabel(modeLabels[modeConfig.mode] || modeConfig.mode);
   }
@@ -878,7 +880,7 @@ function _tickRace(activeState, activeConfig, now) {
       const w = raceStart.takeWarning();
       if (w) flashBanner('race-jump', w);
     }
-    updateRaceHud(race.snapshot(now), now);
+    updateRaceHud(race.snapshot(now), now, { timePenaltyMs: raceStart ? raceStart.timePenaltyMs : 0 });
     // Track is closed: no gate detection / lap timing until the tone.
     return;
   }
@@ -898,7 +900,7 @@ function _tickRace(activeState, activeConfig, now) {
   // frames). Feeding [0,0,0] could register a false gate pass at the origin.
   if (activeState.position) {
     const p = activeState.position;
-    const event = race.update([p.x, p.y, p.z], now);
+    const event = race.update([p.x, p.y, p.z], now, raceStart ? raceStart.ruleset : undefined);
     // Turn-marker cut: crossed a flag/pylon on the wrong side — no credit.
     // Flash a brief cue so the pilot knows to come back and round it correctly.
     if (event.wrongSide) {
@@ -983,6 +985,15 @@ function _tickRace(activeState, activeConfig, now) {
           ? { current: snap.lastSplits.slice(), pb: pbBefore.splits.slice() }
           : undefined;
 
+        // Missed-gate +5s penalty: if the ruleset is '+5s' and the pilot crossed
+        // the finish while skipping gates, apply the time penalty now (m5/m6).
+        if (raceStart && event.missedGates > 0) {
+          const penaltyAdded = raceStart.applyMissedGatePenalty(event.missedGates);
+          if (penaltyAdded > 0) {
+            flashBanner('race-penalty', `+${event.missedGates} gate${event.missedGates > 1 ? 's' : ''} missed — +${(penaltyAdded / 1000).toFixed(0)}s penalty`);
+          }
+        }
+
         // Jump-start penalty (B1): a 1st-offense early start deducts a lap from
         // the heat result (research §1.2 / R1). The lap clock / PB are honest
         // single-lap times; the penalty applies to the heat's scored lap count.
@@ -992,6 +1003,9 @@ function _tickRace(activeState, activeConfig, now) {
           flashBanner('race-penalty', `Jump-start penalty: -${lapPenalty} lap`);
         }
 
+        // Total time penalty (missed-gate +5s) accrued this heat.
+        const timePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
+
         showFinishScreen({
           lapMs: event.lapMs,
           isBest: event.isBest,
@@ -999,6 +1013,7 @@ function _tickRace(activeState, activeConfig, now) {
           mode: raceModeConfig.mode,
           lapCount: scoredLaps,
           penaltyLaps: lapPenalty,
+          timePenaltyMs,
           leaderboard: topEntries,
           tiers: raceCourseTiers,
           courseCtx: finishCourseCtx,
@@ -1013,7 +1028,8 @@ function _tickRace(activeState, activeConfig, now) {
   } // end if (activeState.position) — race gate detection
 
   const snap = race.snapshot(now);
-  updateRaceHud(snap, now);
+  const hudTimePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
+  updateRaceHud(snap, now, { timePenaltyMs: hudTimePenaltyMs });
   // Sector display: compare current lap splits to last lap splits.
   const sectors = computeSectors(snap.splits, snap.lastSplits);
   updateSectorHud(sectors, now);
