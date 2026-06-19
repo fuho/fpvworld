@@ -484,28 +484,33 @@ export const BUNDLED_CHALLENGES = [
     category: 'intermediate',
     description: 'MultiGP Universal Time Trial — the standard candle: 5 gates + 5 flag turn-markers on a football-field footprint, flown as one timed lap. The benchmark every chapter runs worldwide.',
     tiers: { gold: 20000, silver: 26000, bronze: 34000 },
-    course: { schema: 1, name: 'MultiGP UTT', gates: multigpUTT },
+    // LED accent theme: MultiGP signature blue, so the standard candle reads
+    // like the real chapter tracks.
+    course: { schema: 1, name: 'MultiGP UTT', gates: multigpUTT, theme: 0x33aaff },
   },
   {
     id: 'allianz-stadium',
     category: 'advanced',
     description: 'DRL stadium archetype: blast down the pitch, climb looping lines up into the tiered seating and roof through shaped LED gates, then dive back through the hero LED finish.',
     tiers: { gold: 28000, silver: 36000, bronze: 48000 },
-    course: { schema: 1, name: 'Allianz Stadium', gates: allianzStadium },
+    // LED accent theme: Allianz Arena's signature glowing blue facade.
+    course: { schema: 1, name: 'Allianz Stadium', gates: allianzStadium, theme: 0x3366ff },
   },
   {
     id: 'bmw-welt-showroom',
     category: 'advanced',
     description: 'DRL indoor showroom (BMW Welt): weave truss-mounted triangle/pentagon/hexagon/round gates above the exhibit floor across two levels, finishing through the branded LED hero gate.',
     tiers: { gold: 22000, silver: 29000, bronze: 39000 },
-    course: { schema: 1, name: 'BMW Welt Showroom', gates: bmwWelt },
+    // LED accent theme: a clean BMW showroom ice-blue/white glow.
+    course: { schema: 1, name: 'BMW Welt Showroom', gates: bmwWelt, theme: 0x66ddff },
   },
   {
     id: 'gates-of-hell',
     category: 'technical',
     description: 'Vertical gauntlet: punch straight up a stacked column of rings to a 22 m crest, then dive the descending shaft to a low LED finish. Pure throttle-and-elevator precision.',
     tiers: { gold: 16000, silver: 21000, bronze: 28000 },
-    course: { schema: 1, name: 'Gates of Hell', gates: gatesOfHell },
+    // LED accent theme: an infernal red-orange for the vertical gauntlet.
+    course: { schema: 1, name: 'Gates of Hell', gates: gatesOfHell, theme: 0xff4422 },
   },
 ];
 

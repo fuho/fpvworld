@@ -280,11 +280,23 @@ function syncScene() {
 }
 
 // Tint the selected gate so the pilot can see which one the controls act on.
+// Gate frames are now emissive LED materials (gate-mesh-factory.js): the selected
+// gate glows bright green; a de-selected gate is restored to its LED accent
+// colour (stashed on userData.accentColor by the factory) so the iconic glow
+// survives a selection cycle. Falls back to the legacy red if no accent stash.
 function highlightSelection() {
   if (!ctx) return;
+  const SELECT_COLOR = 0x44ff88;
   const meshes = ctx.renderer.getGateMeshes();
   meshes.forEach((m, i) => {
-    m.material.color.setHex(i === selected ? 0x44ff88 : 0xff4444);
+    const mat = m.material;
+    if (!mat || !mat.color) return;
+    const accent = m.userData?.accentColor ?? 0xff4444;
+    const tint = i === selected ? SELECT_COLOR : accent;
+    mat.color.setHex(tint);
+    // Drive the emissive term too so the LED glow tracks the tint (no-op on the
+    // legacy non-emissive materials, which simply lack `.emissive`).
+    if (mat.emissive) mat.emissive.setHex(tint);
   });
 }
 

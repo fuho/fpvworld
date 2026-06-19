@@ -274,6 +274,7 @@ function _renderChallenges(onStart, tabBarHTML) {
           challenge.course.gates,
           { mode: RaceMode.TIME_TRIAL, laps: 1 },
           challenge.tiers,
+          challenge.course.theme, // optional LED accent theme (0xRRGGBB) for gate frames
         );
       }
     });
