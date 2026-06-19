@@ -84,6 +84,17 @@ export class WasmSimulation {
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
     /**
+     * Face the (disarmed) drone toward a world heading by setting its
+     * orientation to a yaw-only rotation about world +Z. `yaw_rad` follows the
+     * gate/river heading convention (0 = facing +Y/north, clockwise positive),
+     * so body forward (+Y) ends up pointing along `(sin yaw, cos yaw, 0)`.
+     * Used by the race start so the craft is staged pointing down the course at
+     * gate 0 instead of always facing north. Call AFTER reset_drone() and
+     * BEFORE arm() — the FC snaps its attitude estimate to whatever orientation
+     * is current at the first post-arm tick (see realistic.rs reset_fc()).
+     */
+    set_drone_yaw(drone_id: number, yaw_rad: number): void;
+    /**
      * God mode: the drone never crashes or impact-disarms and its battery
      * state of charge is frozen (voltage sag from current still applies).
      */
@@ -170,6 +181,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly wasmsimulation_set_drone_yaw: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];

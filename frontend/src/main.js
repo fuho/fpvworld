@@ -526,6 +526,30 @@ async function main() {
   initA11y();
 
   // --- Race loop epic wiring ---
+  // Margin (m) the staging spawn is lifted above the surface it stands on, so
+  // the drone rests just clear of the ground/pad/water rather than clipping it.
+  const STAGING_SURFACE_MARGIN_M = 0.05;
+  // Surface height at (x, y) the staging spawn must not sink below: the higher
+  // of the terrain, the water plane, and the launch-pad top, plus a small margin.
+  // Fixes the Island Circuit spawn-in-water crash — gate 0 is staged ~6 m back,
+  // which can land off the pad over a lake where the unclamped pad-top Z is below
+  // the water surface, submerging the craft so it sinks and crashes on arm.
+  function stagingSurfaceZ(x, y) {
+    let surface = spawnZ(); // launch-pad top — never spawn below it
+    // sample_height(): per-point terrain height (clamped to heightfield bounds).
+    // Guard for a stale wasm without the export; degrade to pad-top + water only.
+    if (typeof sim.sample_height === 'function') {
+      const h = sim.sample_height(x, y);
+      if (Number.isFinite(h)) surface = Math.max(surface, h);
+    }
+    // Water plane: terrain below the water_level reads as submerged; the visible/
+    // floatable surface there is the water level, so clamp to it too.
+    const terrain = sim.get_terrain ? sim.get_terrain() : null;
+    const water = terrain && Number.isFinite(terrain.water_level_m) ? terrain.water_level_m : -Infinity;
+    surface = Math.max(surface, water);
+    return surface + STAGING_SURFACE_MARGIN_M;
+  }
+
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
   function _armRace(courseName, gates, modeConfig, tiers, theme) {
     raceCourseName = courseName;
@@ -583,7 +607,23 @@ async function main() {
         const STAGING_BACK_M = 6;
         const sx = g0.center[0] - ax * STAGING_BACK_M;
         const sy = g0.center[1] - ay * STAGING_BACK_M;
-        sim.set_drone_position(aid, sx, sy, spawnZ());
+        // Clamp the staging Z to the surface under (sx, sy). The 6 m back-offset
+        // can land off the pad — over water (Island Circuit) the unclamped pad-top
+        // Z is BELOW the water surface, so the craft spawns submerged, sinks and
+        // crashes the instant it arms. sample_height() returns the terrain height
+        // at the point (clamped to the heightfield bounds); the visible/collidable
+        // surface is max(terrain, water), so clamp the spawn to that + a margin so
+        // the drone always rests just above whatever it's standing on.
+        const sz = stagingSurfaceZ(sx, sy);
+        sim.set_drone_position(aid, sx, sy, sz);
+        // Face the craft down the course at gate 0 (body +Y → (sin yaw, cos yaw)).
+        // reset_drone() above zeroed orientation (facing +Y/north), which on a
+        // turned course points the pilot sideways/backwards off the start. Guard
+        // for a stale wasm without the export (rebuild: cd rust && wasm-pack build
+        // --target web) — degrade to facing north rather than throwing.
+        if (typeof sim.set_drone_yaw === 'function') {
+          sim.set_drone_yaw(aid, yaw);
+        }
       } else {
         // No gates: stand on the pad at the usual spawn.
         sim.set_drone_position(aid, spawnX(aid), 0, spawnZ());

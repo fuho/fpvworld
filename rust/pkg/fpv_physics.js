@@ -322,6 +322,24 @@ export class WasmSimulation {
         }
     }
     /**
+     * Face the (disarmed) drone toward a world heading by setting its
+     * orientation to a yaw-only rotation about world +Z. `yaw_rad` follows the
+     * gate/river heading convention (0 = facing +Y/north, clockwise positive),
+     * so body forward (+Y) ends up pointing along `(sin yaw, cos yaw, 0)`.
+     * Used by the race start so the craft is staged pointing down the course at
+     * gate 0 instead of always facing north. Call AFTER reset_drone() and
+     * BEFORE arm() — the FC snaps its attitude estimate to whatever orientation
+     * is current at the first post-arm tick (see realistic.rs reset_fc()).
+     * @param {number} drone_id
+     * @param {number} yaw_rad
+     */
+    set_drone_yaw(drone_id, yaw_rad) {
+        const ret = wasm.wasmsimulation_set_drone_yaw(this.__wbg_ptr, drone_id, yaw_rad);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * God mode: the drone never crashes or impact-disarms and its battery
      * state of charge is frozen (voltage sag from current still applies).
      * @param {number} drone_id
@@ -451,7 +469,7 @@ export function parse_blackbox(bytes) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg_Error_fdd633d4bb5dd76a: function(arg0, arg1) {
+        __wbg_Error_ef53bc310eb298a0: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
@@ -462,21 +480,21 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg___wbindgen_throw_ea4887a5f8f9a9db: function(arg0, arg1) {
+        __wbg___wbindgen_throw_1506f2235d1bdba0: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_new_2e117a478906f062: function() {
+        __wbg_new_ce1ab61c1c2b300d: function() {
             const ret = new Object();
             return ret;
         },
-        __wbg_new_36e147a8ced3c6e0: function() {
+        __wbg_new_d90091b82fdf5b91: function() {
             const ret = new Array();
             return ret;
         },
         __wbg_set_6be42768c690e380: function(arg0, arg1, arg2) {
             arg0[arg1] = arg2;
         },
-        __wbg_set_dc601f4a69da0bc2: function(arg0, arg1, arg2) {
+        __wbg_set_dca99999bba88a9a: function(arg0, arg1, arg2) {
             arg0[arg1 >>> 0] = arg2;
         },
         __wbindgen_cast_0000000000000001: function(arg0) {
