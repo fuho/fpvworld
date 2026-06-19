@@ -29,7 +29,9 @@ import { initMinimap, drawMinimap } from './minimap.js';
 import {
   GhostController,
   newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES,
+  exportRunBlob, RivalGhostController,
 } from './ghost.js';
+import { getCuratedGhostForCourse } from './curated-ghosts.js';
 import { initHelpOverlay } from './help-overlay.js';
 import { maybeShowFirstRun } from './tutorial.js';
 import { initWeather, updateWeather, getWeatherWindSpeed } from './weather.js';
@@ -53,6 +55,7 @@ import {
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
   updateCoachDelta,
   computeGhostDeltaMs, updateGhostDelta,
+  computeRivalGapMs, updateRivalGap,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
@@ -151,6 +154,7 @@ let _coachLine = null;       // last computeRacingLine() result (positions + spe
 let _coachOptimalMs = 0;     // computeOptimalLapMs() for the current course+drone
 let _coachStartMs = null;    // rAF wall-clock when the current race lap started (for ghost sync)
 let ghost = null;          // race-your-ghost controller (set up in main())
+let rivalGhost = null;     // P8 rival ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
 let courseViz = null;      // race-course visualization (gate numbers / next-gate
                            // highlight / directional arrow); disjoint overlay,
@@ -492,6 +496,13 @@ async function main() {
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
   });
 
+  // P8 rival ghost: imports a shared run blob and renders the magenta rival
+  // ghost alongside the self-ghost. Driven via window.fpvRival (see below).
+  rivalGhost = new RivalGhostController({
+    renderer,
+    getActiveDroneId,
+  });
+
   // Session replay: ring-buffer recorder + scrubber player.
   replayRecorder = createRecorder();
   replayPlayer = createPlayer(replayRecorder);
@@ -523,6 +534,61 @@ async function main() {
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
   window.fpvFreestyle = freestyle; // menu/console: start/stop runs, capture
+  // P8 rival ghost API — wired to menu items via onClick (see menu-bar.js).
+  // Also accessible from the console for ad-hoc ghost sharing.
+  window.fpvRival = {
+    /** Export the current best run as a shareable base64 blob (copies to clipboard). */
+    shareMyRun() {
+      const samples = ghost.bestRun() || ghost.lastRun();
+      if (!samples || samples.length < 2) {
+        flashBanner('rival-ghost', 'Share: no saved run yet — record one first');
+        return null;
+      }
+      const blob = exportRunBlob(samples, ghost.courseName);
+      if (!blob) {
+        flashBanner('rival-ghost', 'Share: could not export run');
+        return null;
+      }
+      // Try to copy to clipboard; fall back to console log (CORS/iframe contexts).
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(blob).then(
+          () => flashBanner('rival-ghost', 'Run copied to clipboard — paste to share!'),
+          () => {
+            console.log('[FPV] Ghost blob (paste to share):', blob);
+            flashBanner('rival-ghost', 'Clipboard blocked — blob logged to console');
+          },
+        );
+      } else {
+        console.log('[FPV] Ghost blob (paste to share):', blob);
+        flashBanner('rival-ghost', 'Ghost blob logged to console — copy and share');
+      }
+      return blob;
+    },
+
+    /** Load a rival ghost blob. courseId is optional: if supplied, rejects blobs for other courses. */
+    loadRivalGhost(blob, courseId) {
+      return rivalGhost.loadRival(blob, courseId);
+    },
+
+    /** Load the bundled curated ghost for the current active course (if one exists). */
+    loadCuratedGhost() {
+      const courseId = ghost.courseName;
+      const curated = getCuratedGhostForCourse(courseId);
+      if (!curated) {
+        flashBanner('rival-ghost', `No curated ghost for "${courseId}" — fly a course first`);
+        return false;
+      }
+      return rivalGhost.loadRival(curated.blob, courseId);
+    },
+
+    /** Stop and remove the rival ghost. */
+    stopRival() {
+      rivalGhost.stop();
+    },
+
+    /** Whether the rival ghost is currently active. */
+    get playing() { return rivalGhost.playing; },
+  };
 
   // Wire the stable fields of the hoisted action context now that renderer /
   // ghost / race are all initialized. `mapping` is written each frame in _tickInput.
@@ -1258,6 +1324,33 @@ function _tickRace(activeState, activeConfig, now) {
     updateGhostDelta(null, now);
   }
   // === end P12 ===
+
+  // === P8 rival-gap hook ===
+  // Drive the magenta rival ghost mesh each frame and update the RIVAL HUD row.
+  // Reads rivalGhost.playRun (set when the pilot loads a shared blob) at the
+  // pilot's current world position to compute a signed time gap identical in
+  // sign convention to P12's ghost-delta. Uses its OWN HUD row ('race-hud-rival-gap')
+  // and its OWN renderer slot (renderer.addRivalGhost / updateRivalPose) so it
+  // is fully additive and never touches P12's row or the PB ghost slot.
+  if (rivalGhost && rivalGhost.playing && rivalGhost.playRun) {
+    // Advance the rival ghost mesh along its recorded path (looping).
+    rivalGhost.onFrame(now);
+    // HUD rival-gap: only show during an active race lap so the pilot gets a
+    // meaningful time reference (not while staging / between laps).
+    if (snap && snap.running && activeState && activeState.position) {
+      const rivalGapMs = computeRivalGapMs(
+        rivalGhost.playRun,
+        activeState.position,     // {x, y, z} physics frame
+        snap.currentMs / 1000,    // pilot's lap elapsed (seconds)
+      );
+      updateRivalGap(rivalGapMs, now);
+    } else {
+      updateRivalGap(null, now);
+    }
+  } else {
+    updateRivalGap(null, now);
+  }
+  // === end P8 ===
 }
 
 /**
