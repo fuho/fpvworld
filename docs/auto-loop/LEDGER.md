@@ -13,8 +13,8 @@ loop_status:         ACTIVE    # post-reset CEO 1781877899-22641 spawned by hear
 lease_holder:        1781877899-22641   # claimed @ 16:05 (prev 1781873649-85228 expired 15:50)
 lease_expires_at:    2026-06-19 16:35 CEST   # now+30m; renew at each wave boundary
 window_resets_at:    UNKNOWN   # owner did not state reset time this spawn; track via date, checkpoint conservatively
-heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
-last_heartbeat:      2026-06-19 16:04 CEST   # post-reset heartbeat: lease expired → re-spawned fresh CEO
+heartbeat_cron_id:   DELETED 16:20  # killed by board — it billed the full ~250k CEO session every 15m. No auto-resume; owner present + winding down. Overnight would need a SEPARATE minimal-context /schedule haiku, not a cron firing into this session.
+last_heartbeat:      2026-06-19 16:19 CEST   # CEO 1781877899-22641 alive (lease valid to 16:35) — no re-spawn
 last_wave_completed: P6 banked gates merged → dev 5035d8d. SHIPPED this run: P7, P2, P6. P3 closed (already-on-base, test-only, not merged).
 ```
 
@@ -103,3 +103,18 @@ A freshly-spawned CEO reads this tail to inherit intent, not just status.
   tests + build alone would have shipped both broken. Add to charter/skills: verifiers must treat
   a builder's own passing tests as UNTRUSTED and confirm the real wired contract in the live app;
   builders must wire to real dispatch paths (grep for the hook before assuming window.fpvX exists).
+- 2026-06-19 16:20 — ⛔ BOARD WIND-DOWN DIRECTIVE (CEO 1781877899-22641 + any successor MUST honor):
+  This is the FINAL batch. Sequence, in order, then STOP — do NOT start any new feature waves:
+  (1) PRIORITIZE the TEST-SUITE CLEANUP wave from analysis/TEST-AUDIT.md — chuck the ~10 dead test
+      files (e.g. renderer-alloc.test.js), add `test:related`/`test:changed` npm scripts, hoist the
+      per-beforeEach dynamic imports to beforeAll. Gate + merge it (it speeds every future gate).
+  (2) FINISH the currently in-flight features only (the recovery batch: p1/p4/p9/p10/p11 rework —
+      merge the ones that pass the NEW scoped-gate+verify-sim bar; discard the rest incl. the p10 dup).
+  (3) WIND DOWN: write a RUN record docs/auto-loop/RUN-2026-06-19-feature-waves-b.md analyzing the
+      last ~2 hours (what shipped, what failed + why, the org/economics/enforcement evolution,
+      resource waste, costs incl. the heartbeat-into-250k-session charge); fold the durable lessons
+      into CHARTER/AUTOPILOT/PRODUCT-AGENT; reset this LEDGER to its stub per the header convention.
+  (4) Set loop_status: IDLE, enabled: false, clear the lease (lease_holder: -, lease_expires_at: -),
+      and leave a clear "READY FOR CONTEXT CLEAR" note. The owner is present and will clear the token
+      window manually — do NOT re-spawn. Heartbeat cron 88e3b492 was DELETED (it billed the full
+      250k session every 15m); no auto-resume — within-window baton-pass only if needed.
