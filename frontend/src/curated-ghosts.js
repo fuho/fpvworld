@@ -14,6 +14,8 @@
 // Adding more: call exportRunBlob(samples, courseId) and paste the base64 string
 // here. The blob must match the courseId in BUNDLED_CHALLENGES.
 
+import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
+
 /**
  * A curated ghost entry: { courseId, label, blob }.
  *
@@ -146,9 +148,37 @@ export const CURATED_RIVAL_GHOSTS = [
 ];
 
 /**
- * Get the curated ghost for the active course, or null if none exists.
- * courseId must match a BUNDLED_CHALLENGES id (e.g. 'shoreline-sprint').
+ * Resolve a course identifier to a BUNDLED_CHALLENGES id (slug).
+ *
+ * At runtime `ghost.courseName` is set to the bundled course's display NAME
+ * (e.g. 'Shoreline Sprint') by _armRace, which receives `challenge.course.name`
+ * from the picker.  The curated-ghost table is keyed by id/slug ('shoreline-
+ * sprint').  This resolver bridges that gap: it first tries a direct slug match
+ * (test/manual path), then falls back to looking up the matching BUNDLED_CHALLENGES
+ * entry by display name and returning its id.
+ *
+ * Returns the resolved slug, or the original value if no match is found.
  */
-export function getCuratedGhostForCourse(courseId) {
-  return CURATED_RIVAL_GHOSTS.find((g) => g.courseId === courseId) || null;
+function _resolveToId(courseIdentifier) {
+  if (!courseIdentifier) return courseIdentifier;
+  // Fast path: direct slug/id match (existing tests + manual imports).
+  const direct = BUNDLED_CHALLENGES.find((c) => c.id === courseIdentifier);
+  if (direct) return courseIdentifier;
+  // Runtime path: match by display name (what _armRace sets ghost.courseName to).
+  const byName = BUNDLED_CHALLENGES.find((c) => c.course && c.course.name === courseIdentifier);
+  if (byName) return byName.id;
+  // Unknown identifier — return as-is so callers get a graceful null from the lookup.
+  return courseIdentifier;
+}
+
+/**
+ * Get the curated ghost for the active course, or null if none exists.
+ *
+ * Accepts EITHER a BUNDLED_CHALLENGES id/slug (e.g. 'shoreline-sprint') OR the
+ * bundled course's display name (e.g. 'Shoreline Sprint') — the latter is what
+ * `ghost.courseName` carries at runtime (set by _armRace via challenge.course.name).
+ */
+export function getCuratedGhostForCourse(courseIdentifier) {
+  const id = _resolveToId(courseIdentifier);
+  return CURATED_RIVAL_GHOSTS.find((g) => g.courseId === id) || null;
 }

@@ -31,7 +31,8 @@ vi.mock('./hud-colors.js', () => ({
 
 import { exportRunBlob, importRivalBlob } from './ghost.js';
 import { computeRivalGapMs } from './race-hud.js';
-import { CURATED_RIVAL_GHOSTS } from './curated-ghosts.js';
+import { CURATED_RIVAL_GHOSTS, getCuratedGhostForCourse } from './curated-ghosts.js';
+import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -270,6 +271,59 @@ describe('CURATED_RIVAL_GHOSTS — blob validity', () => {
     for (const g of CURATED_RIVAL_GHOSTS) {
       expect(typeof g.label).toBe('string');
       expect(g.label.trim().length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// (d) getCuratedGhostForCourse — display-name runtime path
+//
+// REGRESSION: _armRace passes challenge.course.name (display name, e.g.
+// 'Shoreline Sprint') to ghost.setCourseName(), so loadCuratedGhost() calls
+// getCuratedGhostForCourse('Shoreline Sprint') at runtime — NOT the slug.
+// The old slug-only lookup returned null, making the headline "non-empty on
+// first use" deliverable unreachable for every bundled course.
+// ---------------------------------------------------------------------------
+
+describe('getCuratedGhostForCourse — slug and display-name resolution', () => {
+  // Find the 3 bundled challenges that have curated ghosts.
+  const curatedIds = CURATED_RIVAL_GHOSTS.map((g) => g.courseId);
+  const curatedChallenges = BUNDLED_CHALLENGES.filter((c) => curatedIds.includes(c.id));
+
+  it('resolves via slug (existing / test path) — still returns the ghost', () => {
+    for (const c of curatedChallenges) {
+      const result = getCuratedGhostForCourse(c.id);
+      expect(result, `slug "${c.id}" should find a curated ghost`).not.toBeNull();
+      expect(result.courseId).toBe(c.id);
+    }
+  });
+
+  it('resolves via display name (runtime path: what ghost.courseName holds after _armRace)', () => {
+    // This is the exact value _armRace sets: challenge.course.name
+    // e.g. 'Shoreline Sprint', 'Island Circuit', 'Technical Slalom'
+    for (const c of curatedChallenges) {
+      const displayName = c.course.name;
+      const result = getCuratedGhostForCourse(displayName);
+      expect(result, `display name "${displayName}" must find a curated ghost (was broken before fix)`).not.toBeNull();
+      expect(result.courseId).toBe(c.id);
+    }
+  });
+
+  it('returns null for an unknown identifier', () => {
+    expect(getCuratedGhostForCourse('does-not-exist')).toBeNull();
+    expect(getCuratedGhostForCourse('')).toBeNull();
+    expect(getCuratedGhostForCourse(null)).toBeNull();
+    expect(getCuratedGhostForCourse(undefined)).toBeNull();
+  });
+
+  it('display-name lookup resolves to the same entry as the slug lookup', () => {
+    for (const c of curatedChallenges) {
+      const bySlug = getCuratedGhostForCourse(c.id);
+      const byName = getCuratedGhostForCourse(c.course.name);
+      expect(bySlug).not.toBeNull();
+      expect(byName).not.toBeNull();
+      expect(byName.courseId).toBe(bySlug.courseId);
+      expect(byName.label).toBe(bySlug.label);
     }
   });
 });
