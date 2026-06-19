@@ -167,6 +167,7 @@ let raceStart = null;       // RaceStart | null — staging/arm-lock/start seque
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
+let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
 let leaderboard = null;     // loaded lazily on first finish
 let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
@@ -491,11 +492,17 @@ async function main() {
 
   // --- Race loop epic wiring ---
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
-  function _armRace(courseName, gates, modeConfig, tiers) {
+  function _armRace(courseName, gates, modeConfig, tiers, theme) {
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
+    raceCourseTheme = theme;
     raceModeConfig = modeConfig;
     race.setGates(gates);
+    // Apply the course's optional LED accent THEME (a 0xRRGGBB int) before
+    // building the gate meshes so the frames glow in the track's colour; passing
+    // undefined falls back to the per-gate hue gradient. Set on the renderer, not
+    // a setGates arg, so the gate editor's setGates() keeps its gradient default.
+    renderer.setGateTheme(theme);
     // Render the armed course's actual gate meshes (square vs round vs flag/
     // pylon read distinctly in-flight) so a challenge with a flag turn marker
     // shows the marker, not the world's baked default gates. Backward-compatible:
@@ -789,6 +796,7 @@ function _tickRace(activeState, activeConfig, now) {
         gates: race.gates ? race.gates.slice() : [],
         modeConfig: { ...raceModeConfig },
         tiers: raceCourseTiers,
+        theme: raceCourseTheme,
       },
     }, () => {
       race.reset();
@@ -943,6 +951,7 @@ function _tickRace(activeState, activeConfig, now) {
           gates: race.gates ? race.gates.slice() : [],
           modeConfig: { ...raceModeConfig },
           tiers: raceCourseTiers,
+          theme: raceCourseTheme,
         };
 
         // Sector splits: pass current-lap splits vs PB splits so the finish

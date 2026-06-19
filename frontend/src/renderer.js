@@ -129,6 +129,9 @@ export class Renderer {
     // Gate meshes in course order; owned by addGates/clearGates so the gate
     // editor can swap the course or highlight a selection.
     this._gateMeshes = [];
+    // Optional per-course LED accent theme (0xRRGGBB) for gate frames; set via
+    // setGateTheme() from the course loader. undefined ⇒ per-gate hue gradient.
+    this._gateTheme = undefined;
 
     this.activeDroneId = 0;
 
@@ -352,14 +355,28 @@ export class Renderer {
   // to _gateMeshes (course-viz / editor index by it), so the per-gate mesh
   // count stays 1:1 with the gate list and existing callers are unaffected.
   addGates(gates) {
-    for (const g of gates) {
-      const gate = createGateMesh(g);
+    // Pass course-order index/count + the optional course theme colour so the
+    // gate factory can resolve each gate's LED accent (per-gate colour > theme >
+    // order gradient > default). _gateTheme is set by setGateTheme() from the
+    // course loader; undefined means "use the gradient", keeping every existing
+    // course backward-compatible.
+    const count = gates.length;
+    gates.forEach((g, index) => {
+      const gate = createGateMesh(g, { index, count, themeColor: this._gateTheme });
       gate.position.set(g.center[0], g.center[2], -g.center[1]);
       gate.rotation.y = g.yaw_rad;
       gate.castShadow = true;
       this.scene.add(gate);
       this._gateMeshes.push(gate);
-    }
+    });
+  }
+
+  // Set the LED accent THEME for the next course built via addGates/setGates: a
+  // 0xRRGGBB int (or any THREE.Color input), or null/undefined to fall back to
+  // the per-gate hue gradient. Does not rebuild existing gates; call before
+  // (re)building them. Per-gate `gate.accent`/`gate.color` still wins over this.
+  setGateTheme(color) {
+    this._gateTheme = color ?? undefined;
   }
 
   // Drop every tracked gate mesh (editor course swaps). A gate may now be a

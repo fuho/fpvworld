@@ -299,11 +299,11 @@ describe('action buttons (courseCtx gating)', () => {
     const onDismiss = vi.fn();
     const armRace = vi.fn();
     window.fpvArmRace = armRace;
-    const courseCtx = { courseName: 'Loop', gates: [1, 2], modeConfig: { mode: 'n_laps' }, tiers: { gold: 1 } };
+    const courseCtx = { courseName: 'Loop', gates: [1, 2], modeConfig: { mode: 'n_laps' }, tiers: { gold: 1 }, theme: 0x33aaff };
     showFinishScreen({ ...baseResult, courseCtx }, onDismiss);
     const retryBtn = findButtons(document.body.childNodes[0]).find((b) => b.textContent === 'Retry this course');
     retryBtn._fire('click', { stopPropagation() {} });
-    expect(armRace).toHaveBeenCalledWith('Loop', [1, 2], { mode: 'n_laps' }, { gold: 1 });
+    expect(armRace).toHaveBeenCalledWith('Loop', [1, 2], { mode: 'n_laps' }, { gold: 1 }, 0x33aaff);
     expect(onDismiss).not.toHaveBeenCalled();
     // Overlay was removed (re-armed, not freed).
     expect(document.body.childNodes.length).toBe(0);
