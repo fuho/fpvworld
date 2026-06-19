@@ -157,6 +157,13 @@ export const MENU = [
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
     { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Cinematic capture (last flight)', action: 'cineCapture' },
+    // Freestyle Trickline (P11) — scored trick run. onClick avoids a ROLE_ACTIONS
+    // entry; active() lights up while a run is live.
+    { label: 'Freestyle Trickline (scored run)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyle?.isActive?.()) },
+    { label: 'Freestyle: cine capture run',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.captureRun(); } },
     { label: 'Screenshot', action: 'screenshot' },
     { label: 'Record clip', action: 'toggleClipRecording' },
   ] },
