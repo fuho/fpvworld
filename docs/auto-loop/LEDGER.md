@@ -11,11 +11,11 @@ enabled:             true
 stop_requested:      false
 loop_status:         ACTIVE    # ACTIVE while a CEO/CTO holds the baton (human-readable flag)
 lease_holder:        1781873649-85228   # unique id of the CEO instance holding the baton (single-writer)
-lease_expires_at:    2026-06-19 15:36 CEST   # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
+lease_expires_at:    2026-06-19 15:46 CEST   # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
 window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
 heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
-last_heartbeat:      2026-06-19 15:04 CEST
-last_wave_completed: -
+last_heartbeat:      2026-06-19 15:20 CEST
+last_wave_completed: P7 battery OSD (GREEN, merging via delegated merge-agent onto dev 09d3f5a)
 ```
 
 ## STATUS: ACTIVE — run "feature-waves-2026-06-19b" in flight
@@ -45,7 +45,7 @@ Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
 - Run name / start SHA / standing mode: feature-waves-2026-06-19b / `25d3503` / feature-biased
 - dev state (HEAD + what it contains): `25d3503` (v0.10.0 race overhaul + cinewhoop). No merges yet this run.
 - Active worktrees + branches + their status (board pushed for bolder/more @ 15:06 — scaled to 4 waves):
-  - `auto/p2-penalty-ruleset` (../oc_p2_wt) — wave wnnijlmqr build+verify; selectable missed-gate ruleset + HUD penalty (files: race-start/race/race-hud/setup)
+  - `auto/p2-penalty-ruleset` (../oc_p2_wt) — wave wnnijlmqr GREEN (live-verified); QUEUED for merge behind P7. ⚠ follow-up: builder added ZERO unit tests for genuinely-new logic (RaceRuleset/penalty accrual) — add regression tests later; dead helper advanceToFinish() in race.js. Files: course-picker/finish-screen/main/race-hud/race-start/race.
   - `auto/p7-battery-osd` (../oc_p7_wt) — wave wevs889md build+verify; OSD capacity bar + low-volt voice (files: osd/audio)
   - `auto/p6-banked-gates` (../oc_p6_wt) — wave w4a8zb4xw opus build + DUAL adversarial verify; roll/pitch gate orientation + crossing-plane math (files: gate-types/editor/scorer)
   - `auto/p3-gyro-noise` (../oc_p3_wt) — wave wv7bo32jw opus build + physics-fingerprint; structured gyro noise in imu.rs. ⚠ HELD — do NOT auto-merge even if GREEN (unvalidated global feel change, compounds open cinewhoop caveat; owner must flight-test).
