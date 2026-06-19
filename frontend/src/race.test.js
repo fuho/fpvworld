@@ -431,3 +431,102 @@ describe('RaceTracker edge cases', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Turn-marker (flag / pylon) scoring — pass on the CORRECT SIDE advances; the
+// wrong side is a cut (no credit). The course below mixes a fly-through start
+// gate, a flag turn marker, and a fly-through finish, all along +y.
+// ---------------------------------------------------------------------------
+
+// All gates face +y (yaw 0): forward = (0,1,0), pilot-left = (-1,0,0). So for a
+// flag with side 'left' (marker on the pilot's left), the drone must pass on the
+// RIGHT, i.e. at positive x.
+function flagCourse(side = 'left') {
+  return [
+    { center: [0, 0, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1, type: 'square' },
+    { center: [0, 10, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1, type: 'flag', side },
+    { center: [0, 20, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1, type: 'square' },
+  ];
+}
+
+// Cross a marker's plane forward at a given x offset (which side you pass on).
+function passMarker(tracker, marker, nowMs, x) {
+  const y = marker.center[1];
+  tracker.update([x, y - 0.1, 0], nowMs - 1);
+  return tracker.update([x, y + 0.1, 0], nowMs);
+}
+
+describe('RaceTracker — turn markers (flag/pylon)', () => {
+  it('advances when the marker is rounded on the correct side', () => {
+    const course = flagCourse('left'); // marker on pilot-left ⇒ pass on the RIGHT (+x)
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);              // start lap; nextGate -> 1 (the flag)
+    expect(t.nextGate).toBe(1);
+    const ev = passMarker(t, course[1], 1000, +1.5); // pass on the right: correct
+    expect(ev.passedGate).toBe(1);
+    expect(ev.wrongSide).toBe(false);
+    expect(t.nextGate).toBe(2);
+  });
+
+  it('does NOT advance when the marker is cut on the wrong side', () => {
+    const course = flagCourse('left');
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    const ev = passMarker(t, course[1], 1000, -1.5); // pass on the LEFT: wrong side
+    expect(ev.passedGate).toBeNull();
+    expect(ev.wrongSide).toBe(true);
+    expect(t.nextGate).toBe(1); // still chasing the flag
+  });
+
+  it('side=right inverts which pass counts', () => {
+    const course = flagCourse('right'); // marker on pilot-right ⇒ pass on the LEFT (-x)
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    // Passing on the right (+x) is now wrong:
+    let ev = passMarker(t, course[1], 1000, +1.5);
+    expect(ev.wrongSide).toBe(true);
+    expect(t.nextGate).toBe(1);
+    // Passing on the left (-x) is correct:
+    ev = passMarker(t, course[1], 2000, -1.5);
+    expect(ev.passedGate).toBe(1);
+    expect(t.nextGate).toBe(2);
+  });
+
+  it('ignores a pass that crosses the plane way too far from the marker', () => {
+    const course = flagCourse('left');
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    // Correct side, but 50 m off to the side — not rounding the marker at all.
+    const ev = passMarker(t, course[1], 1000, +50);
+    expect(ev.passedGate).toBeNull();
+    expect(ev.wrongSide).toBe(false);
+    expect(t.nextGate).toBe(1);
+  });
+
+  it('a wrong-side cut then a correct pass still completes the lap', () => {
+    const course = flagCourse('left');
+    const t = new RaceTracker(course, null);
+    flyThrough(t, course[0], 0);
+    passMarker(t, course[1], 1000, -1.5);     // cut — no credit
+    passMarker(t, course[1], 2000, +1.5);     // correct
+    expect(t.nextGate).toBe(2);
+    const ev = flyThrough(t, course[2], 3000); // finish
+    expect(ev.lapCompleted).toBe(true);
+    expect(t.lapCount).toBe(1);
+  });
+
+  it('segmentRoundsMarker reports crossing + correctness directly', () => {
+    const marker = { center: [0, 10, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1, type: 'flag', side: 'left' };
+    const axis = _internal.gateAxis(marker);
+    // No forward crossing:
+    expect(_internal.segmentRoundsMarker(marker, axis, [0, 9, 0], [0, 9.5, 0]).crossed).toBe(false);
+    // Forward crossing on the correct (right, +x) side:
+    const good = _internal.segmentRoundsMarker(marker, axis, [1.5, 9.9, 0], [1.5, 10.1, 0]);
+    expect(good.crossed).toBe(true);
+    expect(good.correct).toBe(true);
+    // Forward crossing on the wrong (left, -x) side:
+    const bad = _internal.segmentRoundsMarker(marker, axis, [-1.5, 9.9, 0], [-1.5, 10.1, 0]);
+    expect(bad.crossed).toBe(true);
+    expect(bad.correct).toBe(false);
+  });
+});

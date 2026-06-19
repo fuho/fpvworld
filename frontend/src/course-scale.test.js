@@ -137,3 +137,31 @@ describe('courseCentroid', () => {
     expect(outCentroid[2]).toBeCloseTo(anchor[2], 9);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Scale-safety of gate type / side / tag (gate-shapes feature): scaling a
+// course must carry the semantic fields through so a tiny course keeps its
+// flags-as-turn-markers and shaped/round gates.
+// ---------------------------------------------------------------------------
+
+describe('scaleGate preserves type/side/tag', () => {
+  it('keeps a flag turn marker (type + side) through scaling', () => {
+    const flag = { center: [4, 4, 4], yaw_rad: 0.3, radius_m: 1.5, tube_radius_m: 0.08, type: 'flag', side: 'right' };
+    const out = scaleGate(flag, COURSE_SCALE.TINY);
+    expect(out.type).toBe('flag');
+    expect(out.side).toBe('right');
+  });
+
+  it('keeps a round gate type and a tag through scaling', () => {
+    const g = { center: [4, 4, 4], yaw_rad: 0, radius_m: 1.5, tube_radius_m: 0.08, type: 'round', tag: 'dive' };
+    const out = scaleGate(g, COURSE_SCALE.TINY);
+    expect(out.type).toBe('round');
+    expect(out.tag).toBe('dive');
+  });
+
+  it('leaves a legacy gate (no type) without inventing one', () => {
+    const g = { center: [4, 4, 4], yaw_rad: 0, radius_m: 1.5, tube_radius_m: 0.08 };
+    const out = scaleGate(g, COURSE_SCALE.TINY);
+    expect('type' in out).toBe(false);
+  });
+});

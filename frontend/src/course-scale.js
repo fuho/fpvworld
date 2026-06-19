@@ -59,12 +59,18 @@ export function scaleGate(gate, scale, anchor = DEFAULT_ANCHOR) {
     ay + (gate.center[1] - ay) * scale,
     az + (gate.center[2] - az) * scale,
   ];
-  return {
+  const out = {
     center,
     yaw_rad: gate.yaw_rad,
     radius_m: Math.max(gate.radius_m * scale, MIN_GATE_OPENING_RADIUS_M),
     tube_radius_m: Math.max(gate.tube_radius_m * scale, MIN_GATE_TUBE_RADIUS_M),
   };
+  // Type/side/tag are scale-invariant semantics — carry them through so a tiny
+  // course keeps its flags-as-turn-markers, shaped gates, etc.
+  if (gate.type !== undefined) out.type = gate.type;
+  if (gate.side !== undefined) out.side = gate.side;
+  if (gate.tag !== undefined) out.tag = gate.tag;
+  return out;
 }
 
 /// Scale a whole gate list (a course's gates) by `scale` about `anchor`.

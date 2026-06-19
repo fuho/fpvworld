@@ -204,3 +204,33 @@ describe('isTinyDrone', () => {
     expect(isTinyDrone({ frame: { wheelbase_m: 0 } })).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Flag Chicane (turn-marker course) — the bundled course that demonstrates the
+// flag/pylon turn-marker gate type. The iconic-tracks feature authors flags the
+// same way, so this is the canonical example of the data format.
+// ---------------------------------------------------------------------------
+
+describe('Flag Chicane (turn-marker course)', () => {
+  const chicane = BUNDLED_CHALLENGES.find((c) => c.id === 'flag-chicane');
+
+  it('is registered as a bundled challenge', () => {
+    expect(chicane).toBeTruthy();
+    expect(chicane.course.name).toBe('Flag Chicane');
+  });
+
+  it('contains both fly-through gates and flag turn markers', () => {
+    const { gates } = deserializeCourse(chicane.course);
+    const flags = gates.filter((g) => g.type === 'flag');
+    const flythrough = gates.filter((g) => g.type === 'square' || g.type === 'round');
+    expect(flags.length).toBeGreaterThanOrEqual(2);
+    expect(flythrough.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('every flag marker carries a normalized left|right side', () => {
+    const { gates } = deserializeCourse(chicane.course);
+    for (const g of gates.filter((x) => x.type === 'flag')) {
+      expect(['left', 'right']).toContain(g.side);
+    }
+  });
+});

@@ -22,6 +22,7 @@
 
 import * as THREE from 'three';
 import { createTextSprite } from './debug-view.js';
+import { isTurnMarker } from './gate-types.js';
 
 // --- Pure helpers (no THREE / DOM) — unit-tested directly ------------------
 
@@ -98,15 +99,26 @@ export class RaceCourseViz {
     this._gates.forEach((g, i) => {
       const accent = gateAccentColor(i, count);
       const center = physToThree(g.center);
+      const marker = isTurnMarker(g);
 
-      // Accent ring: a thin torus just outside the gate's own ring, in the
-      // gate's accent color, oriented to match the gate opening. Cheap, and it
-      // reads as a colored "LED" rim from a distance.
-      const ringGeo = new THREE.TorusGeometry(g.radius_m * 1.06, (g.tube_radius_m || 0.1) * 0.6, 6, 24);
+      // Accent ring: a thin torus accent in the gate's accent color. For a
+      // FLY-THROUGH gate it hugs the opening rim (an "LED" rim from a distance);
+      // for a TURN MARKER (flag/pylon, no opening) it becomes a small horizontal
+      // halo lifted to the flag-panel height so it never implies a fly-through
+      // hole. Kept 1:1 with the gate list so the next-gate highlight indexes
+      // cleanly. Geometry/orientation differ; the highlight logic is shared.
+      const ringRadius = marker ? Math.max(g.radius_m * 0.5, 0.4) : g.radius_m * 1.06;
+      const ringGeo = new THREE.TorusGeometry(ringRadius, (g.tube_radius_m || 0.1) * 0.6, 6, 24);
       const ringMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.85 });
       const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.position.set(center.x, center.y, center.z);
-      ring.rotation.y = g.yaw_rad; // matches renderer.addGates orientation
+      if (marker) {
+        // Lay the halo flat (around the pole) near the top of the flag.
+        ring.position.set(center.x, center.y + Math.max(g.radius_m * 2, 1.5) * 0.85, center.z);
+        ring.rotation.x = Math.PI / 2;
+      } else {
+        ring.position.set(center.x, center.y, center.z);
+        ring.rotation.y = g.yaw_rad; // matches renderer.addGates orientation
+      }
       ring.userData.baseColor = accent;
       this.group.add(ring);
       this._rings.push(ring);
