@@ -322,6 +322,32 @@ export class WasmSimulation {
         }
     }
     /**
+     * Install the collidable gates for an armed race course so the drone bounces
+     * off the frames (the open center stays passable — gates are tori). Reuses
+     * the SAME gate-physics path as the baked world gates: `World::set_gates`
+     * swaps `world.gates`, which `World::resolve_collisions` reads every step.
+     *
+     * `json` is a JSON array of gates matching `world::Gate`:
+     *   `[{ center:[x,y,z], yaw_rad, pitch_rad?, roll_rad?, radius_m,
+     *      tube_radius_m }, ...]`
+     * `pitch_rad`/`roll_rad` are optional (default 0), so a flat yaw-only course
+     * works unchanged and a banked/tilted gate collides as it renders.
+     *
+     * Pass an empty array (`[]`) to clear gate physics when the race ends.
+     * Returns the number of gates installed.
+     * @param {string} json
+     * @returns {number}
+     */
+    set_gates(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_set_gates(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * God mode: the drone never crashes or impact-disarms and its battery
      * state of charge is frozen (voltage sag from current still applies).
      * @param {number} drone_id
@@ -451,7 +477,7 @@ export function parse_blackbox(bytes) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg_Error_fdd633d4bb5dd76a: function(arg0, arg1) {
+        __wbg_Error_ef53bc310eb298a0: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
@@ -462,21 +488,21 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg___wbindgen_throw_ea4887a5f8f9a9db: function(arg0, arg1) {
+        __wbg___wbindgen_throw_1506f2235d1bdba0: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_new_2e117a478906f062: function() {
+        __wbg_new_ce1ab61c1c2b300d: function() {
             const ret = new Object();
             return ret;
         },
-        __wbg_new_36e147a8ced3c6e0: function() {
+        __wbg_new_d90091b82fdf5b91: function() {
             const ret = new Array();
             return ret;
         },
         __wbg_set_6be42768c690e380: function(arg0, arg1, arg2) {
             arg0[arg1] = arg2;
         },
-        __wbg_set_dc601f4a69da0bc2: function(arg0, arg1, arg2) {
+        __wbg_set_dca99999bba88a9a: function(arg0, arg1, arg2) {
             arg0[arg1 >>> 0] = arg2;
         },
         __wbindgen_cast_0000000000000001: function(arg0) {

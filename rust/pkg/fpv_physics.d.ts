@@ -84,6 +84,22 @@ export class WasmSimulation {
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
     /**
+     * Install the collidable gates for an armed race course so the drone bounces
+     * off the frames (the open center stays passable — gates are tori). Reuses
+     * the SAME gate-physics path as the baked world gates: `World::set_gates`
+     * swaps `world.gates`, which `World::resolve_collisions` reads every step.
+     *
+     * `json` is a JSON array of gates matching `world::Gate`:
+     *   `[{ center:[x,y,z], yaw_rad, pitch_rad?, roll_rad?, radius_m,
+     *      tube_radius_m }, ...]`
+     * `pitch_rad`/`roll_rad` are optional (default 0), so a flat yaw-only course
+     * works unchanged and a banked/tilted gate collides as it renders.
+     *
+     * Pass an empty array (`[]`) to clear gate physics when the race ends.
+     * Returns the number of gates installed.
+     */
+    set_gates(json: string): number;
+    /**
      * God mode: the drone never crashes or impact-disarms and its battery
      * state of charge is frozen (voltage sag from current still applies).
      */
@@ -170,6 +186,7 @@ export interface InitOutput {
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly wasmsimulation_set_gates: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];

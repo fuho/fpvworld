@@ -40,6 +40,7 @@ import {
 } from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
+import { isTurnMarker } from './gate-types.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
   RaceRuleset, missedGateCount,
@@ -175,6 +176,39 @@ let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
 let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
+let bakedGateColliders = []; // default-track gates snapshot, restored as physics colliders when a race ends (BUG-1)
+
+// Map a course's gate list to the physics-collider JSON the Rust sim expects:
+// only FLY-THROUGH gates have a collidable ring (turn markers are open poles),
+// and only yaw/pitch/roll + radii matter. Returns a JSON string for sim.set_gates.
+function _gateCollidersJson(gates) {
+  const colliders = (gates || [])
+    .filter((g) => g && g.center && !isTurnMarker(g))
+    .map((g) => ({
+      center: g.center,
+      yaw_rad: g.yaw_rad || 0,
+      pitch_rad: g.pitch_rad || 0,
+      roll_rad: g.roll_rad || 0,
+      radius_m: g.radius_m,
+      tube_radius_m: g.tube_radius_m,
+    }));
+  return JSON.stringify(colliders);
+}
+
+// Install a gate set as physics colliders (BUG-1 path: sim.set_gates →
+// World::set_gates → World::resolve_collisions). Guarded for stale wasm builds.
+function _installGateColliders(gates, label) {
+  if (typeof sim?.set_gates !== 'function') {
+    console.warn('set_gates missing from wasm (stale build?) — gates will not collide. Rebuild: cd rust && wasm-pack build --target web');
+    return;
+  }
+  try {
+    const n = sim.set_gates(_gateCollidersJson(gates));
+    console.log(`${label}: ${n} collidable gate frames live in the physics`);
+  } catch (e) {
+    console.error('sim.set_gates failed; gates will not collide:', e);
+  }
+}
 
 // Tear down the active start-sequence so its arm-lock / DQ state can't leak into
 // a later free-fly session (M3): a DQ'd heat otherwise leaves `dq` true and
@@ -185,6 +219,9 @@ function _endRaceStart() {
     setActiveRaceStart(null);
   }
   _raceStartLastNow = null;
+  // Restore the baked default-track gates as physics colliders so free-fly
+  // after a race collides with the standing course again (a race replaced them).
+  _installGateColliders(bakedGateColliders, 'Default track gates');
 }
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
@@ -272,6 +309,11 @@ async function main() {
   renderer.addTerrain(sim.get_terrain());
   const gates = sim.get_gates();
   renderer.addGates(gates);
+  // Snapshot the baked default-track gates so we can RESTORE them as physics
+  // colliders when a custom race course ends (a race calls sim.set_gates with
+  // its own frames; without this the baked course would lose collision after
+  // the first race). See _endRaceStart / _armRace (BUG-1 gate-physics path).
+  bakedGateColliders = Array.isArray(gates) ? gates : [];
   // The gate editor (0 key) seeds its working course from this same track and
   // drives the scene via renderer.setGates() once edited.
   initGateEditor(sim, renderer);
@@ -543,6 +585,12 @@ async function main() {
     // shows the marker, not the world's baked default gates. Backward-compatible:
     // a course of plain (typeless) gates renders exactly as before.
     renderer.setGates(gates);
+    // BUG-1 FIX: register the armed course's gate frames as PHYSICS colliders so
+    // the drone bounces off the ring (the open center stays passable — gates are
+    // tori). Reuses the baked-world gate path: sim.set_gates → World::set_gates →
+    // World::resolve_collisions (read every physics step). Turn markers (flag/
+    // pylon) are open poles with no ring, so _installGateColliders excludes them.
+    _installGateColliders(gates, 'Race gates');
     courseViz?.setGates(gates); // re-skin numbers/colors/arrow for the new course
     minimapGates = gates;
     // Re-seed the PB for THIS course × the current drone (records are per
