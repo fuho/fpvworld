@@ -83,8 +83,12 @@ export function buildCanyonLayout(_terrain = null) {
   ];
   rocks.forEach((r) => put(createRocks(r.seed, { count: r.count, maxR: r.maxR }), r.px, r.py));
 
-  // Dive tube in center clearing
-  put(createDiveTube(50), 0, 0, 0, Math.PI / 2);
+  // Dive tube: a corridor clearing, NOT the launch pad. It used to sit at
+  // (0,0) — the spawn origin — so drones launched INSIDE the 1.4 m tube. Moved
+  // up the corridor to (0,-35), a clear gap between the first gates
+  // (py −80/−50/−20) and away from the corner rocks, so the pad stays clear and
+  // the tube is still a central fly-through feature.
+  put(createDiveTube(50), 0, -35, 0, Math.PI / 2);
 
   // Concrete columns (ruined structure)
   put(createConcreteColumn(6, 2000), -5, -5);

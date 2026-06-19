@@ -101,6 +101,40 @@ function withYaw(gates) {
   return out;
 }
 
+/** Signed heading change at gate i: how much the racing line turns AT this
+ *  gate (incoming heading -> outgoing heading), wrapped to (-π, π]. Positive =
+ *  the line turns left (CCW in the x=east/y=north plane), negative = right. */
+function turnAt(gates, i) {
+  if (i <= 0 || i >= gates.length - 1) return 0;
+  const inH = yawTo(gates[i - 1].center, gates[i].center);
+  const outH = yawTo(gates[i].center, gates[i + 1].center);
+  let d = outH - inH;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
+/**
+ * Lean each gate INTO the turn the racing line makes through it: roll_rad
+ * proportional to the heading change at that gate (a real pilot banks hard
+ * through a tight corner, so a banked gate visibly cants the ideal line).
+ * `gain` maps a 90° corner to roughly `gain` radians of bank, clamped to
+ * `maxRoll`. Gates on a near-straight stretch stay flat. A drone banks toward
+ * the inside of the turn, so the roll sign is OPPOSITE the heading-change sign
+ * (a left turn → negative heading delta in screen terms → bank left). Returns
+ * NEW gate objects; never mutates the input. Apply AFTER scaleCourseGates,
+ * which carries roll_rad/pitch_rad through (course-scale only keeps yaw).
+ */
+function withBank(gates, { gain = Math.PI / 3, maxRoll = Math.PI / 4 } = {}) {
+  return gates.map((g, i) => {
+    const turn = turnAt(gates, i);
+    if (Math.abs(turn) < 0.05) return { ...g };
+    // turn/(π/2) is the corner sharpness in right-angle units; bank into it.
+    const roll = Math.max(-maxRoll, Math.min(maxRoll, -gain * (turn / (Math.PI / 2))));
+    return { ...g, roll_rad: roll };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Category manifest
 // ---------------------------------------------------------------------------
@@ -122,12 +156,16 @@ export const CHALLENGE_CATEGORIES = ['beginner', 'intermediate', 'advanced', 'te
  *   → G4 [-20, -50] z=5 → G5 [-48, -30] z=4
  * Total path ≈ 145 m per lap.
  */
+// Heights tuned to the live procedural island (Terrain::generate(600,2),
+// water_level −1 m). Ground samples: G1 −1.8 (over water), G2 +0.1, G3 +2.0,
+// G4 +5.9, G5 +3.2. A large gate (r 2.5) needs center ≥ floor + 2.5 + 0.8
+// clearance, so G3/G4/G5 were buried at their old z=4–5 and are raised here.
 const shorelineSprint = withYaw([
-  gate([ 55,  15, 4], 'large'),
+  gate([ 55,  15, 4], 'large'),   // floats over the lagoon, 2.5 m above water
   gate([ 40, -10, 4], 'large'),
-  gate([ 15, -35, 5], 'large'),
-  gate([-20, -50, 5], 'large'),
-  gate([-48, -30, 4], 'large'),
+  gate([ 15, -35, 6], 'large'),   // was z=5, ground +2.0 → raised clear
+  gate([-20, -50, 9], 'large'),   // was z=5, ground +5.9 → was buried, raised
+  gate([-48, -30, 7], 'large'),   // was z=4, ground +3.2 → was buried, raised
 ]);
 
 /**
@@ -188,17 +226,22 @@ const technicalSlalom = withYaw([
  *   → G7  [ 0, -55, 10] → G8  [ 34, -43, 8]   → G9  [ 45, -20, 7]
  *   → G10 [ 55,  20, 6]
  */
+// Heights tuned to the live island. The procedural landmass is shifted W/S, so
+// the east arc (G1, G9, G10) sits over open sea (ground < −1): those gates
+// float cleanly ≥ 3.5 m above the water surface (lagoon "buoy" gates) — they
+// were NOT submerged, but the over-water look on the east arc wants a visual
+// sign-off. G8 (ground +6.2, medium r 1.5) was BURIED at z=8 and is raised.
 const islandCircuit = withYaw([
-  gate([ 55,   0,  6], 'large'),
+  gate([ 55,   0,  6], 'large'),   // over lagoon, bottom z=3.5 (4.5 m above water)
   gate([ 34,  43,  8], 'medium'),
   gate([  0,  55, 10], 'large'),
   gate([-34,  43,  8], 'medium'),
   gate([-55,   0,  6], 'large'),
   gate([-34, -43,  8], 'medium'),
   gate([  0, -55, 10], 'large'),
-  gate([ 34, -43,  8], 'medium'),
+  gate([ 34, -43,  9], 'medium'),  // was z=8, ground +6.2 → was buried, raised
   gate([ 45, -20,  7], 'medium'),
-  gate([ 55,  20,  6], 'large'),
+  gate([ 55,  20,  6], 'large'),   // over lagoon, bottom z=3.5
 ]);
 
 /**
@@ -219,10 +262,13 @@ const cliffDive = withYaw([
   // Dive gate: pitch the opening DOWN ~30° so it faces the dive line as the
   // course plunges from the ridge to the shore (P6 banked/tilted orientation).
   { ...gate([ 58, -15, 10], 'medium'), pitch_rad: -Math.PI / 6 },
-  gate([ 50, -35,  3], 'medium'),
+  // Was z=3 but the shoreline here is +5.3 m — the gate was buried. Raised to
+  // clear (bottom z=6.5, ~1.2 m above grade) while keeping the low dive feel.
+  gate([ 50, -35,  8], 'medium'),
   // Banked corner gate: lean ~45° into the hard left turn back toward the
   // headland, the way real MultiGP/DRL venues cant a gate into a corner.
-  { ...gate([ 25, -45,  5], 'medium'), roll_rad: Math.PI / 4 },
+  // Was z=5 but ground is +5.8 m here — raised to z=9 to clear the rise.
+  { ...gate([ 25, -45,  9], 'medium'), roll_rad: Math.PI / 4 },
   gate([  0,  30, 18], 'medium'),
   gate([ 20,  40,  5], 'medium'),
 ]);
@@ -255,11 +301,16 @@ const whoopBowlFull = withYaw([
 // the course center while altitude shrinks toward the FLOOR — a real whoop gym
 // track sits low (~0.5–1 m), not floating at 5"-course altitude.
 const _bowlCentroid = courseCentroid(whoopBowlFull);
-const whoopBowl = scaleCourseGates(
+// Bank the figure-8 turns AFTER scaling: scaleCourseGates only carries yaw
+// through (a uniform scale preserves headings but not pitch/roll), so the
+// roll must be applied to the scaled gates. The double-loop has two hard
+// apex turns (one per lobe) where the ideal line now visibly cants instead of
+// staying dead flat — the reported "no bank through the turns" fix.
+const whoopBowl = withBank(scaleCourseGates(
   whoopBowlFull,
   COURSE_SCALE.TINY,
   [_bowlCentroid[0], _bowlCentroid[1], 0],
-);
+));
 
 /**
  * 7. Flag Chicane (intermediate — TURN MARKERS)
@@ -269,21 +320,28 @@ const whoopBowl = scaleCourseGates(
  * fly-through gates define the through-points, while flag pylons between them
  * define which SIDE you must round — cut the wrong side and you get no credit.
  *
+ * The S-weave used to climb straight up x≈0 from y=0 to y=74 — but the island's
+ * main settlement sits at ≈(0,40) (buildings clustered x∈[−18,+14], y∈[44,58]),
+ * so the ideal line drove straight THROUGH a house. The weave now bows up the
+ * clear WEST FLANK (settlement is all x ≥ −18; the flank x ≤ −22 is open rising
+ * land), so the natural line misses every building. Heights track the rising
+ * flank (ground ≈ 0.3 m at y=0 up to ≈ 6 m at y=74) with gate clearance.
+ *
  * Layout (x=east, y=north):
- *   G1 gate [0, 0]      (start/finish, fly through)
- *   F2 flag [6, 20]  side=left   (round it keeping the flag on your LEFT)
- *   G3 gate [-6, 38]    (fly through)
- *   F4 flag [6, 56]  side=right  (round it keeping the flag on your RIGHT)
- *   G5 gate [0, 74]     (finish line, fly through)
+ *   G1 gate [0, 0, 3]       (start/finish on the flat near the pad)
+ *   F2 flag [-10, 20, 3]  side=left   (weave begins, bow west)
+ *   G3 gate [-22, 38, 5]    (fly through, climbing the west flank)
+ *   F4 flag [-30, 56, 6]  side=right  (apex, well west of the settlement)
+ *   G5 gate [-24, 74, 7]    (finish line up the flank)
  *
  * The flags force an S-weave a pilot can FAIL by cutting the inside line.
  */
 const flagChicane = withYaw([
-  gate([  0,  0, 5], 'medium'),
-  flag([  6, 20, 5], 'left'),
-  gate([ -6, 38, 5], 'medium'),
-  flag([  6, 56, 5], 'right'),
-  gate([  0, 74, 5], 'medium'),
+  gate([   0,  0, 3], 'medium'),
+  flag([ -10, 20, 3], 'left'),
+  gate([ -22, 38, 5], 'medium'),
+  flag([ -30, 56, 6], 'right'),
+  gate([ -24, 74, 7], 'medium'),
 ]);
 
 // ===========================================================================
