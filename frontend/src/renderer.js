@@ -28,7 +28,7 @@ import {
   formatAspect,
 } from './fpv-camera-helpers.js';
 import { createDroneRoster } from './drone-roster.js';
-import { createGateMesh } from './gate-mesh-factory.js';
+import { createGateMesh, applyGateOrientation } from './gate-mesh-factory.js';
 import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 import { updateSpvCamera } from './spv-camera-helpers.js';
 
@@ -364,7 +364,9 @@ export class Renderer {
     gates.forEach((g, index) => {
       const gate = createGateMesh(g, { index, count, themeColor: this._gateTheme });
       gate.position.set(g.center[0], g.center[2], -g.center[1]);
-      gate.rotation.y = g.yaw_rad;
+      // Full orientation (yaw + P6 banked roll/pitch), kept consistent with the
+      // scorer's gateNormal. A flat gate reduces to the old rotation.y = yaw.
+      applyGateOrientation(gate, g);
       gate.castShadow = true;
       this.scene.add(gate);
       this._gateMeshes.push(gate);

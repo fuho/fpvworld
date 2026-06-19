@@ -23,6 +23,7 @@
 import * as THREE from 'three';
 import { createTextSprite } from './debug-view.js';
 import { isTurnMarker } from './gate-types.js';
+import { applyGateOrientation } from './gate-mesh-factory.js';
 
 // --- Pure helpers (no THREE / DOM) — unit-tested directly ------------------
 
@@ -117,7 +118,7 @@ export class RaceCourseViz {
         ring.rotation.x = Math.PI / 2;
       } else {
         ring.position.set(center.x, center.y, center.z);
-        ring.rotation.y = g.yaw_rad; // matches renderer.addGates orientation
+        applyGateOrientation(ring, g); // full yaw+roll+pitch, matches renderer.addGates
       }
       ring.userData.baseColor = accent;
       this.group.add(ring);

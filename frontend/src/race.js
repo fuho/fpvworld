@@ -20,7 +20,7 @@
 // radial test we check the drone passed on the marker's required `side`
 // (left|right). Wrong side = no credit (the gate isn't advanced).
 
-import { isTurnMarker, normalizeSide, leftVector } from './gate-types.js';
+import { isTurnMarker, normalizeSide, leftVector, gateNormal } from './gate-types.js';
 
 /// How far past the major radius still counts as flying "through" the ring,
 /// as a fraction of radius_m. Real gates have a tube; clipping the edge is a
@@ -34,9 +34,12 @@ const RING_SLACK = 0.15;
 /// design (a turn marker is a soft constraint, not a tight ring).
 const MARKER_PASS_RADIUS_M = 12;
 
-/// Build the per-gate axis (flight-through direction) once from yaw.
+/// Build the per-gate axis (flight-through direction) once from the gate's FULL
+/// orientation — yaw and pitch (a banked / dive / launch gate tilts its plane).
+/// Roll about the forward axis leaves the normal unchanged, so it isn't a factor
+/// here (see gateNormal). A yaw-only legacy gate yields the old (sin,cos,0) axis.
 function gateAxis(gate) {
-  return [Math.sin(gate.yaw_rad), Math.cos(gate.yaw_rad), 0];
+  return gateNormal(gate);
 }
 
 /// Signed distance of a point from a gate's plane (positive on the +axis side).

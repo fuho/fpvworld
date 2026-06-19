@@ -65,6 +65,10 @@ export function cloneGates(gates) {
     if (g.type !== undefined) out.type = g.type;
     if (g.side !== undefined) out.side = g.side;
     if (g.tag !== undefined) out.tag = g.tag;
+    // Banked/tilted orientation (P6): only carried when non-zero so legacy
+    // yaw-only courses round-trip byte-identically.
+    if (Number.isFinite(g.roll_rad) && g.roll_rad !== 0) out.roll_rad = g.roll_rad;
+    if (Number.isFinite(g.pitch_rad) && g.pitch_rad !== 0) out.pitch_rad = g.pitch_rad;
     return out;
   });
 }
@@ -163,6 +167,10 @@ export function deserializeCourse(obj) {
     // Turn markers carry a normalized pass-side; fly-through gates never do.
     if (isTurnMarker(out)) out.side = normalizeSide(g.side);
     if (typeof g.tag === 'string') out.tag = g.tag;
+    // Banked/tilted orientation (P6); only kept when non-zero so a pre-P6 course
+    // (no roll/pitch fields) deserializes to the identical flat gate.
+    if (Number.isFinite(g.roll_rad) && g.roll_rad !== 0) out.roll_rad = g.roll_rad;
+    if (Number.isFinite(g.pitch_rad) && g.pitch_rad !== 0) out.pitch_rad = g.pitch_rad;
     return out;
   });
   return { name: String(obj.name || '').trim(), gates };
@@ -260,6 +268,7 @@ let selected = -1; // index into gates, or -1
 const SPAWN_AHEAD_M = 8;
 const NUDGE_M = 1; // arrow-button translate step
 const YAW_STEP_RAD = Math.PI / 12; // 15° per rotate click
+const TILT_STEP_RAD = Math.PI / 12; // 15° per roll/pitch (bank/dive) click
 
 export function initGateEditor(sim, renderer) {
   ctx = { sim, renderer };
@@ -473,8 +482,12 @@ function renderEditRow() {
       <button class="ge-nudge" data-d="y+">N+</button>
       <button class="ge-nudge" data-d="z-">Down</button>
       <button class="ge-nudge" data-d="z+">Up</button>
-      <button class="ge-rot" data-d="-">⟲</button>
-      <button class="ge-rot" data-d="+">⟳</button>
+      <button class="ge-rot" data-d="-" title="Yaw left">⟲</button>
+      <button class="ge-rot" data-d="+" title="Yaw right">⟳</button>
+      <button class="ge-roll" data-d="-" title="Bank left (roll)">Roll-</button>
+      <button class="ge-roll" data-d="+" title="Bank right (roll)">Roll+</button>
+      <button class="ge-pitch" data-d="-" title="Dive (tilt opening down)">Dive</button>
+      <button class="ge-pitch" data-d="+" title="Launch (tilt opening up)">Launch</button>
     </div>`;
 }
 
@@ -533,6 +546,24 @@ function wireEvents() {
       const g = gates[selected];
       const yaw = g.yaw_rad + (el.dataset.d === '+' ? YAW_STEP_RAD : -YAW_STEP_RAD);
       gates = updateGate(gates, selected, { yaw_rad: yaw });
+      applyAndRender();
+    });
+  }
+  for (const el of all('.ge-roll')) {
+    el.addEventListener('click', () => {
+      const g = gates[selected];
+      const step = el.dataset.d === '+' ? TILT_STEP_RAD : -TILT_STEP_RAD;
+      const roll_rad = (Number.isFinite(g.roll_rad) ? g.roll_rad : 0) + step;
+      gates = updateGate(gates, selected, { roll_rad });
+      applyAndRender();
+    });
+  }
+  for (const el of all('.ge-pitch')) {
+    el.addEventListener('click', () => {
+      const g = gates[selected];
+      const step = el.dataset.d === '+' ? TILT_STEP_RAD : -TILT_STEP_RAD;
+      const pitch_rad = (Number.isFinite(g.pitch_rad) ? g.pitch_rad : 0) + step;
+      gates = updateGate(gates, selected, { pitch_rad });
       applyAndRender();
     });
   }
