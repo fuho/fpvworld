@@ -11,7 +11,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 
 ## Open (top = build next)
 
-### [P1] Per-drone "racing line" coach replays  [ ]
+### [P1] Per-drone "racing line" coach replays  [x] SHIPPED dev 81b43da (2026-06-19) — live-verified coach ghost + lap-delta wired via ROLE_ACTIONS toggleRacingLine
 - value:   pilot can watch the optimal line for the current track on their own drone and chase it
 - why now: racing-line analyzer + ghost/replay already exist; this composes them into a coach
 - size:    M
@@ -35,7 +35,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    amplitude calibration on placeholder motor coefficients — may need per-drone scaling pass; the cinewhoop gyro-delay fix must be flight-tested first or this compounds an unvalidated feel change
 - source:  docs/research/realism-gap/09-roadmap.md Epic 1 (build-ready spec); realism-epics-plan memory; VelociDrone parity gap
 
-### [P4] Live per-gate sector splits vs personal best on the race HUD  [ ]
+### [P4] Live per-gate sector splits vs personal best on the race HUD  [x] SHIPPED dev db6c936 (2026-06-19) — green/purple sector delta, live-verified
 - value:   pilot sees green/purple "faster/slower than my best" per split in real time, the same delta-T feedback every racing sim and real race series provides
 - why now: computeSectors() + updateSectorHud() already exist and accept a bestSplits arg; main.js passes snap.lastSplits (last lap) instead of PB splits — it is a one-liner wiring fix plus a color pass on the HUD renderer
 - size:    S
@@ -75,7 +75,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    sample-buffer size of a shared blob (mitigated by existing 600-sample leaderboard decimation); cross-drone fairness — gate the gap meter on same-drone-class or just label the rival's drone
 - source:  repo (ghost.js leaderboard-ghost path + course-store share strings already shipped) + genre norm (VelociDrone/Liftoff "ghost racing" + leaderboard-ghost downloads are the core retention loop); fpv-sim-project-state offline-only gap
 
-### [P9] Elimination & Pursuit race rulesets (last-place-cut and chase modes)  [ ]
+### [P9] Elimination & Pursuit race rulesets (last-place-cut and chase modes)  [!] REWORK — branch auto/p9-elim-pursuit RED/false-green (2026-06-19): modes not in MODE_OPTIONS, consumers read snapshot fields prod never sets, 35 tests over dead unreachable pure funcs. Needs course-picker + snapshot + opponent-source wiring (depends on a real multi-ghost slot) to be reachable.
 - value:   pilot gets DRL/MultiGP-style high-drama formats — Elimination (the back-marker is cut every lap until one survivor) and Pursuit (you and a rival ghost start on opposite sides and the race ends when one laps the other) — instead of only flat time-trial / N-laps
 - why now: RaceMode currently has exactly three modes (TIME_TRIAL, N_LAPS, GATE_RUSH in race-modes.js); the RaceMode enum + createModeConfig + checkRaceFinish are a clean extension point, the countdown/start state machine (race-start.js) and per-gate progress tracking (race.js) already feed everything these rules need; pairs naturally with P8's rival ghost to make Pursuit real without networking
 - size:    M
@@ -83,7 +83,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    Elimination needs multiple simultaneous ghost opponents (depends on P8's multi-ghost render slot landing first); pacing/cut-interval balance needs a feel pass
 - source:  repo (race-modes.js RaceMode has only 3 modes; checkRaceFinish is the hook) + real event norm (DRL Elimination heats, MultiGP head-to-head brackets); genre norm (Liftoff multiplayer modes)
 
-### [P10] "Azores Circuit" career campaign — string challenges into an unlock ladder  [ ]
+### [P10] "Azores Circuit" career campaign — string challenges into an unlock ladder  [x] SHIPPED dev 2a63af0 (2026-06-19) — career-campaign variant won de-dup (keys by course.name so stages clear); auto/p10-azores-campaign loser deleted
 - value:   pilot gets a single guided through-line: a named campaign of ~12 stages (training drills → bundled tracks → boss time-targets) that unlock in sequence and award medals + a reward drone/tune at milestones, so there is a reason to keep flying beyond one-off races
 - why now: every ingredient is shipped but unconnected — DRILL_STAGES + getDrillSequenceStatus unlock-ladder logic (training.js), medalFor/nextTierDelta tiers (training-medals.js), BUNDLED_CHALLENGES with gold/silver/bronze tiers, and player-profile career records all exist; a campaign is a thin orchestration layer (an ordered manifest + a progress screen) over assets that already enforce locked/next/completed status; turns scattered content into a retention spine
 - size:    L
@@ -91,7 +91,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    scope — must reuse existing unlock + medal logic, not reinvent it; defining fair tier targets per stage is content work; keep it additive so free-fly/standalone race are untouched
 - source:  repo (training.js getDrillSequenceStatus + bundled-challenges tiers + player-profile already model unlock/medal state) + docs/sprint/progression.md + genre norm (DRL Sim career, Liftoff career mode, Uncrashed progression)
 
-### [P11] Freestyle Trickline scoring mode — score flips, rolls, dives and proximity  [ ]
+### [P11] Freestyle Trickline scoring mode — score flips, rolls, dives and proximity  [x] SHIPPED dev 02f1f01 (2026-06-19) — menu toggle + per-frame scorer + HUD/leaderboard, live-verified
 - value:   pilot can fly a timed freestyle run where the sim detects and scores tricks (power loops, rolls, dives, split-S, low passes / proximity) and posts a combo score + replay, giving freestyle pilots a goal the way racers have lap time
 - why now: the sim already has the full state stream this needs — gyro/attitude quaternion, airspeed, altitude-AGL (groundH sampling shipped in Rust), and the replay-recorder/cine-director to auto-capture the run; the genre is half racing, half freestyle and this sim has zero freestyle objective today; "drama over subtlety" memory says lean into the spectacle
 - size:    L

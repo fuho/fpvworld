@@ -9,10 +9,10 @@
 ```
 enabled:             true
 stop_requested:      false
-loop_status:         ACTIVE    # post-reset CEO 1781877899-22641 spawned by heartbeat; claimed expired lease; recovering surviving auto/* branches under new scoped-gate economics
-lease_holder:        1781877899-22641   # claimed @ 16:05 (prev 1781873649-85228 expired 15:50)
-lease_expires_at:    2026-06-19 16:35 CEST   # now+30m; renew at each wave boundary
-window_resets_at:    UNKNOWN   # owner did not state reset time this spawn; track via date, checkpoint conservatively
+loop_status:         IDLE    # CEO 1781877899-22641 completed reconcile batch (4 features merged) then wound down per board 16:20 directive (heartbeat cron killed, owner present). No auto-resume — owner re-triggers next window.
+lease_holder:        -    # released on clean wind-down 2026-06-19 ~16:40
+lease_expires_at:    -
+window_resets_at:    UNKNOWN   # board winding down; daytime-only until durable heartbeat verified (retro P0 #3)
 heartbeat_cron_id:   DELETED 16:20  # killed by board — it billed the full ~250k CEO session every 15m. No auto-resume; owner present + winding down. Overnight would need a SEPARATE minimal-context /schedule haiku, not a cron firing into this session.
 last_heartbeat:      2026-06-19 16:19 CEST   # CEO 1781877899-22641 alive (lease valid to 16:35) — no re-spawn
 last_wave_completed: P6 banked gates merged → dev 5035d8d. SHIPPED this run: P7, P2, P6. P3 closed (already-on-base, test-only, not merged).
