@@ -14,9 +14,10 @@ protocol** below. The loop then runs **until the owner says stop** ("stop autono
 ## Launch protocol (the session that receives the trigger does this, in order)
 1. **Record the window.** Run `date`. Compute `window_resets_at = now + <owner's remaining>`
    (e.g. now + 1h25m). Write the AUTOPILOT STATE block in `LEDGER.md`:
-   `enabled: true`, `stop_requested: false`, `loop_status: IDLE`, `window_resets_at: <ts>`,
-   `last_heartbeat: <ts>`, `last_wave_completed: -`. The "% used" is just a starting hint;
-   pace by wall-clock to reset, not by reading live %.
+   `enabled: true`, `stop_requested: false`, `loop_status: IDLE`, `lease_holder: -`,
+   `lease_expires_at: -`, `window_resets_at: <ts>`, `last_heartbeat: <ts>`,
+   `last_wave_completed: -`. (The CEO claims the lease itself in step 3.) The "% used" is just a
+   starting hint; pace by wall-clock to reset, not by reading live %.
 2. **Arm the heartbeat** (the cross-reset drumbeat). Create a cloud cron via the `/schedule`
    skill (or CronCreate): every 15 minutes, model **haiku**, with the HEARTBEAT PROMPT below.
    This cron is the only thing that survives a multi-hour token-window reset (memory:
@@ -38,19 +39,21 @@ You are the autopilot heartbeat for this FPV-sim repo. Be cheap; do NOT do proje
 2. If enabled:false OR stop_requested:true → update last_heartbeat, do nothing else, exit.
    (If stop_requested:true, also note the loop is stopping.)
 3. Run `date`. Update last_heartbeat.
-4. If loop_status:ACTIVE: check loop_status_at. If it's FRESH (updated within ~25 min) the
-   CEO/CTO is alive and relaying via baton-pass → do nothing, exit. If it's STALE (>~25 min,
-   or empty) the orchestrator died — almost always a window reset killed it mid-turn — so
-   treat it like IDLE and RE-SPAWN (step 5). A crash must never strand the loop.
+4. Check the lease (lease_holder + lease_expires_at):
+   - lease_holder set AND lease_expires_at >= now → a CEO/CTO is alive and holding the baton
+     (it renews every wave/nap) → do nothing, exit.
+   - lease_holder empty OR lease_expires_at < now → no live orchestrator (idle, or one died
+     when a reset killed it mid-turn; its lease has since expired) → RE-SPAWN (step 5).
 5. RE-SPAWN the CEO/CTO: launch one opus agent that adopts docs/auto-loop/CHARTER.md and
-   continues from docs/auto-loop/LEDGER.md. Set loop_status:ACTIVE and bump loop_status_at
-   before spawning. Then exit; do not wait on it.
+   continues from docs/auto-loop/LEDGER.md. Do NOT claim the lease yourself — the CEO claims it
+   on spawn (CHARTER "ON SPAWN — STEP 1"), which also guarantees that if you ever race another
+   spawn, exactly one wins and the other stands down. Then exit; do not wait on it.
 You never pick features, edit code, or run tests yourself. Spawn the CEO/CTO and get out.
 
-(Within a window the CEO/CTO baton-passes to a fresh successor itself at ~25% context, so the
-heartbeat normally just sees a fresh ACTIVE and no-ops. The heartbeat earns its keep at the
-reset boundary: the fires during exhaustion fail cheaply, and the first fire after the window
-refills finds a stale ACTIVE (or IDLE) and re-spawns — that's the cross-reset restart.)
+(Within a window the CEO/CTO baton-passes to a fresh successor itself at ~25% context, handing
+over the lease, so the heartbeat normally just sees a valid lease and no-ops. The heartbeat
+earns its keep at the reset boundary: the fires during exhaustion fail cheaply, and the first
+fire after the window refills finds the lease expired/empty and re-spawns — the cross-reset restart.)
 ```
 
 ## Stop procedure (owner says "stop autonomous work")
@@ -64,8 +67,8 @@ The cron schedule is **server-side and budget-independent**: it fires every 15 m
 not you have tokens. But a fire that lands during exhaustion can't do work — the haiku agent it
 launches hits the usage limit and fails. So the sequence across a reset is:
 - fires during exhaustion → launch fails cheaply, no progress, schedule UNCHANGED;
-- first fire AFTER the window refills → haiku runs, reads the LEDGER, finds loop_status stale-
-  ACTIVE or IDLE, and re-spawns the CEO/CTO (opus). Recovery happens here.
+- first fire AFTER the window refills → haiku runs, reads the LEDGER, finds the lease
+  expired/empty, and re-spawns the CEO/CTO (opus). Recovery happens here.
 The CEO/CTO then RECOVERS from the LEDGER (CHARTER.md "RECOVERY"): it delegates an in-flight-state
 check to a cheap agent and reconciles any half-built wave before continuing — so a mid-wave kill
 doesn't strand or corrupt the loop, and recovery itself doesn't bloat the new CEO's context.

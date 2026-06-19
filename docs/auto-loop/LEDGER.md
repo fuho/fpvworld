@@ -9,8 +9,9 @@
 ```
 enabled:             false
 stop_requested:      false
-loop_status:         IDLE      # ACTIVE while the CEO/CTO is running a turn
-loop_status_at:      -         # date stamp; bumped each wave/nap. Stale ACTIVE = died mid-turn
+loop_status:         IDLE      # ACTIVE while a CEO/CTO holds the baton (human-readable flag)
+lease_holder:        -         # unique id of the CEO instance holding the baton (single-writer)
+lease_expires_at:    -         # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
 window_resets_at:    -         # set at launch from owner's "resets in X"
 heartbeat_cron_id:   -         # set when the 15-min haiku cron is armed; needed to stop
 last_heartbeat:      -
@@ -45,3 +46,10 @@ Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
 - Active worktrees + branches + their status (merged / gated / in-progress):
 - Waves done + commits:
 - Next actions on resume:
+
+## DECISION LOG (the "why" — carries intent across the relay chain)
+Append 1-2 lines per non-obvious strategic call: feature chosen + why (vs alternatives),
+deferrals, abandoned waves + reason, board steers. NOT play-by-play. Keep ~last 12 entries
+here; roll older ones into docs/auto-loop/DECISIONS-ARCHIVE.md (git keeps the full history).
+A freshly-spawned CEO reads this tail to inherit intent, not just status.
+- (none yet)

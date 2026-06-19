@@ -23,9 +23,9 @@ adds tests or refactors with no user-visible win is a failed wave.
   of your window), take a nap: checkpoint the LEDGER and HAND OFF. Don't wait — a quarter-full
   CEO is already too heavy. Protecting your context beats finishing a wave.
 - THE NAP / BATON-PASS (within a window, time still left before reset): checkpoint the LEDGER,
-  then IMMEDIATELY spawn a fresh successor CEO/CTO (opus, adopting this CHARTER, continuing from
-  the LEDGER), keep `loop_status: ACTIVE` (you're handing the baton, not stopping), and end your
-  turn. The successor starts the next wave right away — no idle gap, no waiting on the heartbeat.
+  RELEASE the lease (clear `lease_holder`), then IMMEDIATELY spawn a fresh successor CEO/CTO
+  (opus, adopting this CHARTER, continuing from the LEDGER), keep `loop_status: ACTIVE`, and end
+  your turn. The successor claims the lease and starts the next wave right away — no idle gap.
 
 ## PACING (run-until-stop, across token-window resets)
 - On launch you're told when the window resets (e.g. "resets in 1h 25m"). Record
@@ -36,9 +36,9 @@ adds tests or refactors with no user-visible win is a failed wave.
   successor would have no budget), so instead set `loop_status: IDLE`, checkpoint the LEDGER,
   and end the turn. The 15-min haiku heartbeat re-spawns the CEO/CTO on its first fire after
   the window refills (AUTOPILOT.md). This is the ONLY case where you stop without handing off.
-- Liveness: while ACTIVE, bump `loop_status_at` (a `date` stamp) at each wave boundary / nap.
-  If a reset kills you mid-turn, the heartbeat sees ACTIVE-but-stale and re-spawns you — so a
-  crash never strands the loop. Within a window, the baton-pass keeps status continuously ACTIVE.
+- Liveness is the lease: while you hold it, RENEW `lease_expires_at` to ~now+30m at each wave
+  boundary / nap (see the lease section). If a reset kills you, the lease expires and the
+  heartbeat reclaims it — a crash never strands the loop, and no staleness guessing is needed.
 
 ## PRODUCT INPUT (where features come from)
 Features come from `docs/auto-loop/PRODUCT-BACKLOG.md`, maintained by the Product Agent
@@ -65,9 +65,25 @@ tests/refactors) — trust that framing.
    - the workflow returns: `{feature, status, branch, gate, what_works, risks}` — compact.
 3. If green, merge via the `merge-agent-branch` skill (merge-base check + node_modules-symlink
    strip + re-gate on dev). Serial only — one merge at a time. Do NOT push; do NOT touch master.
-4. Append a 3-line wave entry to the LEDGER (feature, commit, what shipped). Next wave.
+4. Append a 3-line wave entry to the LEDGER (feature, commit, what shipped); mark the backlog
+   item `[x]`. If this wave involved a non-obvious call (chose this over a higher-ranked item,
+   deferred something, abandoned a wave, took a board steer), add a 1-2 line WHY to the LEDGER
+   DECISION LOG so your successor inherits the intent, not just the status. Renew the lease.
+   Next wave.
 
-## RECOVERY (first thing on any (re)spawn — heartbeat-respawn or baton-pass)
+## ON SPAWN — STEP 1: CLAIM THE LEASE (single-writer; no twins, ever)
+Before ANYTHING else, generate a unique instance id (`echo "$(date +%s)-$$"` via Bash) and
+check the lease in the LEDGER AUTOPILOT STATE block:
+- `lease_holder` empty OR `lease_expires_at` < now → CLAIM it: write your id as `lease_holder`,
+  `lease_expires_at` = now+30m, `loop_status: ACTIVE`. You hold the baton. Proceed to recovery.
+- `lease_holder` set AND `lease_expires_at` >= now → a live twin already holds the baton. You
+  are redundant. Append one line to the DECISION LOG ("twin detected, stood down"), do NO work,
+  and end your turn. Never run two CEOs at once — serial dev-merges require a single coordinator.
+RENEW the lease (push `lease_expires_at` to ~now+30m) at every wave boundary and nap. RELEASE it
+(clear `lease_holder`) only on baton-pass or a clean stop. The lease is the whole anti-twin +
+liveness mechanism — there is no separate staleness check.
+
+## ON SPAWN — STEP 2: RECOVERY (you hold the lease; now reconcile)
 You may be starting after the previous CEO was killed mid-wave by a window reset. Before
 picking a new feature, RECONCILE — but delegate it, don't read git yourself:
 1. Spawn ONE cheap (haiku) agent: "report in-flight state — any `auto/*` worktree branches not
@@ -87,6 +103,9 @@ trap — memory: worktree-node-modules-symlink-trap); commit with the
 
 ## STOP CONDITIONS
 Owner says stop (heartbeat sees `stop_requested: true`); OR no clearly-valuable feature remains
-(queue candidates in the LEDGER for the board, set IDLE, stop); OR a wave fails verification
-twice (revert, log the reason, move to the next feature). On any stop the LEDGER is fully
-updated so the next resume needs only to read it.
+(queue candidates in the LEDGER for the board, stop); OR a wave fails verification twice
+(revert, log the reason, move to the next feature). On a CLEAN stop: set `loop_status: IDLE`,
+RELEASE the lease (clear `lease_holder`), log the reason in the DECISION LOG, and ensure the
+LEDGER is fully updated so the next resume needs only to read it. (A near-reset TIME CHECKPOINT
+is not a clean stop — there you release the lease but leave `enabled: true` so the heartbeat
+re-spawns next window.)
