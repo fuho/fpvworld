@@ -61,6 +61,10 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
   // independent of the PB ghost so both can be on screen simultaneously.
   let _coachMesh = null;
   let _coachSrcId = null;
+  // Third ghost slot for the P8 rival ghost (imported shared run). Magenta/pink
+  // so it's visually distinct from the PB ghost (blue) and coach (amber).
+  let _rivalMesh = null;
+  let _rivalSrcId = null;
   const _propGeometryCache = propGeometryCache || new Map();
 
   // -------------------------------------------------------------------------
@@ -157,6 +161,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
       // still-rendered ghost points at (use-after-dispose / vanishing ghost).
       if (_ghostSrcId === id) removeGhostDrone();
       if (_coachSrcId === id) removeCoachGhost();
+      if (_rivalSrcId === id) removeRivalGhost();
       scene.remove(mesh);
       mesh.traverse((child) => {
         // Blade clones reference cache-owned geometry shared across drones.
@@ -295,6 +300,64 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
     _coachSrcId = null;
   }
 
+  // --- Rival ghost (P8) — imported shared run, magenta/pink -------------------
+  // A third translucent ghost slot, coloured distinctly (magenta 0xff44aa) from
+  // the PB ghost (blue 0x44aaff) and the coach ghost (amber 0xffaa22). Driven
+  // by an imported rival run blob (see ghost.js exportRunBlob / importRivalBlob).
+
+  function addRivalGhost(srcId, opacity = 0.32, tint = 0xff44aa) {
+    const src = droneMeshes.get(srcId);
+    if (!src) return false;
+    removeRivalGhost();
+
+    const rival = src.clone(true);
+    rival.traverse((child) => {
+      if (!child.material) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      child.material = mats.map((m) => {
+        const c = m.clone();
+        c.transparent = true;
+        c.opacity = opacity;
+        c.depthWrite = false;
+        if (c.color) c.color.setHex(tint);
+        if (c.emissive) c.emissive.setHex(tint);
+        return c;
+      });
+      child.castShadow = false;
+    });
+    rival.userData = { groundOffset: src.userData.groundOffset || 0 };
+    rival.visible = false;
+    scene.add(rival);
+    _rivalMesh = rival;
+    _rivalSrcId = srcId;
+    return true;
+  }
+
+  function updateRivalPose(pose) {
+    const rival = _rivalMesh;
+    if (!rival || !pose) return;
+    const off = rival.userData.groundOffset || 0;
+    rival.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    _physicsQuatToThree(pose.orientation, rival.quaternion);
+    rival.visible = true;
+  }
+
+  function hasRival() { return !!_rivalMesh; }
+
+  function removeRivalGhost() {
+    const rival = _rivalMesh;
+    if (!rival) return;
+    scene.remove(rival);
+    rival.traverse((child) => {
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) m.dispose();
+      }
+    });
+    _rivalMesh = null;
+    _rivalSrcId = null;
+  }
+
   return {
     addDrone,
     removeDrone,
@@ -306,5 +369,9 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
     removeCoachGhost,
     updateCoachPose,
     hasCoach,
+    addRivalGhost,
+    removeRivalGhost,
+    updateRivalPose,
+    hasRival,
   };
 }

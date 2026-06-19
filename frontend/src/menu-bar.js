@@ -171,6 +171,22 @@ export const MENU = [
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
+    // P8 rival-ghost share/load. onClick avoids a ROLE_ACTIONS entry (same
+    // pattern as P11 Freestyle Trickline). active() lights up while rival is live.
+    { label: 'Ghost: share my run (copy to clipboard)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.shareMyRun(); } },
+    { label: 'Ghost: load rival ghost…',
+      onClick: () => {
+        if (typeof window !== 'undefined' && window.fpvRival) {
+          const blob = window.prompt('Paste rival ghost blob:');
+          if (blob && blob.trim()) window.fpvRival.loadRivalGhost(blob.trim());
+        }
+      },
+      active: () => (typeof window !== 'undefined' && !!window.fpvRival?.playing) },
+    { label: 'Ghost: load pro-line ghost',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.loadCuratedGhost(); } },
+    { label: 'Ghost: remove rival',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.stopRival(); } },
     { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Cinematic capture (last flight)', action: 'cineCapture' },
     // Freestyle Trickline (P11) — scored trick run. onClick avoids a ROLE_ACTIONS

@@ -1213,6 +1213,11 @@ export class Renderer {
   removeCoachGhost()                         { return this._roster.removeCoachGhost(); }
   updateCoachPose(pose)                      { return this._roster.updateCoachPose(pose); }
   hasCoach()                                 { return this._roster.hasCoach(); }
+  // Rival ghost — P8 shared-run ghost (magenta, distinct from PB/coach ghosts).
+  addRivalGhost(srcId, opacity, tint)        { return this._roster.addRivalGhost(srcId, opacity, tint); }
+  removeRivalGhost()                         { return this._roster.removeRivalGhost(); }
+  updateRivalPose(pose)                      { return this._roster.updateRivalPose(pose); }
+  hasRival()                                 { return this._roster.hasRival(); }
 
   updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);

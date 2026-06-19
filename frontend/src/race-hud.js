@@ -53,6 +53,9 @@ let lastCoachUpdateMs = 0;
 // --- P12 ghost-delta HUD state ---
 let hudRowGhostDelta    = null;  // live +/- gap vs the active ghost
 let lastGhostDeltaUpdateMs = 0;
+// --- P8 rival-gap HUD state ---
+let hudRowRivalGap      = null;  // live +/- gap vs the imported rival ghost
+let lastRivalGapUpdateMs = 0;
 
 function ensureEl() {
   if (el) return el;
@@ -109,6 +112,9 @@ function ensureHudRows(node) {
   // P12: ghost-delta row sits BELOW the coach row, ABOVE sectors, so the pilot
   // sees "OPT: ... vs optimal" then "GHOST: +/-..." as a distinct second line.
   hudRowGhostDelta = makeRow('race-hud-ghost-delta');
+  // P8: rival-gap row sits BELOW the P12 ghost-delta row — distinct row/ID so
+  // it never overlaps or clobbers the P12 GHOST row.
+  hudRowRivalGap   = makeRow('race-hud-rival-gap');
   hudRowSectors    = makeRow('race-hud-sectors');
 }
 
@@ -209,8 +215,10 @@ export function resetRaceHud() {
   lastSectorUpdateMs = 0;
   lastCoachUpdateMs = 0;
   lastGhostDeltaUpdateMs = 0;
+  lastRivalGapUpdateMs = 0;
   if (hudRowCoach) hudRowCoach.style.display = 'none';
   if (hudRowGhostDelta) hudRowGhostDelta.style.display = 'none';
+  if (hudRowRivalGap) hudRowRivalGap.style.display = 'none';
 }
 
 /// Hide the prominent progress badge and the next-gate chevron (e.g. when a
@@ -569,4 +577,92 @@ export function updateGhostDelta(deltaMs, nowMs) {
     `GHOST: <span style="color:${color}">${_escHtml(formatted)}</span>` +
     ` <span style="color:#88ccff;font-size:10px">vs ghost</span>`;
   hudRowGhostDelta.style.display = '';
+}
+
+// ---------------------------------------------------------------------------
+// P8 — Live rival-gap ticker
+// ---------------------------------------------------------------------------
+//
+// Sign convention: IDENTICAL to P12 (computeGhostDeltaMs) so the two rows are
+// consistent. Positive = pilot is BEHIND the rival (red "+"), negative = AHEAD
+// (green "−"). Row id = 'race-hud-rival-gap', label = 'RIVAL'.
+//
+// computeRivalGapMs is a re-export of the same spatial-closest algorithm used
+// by computeGhostDeltaMs; it is separate so it can be imported and tested
+// independently (and to make the P8 seam clear in main.js).
+
+/**
+ * Compute a signed live gap (ms) between the pilot's current position and the
+ * equivalent point in the rival's recorded run.
+ *
+ * Sign convention (same as computeGhostDeltaMs):
+ *   positive → pilot BEHIND rival (red "+")
+ *   negative → pilot AHEAD of rival (green "−")
+ *
+ * Pure function — no DOM, no side-effects; vitest-safe.
+ *
+ * @param {Array}  rivalSamples   — RivalGhostController.playRun ({t, position} each)
+ * @param {{x,y,z}} pilotPos     — pilot's current world position (physics frame)
+ * @param {number} pilotElapsedS — pilot's current lap elapsed time (seconds)
+ * @returns {number|null}
+ */
+export function computeRivalGapMs(rivalSamples, pilotPos, pilotElapsedS) {
+  // Input validation — same guards as computeGhostDeltaMs.
+  if (
+    !rivalSamples || rivalSamples.length < 2 ||
+    !pilotPos ||
+    typeof pilotPos.x !== 'number' || typeof pilotPos.y !== 'number' || typeof pilotPos.z !== 'number' ||
+    !Number.isFinite(pilotElapsedS) || pilotElapsedS < 0
+  ) {
+    return null;
+  }
+
+  // Spatially closest rival sample (same algorithm as P12).
+  let bestIdx = 0;
+  let bestDist2 = Infinity;
+  for (let i = 0; i < rivalSamples.length; i++) {
+    const s = rivalSamples[i];
+    const dx = s.position.x - pilotPos.x;
+    const dy = s.position.y - pilotPos.y;
+    const dz = s.position.z - pilotPos.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestDist2) {
+      bestDist2 = d2;
+      bestIdx = i;
+    }
+  }
+
+  const rivalTimeAtPilotPos = rivalSamples[bestIdx].t;
+  return (pilotElapsedS - rivalTimeAtPilotPos) * 1000;
+}
+
+/**
+ * Show (or hide) the live rival-gap row in the race HUD.
+ *
+ * deltaMs: number — signed gap in milliseconds (same sign as P12's ghost delta).
+ *          Positive = pilot BEHIND rival (red "+"), negative = AHEAD (green "−").
+ *          Or null to hide.
+ * nowMs:   rAF timestamp for the 66 ms throttle guard.
+ */
+export function updateRivalGap(deltaMs, nowMs) {
+  if (nowMs - lastRivalGapUpdateMs < 66) return;
+  lastRivalGapUpdateMs = nowMs;
+
+  const node = ensureEl();
+  ensureHudRows(node);
+
+  if (deltaMs === null || deltaMs === undefined || !Number.isFinite(deltaMs)) {
+    if (hudRowRivalGap) hudRowRivalGap.style.display = 'none';
+    return;
+  }
+
+  const { COLOR_OK, COLOR_CRIT } = getHudColors();
+  const color = deltaMs <= 0 ? COLOR_OK : COLOR_CRIT;
+  const sign = deltaMs >= 0 ? '+' : '';
+  const formatted = `${sign}${formatLapTime(Math.abs(deltaMs))}`;
+
+  hudRowRivalGap.innerHTML =
+    `RIVAL: <span style="color:${color}">${_escHtml(formatted)}</span>` +
+    ` <span style="color:#ff88cc;font-size:10px">vs rival</span>`;
+  hudRowRivalGap.style.display = '';
 }
