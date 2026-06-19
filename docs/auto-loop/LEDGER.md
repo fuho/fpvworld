@@ -14,7 +14,7 @@ lease_holder:        1781873649-85228   # held to reset; expires at 15:50 so the
 lease_expires_at:    2026-06-19 15:50 CEST   # = window_resets_at (note: heartbeat cron 88e3b492 is SESSION-ONLY; overnight resume needs a /schedule cloud cron)
 window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
 heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
-last_heartbeat:      2026-06-19 15:37 CEST
+last_heartbeat:      2026-06-19 15:49 CEST
 last_wave_completed: P6 banked gates merged → dev 5035d8d. SHIPPED this run: P7, P2, P6. P3 closed (already-on-base, test-only, not merged).
 ```
 
