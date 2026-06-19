@@ -9,12 +9,12 @@
 ```
 enabled:             true
 stop_requested:      false
-loop_status:         IDLE      # TIME CHECKPOINT: work wound down, holding lease to the reset boundary so the pre-reset heartbeat does NOT prematurely re-spawn a wave it can't finish
+loop_status:         ACTIVE    # board said "don't waste it" @ 15:40 — running ONE lean batch (P14+P15) under new economics in the final ~10m; lease still held to 15:50 for clean reset
 lease_holder:        1781873649-85228   # held to reset; expires at 15:50 so the FIRST post-reset heartbeat reclaims + re-spawns a fresh CEO on the improved charter
 lease_expires_at:    2026-06-19 15:50 CEST   # = window_resets_at (note: heartbeat cron 88e3b492 is SESSION-ONLY; overnight resume needs a /schedule cloud cron)
 window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
 heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
-last_heartbeat:      2026-06-19 15:20 CEST
+last_heartbeat:      2026-06-19 15:37 CEST
 last_wave_completed: P6 banked gates merged → dev 5035d8d. SHIPPED this run: P7, P2, P6. P3 closed (already-on-base, test-only, not merged).
 ```
 
