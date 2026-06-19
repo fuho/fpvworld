@@ -13,19 +13,21 @@ import { setMotorMasterMuted } from './motor-audio.js';
 import { setAmbientMasterMuted } from './ambient-audio.js';
 import { setWindMasterMuted } from './wind-audio.js';
 import { setCollisionMasterMuted } from './collision-audio.js';
+import { setBatteryCalloutMasterMuted } from './battery-callout.js';
 
 const STORAGE_KEY = 'fpvsim.audioMuted';
 
 let muted = false;
 try { muted = localStorage.getItem(STORAGE_KEY) === 'true'; } catch { /* no storage */ }
 
-// Push the current master-mute state into all three engines. Safe before any
+// Push the current master-mute state into all four engines. Safe before any
 // context is built — the setters just record a flag until the engine starts.
 function apply() {
   setMotorMasterMuted(muted);
   setAmbientMasterMuted(muted);
   setWindMasterMuted(muted);
   setCollisionMasterMuted(muted);
+  setBatteryCalloutMasterMuted(muted);
 }
 
 // Reflect the persisted state into the engines at startup so a saved mute is in

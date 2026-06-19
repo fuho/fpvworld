@@ -2,7 +2,34 @@ import { describe, it, expect } from 'vitest';
 import {
   quatToPitchRoll, mahUsed, batteryFraction, formatTimer,
   throttlePercent, batteryWarning, rssiFromSignal,
+  barColor, BAR_W, BAR_H,
 } from './osd.js';
+
+const COLORS = { COLOR_OK: '#00ff88', COLOR_WARN: '#ffaa00', COLOR_CRIT: '#ff3344' };
+
+describe('barColor', () => {
+  it('is COLOR_OK above 30%', () => {
+    expect(barColor(0.31, COLORS)).toBe(COLORS.COLOR_OK);
+    expect(barColor(1.0, COLORS)).toBe(COLORS.COLOR_OK);
+  });
+  it('is COLOR_WARN between 15% and 30% (inclusive lower boundary)', () => {
+    expect(barColor(0.30, COLORS)).toBe(COLORS.COLOR_WARN);
+    expect(barColor(0.16, COLORS)).toBe(COLORS.COLOR_WARN);
+  });
+  it('is COLOR_CRIT at or below 15%', () => {
+    expect(barColor(0.15, COLORS)).toBe(COLORS.COLOR_CRIT);
+    expect(barColor(0.0, COLORS)).toBe(COLORS.COLOR_CRIT);
+  });
+});
+
+describe('BAR_W / BAR_H constants', () => {
+  it('are positive integers', () => {
+    expect(BAR_W).toBeGreaterThan(0);
+    expect(BAR_H).toBeGreaterThan(0);
+    expect(Number.isInteger(BAR_W)).toBe(true);
+    expect(Number.isInteger(BAR_H)).toBe(true);
+  });
+});
 
 describe('quatToPitchRoll', () => {
   it('returns level for the identity quaternion', () => {

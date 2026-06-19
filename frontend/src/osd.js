@@ -79,9 +79,41 @@ export function rssiFromSignal(signal) {
   return { bars, dbm };
 }
 
+// Capacity bar geometry constants (exported so tests can reference them without
+// magic numbers).
+export const BAR_W = 80;  // logical pixels wide
+export const BAR_H = 8;   // logical pixels tall
+
+// Bar fill color for a given 0..1 fraction — matches batteryWarning thresholds.
+// Green above 30%, amber 15-30%, red below 15%.
+export function barColor(fraction, colors) {
+  if (fraction > 0.30) return colors.COLOR_OK;
+  if (fraction > 0.15) return colors.COLOR_WARN;
+  return colors.COLOR_CRIT;
+}
+
+// Draw the horizontal capacity bar anchored at (x, y) — top-left corner.
+// Exported for testability; relies only on ctx (passed in).
+export function drawCapacityBar(ctx2d, x, y, fraction, colors) {
+  const f = Math.max(0, Math.min(1, fraction));
+  // Background track
+  ctx2d.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx2d.fillRect(x, y, BAR_W, BAR_H);
+  // Fill
+  if (f > 0) {
+    ctx2d.fillStyle = barColor(f, colors);
+    ctx2d.fillRect(x, y, Math.round(BAR_W * f), BAR_H);
+  }
+  // Border — thin 1px outline so it reads over bright backgrounds
+  ctx2d.strokeStyle = 'rgba(0,0,0,0.65)';
+  ctx2d.lineWidth = 1;
+  ctx2d.strokeRect(x + 0.5, y + 0.5, BAR_W - 1, BAR_H - 1);
+}
+
 // --- Live overlay ------------------------------------------------------------
 
 import { getHudColors } from './hud-colors.js';
+import { checkBatteryCallout, resetCallouts } from './battery-callout.js';
 
 let canvas = null;
 let ctx = null;
@@ -239,6 +271,7 @@ export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   // Flight timer: runs from the arm transition, then holds its last value while
   // disarmed so a landing reads as a lap time rather than snapping to zero.
   const isArmed = !!(armed ?? state.armed);
+  const wasArmed = lastArmed;
   if (isArmed && !lastArmed) armStartMs = performance.now();
   lastArmed = isArmed;
   if (isArmed && armStartMs !== null) {
@@ -251,9 +284,15 @@ export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   const cells = battery.cell_count || 1;
   const used = mahUsed(capacity, state.battery_remaining_mah);
   const warn = batteryWarning(state.battery_voltage, cells);
+  const fraction = batteryFraction(state.battery_remaining_mah, capacity);
   const thr = throttlePercent(state.motors, peakRpm);
   peakRpm = thr.peakRpm;
   const { pitch, roll } = quatToPitchRoll(state.orientation);
+
+  // Arm-cycle transition: reset one-shot callout state when the drone is newly
+  // armed (arm edge), and check thresholds every frame while armed.
+  if (isArmed && !wasArmed) resetCallouts();
+  if (isArmed && capacity > 0) checkBatteryCallout(fraction);
 
   // Horizon ladder + crosshair are FPV-only and individually toggleable.
   if (cameraMode === 'fpv') {
@@ -266,7 +305,14 @@ export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   const { COLOR_OK, COLOR_WARN, COLOR_CRIT, COLOR_DIM } = getHudColors();
   const vColor = warn === 'critical' ? COLOR_CRIT : warn === 'low' ? COLOR_WARN : COLOR_OK;
   const vBlink = warn === 'ok' || blinkOn();
-  let by = h - 70;
+  let by = h - 84;
+  // Capacity bar — persistent, full→empty, color-coded green→amber→red.
+  if (capacity > 0) {
+    drawCapacityBar(ctx, 16, by, fraction, { COLOR_OK, COLOR_WARN, COLOR_CRIT });
+    by += BAR_H + 6; // bar height + gap before voltage text
+  } else {
+    by += 14; // keep voltage at a consistent y when no capacity data
+  }
   if (vBlink) label(`${state.battery_voltage.toFixed(2)}V`, 16, by, vColor, 'left', 22);
   by += 22;
   label(`${(state.battery_current_a || 0).toFixed(1)}A  ${(state.battery_voltage * (state.battery_current_a || 0)).toFixed(0)}W`,
