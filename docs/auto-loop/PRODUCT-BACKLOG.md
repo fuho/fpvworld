@@ -19,13 +19,85 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    optimal-line quality on tight technical tracks
 - source:  repo (racing-line.js + replay) + genre norm (VelociDrone track guides)
 
-### [P2] Missed-gate +5s penalty model as a selectable race ruleset  [ ]
+### [P2] Missed-gate +5s penalty model as a selectable race ruleset  [~]
 - value:   pilots can race the real MultiGP-style "skip a gate, take a penalty" rules, not just strict-backtrack
 - why now: helpers already shipped but unwired (see RUN-2026-06-19 ledger m5/m6)
 - size:    S
 - accept:  race setup toggle: strict-backtrack vs +5s-penalty; HUD shows accrued penalty
 - risk:    none major; mostly wiring + UI
 - source:  repo (race-start.js unwired helpers) + MultiGP rules (docs/research/race-design.md)
+
+### [P3] Structured gyro noise — make tuning honest and filters bite  [~]
+- value:   over-tuned PIDs visibly oscillate / "hot-motor"; the filter stack does real work for the first time, so tuning decisions made in the sim transfer to real hardware
+- why now: complete implementation spec exists in docs/research/realism-gap/07-gemini-report-part2-v2.md; imu.rs is the only file to touch; single biggest "feels fake" gap identified in the realism research
+- size:    M
+- accept:  spectrogram shows 4 RPM-keyed motor lines + 180 Hz frame-resonance band; D-term saturates with BF filters off, cleans with them on; vibe_trace harness confirms per-drone noise profile unchanged for cinelog fix
+- risk:    amplitude calibration on placeholder motor coefficients — may need per-drone scaling pass; the cinewhoop gyro-delay fix must be flight-tested first or this compounds an unvalidated feel change
+- source:  docs/research/realism-gap/09-roadmap.md Epic 1 (build-ready spec); realism-epics-plan memory; VelociDrone parity gap
+
+### [P4] Live per-gate sector splits vs personal best on the race HUD  [ ]
+- value:   pilot sees green/purple "faster/slower than my best" per split in real time, the same delta-T feedback every racing sim and real race series provides
+- why now: computeSectors() + updateSectorHud() already exist and accept a bestSplits arg; main.js passes snap.lastSplits (last lap) instead of PB splits — it is a one-liner wiring fix plus a color pass on the HUD renderer
+- size:    S
+- accept:  sector delta vs PB shown in green (faster) or purple (slower) in-flight; correct on first lap after a PB reset; works in time-trial and multi-lap modes
+- risk:    none major; PB splits already stored in leaderboard entries (pbBefore.splits used at finish-screen but not wired into the live HUD path)
+- source:  repo gap (race-hud.js line 249 accepts deltaMs but main.js feeds last-lap not PB); genre norm (every racing sim: F1, VelociDrone, iRacing)
+
+### [P5] Translational lift + pitch-back in forward flight  [ ]
+- value:   the quad rears its nose up when the pilot stops pushing forward and drops throttle on speed — kills the "on-rails" feel that distinguishes sim from real flight
+- why now: complete lumped model spec in roadmap Epic 3; wind.rs + motor.rs are already per-rotor; no sensor/FC changes needed; ranked #3 feel-gain by the realism research, after gyro noise
+- size:    M
+- accept:  at cruise speed, releasing forward stick produces measurable nose-up pitch-back moment visible on the OSD horizon; altitude-hold throttle drops with horizontal speed; vibe_trace shows no regression on cinelog35_v2
+- risk:    C_H coefficient is a first-guess until validated against real blackbox; may feel too strong/weak on first iteration — needs owner flight-test
+- source:  docs/research/realism-gap/09-roadmap.md Epic 3; fpv-sim-feel-feedback memory ("drama over subtlety"); VelociDrone translational lift parity gap
+
+### [P6] Banked/tilted gate orientation (roll and pitch axes in editor)  [~]
+- value:   course designers can place a gate leaned 45° into a corner turn or angled as a dive/launch gate, matching real FPV venues (e.g. MultiGP Spec gates on berms, DRL banked turns)
+- why now: yaw is fully implemented; GATE_TAGS (tower/dive/launch/ground) exist as descriptive metadata but have no geometric effect; the gate-mesh-factory and editor already handle per-gate transforms — adding roll_rad/pitch_rad to the schema is the minimal delta
+- size:    S
+- accept:  gate editor exposes roll ± step buttons; banked gates render tilted in the scene; crossing detection uses the gate's full orientation plane; bundled tracks can include at least one banked gate
+- risk:    crossing-plane math must stay consistent with the existing plane-crossing scorer — the main risk is a subtle normal-vector sign flip
+- source:  repo (gate-types.js GATE_TAGS comment: "orientation/elevation variants... not yet used in layouts"); real FPV venue norm (banked gates ubiquitous in MultiGP/DRL)
+
+### [P7] Pack-level battery endurance bar + low-voltage voice callout  [~]
+- value:   pilot sees a persistent mAh-remaining bar and hears a short spoken "20%" / "10%" / "LAND NOW" alert, matching real FPV OSD behavior and preventing surprise motor-cut mid-flight
+- why now: battery.rs models full LiPo OCV curve + sag; OSD already shows voltage + current numerically but has no bar and no audio alert — the data is live, the hook is missing; collision-audio.js and audio-master.js show the pattern for one-shot audio events
+- size:    S
+- accept:  OSD shows a horizontal capacity bar (full→empty color-coded); spoken/synthesized alert fires once each at 20% and 10% capacity; alert respects master mute; works across all 11 drones with correct cell counts
+- risk:    Web Speech API availability (Safari/Firefox partial) — fallback to a beep tone is trivial
+- source:  fpv-sim-feel-feedback memory (drama/realism); real FPV norm (every Betaflight OSD has this); repo gap (osd.js batteryWarning() color-codes voltage but no bar/audio alert exists)
+
+### [P8] Async ghost battles — race shared leaderboard ghosts from other pilots  [ ]
+- value:   pilot can import a friend's (or a curated "dev/pro") run on the same course and race head-to-head against their translucent ghost, with a live gap meter, instead of only chasing their own PB
+- why now: the entire engine is built — ghost.js already records/plays leaderboard ghosts (poseFromState/sampleAt, LEADERBOARD_GHOST_MAX_SAMPLES) keyed per-course, and course-export-import share strings shipped (docs/sprint/challenges.md #5); the only missing piece is a ghost export/import share-blob + a second ghost render slot, turning the existing single self-ghost into a rival; this is THE social hook every FPV sim has and the one thing a single-player offline sim structurally lacks
+- size:    M
+- accept:  "Share my run" exports a compact ghost blob (course id + samples) to clipboard/file; "Load rival ghost" imports one and renders it alongside the self-ghost in a distinct color; live HUD gap meter (+/- seconds vs rival at current track position); ship 2-3 curated "pro line" ghosts on bundled tracks so the feature is non-empty on first use
+- risk:    sample-buffer size of a shared blob (mitigated by existing 600-sample leaderboard decimation); cross-drone fairness — gate the gap meter on same-drone-class or just label the rival's drone
+- source:  repo (ghost.js leaderboard-ghost path + course-store share strings already shipped) + genre norm (VelociDrone/Liftoff "ghost racing" + leaderboard-ghost downloads are the core retention loop); fpv-sim-project-state offline-only gap
+
+### [P9] Elimination & Pursuit race rulesets (last-place-cut and chase modes)  [ ]
+- value:   pilot gets DRL/MultiGP-style high-drama formats — Elimination (the back-marker is cut every lap until one survivor) and Pursuit (you and a rival ghost start on opposite sides and the race ends when one laps the other) — instead of only flat time-trial / N-laps
+- why now: RaceMode currently has exactly three modes (TIME_TRIAL, N_LAPS, GATE_RUSH in race-modes.js); the RaceMode enum + createModeConfig + checkRaceFinish are a clean extension point, the countdown/start state machine (race-start.js) and per-gate progress tracking (race.js) already feed everything these rules need; pairs naturally with P8's rival ghost to make Pursuit real without networking
+- size:    M
+- accept:  two new RaceMode entries with createModeConfig params (elimination cut-interval; pursuit catch-distance); HUD shows survivor count / chase gap; Elimination runnable solo vs N ghosts, Pursuit vs one rival ghost; finish/DNF screens report the new outcome ("SURVIVED" / "CAUGHT")
+- risk:    Elimination needs multiple simultaneous ghost opponents (depends on P8's multi-ghost render slot landing first); pacing/cut-interval balance needs a feel pass
+- source:  repo (race-modes.js RaceMode has only 3 modes; checkRaceFinish is the hook) + real event norm (DRL Elimination heats, MultiGP head-to-head brackets); genre norm (Liftoff multiplayer modes)
+
+### [P10] "Azores Circuit" career campaign — string challenges into an unlock ladder  [ ]
+- value:   pilot gets a single guided through-line: a named campaign of ~12 stages (training drills → bundled tracks → boss time-targets) that unlock in sequence and award medals + a reward drone/tune at milestones, so there is a reason to keep flying beyond one-off races
+- why now: every ingredient is shipped but unconnected — DRILL_STAGES + getDrillSequenceStatus unlock-ladder logic (training.js), medalFor/nextTierDelta tiers (training-medals.js), BUNDLED_CHALLENGES with gold/silver/bronze tiers, and player-profile career records all exist; a campaign is a thin orchestration layer (an ordered manifest + a progress screen) over assets that already enforce locked/next/completed status; turns scattered content into a retention spine
+- size:    L
+- accept:  a Campaign screen lists ordered stages with locked/next/done + earned medal per stage, reading the existing player-profile records; clearing a stage to a tier unlocks the next and (at set milestones) unlocks a drone from drone-roster/drone-library; campaign progress persists across sessions; completing the campaign shows a summary
+- risk:    scope — must reuse existing unlock + medal logic, not reinvent it; defining fair tier targets per stage is content work; keep it additive so free-fly/standalone race are untouched
+- source:  repo (training.js getDrillSequenceStatus + bundled-challenges tiers + player-profile already model unlock/medal state) + docs/sprint/progression.md + genre norm (DRL Sim career, Liftoff career mode, Uncrashed progression)
+
+### [P11] Freestyle Trickline scoring mode — score flips, rolls, dives and proximity  [ ]
+- value:   pilot can fly a timed freestyle run where the sim detects and scores tricks (power loops, rolls, dives, split-S, low passes / proximity) and posts a combo score + replay, giving freestyle pilots a goal the way racers have lap time
+- why now: the sim already has the full state stream this needs — gyro/attitude quaternion, airspeed, altitude-AGL (groundH sampling shipped in Rust), and the replay-recorder/cine-director to auto-capture the run; the genre is half racing, half freestyle and this sim has zero freestyle objective today; "drama over subtlety" memory says lean into the spectacle
+- size:    L
+- accept:  a Freestyle mode that detects at least 4 trick types from attitude/rate integration (full roll, full flip/loop, dive recovery, sustained low-pass proximity) with a combo multiplier and a run score; on-screen trick callouts as they land; score persisted to a freestyle leaderboard; one-button cine-director capture of the scored run
+- risk:    trick detection from attitude integration is noisy (false positives on tumbles vs intentional rolls) — needs a tuned detector and a feel pass; scoring balance is iterative
+- source:  repo (replay-recorder + cine-director + full attitude/AGL state already available) + genre norm (Liftoff freestyle, DRL freestyle events, real GoPro freestyle bando culture); fpv-sim-feel-feedback "drama over subtlety"
 
 ---
 

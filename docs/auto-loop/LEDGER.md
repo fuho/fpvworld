@@ -7,21 +7,22 @@
 
 ## AUTOPILOT STATE (heartbeat reads/writes this — see AUTOPILOT.md)
 ```
-enabled:             false
+enabled:             true
 stop_requested:      false
-loop_status:         IDLE      # ACTIVE while a CEO/CTO holds the baton (human-readable flag)
-lease_holder:        -         # unique id of the CEO instance holding the baton (single-writer)
-lease_expires_at:    -         # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
-window_resets_at:    -         # set at launch from owner's "resets in X"
-heartbeat_cron_id:   -         # set when the 15-min haiku cron is armed; needed to stop
-last_heartbeat:      -
+loop_status:         ACTIVE    # ACTIVE while a CEO/CTO holds the baton (human-readable flag)
+lease_holder:        1781873649-85228   # unique id of the CEO instance holding the baton (single-writer)
+lease_expires_at:    2026-06-19 15:36 CEST   # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
+window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
+heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
+last_heartbeat:      2026-06-19 15:04 CEST
 last_wave_completed: -
 ```
 
-## STATUS: IDLE — no run in flight
+## STATUS: ACTIVE — run "feature-waves-2026-06-19b" in flight
+Started 2026-06-19 14:53 CEST, short window (resets 15:50). Feature-biased. Start SHA `25d3503`.
 Last closed run: **race overhaul + cinewhoop fix**, 2026-06-19 → `docs/auto-loop/RUN-2026-06-19-race-overhaul.md`.
 Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
-`dev` is far ahead of `master` (v0.9.0) and unpushed (owner pushes). Don't start a run without a fresh task.
+`dev` is far ahead of `master` (v0.9.0) and unpushed (owner pushes).
 
 ## Standing constraints (always)
 - NEVER touch the root checkout's working files except intentional `dev` merges; NEVER
@@ -41,15 +42,29 @@ Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
 6 cinelog35_v2 · 7 evoque_f6 · 8 ft5_mkii · 9 helion10 · (10 nazgul5_v3 · 11 toothpick_3in)
 
 ## When a run is in flight, track here:
-- Run name / start SHA / standing mode (feature-biased vs tests):
-- dev state (HEAD + what it contains):
-- Active worktrees + branches + their status (merged / gated / in-progress):
-- Waves done + commits:
-- Next actions on resume:
+- Run name / start SHA / standing mode: feature-waves-2026-06-19b / `25d3503` / feature-biased
+- dev state (HEAD + what it contains): `25d3503` (v0.10.0 race overhaul + cinewhoop). No merges yet this run.
+- Active worktrees + branches + their status (board pushed for bolder/more @ 15:06 — scaled to 4 waves):
+  - `auto/p2-penalty-ruleset` (../oc_p2_wt) — wave wnnijlmqr build+verify; selectable missed-gate ruleset + HUD penalty (files: race-start/race/race-hud/setup)
+  - `auto/p7-battery-osd` (../oc_p7_wt) — wave wevs889md build+verify; OSD capacity bar + low-volt voice (files: osd/audio)
+  - `auto/p6-banked-gates` (../oc_p6_wt) — wave w4a8zb4xw opus build + DUAL adversarial verify; roll/pitch gate orientation + crossing-plane math (files: gate-types/editor/scorer)
+  - `auto/p3-gyro-noise` (../oc_p3_wt) — wave wv7bo32jw opus build + physics-fingerprint; structured gyro noise in imu.rs. ⚠ HELD — do NOT auto-merge even if GREEN (unvalidated global feel change, compounds open cinewhoop caveat; owner must flight-test).
+  - All four touch DISJOINT files → P2/P7/P6 merge cleanly in series. P3 held.
+- Product passes: w3nhhjkq5 done (P3-P7 added); w9o9l94ox bold L-bets (P8+) in flight.
+- Waves done + commits: none merged yet
+- Next actions on resume: merge GREEN P2/P7/P6 serially via merge-agent-branch (re-gate each on dev),
+  log wave, mark backlog [x]. P3 stays on its branch for owner. GREEN-but-unmerged at 15:50 reset →
+  leave committed for recovery (do NOT discard). If capacity frees with time left: queue P4 (PB
+  sector splits — but it overlaps race-hud.js with P2, so build it only AFTER P2 merges) and P5
+  (translational lift, rust — also feel-risk/hold). Watch for flaky perf/map-doc reds under the
+  high parallelism (re-gate clean once fleet drains).
 
 ## DECISION LOG (the "why" — carries intent across the relay chain)
 Append 1-2 lines per non-obvious strategic call: feature chosen + why (vs alternatives),
 deferrals, abandoned waves + reason, board steers. NOT play-by-play. Keep ~last 12 entries
 here; roll older ones into docs/auto-loop/DECISIONS-ARCHIVE.md (git keeps the full history).
 A freshly-spawned CEO reads this tail to inherit intent, not just status.
-- (none yet)
+- 2026-06-19 14:53 — Launched short (57-min) window. Picked P2 (missed-gate +5s penalty ruleset,
+  S/low-risk, wiring of already-shipped race-start helpers) over top-ranked P1 (racing-line coach,
+  M/risk on optimal-line quality) per PACING: must finish+gate+merge inside the window. P1 stays
+  queued for a fuller window.
