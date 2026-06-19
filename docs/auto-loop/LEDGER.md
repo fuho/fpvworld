@@ -149,3 +149,24 @@ conflict. Serialize anything touching race.js.
   to dev, safe to remove. OWNER CLEANUP PENDING ("clean up" → `git worktree remove` + delete
   merged auto/* branches). The 6 new ../oc_race_wt/* are ACTIVE — do not remove.
 - Run record of the prior sprint: docs/auto-loop/RUN-2026-06-18-wide-sprint.md.
+
+---
+
+## 🏁 RUN CLOSED — 2026-06-19 (final state; this section supersedes "PENDING" notes above)
+The autonomous loop paused ~02:48 and did NOT auto-resume after the token-window reset
+(see memory [[auto-loop-resume-gap]] — ScheduleWakeup maxes at 1h, can't bridge a multi-hour
+reset). Owner resumed manually and closed the run:
+
+- **Punch list B1–B6 + cinewhoop fix:** ALL shipped to `dev` @ `49a11ac` (unpushed at close).
+  vitest 3749 + cargo --lib 255 green, vite build clean, browser-verified (0 bugs), adversarially
+  bug-hunted (4 gameplay bugs found + fixed, waves above). CHANGELOG `[Unreleased]` written.
+- ⚠ **Cinewhoop gyro-delay fix is a GLOBAL FEEL CHANGE, still UNVALIDATED** — pending owner
+  flight-test, may be reverted. Full story: memory [[cinewhoop-vibration-fix]].
+- **Worktree cleanup DONE:** removed all 46 stale worktrees (oc_auto_wt/*, oc_race_wt/*,
+  oc_tuning_*) + their 46 branches — each verified contained in `dev` before deletion. Rescued
+  2 docs-only branches first (commit `99971c4`: docs/tuning/autotune-and-tuning-analysis.md +
+  docs/research/race-design.md). Repo now = root worktree + `dev`/`master` only.
+- **Branch state at close:** origin/dev = `f924707` (owner pushed), local `dev` ahead 1 (the
+  rescue commit, unpushed). No crons existed.
+- **Candidate next work (lower value, owner-driven):** cinelog35/air65 roll-step retune (FEEL),
+  missed-gate +5s wiring, gate-orientation layout variants, refactor large race.js/main.js.
