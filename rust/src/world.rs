@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use glam::{DQuat, DVec3};
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::drone::DroneState;
@@ -14,16 +14,56 @@ const GATE_TANGENTIAL_KEEP: f64 = 0.6;
 const GATE_CRASH_SPEED: f64 = 3.0;
 
 /// A race gate: a torus in the physics frame (x east, y north, z up).
-/// With `yaw_rad = 0` the opening faces +y; the ring lies in the x-z plane,
-/// rotated about world z by `yaw_rad`.
+/// With `yaw_rad = 0` (and pitch/roll 0) the opening faces +y; the ring lies in
+/// the x-z plane. Orientation is the SAME intrinsic yaw→pitch→roll Euler the
+/// frontend uses (gate-types.js `gateNormal` / gate-mesh-factory.js
+/// `applyGateOrientation`): yaw about world +z, then pitch about the gate's
+/// local right axis (tilt the opening up/down), then roll about the forward
+/// axis (bank — leaves the opening normal unchanged but spins the ring frame).
+/// So a banked / dived / launch gate collides exactly as it renders & scores.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Gate {
     pub center: DVec3,
     pub yaw_rad: f64,
+    /// Tilt of the opening up (+) / down (−) about the gate's local right axis.
+    /// Defaults to 0 so legacy yaw-only gates (and older serialized data)
+    /// deserialize unchanged.
+    #[serde(default)]
+    pub pitch_rad: f64,
+    /// Bank about the forward (opening) axis. Defaults to 0.
+    #[serde(default)]
+    pub roll_rad: f64,
     /// Major radius: gate center to the middle of the tube.
     pub radius_m: f64,
     /// Minor radius: thickness of the tube itself.
     pub tube_radius_m: f64,
+}
+
+impl Gate {
+    /// The gate's orthonormal frame in the physics frame, built with the same
+    /// intrinsic yaw→pitch→roll convention as the renderer/scorer:
+    /// returns (right, up, forward) where `forward` is the opening normal and
+    /// the ring lies in the plane spanned by (right, up).
+    fn basis(&self) -> (DVec3, DVec3, DVec3) {
+        let (sy, cy) = (self.yaw_rad.sin(), self.yaw_rad.cos());
+        // After yaw: forward=(sy,cy,0), right=(cy,-sy,0), up=(0,0,1).
+        let mut f = DVec3::new(sy, cy, 0.0);
+        let mut r = DVec3::new(cy, -sy, 0.0);
+        let mut u = DVec3::new(0.0, 0.0, 1.0);
+        // Pitch about the local right axis r.
+        let (sp, cp) = (self.pitch_rad.sin(), self.pitch_rad.cos());
+        let nf = f * cp + u * sp;
+        let nu = -f * sp + u * cp;
+        f = nf;
+        u = nu;
+        // Roll about the (tilted) forward axis f; forward is unchanged.
+        let (sr, cr) = (self.roll_rad.sin(), self.roll_rad.cos());
+        let nr = r * cr + u * sr;
+        let nu2 = -r * sr + u * cr;
+        r = nr;
+        u = nu2;
+        (r, u, f)
+    }
 }
 
 // The world is an island: a gentle spawn meadow, rolling fBm hills lifted a
@@ -454,7 +494,7 @@ impl World {
                     + radius_m
                     + tube_radius_m
                     + GATE_GROUND_CLEARANCE_M;
-                Gate { center: DVec3::new(x, y, z), yaw_rad, radius_m, tube_radius_m }
+                Gate { center: DVec3::new(x, y, z), yaw_rad, pitch_rad: 0.0, roll_rad: 0.0, radius_m, tube_radius_m }
             })
             .collect();
 
@@ -466,6 +506,14 @@ impl World {
         }
     }
 
+    /// Replace the world's collidable gates (e.g. when a custom race course is
+    /// armed). `resolve_collisions` reads `self.gates` every step, so swapping
+    /// the list is all it takes for the new course's frames to physically
+    /// collide. Pass an empty Vec to clear (no gate physics) when a race ends.
+    pub fn set_gates(&mut self, gates: Vec<Gate>) {
+        self.gates = gates;
+    }
+
     /// Resolve collisions between a drone (a sphere of `drone_radius`) and
     /// every gate tube: push out of penetration, bounce the normal velocity,
     /// scrub the tangential one. Returns true when the hit was hard enough
@@ -473,30 +521,39 @@ impl World {
     pub fn resolve_collisions(&self, state: &mut DroneState, drone_radius: f64) -> bool {
         let mut crashed = false;
         for gate in &self.gates {
-            let rot = DQuat::from_rotation_z(gate.yaw_rad);
-            let p = rot.inverse() * (state.position - gate.center);
+            // Gate frame: the ring lies in the plane spanned by (right, up); the
+            // opening normal is `fwd`. Working in this basis lets a banked /
+            // pitched / rolled gate collide exactly as it renders. A yaw-only
+            // gate reduces to right=local-x, up=local-z (was the old x-z plane).
+            let (right, up, _fwd) = gate.basis();
+            let offset = state.position - gate.center;
+            // In-plane coordinates (along right and up) and the out-of-plane
+            // (axial) coordinate.
+            let a = offset.dot(right);
+            let b = offset.dot(up);
 
-            // Closest point on the ring circle (local x-z plane).
-            let ring_dist = (p.x * p.x + p.z * p.z).sqrt();
-            let radial = if ring_dist > 1e-9 {
-                DVec3::new(p.x / ring_dist, 0.0, p.z / ring_dist)
+            // Closest point on the ring circle: project the in-plane offset onto
+            // the ring of radius `radius_m`.
+            let ring_dist = (a * a + b * b).sqrt();
+            let (ar, br) = if ring_dist > 1e-9 {
+                (a / ring_dist, b / ring_dist)
             } else {
-                DVec3::X
+                (1.0, 0.0) // degenerate dead-center: pick the +right radial
             };
-            let ring_point = radial * gate.radius_m;
-            let to_drone = p - ring_point;
+            let ring_point = gate.center + (right * ar + up * br) * gate.radius_m;
+            let to_drone = state.position - ring_point;
             let dist = to_drone.length();
             let contact_radius = gate.tube_radius_m + drone_radius;
             if dist >= contact_radius {
                 continue;
             }
 
-            // Degenerate center hit: push along the ring's radial direction.
-            let normal = if dist > 1e-9 { to_drone / dist } else { radial };
-            let pushed = ring_point + normal * contact_radius;
-            state.position = gate.center + rot * pushed;
+            // Degenerate center hit: push along the ring's in-plane radial dir.
+            let radial_world = right * ar + up * br;
+            let normal = if dist > 1e-9 { to_drone / dist } else { radial_world };
+            state.position = ring_point + normal * contact_radius;
 
-            let v = rot.inverse() * state.linear_velocity;
+            let v = state.linear_velocity;
             let v_n = v.dot(normal);
             if v_n < 0.0 {
                 if -v_n > GATE_CRASH_SPEED {
@@ -504,7 +561,7 @@ impl World {
                 }
                 let v_t = v - normal * v_n;
                 state.linear_velocity =
-                    rot * (v_t * GATE_TANGENTIAL_KEEP - normal * v_n * GATE_RESTITUTION);
+                    v_t * GATE_TANGENTIAL_KEEP - normal * v_n * GATE_RESTITUTION;
             }
         }
         // God mode: the bounce above still resolves, but the hit never
@@ -532,6 +589,8 @@ mod tests {
             gates: vec![Gate {
                 center: DVec3::new(10.0, 0.0, 3.0),
                 yaw_rad: 0.0, // opening faces +y, ring in the x-z plane
+                pitch_rad: 0.0,
+                roll_rad: 0.0,
                 radius_m: 1.5,
                 tube_radius_m: 0.08,
             }],
@@ -762,6 +821,76 @@ mod tests {
         world.resolve_collisions(&mut state, 0.05);
         let to_ring = state.position - DVec3::new(10.0, 0.0, 4.5);
         assert!((to_ring.length() - 0.13).abs() < 1e-9, "pushed to shell: {to_ring:?}");
+    }
+
+    // BUG-1: a custom race course installed via World::set_gates must collide
+    // exactly like the baked gates (same resolve_collisions path). Fly the
+    // drone into the frame rail and assert it is pushed out, not passed through.
+    #[test]
+    fn test_set_gates_installs_collidable_frames() {
+        let mut world = World::default_track();
+        world.set_gates(vec![Gate {
+            center: DVec3::new(0.0, 0.0, 5.0),
+            yaw_rad: 0.0,
+            pitch_rad: 0.0,
+            roll_rad: 0.0,
+            radius_m: 2.0,
+            tube_radius_m: 0.1,
+        }]);
+        // Sit 5 cm inside the top rail (ring top is at z = 5 + 2 = 7).
+        let mut state = state_at(DVec3::new(0.0, 0.0, 6.95), DVec3::ZERO);
+        world.resolve_collisions(&mut state, 0.05);
+        let to_ring = state.position - DVec3::new(0.0, 0.0, 7.0);
+        assert!(
+            (to_ring.length() - 0.15).abs() < 1e-9,
+            "drone must be pushed onto the rail shell (tube+drone radius), got {to_ring:?}"
+        );
+        // An empty set clears gate physics: nothing collides anywhere.
+        world.set_gates(vec![]);
+        let mut state2 = state_at(DVec3::new(0.0, 0.0, 6.95), DVec3::ZERO);
+        let crashed = world.resolve_collisions(&mut state2, 0.05);
+        assert!(!crashed);
+        assert_eq!(state2.position, DVec3::new(0.0, 0.0, 6.95), "cleared gates must not collide");
+    }
+
+    // BUG-1: a PITCHED gate (opening tilted up) must collide on its tilted rail
+    // and remain passable through its (tilted) open center — the geometry must
+    // honour pitch/roll, not just yaw.
+    #[test]
+    fn test_pitched_gate_collides_on_tilted_rail_and_passes_center() {
+        let mut world = world_with_gate();
+        // 45° pitch up; opening normal tilts from +y toward +z.
+        let pitch = std::f64::consts::FRAC_PI_4;
+        world.gates[0] = Gate {
+            center: DVec3::new(10.0, 0.0, 3.0),
+            yaw_rad: 0.0,
+            pitch_rad: pitch,
+            roll_rad: 0.0,
+            radius_m: 1.5,
+            tube_radius_m: 0.08,
+        };
+        let (right, up, fwd) = world.gates[0].basis();
+        // Sanity: with yaw 0, pitch up, right stays +x, normal tilts up.
+        assert!((right - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9);
+        assert!(fwd.z > 0.0 && fwd.y > 0.0, "pitched-up normal leans toward +z");
+
+        // Place a point just inside the tube at a point ON the tilted ring: the
+        // "up" rail of the ring, center + up*radius, nudged 5 cm inward.
+        let rail = world.gates[0].center + up * 1.5;
+        let mut state = state_at(rail - up * 0.05, DVec3::ZERO);
+        world.resolve_collisions(&mut state, 0.05);
+        let to_rail = state.position - rail;
+        assert!(
+            (to_rail.length() - 0.13).abs() < 1e-9,
+            "pushed onto the tilted rail shell, got {to_rail:?}"
+        );
+
+        // Flying through the (tilted) center along the opening normal is clear.
+        let mut center_state = state_at(world.gates[0].center, fwd * 5.0);
+        let crashed = world.resolve_collisions(&mut center_state, 0.05);
+        assert!(!crashed);
+        assert_eq!(center_state.position, world.gates[0].center, "open center stays passable");
+        assert_eq!(center_state.linear_velocity, fwd * 5.0);
     }
 
     // -----------------------------------------------------------------------

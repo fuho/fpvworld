@@ -340,6 +340,32 @@ export class WasmSimulation {
         }
     }
     /**
+     * Install the collidable gates for an armed race course so the drone bounces
+     * off the frames (the open center stays passable — gates are tori). Reuses
+     * the SAME gate-physics path as the baked world gates: `World::set_gates`
+     * swaps `world.gates`, which `World::resolve_collisions` reads every step.
+     *
+     * `json` is a JSON array of gates matching `world::Gate`:
+     *   `[{ center:[x,y,z], yaw_rad, pitch_rad?, roll_rad?, radius_m,
+     *      tube_radius_m }, ...]`
+     * `pitch_rad`/`roll_rad` are optional (default 0), so a flat yaw-only course
+     * works unchanged and a banked/tilted gate collides as it renders.
+     *
+     * Pass an empty array (`[]`) to clear gate physics when the race ends.
+     * Returns the number of gates installed.
+     * @param {string} json
+     * @returns {number}
+     */
+    set_gates(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmsimulation_set_gates(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * God mode: the drone never crashes or impact-disarms and its battery
      * state of charge is frozen (voltage sag from current still applies).
      * @param {number} drone_id

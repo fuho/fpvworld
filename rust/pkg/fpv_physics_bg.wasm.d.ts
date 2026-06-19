@@ -32,6 +32,7 @@ export const wasmsimulation_set_controller_input: (a: number, b: number, c: numb
 export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
 export const wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const wasmsimulation_set_drone_yaw: (a: number, b: number, c: number) => [number, number];
+export const wasmsimulation_set_gates: (a: number, b: number, c: number) => [number, number, number];
 export const wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
 export const wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number) => [number, number];
 export const wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];

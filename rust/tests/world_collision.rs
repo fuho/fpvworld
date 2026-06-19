@@ -153,6 +153,7 @@ fn test_far_from_gate_is_untouched() {
     let world = world_with_gate(Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     });
@@ -171,6 +172,7 @@ fn test_pushed_out_to_contact_shell() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0, // ring in x-z plane, top of ring at z = 3 + radius
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -194,6 +196,7 @@ fn test_slow_normal_hit_bounces_no_crash() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -213,6 +216,7 @@ fn test_fast_normal_hit_crashes_and_loses_energy() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -233,6 +237,7 @@ fn test_god_mode_suppresses_crash_but_still_bounces() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -255,6 +260,7 @@ fn test_tangential_scrape_keeps_most_speed() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -278,6 +284,7 @@ fn test_yawed_gate_resolves_in_world_frame() {
     let gate = Gate {
         center: DVec3::new(5.0, 5.0, 3.0),
         yaw_rad: std::f64::consts::FRAC_PI_2,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };
@@ -298,6 +305,7 @@ fn test_outbound_velocity_not_reflected() {
     let gate = Gate {
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
+        pitch_rad: 0.0, roll_rad: 0.0,
         radius_m: 1.5,
         tube_radius_m: 0.08,
     };

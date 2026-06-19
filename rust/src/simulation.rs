@@ -172,6 +172,14 @@ impl Simulation {
         }
     }
 
+    /// Replace the world's collidable gates (the armed race course). The gates
+    /// live on `self.world` and are read by `World::resolve_collisions` each
+    /// step — which the per-drone step already calls — so no per-drone fan-out
+    /// is needed. Pass an empty Vec to clear gate physics when a race ends.
+    pub fn set_gates(&mut self, gates: Vec<crate::world::Gate>) {
+        self.world.set_gates(gates);
+    }
+
     /// Install the static world colliders (procedural assets from the
     /// frontend layout) and hand them to every live drone engine.
     pub fn set_world_colliders(&mut self, shapes: Vec<crate::colliders::ColliderShape>) {
@@ -847,6 +855,26 @@ mod tests {
         // Drone falls; no panic, no NaN in position.
         let pos = sim.get_drone(id).unwrap().get_state().position;
         assert!(pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite());
+    }
+
+    #[test]
+    fn test_set_gates_replaces_world_gates() {
+        // Simulation::set_gates must swap the world's collidable gates so a
+        // stepping drone actually hits the new course. Install ONE gate and
+        // confirm it landed on the world; clearing leaves none.
+        let mut sim = Simulation::new();
+        sim.set_gates(vec![crate::world::Gate {
+            center: glam::DVec3::new(0.0, 0.0, 5.0),
+            yaw_rad: 0.0,
+            pitch_rad: 0.0,
+            roll_rad: 0.0,
+            radius_m: 2.0,
+            tube_radius_m: 0.1,
+        }]);
+        assert_eq!(sim.world().gates.len(), 1);
+        assert_eq!(sim.world().gates[0].center, glam::DVec3::new(0.0, 0.0, 5.0));
+        sim.set_gates(vec![]);
+        assert_eq!(sim.world().gates.len(), 0, "empty set clears gate physics");
     }
 
     #[test]

@@ -101,10 +101,15 @@ export function checkRaceFinish(snap, modeConfig) {
       return null;
 
     case RaceMode.GATE_RUSH:
-      // One full pass through all gates: lapCount >= 1 (at least one lap
-      // completed) and nextGate === 0 (finish line re-armed, about to start
-      // lap 2 — we're done before they do).
-      if (snap.lapCount >= 1 && snap.nextGate === 0) {
+      // One full pass through all gates = done. The tracker increments
+      // `lapCount` the instant the final (finish) gate is crossed, so
+      // `lapCount >= 1` is exactly "completed a full lap" and is the whole
+      // condition. (The old extra `nextGate === 0` guard could never be true on
+      // any multi-gate course: RaceTracker.update rolls `nextGate` to 1 — not
+      // 0 — when it rearms after a finish, so GATE_RUSH never finished. The
+      // unit test that "passed" used a hand-built snapshot {lapCount:1,
+      // nextGate:0} the real tracker never produces — a false green.)
+      if (snap.lapCount >= 1) {
         return { reason: 'gate rush complete' };
       }
       return null;

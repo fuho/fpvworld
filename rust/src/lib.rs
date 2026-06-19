@@ -366,6 +366,27 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&format!("Failed to serialize gates: {}", e)))
     }
 
+    /// Install the collidable gates for an armed race course so the drone bounces
+    /// off the frames (the open center stays passable — gates are tori). Reuses
+    /// the SAME gate-physics path as the baked world gates: `World::set_gates`
+    /// swaps `world.gates`, which `World::resolve_collisions` reads every step.
+    ///
+    /// `json` is a JSON array of gates matching `world::Gate`:
+    ///   `[{ center:[x,y,z], yaw_rad, pitch_rad?, roll_rad?, radius_m,
+    ///      tube_radius_m }, ...]`
+    /// `pitch_rad`/`roll_rad` are optional (default 0), so a flat yaw-only course
+    /// works unchanged and a banked/tilted gate collides as it renders.
+    ///
+    /// Pass an empty array (`[]`) to clear gate physics when the race ends.
+    /// Returns the number of gates installed.
+    pub fn set_gates(&mut self, json: &str) -> Result<usize, JsError> {
+        let gates: Vec<world::Gate> = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid gate JSON: {}", e)))?;
+        let count = gates.len();
+        self.sim.set_gates(gates);
+        Ok(count)
+    }
+
     /// Terrain heightfield; the renderer displaces its ground mesh from the
     /// same grid the physics grounds against.
     pub fn get_terrain(&self) -> Result<JsValue, JsError> {

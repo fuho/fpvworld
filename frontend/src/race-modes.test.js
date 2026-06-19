@@ -8,6 +8,7 @@ import {
   formatSplitDelta,
   computeSectors,
 } from './race-modes.js';
+import { RaceTracker } from './race.js';
 
 // ---------------------------------------------------------------------------
 // CountdownTimer
@@ -180,19 +181,44 @@ describe('checkRaceFinish — GATE_RUSH', () => {
     expect(checkRaceFinish(snap(0, 3), cfg)).toBe(null);
   });
 
-  it('returns null when lapCount >= 1 but nextGate is not 0 yet (mid-second-lap)', () => {
-    expect(checkRaceFinish(snap(1, 2), cfg)).toBe(null);
-  });
-
-  it('returns a result when lapCount >= 1 and nextGate === 0', () => {
-    const result = checkRaceFinish(snap(1, 0), cfg);
+  it('returns a result once a full lap is complete (lapCount >= 1)', () => {
+    const result = checkRaceFinish(snap(1, 1), cfg);
     expect(result).not.toBe(null);
     expect(typeof result.reason).toBe('string');
   });
 
   it('reason string identifies gate rush', () => {
-    const result = checkRaceFinish(snap(1, 0), cfg);
+    const result = checkRaceFinish(snap(1, 1), cfg);
     expect(result.reason).toContain('gate rush');
+  });
+
+  // REGRESSION (P0 "can't finish ANY race"): the previous condition also
+  // required `snap.nextGate === 0`, but the REAL RaceTracker rolls nextGate to
+  // 1 (not 0) after a finish on any multi-gate course — so GATE_RUSH never
+  // finished. Drive a real tracker through a full lap and assert the finish
+  // actually fires from the snapshot main.js feeds in. This fails if the
+  // nextGate===0 guard (or any condition the live tracker can't satisfy) returns.
+  it('a real full lap through a multi-gate course triggers the GATE_RUSH finish', () => {
+    const course = [
+      { center: [0, 0, 0], yaw_rad: 0, radius_m: 3, tube_radius_m: 0.1 },
+      { center: [0, 10, 0], yaw_rad: 0, radius_m: 3, tube_radius_m: 0.1 },
+      { center: [0, 20, 0], yaw_rad: 0, radius_m: 3, tube_radius_m: 0.1 },
+    ];
+    const t = new RaceTracker(course, null);
+    const fly = (g, ms) => {
+      t.update([g.center[0], g.center[1] - 0.1, g.center[2]], ms - 1);
+      return t.update([g.center[0], g.center[1] + 0.1, g.center[2]], ms);
+    };
+    fly(course[0], 100); // start lap
+    expect(checkRaceFinish(t.snapshot(100), cfg)).toBe(null);
+    fly(course[1], 200);
+    const ev = fly(course[2], 300); // cross the finish gate
+    expect(ev.lapCompleted).toBe(true);
+    const snapAfter = t.snapshot(300);
+    // The real tracker rearms to nextGate 1 here, NOT 0 — the bug's heart.
+    expect(snapAfter.nextGate).not.toBe(0);
+    expect(snapAfter.lapCount).toBe(1);
+    expect(checkRaceFinish(snapAfter, cfg)).not.toBe(null);
   });
 });
 
