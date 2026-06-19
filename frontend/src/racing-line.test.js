@@ -6,6 +6,8 @@ import {
   speedProfile,
   colorProfile,
   computeRacingLine,
+  computeOptimalLapMs,
+  coachPoseAt,
 } from './racing-line.js';
 
 // A realistic-ish 5" quad config (subset of frontend/drones/*.json). 4 motors,
@@ -211,5 +213,82 @@ describe('computeRacingLine', () => {
     const whoop = computeRacingLine(squareCourse(), whoopConfig());
     const max = (a) => a.reduce((m, v) => Math.max(m, v), 0);
     expect(max(racer.speed)).toBeGreaterThan(max(whoop.speed));
+  });
+});
+
+describe('computeOptimalLapMs', () => {
+  it('returns 0 for null or degenerate line', () => {
+    expect(computeOptimalLapMs(null)).toBe(0);
+    expect(computeOptimalLapMs({ count: 1, speed: new Float64Array([10]), segLen: new Float64Array([5]) })).toBe(0);
+  });
+
+  it('a faster drone has a shorter optimal lap time than a slow whoop', () => {
+    const racer = computeRacingLine(squareCourse(), racerConfig());
+    const whoop = computeRacingLine(squareCourse(), whoopConfig());
+    expect(computeOptimalLapMs(racer)).toBeLessThan(computeOptimalLapMs(whoop));
+  });
+
+  it('lap time equals sum of segment distances / average speeds', () => {
+    // Two-point path: one segment with known speed. segLen[0] = 10 m,
+    // speed = [5, 5] m/s => time = 10/5 = 2 s = 2000 ms.
+    const line = {
+      count: 2,
+      speed: new Float64Array([5, 5]),
+      segLen: new Float64Array([10, 10]), // second seg wraps (closed loop)
+    };
+    // Both segments are traversed: 10/5 + 10/5 = 4 s => 4000 ms.
+    expect(computeOptimalLapMs(line)).toBeCloseTo(4000, 0);
+  });
+
+  it('returns a positive finite value for the bundled square course', () => {
+    const line = computeRacingLine(squareCourse(), racerConfig());
+    const ms = computeOptimalLapMs(line);
+    expect(ms).toBeGreaterThan(0);
+    expect(Number.isFinite(ms)).toBe(true);
+  });
+});
+
+describe('coachPoseAt', () => {
+  it('returns null for degenerate / null line', () => {
+    expect(coachPoseAt(null, 0)).toBeNull();
+  });
+
+  it('returns a pose with position and orientation', () => {
+    const line = computeRacingLine(squareCourse(), racerConfig());
+    const pose = coachPoseAt(line, 0);
+    expect(pose).not.toBeNull();
+    expect(typeof pose.position.x).toBe('number');
+    expect(typeof pose.orientation.w).toBe('number');
+    // Orientation is a valid unit quaternion.
+    const len = Math.hypot(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
+    expect(len).toBeCloseTo(1, 5);
+  });
+
+  it('wraps past the end of the lap', () => {
+    const line = computeRacingLine(squareCourse(), racerConfig());
+    const lapS = computeOptimalLapMs(line) / 1000;
+    // Pose at t=0 and t=lapS+small should be at approximately the same position
+    // (closed loop, so one full lap wraps back to the start).
+    const p0 = coachPoseAt(line, 0);
+    const p2 = coachPoseAt(line, lapS + 0.001); // just past seam (wrapped)
+    const dx = p0.position.x - p2.position.x;
+    const dy = p0.position.y - p2.position.y;
+    expect(Math.hypot(dx, dy)).toBeLessThan(5); // within 5 m on a 20×20 m course
+
+    // Mid-lap pose should differ substantially from start (the ghost moves).
+    const pMid = coachPoseAt(line, lapS * 0.5);
+    const dx2 = p0.position.x - pMid.position.x;
+    const dy2 = p0.position.y - pMid.position.y;
+    expect(Math.hypot(dx2, dy2)).toBeGreaterThan(5); // at least 5 m from start on 20×20 m course
+  });
+
+  it('memoises the cumulative-time table (_cumTime) across calls', () => {
+    const line = computeRacingLine(squareCourse(), racerConfig());
+    expect(line._cumTime).toBeUndefined(); // not yet computed
+    coachPoseAt(line, 0);
+    expect(line._cumTime).toBeDefined();   // built on first call
+    const ref = line._cumTime;
+    coachPoseAt(line, 1);
+    expect(line._cumTime).toBe(ref);       // same array, not rebuilt
   });
 });

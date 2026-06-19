@@ -44,6 +44,8 @@ let hudRowLast    = null;
 let hudRowBest    = null;
 let hudRowPenalty = null;
 let hudRowSectors = null;
+let hudRowCoach = null;       // "vs OPTIMAL" delta row (racing-line coach)
+let lastCoachUpdateMs = 0;
 
 function ensureEl() {
   if (el) return el;
@@ -96,6 +98,7 @@ function ensureHudRows(node) {
   hudRowLast    = makeRow('race-hud-last');
   hudRowBest    = makeRow('race-hud-best');
   hudRowPenalty = makeRow('race-hud-penalty');
+  hudRowCoach   = makeRow('race-hud-coach');
   hudRowSectors = makeRow('race-hud-sectors');
 }
 
@@ -133,6 +136,8 @@ export function initRaceHud() { ensureEl(); }
 export function resetRaceHud() {
   lastUpdateMs = 0;
   lastSectorUpdateMs = 0;
+  lastCoachUpdateMs = 0;
+  if (hudRowCoach) hudRowCoach.style.display = 'none';
 }
 
 /// Announce a completed lap once (called by main.js when update() reports one).
@@ -294,4 +299,39 @@ export function updateSectorHud(sectors, nowMs) {
       (delta ? ` <span style="color:${deltaColor}">${delta}</span>` : '') +
       '</div>';
   }).join('');
+}
+
+/**
+ * Show (or hide) the current lap delta vs the optimal racing line.
+ *
+ * deltaMs: number (positive = slower than optimal, negative = faster than
+ *          the model — unlikely but possible if the pilot takes a tighter line)
+ *          or null to hide the row (e.g. when no race is running or the coach
+ *          overlay is off).
+ * nowMs:   rAF timestamp for the 66 ms throttle guard.
+ */
+export function updateCoachDelta(deltaMs, nowMs) {
+  if (nowMs - lastCoachUpdateMs < 66) return;
+  lastCoachUpdateMs = nowMs;
+
+  // Ensure ensureHudRows has run (it will have if updateRaceHud fired first,
+  // but defend against a late-arrival call ordering).
+  const node = ensureEl();
+  ensureHudRows(node);
+
+  if (deltaMs === null || deltaMs === undefined || !Number.isFinite(deltaMs)) {
+    if (hudRowCoach) hudRowCoach.style.display = 'none';
+    return;
+  }
+
+  const { COLOR_OK, COLOR_CRIT } = getHudColors();
+  const sign = deltaMs >= 0 ? '+' : '';
+  const formatted = `${sign}${formatLapTime(Math.abs(deltaMs))}`;
+  // Positive delta = slower → red/warn; negative = faster → green.
+  const color = deltaMs <= 0 ? COLOR_OK : COLOR_CRIT;
+
+  hudRowCoach.innerHTML =
+    `OPT : <span style="color:${color}">${_escHtml(formatted)}</span>` +
+    ` <span style="color:#ffaa22;font-size:10px">vs optimal</span>`;
+  hudRowCoach.style.display = '';
 }

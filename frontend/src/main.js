@@ -45,11 +45,12 @@ import {
   RaceRuleset, missedGateCount,
 } from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
-import { computeRacingLine } from './racing-line.js';
+import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-line.js';
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
+  updateCoachDelta,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
@@ -142,6 +143,11 @@ let lastPredictionMs = 0;
 // so the loop only recomputes when one of them actually changes — not per frame.
 let _racingLineDroneId = -1;
 let _racingLineGates = null;
+// Coach ghost: the cached computeRacingLine() result + precomputed optimal lap ms.
+// Rebuilt whenever _updateRacingLine rebuilds the ribbon.
+let _coachLine = null;       // last computeRacingLine() result (positions + speed + segLen)
+let _coachOptimalMs = 0;     // computeOptimalLapMs() for the current course+drone
+let _coachStartMs = null;    // rAF wall-clock when the current race lap started (for ghost sync)
 let ghost = null;          // race-your-ghost controller (set up in main())
 let race = null;           // lap-timing engine, built after the world loads
 let courseViz = null;      // race-course visualization (gate numbers / next-gate
@@ -760,7 +766,14 @@ function _tickPhysics(now, frameDt, activeDroneId) {
  * @param {number} activeDroneId
  */
 function _updateRacingLine(activeDroneId) {
-  if (!loopState.racingLine) return;
+  if (!loopState.racingLine) {
+    // Coach is being turned off — tear down the ghost and clear the delta HUD.
+    if (renderer.hasCoach()) renderer.removeCoachGhost();
+    _coachLine = null;
+    _coachOptimalMs = 0;
+    _coachStartMs = null;
+    return;
+  }
   const gates = race && race.gates && race.gates.length >= 2 ? race.gates : null;
   const changed =
     loopState._racingLineDirty ||
@@ -772,10 +785,23 @@ function _updateRacingLine(activeDroneId) {
   _racingLineGates = gates;
   if (!gates) {
     renderer.setRacingLine(null);
+    if (renderer.hasCoach()) renderer.removeCoachGhost();
+    _coachLine = null;
+    _coachOptimalMs = 0;
     return;
   }
   const line = computeRacingLine(gates, getDroneConfig(activeDroneId));
   renderer.setRacingLine(line ? line.positions : null, line ? line.colors : null);
+
+  // Coach ghost: spawn/replace the amber ghost and cache the speed profile.
+  _coachLine = line || null;
+  _coachOptimalMs = line ? computeOptimalLapMs(line) : 0;
+  _coachStartMs = null; // reset lap clock — will sync on next lap start
+  if (line) {
+    renderer.addCoachGhost(activeDroneId);
+  } else if (renderer.hasCoach()) {
+    renderer.removeCoachGhost();
+  }
 }
 
 /**
@@ -1048,6 +1074,47 @@ function _tickRace(activeState, activeConfig, now) {
   // Sector display: compare current lap splits to last lap splits.
   const sectors = computeSectors(snap.splits, snap.lastSplits);
   updateSectorHud(sectors, now);
+
+  // --- Racing-line coach ghost + lap delta (P1) ---
+  // Drive the amber optimal-line ghost at the computed friction-circle speed
+  // profile, and show the live lap delta vs the optimal lap estimate.
+  if (loopState.racingLine && _coachLine && _coachOptimalMs > 0) {
+    if (snap.running && !raceFinished) {
+      // Sync ghost clock to this lap: anchor once when the lap starts (or when
+      // the coach is toggled on mid-lap, so the ghost catches up correctly).
+      if (_coachStartMs === null) {
+        _coachStartMs = now - snap.currentMs;
+      }
+      const coachElapsedS = (now - _coachStartMs) / 1000;
+      const pose = coachPoseAt(_coachLine, coachElapsedS);
+      if (pose) renderer.updateCoachPose(pose);
+
+      // Delta = current lap time vs optimal lap estimate. Positive = pilot is
+      // over optimal pace (slower); negative = under optimal (faster). Using the
+      // pace ratio projected against gate progress: at gate g of G, expected
+      // optimal time to that gate = (g/G) * optimalMs. We read nextGate as the
+      // NEXT gate to cross, so gates completed = nextGate (0-based). Guard g=0
+      // to avoid a trivially negative delta at lap start.
+      const gCompleted = snap.nextGate; // gates crossed so far this lap
+      const gTotal = snap.gateCount;
+      let coachDelta = null;
+      if (gCompleted > 0 && gTotal > 0) {
+        const optimalSoFar = (gCompleted / gTotal) * _coachOptimalMs;
+        coachDelta = snap.currentMs - optimalSoFar;
+      }
+      updateCoachDelta(coachDelta, now);
+    } else {
+      // Not racing: ghost loops the optimal line continuously (always visible
+      // when overlay is on so the pilot can study the ideal path).
+      const loopElapsedS = (now / 1000) % (_coachOptimalMs / 1000);
+      const pose = coachPoseAt(_coachLine, loopElapsedS);
+      if (pose) renderer.updateCoachPose(pose);
+      updateCoachDelta(null, now);
+      _coachStartMs = null; // reset so the next lap re-syncs
+    }
+  } else {
+    updateCoachDelta(null, now);
+  }
 }
 
 /**
