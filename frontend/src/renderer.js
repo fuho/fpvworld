@@ -75,6 +75,43 @@ export function projectVelToScreen(
   return [cl(right.dot(v3)), cl(up.dot(v3))];
 }
 
+// Pure helper: turn a clip-space-projected point into the race HUD's off-screen
+// chevron geometry. Given the camera-projected normalized device coords
+// (ndcX/ndcY in [-1,1], with z<1 in front of the camera when w>0) and whether
+// the point is behind the camera, decide whether it's on-screen and, if not,
+// where to clamp the chevron on the viewport edge and which way it points.
+//
+//   ndcX, ndcY — projected NDC. ndcY follows GL convention (+1 = top).
+//   behind     — true when the point is behind the camera (w <= 0 / z > 1).
+// Returns { onScreen, edgeX, edgeY, angleRad } where edgeX/edgeY are in screen
+// fractions [0,1] (0,0 = top-left) clamped to a small inset, and angleRad is the
+// chevron's rotation (0 = pointing right, CSS/screen convention, +y down).
+export function gateChevronFromNdc(ndcX, ndcY, behind, inset = 0.06) {
+  // Direction in screen space (+x right, +y DOWN). NDC +y is up, so flip y.
+  let dx = ndcX;
+  let dy = -ndcY;
+  if (behind) {
+    // Behind the camera the projection mirrors through the origin; the true
+    // bearing is the opposite of the projected one. Force off-screen.
+    dx = -dx;
+    dy = -dy;
+  }
+  const onScreen = !behind && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
+  const angleRad = Math.atan2(dy, dx);
+  // Clamp the direction ray to the inset viewport rectangle [inset,1-inset].
+  // Scale so the ray just touches the nearest edge.
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  const half = 0.5 - inset; // distance from center to the inset edge (fraction)
+  let t = Infinity;
+  if (ax > 1e-6) t = Math.min(t, half / ax);
+  if (ay > 1e-6) t = Math.min(t, half / ay);
+  if (!Number.isFinite(t)) t = 0;
+  const edgeX = 0.5 + dx * t;
+  const edgeY = 0.5 + dy * t;
+  return { onScreen, edgeX, edgeY, angleRad };
+}
+
 export class Renderer {
   // Re-exported from renderer-terrain-sun.js for back-compat (tests + callers
   // that reference Renderer.SUN_SHADOW_RANGE_M or Renderer._SUN_WARM_WHITE etc.).
@@ -172,6 +209,9 @@ export class Renderer {
     this._tmpRight = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
+    // Scratch for projectGateToScreen (next-gate off-screen chevron); reused so
+    // the per-frame race-HUD projection allocates nothing on the hot path.
+    this._tmpProj = new THREE.Vector3();
 
     this._setupScene();
     this._setupCameras();
@@ -820,6 +860,22 @@ export class Renderer {
       this._tmpRight,
       this._tmpUp,
     );
+  }
+
+  // Project a PHYSICS-frame point (x east, y north, z up) onto the active
+  // camera and return the off-screen-chevron geometry for the race HUD's
+  // next-gate direction indicator. Returns gateChevronFromNdc()'s shape, or
+  // null if no active camera. Allocation-free (reuses instance scratch).
+  projectGateToScreen(centerPhys) {
+    const cam = this.activeCamera;
+    if (!cam) return null;
+    // physics (x,y,z) -> three (x, z, -y), matching addGates/physToThree.
+    const p = this._tmpProj.set(centerPhys[0], centerPhys[2], -centerPhys[1]);
+    // project() returns NDC in [-1,1]; for points behind the camera the
+    // perspective divide flips sign and pushes z outside [-1,1], so detect it.
+    p.project(cam);
+    const behind = p.z > 1 || p.z < -1;
+    return gateChevronFromNdc(p.x, p.y, behind);
   }
 
   switchCamera() {

@@ -616,6 +616,7 @@ async function main() {
     // pylon) are open poles with no ring, so _installGateColliders excludes them.
     _installGateColliders(gates, 'Race gates');
     courseViz?.setGates(gates); // re-skin numbers/colors/arrow for the new course
+    courseViz?.setVisible(true); // P1: gate guidance ON by default for races (still toggleable via '-' / Race menu)
     minimapGates = gates;
     // Re-seed the PB for THIS course × the current drone (records are per
     // course, so switching courses must not inherit/overwrite another's best).
@@ -1176,7 +1177,17 @@ function _tickRace(activeState, activeConfig, now) {
 
   const snap = race.snapshot(now);
   const hudTimePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
-  updateRaceHud(snap, now, { timePenaltyMs: hudTimePenaltyMs });
+  // Off-screen next-gate chevron (P1): project the gate the pilot is chasing
+  // onto the FPV camera so the HUD can park a direction arrow on the viewport
+  // edge when the gate is behind/out of frame. Only while gate guidance is on.
+  let nextGateChevron = null;
+  if (courseViz && courseViz.visible && race && race.gates && race.gates.length) {
+    const ng = race.gates[Math.min(snap.nextGate, race.gates.length - 1)];
+    if (ng && ng.center) nextGateChevron = renderer.projectGateToScreen(ng.center);
+  }
+  const totalLaps = raceModeConfig && raceModeConfig.mode === RaceMode.N_LAPS ? raceModeConfig.laps : 0;
+  const guidanceOn = !!(courseViz && courseViz.visible);
+  updateRaceHud(snap, now, { timePenaltyMs: hudTimePenaltyMs, chevron: nextGateChevron, totalLaps, guidanceOn });
   // Sector display: compare current lap splits vs personal-best splits.
   // racePbSplits is loaded at course-arm time and updated on each new PB,
   // so the first lap after a PB reset gets an accurate reference immediately.
