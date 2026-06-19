@@ -8,8 +8,11 @@ Cargo.lock
 # Wasm-pack
 /pkg/
 
-# Node
+# Node — match both the real dir AND the symlink the sibling worktrees use
+# (a trailing-slash pattern only matches directories, so `git add -A` in a
+# worktree could otherwise stage frontend/node_modules as a tracked symlink).
 node_modules/
+node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
