@@ -51,6 +51,38 @@ and left a browser tab + dev server alive after every verify-sim (21 orphaned si
 - TARGET ARCHITECTURE (when worth building): a single persistent headless preview server that all
   verifiers drive via window.fpvSim, instead of each agent booting its own vite + browser.
 
+## ENFORCEMENT (board directive 2026-06-19 post-retro — rules were ADVICE, not enforced; move them into prompts)
+The retro's #1 finding: every economics rule above lived in the charter as advice while skills/worker
+prompts ran their OLD defaults. A rule the CEO must remember to inject WILL be dropped under pressure.
+So the director MUST inject these VERBATIM into every worker/verifier prompt (not paraphrase):
+- BUILDER prompt MUST contain: "Run ONLY `npx vitest related <touched-files> --run` (or a path filter)
+  + `npm run build`. Running bare `npm test` / the full suite is a PROTOCOL VIOLATION. If you add a
+  rule engine, state machine, or scoring path, you MUST write >=1 non-trivial regression test for the
+  core path." (fixes P2 zero-test gap + the 3x suite waste)
+- VERIFIER prompt MUST contain: "Treat the builder's own passing tests as UNTRUSTED — they may assert a
+  fake/partial contract (P14 injected a fake window.fpvActions; P15 tested funcs nothing calls). Confirm
+  the REAL wired contract in the live app via verify-sim (headless, unique --strictPort, teardown in a
+  trap that kills the server + closes the browser even on failure). Grep for the actual dispatch hook
+  before trusting any window.fpvX. Confirm any new rule/scoring logic has a real regression test."
+- EXISTENCE-CHECK GATE (before ANY team is staffed): one haiku scout greps the impl files for each
+  candidate and returns `exists: yes|no, evidence: <file:line>`. On `yes`, CLOSE the backlog item with a
+  note and pick the next — do NOT staff a team. (fixes the P3 no-op slot)
+- DE-DUP GATE: the director's plan is `[{backlog_id, branch, team_id}]`, validated for UNIQUE backlog_id
+  AND file-disjointness BEFORE any worktree/server/opus is allocated. (fixes the P10 double-plan)
+- HARD CAP: <=3 parallel feature teams per batch on this single laptop. Surplus queues to next batch.
+  Do not exceed even under "go bolder" — finish the batch or don't start it.
+- CEO JANITOR (in the CEO's OWN turn, not only the director): before each wave AND after each director
+  returns, sweep `pgrep -f "vite.*--port" | grep -v 3000`, `pgrep -f ms-playwright`, `git worktree list`;
+  kill orphans, log "janitor killed N". Batch is NOT done until this reports clean. (resilient to a
+  killed director — the case that left 31 tabs)
+- MODEL DECISION TREE (narrow "opus for design"): haiku = discovery/grep/diff/test-verdict/state-check;
+  sonnet = normal feature impl (>80% of builders) + CPO research; opus = real-tradeoff architecture,
+  adversarial verifier, hard physics/math, the CEO. Writing a new JS module is sonnet, not opus.
+- MERGE GUARD: before merging any worktree branch, `git ls-tree -r HEAD -- node_modules` MUST be empty —
+  abort the merge with an explicit error on any output. (machine-enforced node_modules-symlink guard)
+- TIME CHECKPOINT lease clear: write BOTH `lease_holder: -` and `lease_expires_at: -` (empty, not just
+  IDLE) so the post-reset heartbeat re-spawns unambiguously (kills the clock-equality race).
+
 ## CONTEXT DISCIPLINE (you are judged on this)
 - You ORCHESTRATE; you do not implement. Tempted to read a file, edit code, or scan test
   output yourself? That's a smell — delegate it. Your hands stay clean.
