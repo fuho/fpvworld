@@ -169,6 +169,82 @@ describe('Whoop Bowl (tiny-scale course)', () => {
       expect(g.center[2]).toBeGreaterThan(0);
     }
   });
+
+  // Playtest bug: the figure-8 ideal line stayed dead flat through the turns
+  // (no bank). The course now cants the apex gates into each lobe's turn. This
+  // FAILS if the bank is dropped (e.g. applied before scaleCourseGates, which
+  // strips roll_rad) — i.e. it asserts the real fix is present.
+  it('banks the figure-8 apex gates into the turns (roll_rad present)', () => {
+    const { gates } = deserializeCourse(whoop.course);
+    const banked = gates.filter((g) => Number.isFinite(g.roll_rad) && g.roll_rad !== 0);
+    // The double-loop has at least two hard apex turns (one per lobe).
+    expect(banked.length).toBeGreaterThanOrEqual(2);
+    // Bank stays within a sane lean (≤ 45°), never NaN.
+    for (const g of banked) {
+      expect(Math.abs(g.roll_rad)).toBeLessThanOrEqual(Math.PI / 4 + 1e-9);
+    }
+    // The two lobes turn in OPPOSITE directions, so the banks must include
+    // both signs (a left-lobe lean and a right-lobe lean) — a flat or
+    // single-direction course fails this.
+    expect(banked.some((g) => g.roll_rad > 0)).toBe(true);
+    expect(banked.some((g) => g.roll_rad < 0)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Gate placement vs the live island terrain (playtest bug: buried / in-water
+// gates). The authoritative ground heights below come from the Rust terrain
+// generator (Terrain::generate(600, 2), the production island) sampled at each
+// gate's XY — see the data-fix audit. water_level is −1 m. A fly-through gate's
+// opening BOTTOM is center_z − radius_m; it must sit a sensible clearance above
+// the local floor = max(ground, water_level). These tests FAIL if a gate is
+// lowered back into the terrain/water — i.e. they assert the real bug is gone.
+// ---------------------------------------------------------------------------
+
+describe('gate placement clears the island terrain (no buried / in-water gates)', () => {
+  const WATER_LEVEL_M = -1.0;
+  // Minimum clearance from the opening bottom to the floor. The Rust default
+  // track uses 0.8 m; we hold gates to at least 0.4 m (small whoop-room margin),
+  // which still catches any gate sunk INTO the surface (clearance < 0).
+  const MIN_CLEARANCE_M = 0.4;
+
+  // Authoritative ground heights at each gate XY, measured from the production
+  // Rust terrain generator. Keyed by course id -> array aligned to gate order.
+  const GROUND = {
+    'shoreline-sprint': [-1.81, 0.10, 1.96, 5.95, 3.16],
+    'island-circuit':   [-1.96, 0.64, 3.05, 4.04, 2.63, 4.97, 6.61, 6.21, 2.06, -1.19],
+    'cliff-dive':       [-1.04, -2.23, 0.44, 5.27, 5.84, 0.92, 0.19],
+  };
+
+  for (const [id, grounds] of Object.entries(GROUND)) {
+    const challenge = BUNDLED_CHALLENGES.find((c) => c.id === id);
+    it(`"${id}" is registered`, () => {
+      expect(challenge).toBeTruthy();
+    });
+    it(`"${id}" — every gate opening clears the local floor by ≥ ${MIN_CLEARANCE_M} m`, () => {
+      const { gates } = deserializeCourse(challenge.course);
+      expect(gates.length).toBe(grounds.length); // guards the oracle stays aligned
+      gates.forEach((g, i) => {
+        const floor = Math.max(grounds[i], WATER_LEVEL_M);
+        const openingBottom = g.center[2] - g.radius_m;
+        expect(openingBottom - floor).toBeGreaterThanOrEqual(MIN_CLEARANCE_M);
+      });
+    });
+  }
+
+  it('Flag Chicane ideal line misses the island settlement footprint', () => {
+    // The settlement clusters at ≈(0,40) with buildings spanning x∈[−18,+14],
+    // y∈[40,60]. The S-weave must not route a gate INTO that box, or the ideal
+    // line drives through a house (the reported bug). The fix bows the weave
+    // west of the settlement (all gates x ≤ −10 once it climbs past y≥18).
+    const chicane = BUNDLED_CHALLENGES.find((c) => c.id === 'flag-chicane');
+    const { gates } = deserializeCourse(chicane.course);
+    const inSettlement = gates.filter(
+      (g) => g.center[0] >= -18 && g.center[0] <= 14
+          && g.center[1] >= 40 && g.center[1] <= 60,
+    );
+    expect(inSettlement).toEqual([]);
+  });
 });
 
 describe('isTinyDrone', () => {
