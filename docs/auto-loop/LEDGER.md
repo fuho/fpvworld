@@ -76,17 +76,24 @@ The pre-/clear physics+research agents partly survived. State now:
   "Whoop Bowl" bundled challenge, selectable in course picker (advisory star for whoops).
 - dev now `90011c4`; vitest **3625 green**, vite build clean. All of owner B1/B2/B4/B5 shipped.
 
-## WAVE 3 IN-FLIGHT (off dev 90011c4)
-- **gateshapes** RUNNING agent **a27ed19e59f85a056** (Opus, feat/race-gateshapes, worktree
-  ../oc_race_wt/gateshapes) — gate `type`/`shape` field (square/round fly-through vs flag/pylon
-  turn-marker scored by side); distinct rendering; turn-marker scoring in race.js; flag gates
-  authorable in course data. Backward-compatible (default = current square). Owner B3.
-  >> BLOCKS track-recreation (UTT needs flag turn-markers). Verify + merge before launching #7.
+## WAVE 3 DONE+MERGED — gateshapes (B3) to dev `7aa7ad6`
+- frontend/src/gate-types.js (SSOT) + gate-mesh-factory.js: gate `type`/`side`/`tag`; two
+  scored archetypes (fly-through plane-cross vs flag/pylon pass-correct-side + WRONG SIDE
+  banner). Backward-compatible (typeless→square). New "Flag Chicane" course + `flag()` helper.
+  vitest 3668 green. >> ALL owner B1-B5 + B3 now SHIPPED to dev.
 
-## STILL STAGED (after gateshapes lands)
-- **track-recreation** #6 — iconic tracks as bundled challenges (MultiGP UTT "standard candle"
-  = 5 gates + 5 flags FIRST, then DRL archetypes). Additive to bundled-challenges/index.js.
-- Possible: gate-shape orientation variants (tower/dive/launch), DRL LED-gate aesthetics.
+## WAVE 4 IN-FLIGHT (off dev 7aa7ad6) — last item on the owner punch list
+- **tracks** RUNNING agent **a6411b01ba55974b2** (Opus, feat/race-tracks, ../oc_race_wt/tracks)
+  — recreate iconic tracks as bundled challenges: MultiGP UTT (5 gates+5 flags) FIRST, then 2-3
+  DRL archetypes. Uses gate-shapes `flag()` helper. Owner B6. Verify + merge.
+
+## AFTER WAVE 4 (owner punch list complete) — candidate next work
+- Polish: gate orientation variants (tower/dive/launch tags exist, not yet used in layouts),
+  DRL LED-gate aesthetics, race-start +5s missed-gate model (currently strict-backtrack only).
+- Documented physics residual: cinelog35/air65 roll-STEP overshoot retune (separate from the
+  shipped hover fix; feed the headless tuner) — FEEL change, owner should drive.
+- User OK'd refactoring when out of features. Candidates: race.js is getting large (RaceTracker
+  + start + viz hooks); consider extracting. VERIFY nothing breaks (3668 tests).
 
 DISJOINTNESS: keep gateviz (gate labels/course-viz) and racingline (prediction ribbon /
 new analyzer module) on separate modules; minimize renderer.js edits in both to avoid
