@@ -3,7 +3,8 @@
 rust/target/
 **/*.rs.bk
 *.pdb
-Cargo.lock
+# Cargo.lock IS tracked: this crate ships as a cdylib (WASM) in the app, so it's an
+# application, not a published library — pin deps for reproducible/deterministic builds.
 
 # Wasm-pack
 /pkg/

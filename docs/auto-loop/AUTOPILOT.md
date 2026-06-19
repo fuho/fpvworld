@@ -23,6 +23,11 @@ protocol** below. The loop then runs **until the owner says stop** ("stop autono
    This cron is the only thing that survives a multi-hour token-window reset (memory:
    auto-loop-resume-gap — ScheduleWakeup maxes at 1h and can't bridge it). Record the cron id
    in the LEDGER state block so `stop` can delete it.
+   FIRST-LAUNCH VERIFICATION (do this the first time the autopilot runs in an environment, or
+   whenever unsure): before relying on it unattended, prove the heartbeat end-to-end — confirm
+   the cron actually fires, a haiku run can read the LEDGER, and it can spawn an opus CEO/CTO
+   (the two assumptions under "Token-exhaustion mechanics"). Report the result to the board, then
+   proceed. Don't skip this on a first run; a silent heartbeat means no overnight resume.
 3. **Become the CEO/CTO.** Adopt `CHARTER.md`, set `loop_status: ACTIVE`, and start wave 1.
    Run waves back-to-back until you must checkpoint (context ~50% or near `window_resets_at`),
    then set `loop_status: IDLE`, checkpoint the LEDGER, and end the turn.
