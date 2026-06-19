@@ -27,7 +27,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    none major; mostly wiring + UI
 - source:  repo (race-start.js unwired helpers) + MultiGP rules (docs/research/race-design.md)
 
-### [P3] Structured gyro noise — make tuning honest and filters bite  [~]
+### [P3] Structured gyro noise — make tuning honest and filters bite  [x] CLOSED — already shipped on base 25d3503 (runtime byte-identical; auto/p3-gyro-noise branch is TEST-ONLY: 2 Goertzel spectral tests. NOT merged — no user-visible win. Owner: keep the tiny test-guard later if desired.)
 - value:   over-tuned PIDs visibly oscillate / "hot-motor"; the filter stack does real work for the first time, so tuning decisions made in the sim transfer to real hardware
 - why now: complete implementation spec exists in docs/research/realism-gap/07-gemini-report-part2-v2.md; imu.rs is the only file to touch; single biggest "feels fake" gap identified in the realism research
 - size:    M
@@ -51,7 +51,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    C_H coefficient is a first-guess until validated against real blackbox; may feel too strong/weak on first iteration — needs owner flight-test
 - source:  docs/research/realism-gap/09-roadmap.md Epic 3; fpv-sim-feel-feedback memory ("drama over subtlety"); VelociDrone translational lift parity gap
 
-### [P6] Banked/tilted gate orientation (roll and pitch axes in editor)  [~]
+### [P6] Banked/tilted gate orientation (roll and pitch axes in editor)  [x] SHIPPED dev 5035d8d
 - value:   course designers can place a gate leaned 45° into a corner turn or angled as a dive/launch gate, matching real FPV venues (e.g. MultiGP Spec gates on berms, DRL banked turns)
 - why now: yaw is fully implemented; GATE_TAGS (tower/dive/launch/ground) exist as descriptive metadata but have no geometric effect; the gate-mesh-factory and editor already handle per-gate transforms — adding roll_rad/pitch_rad to the schema is the minimal delta
 - size:    S

@@ -15,7 +15,7 @@ lease_expires_at:    2026-06-19 15:46 CEST   # date stamp; holder renews each wa
 window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
 heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
 last_heartbeat:      2026-06-19 15:20 CEST
-last_wave_completed: P2 selectable penalty ruleset merged → dev d411c5b (P7 also shipped @ 1225823)
+last_wave_completed: P6 banked gates merged → dev 5035d8d. SHIPPED this run: P7, P2, P6. P3 closed (already-on-base, test-only, not merged).
 ```
 
 ## STATUS: ACTIVE — run "feature-waves-2026-06-19b" in flight
