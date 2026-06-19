@@ -38,12 +38,19 @@ You are the autopilot heartbeat for this FPV-sim repo. Be cheap; do NOT do proje
 2. If enabled:false OR stop_requested:true → update last_heartbeat, do nothing else, exit.
    (If stop_requested:true, also note the loop is stopping.)
 3. Run `date`. Update last_heartbeat.
-4. If loop_status:ACTIVE → the CEO/CTO is already running; do nothing, exit.
-5. If loop_status:IDLE and enabled:true → a window has budget (you ran = budget exists) and
-   the loop is idle, so RE-SPAWN the CEO/CTO: launch one opus agent that adopts
-   docs/auto-loop/CHARTER.md and continues from docs/auto-loop/LEDGER.md. Set loop_status:ACTIVE
+4. If loop_status:ACTIVE: check loop_status_at. If it's FRESH (updated within ~25 min) the
+   CEO/CTO is alive and relaying via baton-pass → do nothing, exit. If it's STALE (>~25 min,
+   or empty) the orchestrator died — almost always a window reset killed it mid-turn — so
+   treat it like IDLE and RE-SPAWN (step 5). A crash must never strand the loop.
+5. RE-SPAWN the CEO/CTO: launch one opus agent that adopts docs/auto-loop/CHARTER.md and
+   continues from docs/auto-loop/LEDGER.md. Set loop_status:ACTIVE and bump loop_status_at
    before spawning. Then exit; do not wait on it.
 You never pick features, edit code, or run tests yourself. Spawn the CEO/CTO and get out.
+
+(Within a window the CEO/CTO baton-passes to a fresh successor itself at ~25% context, so the
+heartbeat normally just sees a fresh ACTIVE and no-ops. The heartbeat earns its keep at the
+reset boundary: the fires during exhaustion fail cheaply, and the first fire after the window
+refills finds a stale ACTIVE (or IDLE) and re-spawns — that's the cross-reset restart.)
 ```
 
 ## Stop procedure (owner says "stop autonomous work")

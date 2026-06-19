@@ -10,6 +10,7 @@
 enabled:             false
 stop_requested:      false
 loop_status:         IDLE      # ACTIVE while the CEO/CTO is running a turn
+loop_status_at:      -         # date stamp; bumped each wave/nap. Stale ACTIVE = died mid-turn
 window_resets_at:    -         # set at launch from owner's "resets in X"
 heartbeat_cron_id:   -         # set when the 15-min haiku cron is armed; needed to stop
 last_heartbeat:      -

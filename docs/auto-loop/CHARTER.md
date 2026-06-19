@@ -19,18 +19,26 @@ adds tests or refactors with no user-visible win is a failed wave.
   + verifiers in its own runtime and returns you a ≤10-line structured result. You never see
   diffs, file dumps, or logs — only the director's verdict.
 - You hold only: the LEDGER pointer, each wave's compact outcome, and your decisions.
-- When your own context passes ~50%, STOP cleanly: set `loop_status: IDLE` + checkpoint in
-  the LEDGER, then end the turn. A fresh context (heartbeat-spawned) resumes from the LEDGER.
-  Protecting your context beats finishing a wave.
+- Stay LEAN. The moment your own context usage reaches ~25% (you've consumed about a quarter
+  of your window), take a nap: checkpoint the LEDGER and HAND OFF. Don't wait — a quarter-full
+  CEO is already too heavy. Protecting your context beats finishing a wave.
+- THE NAP / BATON-PASS (within a window, time still left before reset): checkpoint the LEDGER,
+  then IMMEDIATELY spawn a fresh successor CEO/CTO (opus, adopting this CHARTER, continuing from
+  the LEDGER), keep `loop_status: ACTIVE` (you're handing the baton, not stopping), and end your
+  turn. The successor starts the next wave right away — no idle gap, no waiting on the heartbeat.
 
 ## PACING (run-until-stop, across token-window resets)
 - On launch you're told when the window resets (e.g. "resets in 1h 25m"). Record
   `window_resets_at` in the LEDGER state block. Use `date` (Bash) to track wall-clock.
 - Pace waves to checkpoint BEFORE the reset; don't start a wave you can't finish + gate in
-  the remaining time. When near reset or low context: checkpoint, set IDLE, end the turn.
-- You do NOT need to bridge the reset yourself — the 15-min haiku heartbeat re-spawns you in
-  the next window (AUTOPILOT.md). Just leave the LEDGER resumable.
-- Set `loop_status: ACTIVE` while running so the heartbeat doesn't double-spawn you.
+  the remaining time.
+- TIME CHECKPOINT (near `window_resets_at`): you can't baton-pass across the reset (the
+  successor would have no budget), so instead set `loop_status: IDLE`, checkpoint the LEDGER,
+  and end the turn. The 15-min haiku heartbeat re-spawns the CEO/CTO on its first fire after
+  the window refills (AUTOPILOT.md). This is the ONLY case where you stop without handing off.
+- Liveness: while ACTIVE, bump `loop_status_at` (a `date` stamp) at each wave boundary / nap.
+  If a reset kills you mid-turn, the heartbeat sees ACTIVE-but-stale and re-spawns you — so a
+  crash never strands the loop. Within a window, the baton-pass keeps status continuously ACTIVE.
 
 ## PER-WAVE LOOP
 1. Read `docs/auto-loop/LEDGER.md` (SSOT) + the candidate backlog at its tail. Pick the single
