@@ -107,6 +107,36 @@ export function leftVector(yaw_rad) {
   return [-Math.cos(yaw_rad), Math.sin(yaw_rad), 0];
 }
 
+/// The fly-through / travel-forward unit normal of a gate in the physics frame,
+/// honouring the gate's FULL orientation — yaw AND pitch (a banked/dived gate).
+///
+/// Orientation is an intrinsic yaw→pitch→roll Euler:
+///   • yaw (yaw_rad)   — heading about world +z. Base forward is +y (north), so
+///     yawed forward f = (sin yaw, cos yaw, 0) and the gate's local "right"
+///     (east) axis r = (cos yaw, -sin yaw, 0) = -leftVector(yaw).
+///   • pitch (pitch_rad) — tilt the opening up/down about the gate's local right
+///     axis r (dive / launch gates). Rotating f about r by θ, with r × f = world
+///     up at yaw=0, gives n = f·cosθ + up·sinθ, i.e. +pitch lifts the normal
+///     toward +z (an upward-looking "launch" gate); −pitch dives it.
+///   • roll (roll_rad) — bank about the forward axis f. A rotation about the
+///     normal itself does NOT move the normal, so the crossing plane is fixed by
+///     yaw+pitch alone; roll only spins the opening within its own plane (a
+///     visible lean for non-round silhouettes). Hence roll is absent here.
+///
+/// Missing pitch_rad ⇒ 0 ⇒ a flat gate, so every legacy course (yaw-only) yields
+/// exactly the old n = (sin yaw, cos yaw, 0) and scores identically. Returned as
+/// a unit vector [x, y, z]. Pure; unit-tested in race.test.js.
+export function gateNormal(gate) {
+  const yaw = (gate && Number.isFinite(gate.yaw_rad)) ? gate.yaw_rad : 0;
+  const pitch = (gate && Number.isFinite(gate.pitch_rad)) ? gate.pitch_rad : 0;
+  const cp = Math.cos(pitch);
+  return [
+    Math.sin(yaw) * cp,
+    Math.cos(yaw) * cp,
+    Math.sin(pitch),
+  ];
+}
+
 /// Resolve a partial gate into a fully-typed gate object, filling `type`
 /// (default square) and — for turn markers — a normalized `side`. Fly-through
 /// gates carry no `side`. Pure; returns a NEW object, preserves center/yaw/radii

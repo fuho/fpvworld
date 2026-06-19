@@ -28,6 +28,50 @@
 import * as THREE from 'three';
 import { gateShape } from './gate-types.js';
 
+/// Orient a built gate mesh from its FULL physics-frame orientation — yaw, and
+/// (P6) the banked/tilted roll + pitch — keeping the mesh's local +Z opening
+/// normal aligned with race.js's gateNormal so what you SEE matches what SCORES.
+///
+/// We build the gate's local basis in the physics frame (the same intrinsic
+/// yaw→pitch→roll as gateNormal): local +X = the gate's "right" (east) axis,
+/// local +Y = its "up", local +Z = its forward/opening normal. Then we map each
+/// physics vector into Three space (physics (x,y,z) → three (x, z, −y), matching
+/// renderer.addGates's position map) and set the mesh quaternion from that basis.
+/// A flat (yaw-only) gate reduces to the old rotation.y = yaw, so existing
+/// courses render byte-identically.
+export function applyGateOrientation(mesh, gate) {
+  const yaw = Number.isFinite(gate.yaw_rad) ? gate.yaw_rad : 0;
+  const pitch = Number.isFinite(gate.pitch_rad) ? gate.pitch_rad : 0;
+  const roll = Number.isFinite(gate.roll_rad) ? gate.roll_rad : 0;
+
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  // After yaw: forward f=(sy,cy,0), right r=(cy,-sy,0), up u=(0,0,1).
+  let fx = sy, fy = cy, fz = 0;
+  let rx = cy, ry = -sy, rz = 0;
+  let ux = 0, uy = 0, uz = 1;
+
+  // Pitch about the local right axis r: f' = f·cosθ + u·sinθ, u' = -f·sinθ + u·cosθ.
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  let nfx = fx * cp + ux * sp, nfy = fy * cp + uy * sp, nfz = fz * cp + uz * sp;
+  let nux = -fx * sp + ux * cp, nuy = -fy * sp + uy * cp, nuz = -fz * sp + uz * cp;
+  fx = nfx; fy = nfy; fz = nfz; ux = nux; uy = nuy; uz = nuz;
+
+  // Roll about the (now tilted) forward axis f: r'' = r·cosφ + u·sinφ,
+  // u'' = -r·sinφ + u·cosφ. The normal f is unchanged (matches gateNormal).
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  let nrx = rx * cr + ux * sr, nry = ry * cr + uy * sr, nrz = rz * cr + uz * sr;
+  let nux2 = -rx * sr + ux * cr, nuy2 = -ry * sr + uy * cr, nuz2 = -rz * sr + uz * cr;
+  rx = nrx; ry = nry; rz = nrz; ux = nux2; uy = nuy2; uz = nuz2;
+
+  // Map a physics-frame vector to Three space: (x, y, z) → (x, z, −y).
+  const toThree = (vx, vy, vz) => new THREE.Vector3(vx, vz, -vy);
+  const xAxis = toThree(rx, ry, rz);   // mesh local +X
+  const yAxis = toThree(ux, uy, uz);   // mesh local +Y
+  const zAxis = toThree(fx, fy, fz);   // mesh local +Z (opening normal)
+  const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+  mesh.quaternion.setFromRotationMatrix(m);
+}
+
 // Default fly-through accent (a bright LED cyan) for any gate/course that names
 // no colour. Turn-marker side colours are kept distinct (see below).
 const DEFAULT_ACCENT = 0x33ddff;

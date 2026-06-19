@@ -216,9 +216,13 @@ const islandCircuit = withYaw([
 const cliffDive = withYaw([
   gate([ 40,  20, 25], 'medium'),
   gate([ 50,   5, 18], 'medium'),
-  gate([ 58, -15, 10], 'medium'),
+  // Dive gate: pitch the opening DOWN ~30° so it faces the dive line as the
+  // course plunges from the ridge to the shore (P6 banked/tilted orientation).
+  { ...gate([ 58, -15, 10], 'medium'), pitch_rad: -Math.PI / 6 },
   gate([ 50, -35,  3], 'medium'),
-  gate([ 25, -45,  5], 'medium'),
+  // Banked corner gate: lean ~45° into the hard left turn back toward the
+  // headland, the way real MultiGP/DRL venues cant a gate into a corner.
+  { ...gate([ 25, -45,  5], 'medium'), roll_rad: Math.PI / 4 },
   gate([  0,  30, 18], 'medium'),
   gate([ 20,  40,  5], 'medium'),
 ]);
