@@ -38,7 +38,28 @@ const GATE_SIZES = {
 
 function gate(center, size = 'medium', yaw_rad = 0) {
   const s = GATE_SIZES[size];
-  return { center, yaw_rad, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m };
+  return { center, yaw_rad, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m, type: 'square' };
+}
+
+/**
+ * Build a ROUND / hoop fly-through gate (scores identically to a square gate;
+ * differs only in silhouette). Same size presets as gate().
+ */
+function hoop(center, size = 'medium', yaw_rad = 0) {
+  const s = GATE_SIZES[size];
+  return { center, yaw_rad, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m, type: 'round' };
+}
+
+/**
+ * Build a FLAG / pylon TURN MARKER — no opening; scored by passing on the
+ * correct `side` ('left' | 'right'). yaw_rad (the travel heading past the
+ * marker) is filled by withYaw() like any other gate. `radius_m` here is only a
+ * render hint for the pole height/visual; scoring uses `side`, not the radius.
+ * This is THE authoring entry point for the iconic-tracks feature's flags.
+ */
+function flag(center, side, size = 'medium') {
+  const s = GATE_SIZES[size];
+  return { center, yaw_rad: 0, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m, type: 'flag', side };
 }
 
 /**
@@ -210,6 +231,31 @@ const whoopBowl = scaleCourseGates(
   [_bowlCentroid[0], _bowlCentroid[1], 0],
 );
 
+/**
+ * 7. Flag Chicane (intermediate — TURN MARKERS)
+ *
+ * Demonstrates the TURN-MARKER gate type (docs/research/race-design.md §2.1,
+ * §3.2 "Flags & Pylons" + Track A "GQ Standard"). A MultiGP-style flag chicane:
+ * fly-through gates define the through-points, while flag pylons between them
+ * define which SIDE you must round — cut the wrong side and you get no credit.
+ *
+ * Layout (x=east, y=north):
+ *   G1 gate [0, 0]      (start/finish, fly through)
+ *   F2 flag [6, 20]  side=left   (round it keeping the flag on your LEFT)
+ *   G3 gate [-6, 38]    (fly through)
+ *   F4 flag [6, 56]  side=right  (round it keeping the flag on your RIGHT)
+ *   G5 gate [0, 74]     (finish line, fly through)
+ *
+ * The flags force an S-weave a pilot can FAIL by cutting the inside line.
+ */
+const flagChicane = withYaw([
+  gate([  0,  0, 5], 'medium'),
+  flag([  6, 20, 5], 'left'),
+  gate([ -6, 38, 5], 'medium'),
+  flag([  6, 56, 5], 'right'),
+  gate([  0, 74, 5], 'medium'),
+]);
+
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
@@ -256,6 +302,13 @@ export const BUNDLED_CHALLENGES = [
     description: 'Tiny-whoop indoor track — a tight 1:4-scale figure-8 sized for sub-100 mm micros. Pick a whoop (micro_whoop / air65 / cinelog35).',
     tiers: { gold: 10000, silver: 14000, bronze: 18000 },
     course: { schema: 1, name: 'Whoop Bowl', gates: whoopBowl },
+  },
+  {
+    id: 'flag-chicane',
+    category: 'intermediate',
+    description: 'MultiGP-style flag chicane: gates to fly through, flag pylons to round on the correct side. Cut the wrong side of a flag and it does not count.',
+    tiers: { gold: 13000, silver: 17000, bronze: 23000 },
+    course: { schema: 1, name: 'Flag Chicane', gates: flagChicane },
   },
 ];
 

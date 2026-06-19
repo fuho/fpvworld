@@ -15,6 +15,7 @@
 // (gate-editor.test.js). The panel + key/role wiring lives at the bottom.
 
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { GATE_TYPES, DEFAULT_GATE_TYPE, isTurnMarker, normalizeSide } from './gate-types.js';
 
 // ---------------------------------------------------------------------------
 // Pure course-data model (unit-tested — no DOM, no renderer, no globals)
@@ -33,26 +34,39 @@ export const GATE_SIZES = {
 
 // A fresh gate at a position, sized by preset (defaults to medium). Yaw faces
 // north (0 rad) until the pilot aims it or recomputeYaws() points it at the
-// next gate. Returns a plain object — callers own placement into a course.
-export function makeGate(center, size = 'medium', yaw_rad = 0) {
+// next gate. `type` defaults to the canonical fly-through square; pass 'flag' /
+// 'pylon' (with `side`) for a turn marker. Returns a plain object — callers own
+// placement into a course.
+export function makeGate(center, size = 'medium', yaw_rad = 0, type = DEFAULT_GATE_TYPE, side) {
   const s = GATE_SIZES[size] || GATE_SIZES.medium;
-  return {
+  const t = GATE_TYPES[type] ? type : DEFAULT_GATE_TYPE;
+  const gate = {
     center: [center[0], center[1], center[2]],
     yaw_rad,
     radius_m: s.radius_m,
     tube_radius_m: s.tube_radius_m,
+    type: t,
   };
+  if (isTurnMarker(gate)) gate.side = normalizeSide(side);
+  return gate;
 }
 
 // Deep-ish copy of a gate list so editor edits never mutate a caller's array
-// (e.g. the live get_gates() result or a stored course).
+// (e.g. the live get_gates() result or a stored course). Preserves the gate
+// type + (for turn markers) the side + any orientation tag.
 export function cloneGates(gates) {
-  return gates.map((g) => ({
-    center: [g.center[0], g.center[1], g.center[2]],
-    yaw_rad: g.yaw_rad,
-    radius_m: g.radius_m,
-    tube_radius_m: g.tube_radius_m,
-  }));
+  return gates.map((g) => {
+    const out = {
+      center: [g.center[0], g.center[1], g.center[2]],
+      yaw_rad: g.yaw_rad,
+      radius_m: g.radius_m,
+      tube_radius_m: g.tube_radius_m,
+    };
+    if (g.type !== undefined) out.type = g.type;
+    if (g.side !== undefined) out.side = g.side;
+    if (g.tag !== undefined) out.tag = g.tag;
+    return out;
+  });
 }
 
 // Append a gate, returning a new list (immutable helpers keep undo trivial and
@@ -137,12 +151,19 @@ export function deserializeCourse(obj) {
     if (!Array.isArray(c) || c.length !== 3 || !c.every((n) => Number.isFinite(n))) {
       throw new Error(`Gate ${i} has an invalid center`);
     }
-    return {
+    const out = {
       center: [c[0], c[1], c[2]],
       yaw_rad: Number.isFinite(g.yaw_rad) ? g.yaw_rad : 0,
       radius_m: Number.isFinite(g.radius_m) ? g.radius_m : GATE_SIZES.medium.radius_m,
       tube_radius_m: Number.isFinite(g.tube_radius_m) ? g.tube_radius_m : GATE_SIZES.medium.tube_radius_m,
+      // Unknown/missing types fall back to the canonical fly-through square, so
+      // a pre-type-feature course (no `type` field) loads unchanged.
+      type: GATE_TYPES[g.type] ? g.type : DEFAULT_GATE_TYPE,
     };
+    // Turn markers carry a normalized pass-side; fly-through gates never do.
+    if (isTurnMarker(out)) out.side = normalizeSide(g.side);
+    if (typeof g.tag === 'string') out.tag = g.tag;
+    return out;
   });
   return { name: String(obj.name || '').trim(), gates };
 }

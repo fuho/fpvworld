@@ -28,6 +28,7 @@ import {
   formatAspect,
 } from './fpv-camera-helpers.js';
 import { createDroneRoster } from './drone-roster.js';
+import { createGateMesh } from './gate-mesh-factory.js';
 import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 import { updateSpvCamera } from './spv-camera-helpers.js';
 
@@ -340,14 +341,19 @@ export class Renderer {
   }
 
   // Gates come from the physics world (single source of truth), serialized
-  // as { center: [x, y, z], yaw_rad, radius_m, tube_radius_m } in the physics
-  // frame. An unrotated torus already matches yaw_rad = 0 (ring in the
-  // physics x-z plane); physics yaw about z maps to three rotation about y.
+  // as { center: [x, y, z], yaw_rad, radius_m, tube_radius_m, type, side } in
+  // the physics frame. An unrotated torus already matches yaw_rad = 0 (ring in
+  // the physics x-z plane); physics yaw about z maps to three rotation about y.
+  //
+  // The gate TYPE drives the silhouette (gate-types.js): fly-through gates draw
+  // their frame (round=torus, square/finish=square tube frame, tri/penta/hexa=
+  // an N-gon torus), while turn markers (flag/pylon) draw a vertical pole +
+  // flag panel with NO opening. Every mesh is the gate's primary object pushed
+  // to _gateMeshes (course-viz / editor index by it), so the per-gate mesh
+  // count stays 1:1 with the gate list and existing callers are unaffected.
   addGates(gates) {
     for (const g of gates) {
-      const gateGeo = new THREE.TorusGeometry(g.radius_m, g.tube_radius_m, 8, 32);
-      const gateMat = new THREE.MeshLambertMaterial({ color: 0xff4444 });
-      const gate = new THREE.Mesh(gateGeo, gateMat);
+      const gate = createGateMesh(g);
       gate.position.set(g.center[0], g.center[2], -g.center[1]);
       gate.rotation.y = g.yaw_rad;
       gate.castShadow = true;
@@ -356,12 +362,20 @@ export class Renderer {
     }
   }
 
-  // Drop every tracked gate mesh (editor course swaps).
+  // Drop every tracked gate mesh (editor course swaps). A gate may now be a
+  // small hierarchy (square frame bars, flag pole + panel), so dispose every
+  // mesh in the subtree; materials are shared per gate, so de-dupe disposals.
   clearGates() {
     for (const gate of this._gateMeshes) {
       this.scene.remove(gate);
-      gate.geometry.dispose();
-      gate.material.dispose();
+      const seenMats = new Set();
+      gate.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material && !seenMats.has(obj.material)) {
+          seenMats.add(obj.material);
+          obj.material.dispose();
+        }
+      });
     }
     this._gateMeshes.length = 0;
   }

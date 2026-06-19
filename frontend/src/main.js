@@ -496,6 +496,11 @@ async function main() {
     raceCourseTiers = tiers || null;
     raceModeConfig = modeConfig;
     race.setGates(gates);
+    // Render the armed course's actual gate meshes (square vs round vs flag/
+    // pylon read distinctly in-flight) so a challenge with a flag turn marker
+    // shows the marker, not the world's baked default gates. Backward-compatible:
+    // a course of plain (typeless) gates renders exactly as before.
+    renderer.setGates(gates);
     courseViz?.setGates(gates); // re-skin numbers/colors/arrow for the new course
     minimapGates = gates;
     // Re-seed the PB for THIS course × the current drone (records are per
@@ -865,6 +870,11 @@ function _tickRace(activeState, activeConfig, now) {
   if (activeState.position) {
     const p = activeState.position;
     const event = race.update([p.x, p.y, p.z], now);
+    // Turn-marker cut: crossed a flag/pylon on the wrong side — no credit.
+    // Flash a brief cue so the pilot knows to come back and round it correctly.
+    if (event.wrongSide) {
+      flashBanner('wrong-side', 'WRONG SIDE — round the flag on the correct side!', 1500);
+    }
     if (event.lapCompleted && !raceFinished) {
       // One normalized drone name across every record path. Previously
       // saveBestLap() got the raw (possibly empty) name while the leaderboard

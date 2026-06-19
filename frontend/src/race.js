@@ -11,11 +11,28 @@
 // and the gate plane is the disk of radius `radius_m` about `center` with
 // normal n. A pass = the segment between last frame's position and this
 // frame's crosses that plane while landing inside the ring.
+//
+// GATE TYPES (see gate-types.js + docs/research/race-design.md §3): a gate is
+// one of two scoring archetypes. FLY-THROUGH gates (square/round/shaped/finish)
+// score by the plane-crossing-inside-the-ring test above. TURN MARKERS (flag /
+// pylon, gate.type 'flag'|'pylon') have NO opening: they score by passing on the
+// CORRECT SIDE — the same forward plane crossing, but instead of an in-ring
+// radial test we check the drone passed on the marker's required `side`
+// (left|right). Wrong side = no credit (the gate isn't advanced).
+
+import { isTurnMarker, normalizeSide, leftVector } from './gate-types.js';
 
 /// How far past the major radius still counts as flying "through" the ring,
 /// as a fraction of radius_m. Real gates have a tube; clipping the edge is a
 /// pass, not a miss.
 const RING_SLACK = 0.15;
+
+/// How close to the marker (in the marker plane, metres) the drone must pass
+/// for a turn-marker crossing to count as "rounding" it. A flag defines a turn,
+/// so a pass on the correct side anywhere within this lateral distance scores;
+/// passing miles away on the right side is not rounding the marker. Generous by
+/// design (a turn marker is a soft constraint, not a tight ring).
+const MARKER_PASS_RADIUS_M = 12;
 
 /// Build the per-gate axis (flight-through direction) once from yaw.
 function gateAxis(gate) {
@@ -67,6 +84,55 @@ function segmentCrossesGate(gate, axis, prev, cur) {
     rx * rx + ry * ry + rz * rz - axial * axial;
   const limit = gate.radius_m * (1 + RING_SLACK);
   return radialSq <= limit * limit;
+}
+
+/// Turn-marker scoring (flag / pylon). The marker has no opening; the pilot
+/// must round it on the required `side` (left|right). We reuse the SAME forward
+/// plane crossing as a fly-through gate (the plane perpendicular to the travel
+/// heading at the marker), but instead of an in-ring radial test we check the
+/// crossing point is (a) within MARKER_PASS_RADIUS_M of the marker in the plane
+/// (the drone actually rounded it, not flew past in the next county) and
+/// (b) on the correct side.
+///
+/// Returns one of:
+///   { crossed:false }                     — segment didn't cross the plane forward
+///   { crossed:true, correct:true  }       — rounded the marker on the right side
+///   { crossed:true, correct:false }       — crossed on the WRONG side (a cut)
+///
+/// "Left" is the pilot's left for the travel heading: leftVector(yaw). A
+/// gate.side of 'left' means the marker must be on the pilot's RIGHT, i.e. the
+/// drone passes to the marker's LEFT → positive projection on leftVector.
+function segmentRoundsMarker(gate, axis, prev, cur) {
+  const dPrev = planeSignedDistance(gate, axis, prev);
+  const dCur = planeSignedDistance(gate, axis, cur);
+  if (!(dPrev < -PLANE_EPS && dCur >= 0)) return { crossed: false };
+
+  const t = dPrev / (dPrev - dCur);
+  if (t < 0 || t > 1) return { crossed: false };
+  const hit = [
+    prev[0] + (cur[0] - prev[0]) * t,
+    prev[1] + (cur[1] - prev[1]) * t,
+    prev[2] + (cur[2] - prev[2]) * t,
+  ];
+
+  // Lateral (in-plane) offset of the hit from the marker center.
+  const rx = hit[0] - gate.center[0];
+  const ry = hit[1] - gate.center[1];
+  const rz = hit[2] - gate.center[2];
+  const axial = rx * axis[0] + ry * axis[1] + rz * axis[2];
+  const lateralSq = rx * rx + ry * ry + rz * rz - axial * axial;
+  if (lateralSq > MARKER_PASS_RADIUS_M * MARKER_PASS_RADIUS_M) {
+    return { crossed: false }; // flew past way too far away to count as rounding it
+  }
+
+  // Which side did the drone pass on? Project the offset onto the pilot's left.
+  const left = leftVector(gate.yaw_rad);
+  const lateral = rx * left[0] + ry * left[1] + rz * left[2];
+  // side 'left'  ⇒ marker must be to the pilot's left  ⇒ drone passes RIGHT ⇒ lateral < 0
+  // side 'right' ⇒ marker must be to the pilot's right ⇒ drone passes LEFT  ⇒ lateral > 0
+  const side = normalizeSide(gate.side);
+  const correct = side === 'left' ? lateral < 0 : lateral > 0;
+  return { crossed: true, correct };
 }
 
 /// Tracks a course run: gates in sequence, lap timer, per-gate splits, and
@@ -130,9 +196,12 @@ export class RaceTracker {
   /// Feed one frame. pos is [x,y,z] in the physics frame, nowMs a monotonic
   /// millisecond clock. Returns an event describing what happened this frame:
   ///   { passedGate: index|null, lapCompleted: bool, lapMs: number|null,
-  ///     isBest: bool }
+  ///     isBest: bool, wrongSide: bool }
+  /// `wrongSide` is true only when the chased gate is a TURN MARKER and the
+  /// drone crossed it on the wrong side (a cut) — no progress is made, but the
+  /// caller can flash a "wrong side!" cue. A fly-through gate never sets it.
   update(pos, nowMs) {
-    const event = { passedGate: null, lapCompleted: false, lapMs: null, isBest: false };
+    const event = { passedGate: null, lapCompleted: false, lapMs: null, isBest: false, wrongSide: false };
     if (this.isDnf) return event; // no gate scoring after DNF
     if (this.gateCount === 0) return event;
 
@@ -142,9 +211,18 @@ export class RaceTracker {
 
     const gate = this.gates[this.nextGate];
     const axis = this._axes[this.nextGate];
-    if (!segmentCrossesGate(gate, axis, prev, pos)) return event;
 
-    // Hit the gate we were chasing.
+    if (isTurnMarker(gate)) {
+      // Turn marker: round it on the correct side to advance. Wrong side =
+      // a cut: surface it but make no progress (the marker stays chased).
+      const r = segmentRoundsMarker(gate, axis, prev, pos);
+      if (!r.crossed) return event;
+      if (!r.correct) { event.wrongSide = true; return event; }
+    } else if (!segmentCrossesGate(gate, axis, prev, pos)) {
+      return event;
+    }
+
+    // Hit (or correctly rounded) the gate we were chasing.
     const passed = this.nextGate;
     event.passedGate = passed;
 
@@ -225,4 +303,7 @@ export function formatLapTime(ms) {
 }
 
 // Exposed for unit tests; not part of the app-facing surface.
-export const _internal = { gateAxis, planeSignedDistance, segmentCrossesGate, RING_SLACK };
+export const _internal = {
+  gateAxis, planeSignedDistance, segmentCrossesGate, segmentRoundsMarker,
+  RING_SLACK, MARKER_PASS_RADIUS_M,
+};
