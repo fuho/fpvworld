@@ -31,6 +31,26 @@ compact verdicts:
   re-gate on dev, never push). Because only one coordinator may ever touch root git, run ONE
   director batch at a time and merge its greens before launching the next.
 
+## BUILD/VERIFY/GATE ECONOMICS (board directive 2026-06-19 — stop the willy-nilly waste)
+The old loop ran the FULL ~3774-test suite at THREE stages per feature (builder, verifier, merge)
+and left a browser tab + dev server alive after every verify-sim (21 orphaned sims observed). Fix:
+- TEST SCOPING — run the smallest test set that proves the stage:
+  - Builder: run ONLY tests for the files it touched (`vitest related <files>` or a path filter) +
+    `npm run build`. Never the whole suite.
+  - Verifier: run the scoped tests for the feature + ONE targeted verify-sim check of THIS feature.
+    Do NOT run all 3774 tests — that's the merge gate's job.
+  - FULL green-gate (entire vitest + build + e2e, and cargo+wasm+physics-fingerprint if Rust) runs
+    EXACTLY ONCE, at MERGE, on the integrated dev state. That is the only place a cross-feature
+    regression can appear, so that's the only place the full suite earns its cost.
+- MANDATORY TEARDOWN — every verify-sim runs HEADLESS, on a unique `--strictPort`, and tears down
+  in a finally/trap: kill the dev server + close the browser context. Leaving a tab open is a bug.
+- JANITOR — each director ends its batch by: killing stray servers/browsers and `git worktree
+  remove`-ing its teams' worktrees (KEEP the branches). The CEO at run-close prunes all merged
+  worktrees, `pkill -f ms-playwright`, kills non-:3000 vite servers, and confirms :3000 is alive.
+- DE-DUP — the director's plan must emit ONE team per backlog id (a double-plan of P10 happened).
+- TARGET ARCHITECTURE (when worth building): a single persistent headless preview server that all
+  verifiers drive via window.fpvSim, instead of each agent booting its own vite + browser.
+
 ## CONTEXT DISCIPLINE (you are judged on this)
 - You ORCHESTRATE; you do not implement. Tempted to read a file, edit code, or scan test
   output yourself? That's a smell — delegate it. Your hands stay clean.

@@ -9,9 +9,9 @@
 ```
 enabled:             true
 stop_requested:      false
-loop_status:         ACTIVE    # ACTIVE while a CEO/CTO holds the baton (human-readable flag)
-lease_holder:        1781873649-85228   # unique id of the CEO instance holding the baton (single-writer)
-lease_expires_at:    2026-06-19 15:46 CEST   # date stamp; holder renews each wave/nap (~+30m). Expired = reclaimable
+loop_status:         IDLE      # TIME CHECKPOINT near 15:50 reset — released for clean cross-reset re-spawn
+lease_holder:        -         # released; post-reset heartbeat re-spawns a fresh CEO on the improved charter
+lease_expires_at:    -         # (note: heartbeat cron 88e3b492 is SESSION-ONLY — survives only if this session lives; overnight needs /schedule cloud cron)
 window_resets_at:    2026-06-19 15:50 CEST   # set at launch from owner's "resets in 57m" @ 14:53
 heartbeat_cron_id:   88e3b492  # session CronCreate (durable flag ignored → session-only; fine for this 57m window, this session stays alive through the 15:50 reset). For overnight, re-arm via /schedule cloud cron.
 last_heartbeat:      2026-06-19 15:20 CEST
@@ -52,12 +52,23 @@ Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
   - All four touch DISJOINT files → P2/P7/P6 merge cleanly in series. P3 held.
 - Product passes: w3nhhjkq5 done (P3-P7 added); w9o9l94ox bold L-bets (P8+) in flight.
 - Waves done + commits: none merged yet
-- Next actions on resume: merge GREEN P2/P7/P6 serially via merge-agent-branch (re-gate each on dev),
-  log wave, mark backlog [x]. P3 stays on its branch for owner. GREEN-but-unmerged at 15:50 reset →
-  leave committed for recovery (do NOT discard). If capacity frees with time left: queue P4 (PB
-  sector splits — but it overlaps race-hud.js with P2, so build it only AFTER P2 merges) and P5
-  (translational lift, rust — also feel-risk/hold). Watch for flaky perf/map-doc reds under the
-  high parallelism (re-gate clean once fleet drains).
+- RUN OUTCOME (feature-waves-2026-06-19b, closed 15:38 at TIME CHECKPOINT):
+  - SHIPPED to dev (gated green each): P7 battery OSD bar+voice (1225823), P2 selectable penalty
+    ruleset (d411c5b), P6 banked/tilted gates (5035d8d). dev HEAD after doc commits ~e6f3aa5.
+  - P3 gyro-noise CLOSED — physics already on base 25d3503; auto/p3-gyro-noise is test-only, NOT merged.
+  - Board mid-run reorg: added CPO + Eng-Director layers (see CHARTER ORG STRUCTURE) and the
+    BUILD/VERIFY/GATE ECONOMICS rules (scoped tests; full gate only at merge; mandatory teardown;
+    janitor; de-dup). Backlog grown to P1–P15 (CPO added P12–P15).
+  - Stopped batch-2/batch-3 directors near reset to halt resource drain; CLEANED UP (killed 31
+    playwright tabs + leaked vite servers; pruned 12 worktrees; :3000 owner server intact).
+  - SURVIVING UNVERIFIED branches (worktrees removed, branches kept — built by stopped directors,
+    NOT gate-verified, candidates for next window IF still valued): auto/p1-racing-line-coach,
+    auto/p4-sector-splits-vs-pb, auto/p5-translational-lift (rust feel→HOLD), auto/p8-ghost-battles
+    (empty, base only), auto/p9-elim-pursuit, auto/p10-azores-campaign + auto/p10-azores-career-campaign
+    (DUP — pick one, discard other), auto/p11-freestyle-trickline.
+- Next actions on resume: re-spawned CEO should (1) reconcile the surviving auto/* branches per
+  CHARTER RECOVERY (verify-then-merge the good ones with the NEW scoped-gate economics, discard
+  the p10 dup + empty p8); (2) continue from backlog P1/P4/P5/P8–P15 using CPO + Eng Director.
 
 ## DECISION LOG (the "why" — carries intent across the relay chain)
 Append 1-2 lines per non-obvious strategic call: feature chosen + why (vs alternatives),
@@ -68,3 +79,9 @@ A freshly-spawned CEO reads this tail to inherit intent, not just status.
   S/low-risk, wiring of already-shipped race-start helpers) over top-ranked P1 (racing-line coach,
   M/risk on optimal-line quality) per PACING: must finish+gate+merge inside the window. P1 stays
   queued for a fuller window.
+- 2026-06-19 15:38 — Board steer: parallel approach too costly (full 3774-test suite at build+verify+
+  merge = 3x waste; verify-sim leaked 21 sim tabs/servers; director double-planned P10). Response:
+  encoded BUILD/VERIFY/GATE ECONOMICS in CHARTER (scope tests to touched files; full gate ONLY at
+  merge; mandatory headless teardown; per-batch janitor; de-dup). Wound the run down cleanly instead
+  of cranking more: 3 features shipped, stopped in-flight directors, cleaned all resources. Next
+  window runs leaner.
