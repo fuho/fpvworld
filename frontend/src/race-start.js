@@ -143,6 +143,20 @@ export class RaceStart {
     return this.snapshot(nowMs);
   }
 
+  /// Slide the hold/tone schedule forward by dtMs. Called each frame WHILE THE
+  /// GAME IS PAUSED so paused wall-clock time isn't counted against the random
+  /// hold (otherwise the GO tone fires during/just after a pause while the
+  /// drone is frozen on the pad, skipping the suspense + the arm-lock window).
+  /// Only the ARMED hold and the brief TONE flash carry a clock to shift.
+  /// @param {number} dtMs — wall-clock ms elapsed during this paused frame.
+  pauseShift(dtMs) {
+    if (!(dtMs > 0)) return;
+    if (this._phase === StartPhase.ARMED || this._phase === StartPhase.TONE) {
+      this._armedAtMs += dtMs;
+      this._toneAtMs += dtMs;
+    }
+  }
+
   /// Early-start detection. Call each pre-tone frame with the drone's altitude
   /// (m) above the pad and its current (post-cap-from-input, pre-clamp) throttle
   /// command, plus whether a gate plane was crossed this frame. Any of:
@@ -160,12 +174,22 @@ export class RaceStart {
   /// @returns {null | { offense, dq, lapPenalty, message }}
   checkEarlyStart(ev = {}) {
     if (!this.preTone) return null;         // only meaningful before the tone
-    if (this._earlyThisWindow) return null; // already flagged this window
 
     const lifted = (ev.altAbovePadM ?? 0) > LIFT_OFF_M;
     const punched = (ev.throttle ?? 0) > ARM_THROTTLE_CAP + THROTTLE_VIOLATION_EPS;
     const crossed = ev.gateCrossed === true;
-    if (!lifted && !punched && !crossed) return null;
+    const violating = lifted || punched || crossed;
+
+    // De-dup within ONE continuous violation: once flagged, the pilot can hover
+    // at the cap without compounding the offense. But settling back onto the pad
+    // (no violation this frame) re-arms detection, so a DISTINCT second jump
+    // counts as offense #2 and reaches the DQ branch below. (Previously the flag
+    // only cleared on re-stage, making 2nd-offense DQ structurally unreachable.)
+    if (!violating) {
+      this._earlyThisWindow = false;
+      return null;
+    }
+    if (this._earlyThisWindow) return null; // already flagged this lift-off
 
     this._earlyThisWindow = true;
     this.offenses += 1;

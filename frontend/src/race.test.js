@@ -160,6 +160,19 @@ describe('RaceTracker sequencing', () => {
     expect(tracker.currentLapMs(3500)).toBe(2500);
   });
 
+  it('credits multiple gate planes crossed in ONE tick — no lap stall on lag/teleport [M1]', () => {
+    // course gates at y = 0, 10, 20. Start the lap through gate 0.
+    tracker.update([0, -0.1, 0], 1000);
+    tracker.update([0, 0.1, 0], 1001);
+    expect(tracker.snapshot(1001).nextGate).toBe(1);
+    // A lag spike / fast pass: one segment sweeps from before gate 1 to past
+    // gate 2, crossing BOTH planes. Pre-fix this credited only gate 1 and the
+    // lap could never complete (prev was already past gate 2). Now both credit.
+    const ev = tracker.update([0, 25, 0], 1100);
+    expect(ev.lapCompleted).toBe(true);
+    expect(tracker.lapCount).toBe(1);
+  });
+
   it('handles a single-gate course as a repeating start/finish line', () => {
     const t = new RaceTracker([course[0]], null);
     // Cross once flying +y to start the lap, then loop back around (seed prev on
