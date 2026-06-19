@@ -1,0 +1,61 @@
+# Autopilot — how to launch & sustain the autonomous loop
+
+Operations manual for the self-restarting feature loop. The orchestrator charter is in
+`CHARTER.md`; live run state is in `LEDGER.md`. This file is what a **fresh session** reads
+when the owner gives the trigger phrase.
+
+## Trigger (owner, from any fresh session)
+Something like:
+> "Start autonomous work now, token window resets in 1h 25m and you have 8% used."
+
+A fresh session recognizes this (also recorded in agent memory) and runs the **launch
+protocol** below. The loop then runs **until the owner says stop** ("stop autonomous work").
+
+## Launch protocol (the session that receives the trigger does this, in order)
+1. **Record the window.** Run `date`. Compute `window_resets_at = now + <owner's remaining>`
+   (e.g. now + 1h25m). Write the AUTOPILOT STATE block in `LEDGER.md`:
+   `enabled: true`, `stop_requested: false`, `loop_status: IDLE`, `window_resets_at: <ts>`,
+   `last_heartbeat: <ts>`, `last_wave_completed: -`. The "% used" is just a starting hint;
+   pace by wall-clock to reset, not by reading live %.
+2. **Arm the heartbeat** (the cross-reset drumbeat). Create a cloud cron via the `/schedule`
+   skill (or CronCreate): every 15 minutes, model **haiku**, with the HEARTBEAT PROMPT below.
+   This cron is the only thing that survives a multi-hour token-window reset (memory:
+   auto-loop-resume-gap — ScheduleWakeup maxes at 1h and can't bridge it). Record the cron id
+   in the LEDGER state block so `stop` can delete it.
+3. **Become the CEO/CTO.** Adopt `CHARTER.md`, set `loop_status: ACTIVE`, and start wave 1.
+   Run waves back-to-back until you must checkpoint (context ~50% or near `window_resets_at`),
+   then set `loop_status: IDLE`, checkpoint the LEDGER, and end the turn.
+
+## The heartbeat (cheap, every 15 min, survives resets)
+Why a cron and not a timer: when the token window is exhausted, no in-process timer can fire.
+A cloud cron simply *fails cheaply* on the fires during exhaustion, and the **first fire after
+the window resets has budget again** — that fire re-spawns the CEO/CTO. That's the whole trick.
+
+HEARTBEAT PROMPT (runs as haiku, keep it cheap — read 3 things, decide, mostly no-op):
+```
+You are the autopilot heartbeat for this FPV-sim repo. Be cheap; do NOT do project work.
+1. Read the AUTOPILOT STATE block in docs/auto-loop/LEDGER.md.
+2. If enabled:false OR stop_requested:true → update last_heartbeat, do nothing else, exit.
+   (If stop_requested:true, also note the loop is stopping.)
+3. Run `date`. Update last_heartbeat.
+4. If loop_status:ACTIVE → the CEO/CTO is already running; do nothing, exit.
+5. If loop_status:IDLE and enabled:true → a window has budget (you ran = budget exists) and
+   the loop is idle, so RE-SPAWN the CEO/CTO: launch one opus agent that adopts
+   docs/auto-loop/CHARTER.md and continues from docs/auto-loop/LEDGER.md. Set loop_status:ACTIVE
+   before spawning. Then exit; do not wait on it.
+You never pick features, edit code, or run tests yourself. Spawn the CEO/CTO and get out.
+```
+
+## Stop procedure (owner says "stop autonomous work")
+The receiving session: set `stop_requested: true` in the LEDGER state block, set
+`enabled: false`, and **delete the heartbeat cron** (CronDelete / `/schedule`, using the
+recorded cron id). Any in-flight wave finishes its current gate then stops. Confirm to the owner
+the cron is gone (otherwise it keeps re-spawning the loop every 15 min).
+
+## Notes & honest limits
+- "Use all the tokens" is bounded by wall-clock-to-reset and the agent caps, not a live %
+  readout — the loop paces to reset and the heartbeat refills each new window.
+- The heartbeat is haiku and only ever *decides + spawns*; all real work is the CEO/CTO (opus
+  orchestrator) → directors (Workflow per wave) → workers/verifiers. Delegation all the way down.
+- If the cron platform is unavailable in a given session, fall back to re-arming a
+  ScheduleWakeup each turn — but that will stall at the next multi-hour reset (known gap).

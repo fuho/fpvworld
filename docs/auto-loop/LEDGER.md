@@ -5,6 +5,17 @@
 > When a run CLOSES: snapshot this file to `docs/auto-loop/RUN-YYYY-MM-DD-<name>.md`, then
 > reset it back to this stub. The standing constraints + drone order below carry across runs.
 
+## AUTOPILOT STATE (heartbeat reads/writes this — see AUTOPILOT.md)
+```
+enabled:             false
+stop_requested:      false
+loop_status:         IDLE      # ACTIVE while the CEO/CTO is running a turn
+window_resets_at:    -         # set at launch from owner's "resets in X"
+heartbeat_cron_id:   -         # set when the 15-min haiku cron is armed; needed to stop
+last_heartbeat:      -
+last_wave_completed: -
+```
+
 ## STATUS: IDLE — no run in flight
 Last closed run: **race overhaul + cinewhoop fix**, 2026-06-19 → `docs/auto-loop/RUN-2026-06-19-race-overhaul.md`.
 Prior: v0.9.0 code-health → `docs/auto-loop/RUN-2026-06-18-wide-sprint.md`.
