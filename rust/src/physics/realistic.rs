@@ -224,50 +224,72 @@ const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 // All defaults are PLACEHOLDERS pending blackbox calibration with real
 // forward-flight pitch-trim and throttle-vs-speed data.
 
-/// Rotor in-plane hub-force coefficient (N / (m/s · rad/s)).
+/// Rotor in-plane hub-force coefficient — drag-per-thrust per unit in-plane
+/// speed (1 / (m/s)).
 ///
 /// Physics: a translating rotor disc develops an in-plane H-force opposing
-/// its advance.  Lumped model per motor:
-///   H = -C_H · Ω · v_inplane_body
-/// Applied at the hub position (arm + height offset) so the moment arm
-/// produces the speed-dependent nose-up pitch-back torque naturally via the
-/// rigid-body solver.
+/// its advance.  Lumped model per motor, scaled on the motor's own thrust so
+/// it is fleet-correct (see the application site for why an absolute Ω·v
+/// constant cannot be):
+///   H = -(C_H · thrust_i) · v_inplane_body
+/// so H/T ≈ C_H · v matches the Leishman advance-ratio bound (μ/2 ≈ 0.03 at a
+/// 15 m/s cruise → C_H ≈ 2e-3 /(m/s)).  Applied at the hub position
+/// (arm + height offset) so the moment arm produces the speed-dependent
+/// nose-up pitch-back torque naturally via the rigid-body solver.
 ///
 /// Implementation note: `v_inplane_body` is derived from the craft's GROUND
 /// velocity (not airspeed) to prevent wind turbulence from coupling into
 /// the PID-controlled hover equilibrium.  See Epic 3 decisions.
 ///
-/// Placeholder: 5.0e-9 N/(m/s·rad/s).  At hover RPM (~2650 rad/s for a
-/// 1S whoop) and 10 m/s forward speed: H ≈ 0.13 mN/motor = ~0.05% of max
-/// thrust.  Conservative pending calibration with forward-flight pitch-trim.
+/// First-guess: 2.0e-3 /(m/s) — pins H/T to the Leishman advance-ratio bound
+/// μ/2 ≈ 0.03 at a 15 m/s cruise (see UIUC cross-check below).  At cinelog35
+/// cruise this is a summed pitch-back torque on the order of 1% of the per-axis
+/// differential-thrust authority — a clear, felt nose-up when forward stick is
+/// released, NOT the ~0.003% the earlier 5e-9 absolute placeholder produced
+/// (imperceptible — failed the "measurable on the OSD horizon" accept
+/// criterion).  HELD for owner flight-test: halve toward 1e-3 if the pitch-back
+/// reads grabby, raise toward 3e-3 if it feels weak.
 ///
 /// UIUC cross-check (2026-06-16, sprint/physics-calib):
 ///   Fit C_T(J) = 0.169 − 0.255·J + 0.079·J² (91 files, 1186 pts, Re ~5×10⁴).
-///   Leishman blade-element bound: C_H/T ≈ μ/2 ≈ 0.03 at J=0.19 (10 m/s cruise).
-///   Implied lumped C_H ≈ 0.24 N / (2618 rad/s × 10 m/s) ≈ 9e-6 N/(rad/s·m/s).
-///   Current placeholder 5e-9 is ~1800× below this bound.
-///   BLOCKED: absolute value needs forward-flight pitch-trim blackbox logs.
-///   UIUC data used for functional-form validation only (Re mismatch: ~5×10⁴ vs ~2×10⁵).
-const C_H: f64 = 5.0e-9;
+///   Leishman blade-element bound: H/T ≈ μ/2 ≈ 0.03 at J=0.19 (10 m/s cruise),
+///   i.e. C_H ≈ 0.03 / 15 ≈ 2e-3 /(m/s) at the cruise reference speed.
+///   Absolute value still wants forward-flight pitch-trim blackbox logs for a
+///   final pin; UIUC data validates the functional form only (Re mismatch:
+///   ~5×10⁴ vs ~2×10⁵).
+const C_H: f64 = 2.0e-3;
 
-/// Effective-translational-lift boost coefficient (N / (m/s)² per motor).
+/// Effective-translational-lift boost FRACTION coefficient (1 / (m/s)²).
 ///
 /// A spinning disc translating horizontally sees undisturbed air instead of
 /// its own contracted wake, reducing induced-power penalty and giving a
 /// slight thrust increase ∝ v_h² (Glauert advance-ratio factor).
 ///
+/// The boost is a fraction of EACH motor's own thrust (frac = K_TL · v_h²,
+/// capped at TL_MAX_FRAC), not an absolute force — see the application site.
+/// This keeps it fleet-correct: an absolute N/(m/s)² term sized for a 9 N
+/// cinelog35 motor would dwarf a 0.15 N whoop motor's thrust entirely.
+///
 /// TL is gated on omega_i ≥ TL_OMEGA_MIN so stopped motors on a
 /// crashed/sliding craft don't get a spurious lift boost.
 ///
-/// Placeholder: 2.0e-5 N/(m/s)²/motor.  At 15 m/s with 4 spinning motors:
-/// TL ≈ 4 × 2e-5 × 225 = 0.018 N ≈ 3.7% of whoop hover weight — felt as
-/// a small throttle-drop in forward cruise.  Zero at hover by construction.
+/// First-guess: 7.0e-5 /(m/s)².  At 15 m/s the per-motor boost fraction is
+/// 7e-5 × 225 ≈ 1.6% of that motor's thrust — enough that an altitude-hold /
+/// throttle-trimmed pilot must ease the throttle as horizontal speed builds
+/// (the "throttle drops with speed" accept criterion), yet small.  The earlier
+/// 2e-5 absolute placeholder gave ~0.1% on a cinelog (imperceptible).  Zero at
+/// hover by construction.  HELD for owner flight-test alongside C_H.
 ///
 /// UIUC cross-check (2026-06-16, sprint/physics-calib):
 ///   C_T(J) shows expected monotonic decrease with J (shape validated).
 ///   K_TL ∝ dC_T/dJ² — functional form validated by UIUC shape, but absolute
-///   scaling requires matched-Re (Re ~2×10⁵) thrust-stand data. BLOCKED.
-const K_TL: f64 = 2.0e-5;
+///   scaling still wants matched-Re (Re ~2×10⁵) thrust-stand data for a final pin.
+const K_TL: f64 = 7.0e-5;
+
+/// Hard cap on the translational-lift boost fraction per motor. A spinning
+/// disc's induced-efficiency gain saturates; this also guarantees TL can never
+/// invert the throttle map or run away at extreme speeds.
+const TL_MAX_FRAC: f64 = 0.06;
 
 /// Motor speed threshold (rad/s) below which TL is suppressed.
 /// Below ~10 RPM (1 rad/s) the disc is stopped; no inflow efficiency gain.
@@ -1225,15 +1247,21 @@ impl RealisticPhysics {
 
         for (i, motor) in self.state.motors.iter().enumerate() {
             let sign = self.thrust_sign.get(i).copied().unwrap_or(1.0);
-            // Motor angular speed in rad/s (positive; hub force magnitude
-            // depends on disc speed, not spin direction).
+            // Motor angular speed in rad/s, used only for the TL spin gate
+            // (the hub force scales on thrust, not raw Ω — see below).
             let omega_i = motor.current_rpm * (std::f64::consts::TAU / 60.0);
 
-            // Hub force per motor in body frame: H = -C_H · Ω · v_inplane.
+            // Hub force per motor in body frame: H = -(C_H · thrust) · v_inplane.
+            // Scaling on the motor's own thrust (∝ Ω²) — not an absolute
+            // Ω·v constant — makes H/T ≈ C_H·v match the Leishman advance-ratio
+            // bound (μ/2) AND stay fleet-correct: a global absolute coefficient
+            // sized for a 9 N cinelog disc gives a micro-whoop a hub force ~2×
+            // its own thrust, flipping the craft. As a thrust fraction the whoop
+            // and the cinelog both see H/T ≈ 3% at cruise.
             // Zero at hover (v_inplane = 0); finite everywhere (no division).
             // thrust_sign NOT applied: a reversed rotor still develops hub
             // force in the same sense (H-force ≠ thrust direction).
-            let h_body = -C_H * omega_i * v_inplane_body;
+            let h_body = -C_H * motor.thrust * v_inplane_body;
 
             // Accumulate hub force in world frame for the linear equation.
             hub_force_world += self.state.orientation * h_body;
@@ -1251,11 +1279,18 @@ impl RealisticPhysics {
             );
             torque += arm.cross(h_body);
 
-            // Translational lift: ∝ v_h² per spinning motor (gated on
-            // omega_i ≥ TL_OMEGA_MIN so stopped motors don't get a free
-            // lift boost on a crashed/sliding craft).
+            // Translational lift: a FRACTION of this motor's own thrust,
+            // ∝ v_h² (gated on omega_i ≥ TL_OMEGA_MIN so stopped motors on a
+            // crashed/sliding craft don't get a free lift boost). Scaling on
+            // the motor's thrust — not an absolute N/(m/s)² constant — keeps
+            // the boost fleet-correct: induced-power efficiency is a fraction
+            // of disc loading, so a 9 N cinelog35 motor and a 0.15 N whoop
+            // motor both gain the same ~1.5% at cruise rather than the whoop
+            // being swamped by an absolute term sized for the bigger craft.
+            // Capped at TL_MAX_FRAC so it can never invert the throttle map.
             if omega_i >= TL_OMEGA_MIN {
-                tl_thrust += K_TL * v_h_sq * sign;
+                let frac = (K_TL * v_h_sq).min(TL_MAX_FRAC);
+                tl_thrust += frac * motor.thrust * sign;
             }
         }
 
@@ -3914,6 +3949,53 @@ mod tests {
             "vertical force at hover must equal thrust - gravity: got {:.6}, expected {:.6}",
             force.z,
             expected_fz
+        );
+    }
+
+    /// Fleet-correctness invariant for the thrust-scaled hub-force / TL model:
+    /// on the tiny micro_whoop (0.15 N/motor) at a high 20 m/s cruise, the hub
+    /// force and the TL boost must each stay a SMALL fraction of motor thrust —
+    /// not a force several times the craft's own thrust, which is what a global
+    /// absolute coefficient sized for a 9 N cinelog disc produced (it flipped
+    /// the whoop). This pins the reason both terms scale on `motor.thrust`.
+    #[test]
+    fn test_hub_force_and_tl_stay_bounded_fraction_of_thrust() {
+        let mut physics = airborne(); // micro_whoop
+        let mix = vec![0.5; 4];
+        for _ in 0..500 {
+            physics.update_power_train(&mix, 0.001);
+        }
+        physics.state.orientation = DQuat::IDENTITY;
+        // Aggressive cruise: well beyond a whoop's real top speed, to stress the
+        // bound. body y = forward.
+        physics.state.linear_velocity = DVec3::new(0.0, 20.0, 0.0);
+        physics.update_power_train(&mix, 0.001);
+
+        let total_thrust: f64 = physics.state.motors.iter().map(|m| m.thrust).sum();
+        let (force, torque) = physics.calculate_forces();
+
+        // TL boost = net vertical force above (thrust - gravity); must be a
+        // small positive fraction of total thrust, never a multiple of it.
+        let gravity_z = config::GRAVITY * physics.config.total_mass_kg();
+        let tl_boost = (force.z + gravity_z) - total_thrust;
+        assert!(
+            tl_boost > 0.0 && tl_boost < 0.10 * total_thrust,
+            "TL boost must be a small fraction of thrust on a whoop at 20 m/s: \
+             boost={tl_boost:.5} N, thrust={total_thrust:.5} N"
+        );
+
+        // Isolate the hub force from drag: at identity orientation with
+        // symmetric thrust, the ONLY source of body roll/pitch torque is the
+        // hub force (drag acts at the CoG → no torque). The pitch-back torque
+        // must stay well below the available differential-thrust authority
+        // (~thrust × arm), proving the thrust-scaled hub force can't flip the
+        // whoop the way an absolute-coefficient force did.
+        let pitch_authority = total_thrust * physics.config.frame.arm_length_m;
+        assert!(
+            torque.x.abs() > 0.0 && torque.x.abs() < 0.10 * pitch_authority,
+            "hub-force pitch-back must be felt but bounded on a whoop at 20 m/s: \
+             torque.x={:.6} N·m, authority≈{pitch_authority:.6} N·m",
+            torque.x
         );
     }
 
