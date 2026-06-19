@@ -10,6 +10,17 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+Reserved for the next autonomous feature loop (CEO/CTO autopilot — see
+`docs/auto-loop/`). Features land here per wave as they merge to `dev`.
+
+### Added
+
+### Changed
+
+### Fixed
+
+## [0.10.0] - 2026-06-19 14:47
+
 Race overhaul + cinewhoop vibration fix (autonomous run, 2026-06-19). Owner
 punch list B1–B6 plus the #1-pain vibration fix, shipped to `dev`, each unit
 individually gated (vitest green at every merge, builds clean) and the whole
