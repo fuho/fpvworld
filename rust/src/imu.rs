@@ -224,7 +224,17 @@ impl Imu {
             bias_deg_s: DVec3::new(0.1, -0.07, 0.05),
             lowpass: [Pt1Filter::new(150.0); 3],
             delay_buffer: VecDeque::new(),
-            delay_samples: 2, // ~2 ms at 1 kHz
+            // Gyro→PID transport delay in 1 kHz samples. One sample (~1 ms)
+            // models the real FC sample→filter→actuation latency of an 8 kHz
+            // gyro / 1-2 kHz PID loop. This was 2 samples (2 ms); the extra
+            // millisecond is ~25-40° of phase lag at the 30-100 Hz where small,
+            // low-inertia, high-authority cinewhoops close their rate loop, and
+            // that lag pushed them past their stability margin into a sustained
+            // limit cycle (motors railing 0↔1, ~40-75 A hover current, mushy
+            // throttle). At 1 sample those craft regain phase margin and hover
+            // clean; larger, slower-plant craft (nazgul5_v3 etc.) are
+            // unaffected. See docs/research/cinewhoop-vibration.md.
+            delay_samples: 1,
             rng: Rng(seed | 1),
             harmonics: [Oscillator::new(); 12],
             last_rpm: [f64::NAN; 4],

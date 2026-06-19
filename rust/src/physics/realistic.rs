@@ -2658,19 +2658,37 @@ mod tests {
         // undershoots relative to the GE-boosted low-altitude run, giving a
         // spurious ratio > GROUND_EFFECT_FACTOR. 2000 steps lets both settle.
         // Was: 500 steps.
+        // Thrust AVERAGED over the final 1000 steps (was a single final-step
+        // read). With the lower-latency gyro (imu.rs delay 2->1) the pinned-
+        // hover loop settles quieter with a tiny residual micro-oscillation; a
+        // single sample caught a random phase and could invert the low/high
+        // comparison. The time-average is the physically meaningful steady
+        // thrust and is robust (averaged ground-effect ratio is the 1.25 cap).
         let thrust_at = |z: f64| {
             let mut physics = RealisticPhysics::new(create_micro_whoop_config());
             physics.arm();
             let pos = DVec3::new(0.0, 0.0, z);
             let input = input_with(0.6, 0.0, 0.0, 0.0);
-            for _ in 0..2000 {
+            let mut sum = 0.0;
+            let mut n = 0;
+            for k in 0..3000 {
                 physics.step(0.001, &input);
-                // Pin the state so both runs sample identical conditions.
+                // Pin the FULL kinematic state so both runs sample identical
+                // conditions: position, attitude and both velocities. Pinning
+                // only position/linear-velocity (the old form) let the gyro
+                // bias slowly tilt the craft and the now-lower-latency rate
+                // loop chase it, perturbing the steady motor thrust we measure.
                 physics.state.position = pos;
+                physics.state.orientation = DQuat::IDENTITY;
                 physics.state.linear_velocity = DVec3::ZERO;
+                physics.state.angular_velocity = DVec3::ZERO;
                 physics.state.on_ground = false;
+                if k >= 2000 {
+                    sum += physics.get_state().motors.iter().map(|m| m.thrust).sum::<f64>();
+                    n += 1;
+                }
             }
-            physics.get_state().motors.iter().map(|m| m.thrust).sum::<f64>()
+            sum / n as f64
         };
         let low = thrust_at(0.02); // a whoop skimming the surface
         let high = thrust_at(5.0);
@@ -3475,35 +3493,43 @@ mod tests {
         // past the ESC cold-start transient (tau=3ms, ~10ms to settle).
         // Was re-pinned to 500 steps with d_dmin < d_base * 1.5; restored to
         // 800 steps with d_dmin < d_base * 0.9 (original intent: D-min reduces D).
-        let steps = 800;
+        let steps = 1200;
         let hover_pos = DVec3::new(0.0, 0.0, 5.0);
         let input = input_with(0.6, 0.0, 0.0, 0.0); // steady hover-ish
 
-        // Baseline: no D-min.
-        let base_cfg = create_micro_whoop_config();
-        let mut phys_base = RealisticPhysics::new(base_cfg);
-        phys_base.arm();
-        phys_base.state.position = hover_pos;
-        for _ in 0..steps {
-            phys_base.step(dt, &input);
-            phys_base.state.position = hover_pos;
-            phys_base.state.on_ground = false;
-        }
-        let d_base = phys_base.pid_roll.last_terms().d.abs();
-
-        // With D-min at 65%.
-        let mut dmin_cfg = create_micro_whoop_config();
-        dmin_cfg.fc.d_min_roll = 0.65;
-        dmin_cfg.fc.d_min_pitch = 0.65;
-        let mut phys_dmin = RealisticPhysics::new(dmin_cfg);
-        phys_dmin.arm();
-        phys_dmin.state.position = hover_pos;
-        for _ in 0..steps {
-            phys_dmin.step(dt, &input);
-            phys_dmin.state.position = hover_pos;
-            phys_dmin.state.on_ground = false;
-        }
-        let d_dmin = phys_dmin.pid_roll.last_terms().d.abs();
+        // Mean |D| over the final 400 steps (was a single final-step read).
+        // Averaging is robust to the tiny residual hover oscillation the
+        // lower-latency gyro (imu.rs delay 2->1) leaves at this pinned hover; a
+        // single sample caught a random phase and could invert the comparison
+        // even though the mean D-min still reduces D at low activity.
+        let mean_abs_d = |d_min: f64| -> f64 {
+            let mut cfg = create_micro_whoop_config();
+            cfg.fc.d_min_roll = d_min;
+            cfg.fc.d_min_pitch = d_min;
+            let mut phys = RealisticPhysics::new(cfg);
+            phys.arm();
+            phys.state.position = hover_pos;
+            let mut sum = 0.0;
+            let mut n = 0;
+            for k in 0..steps {
+                phys.step(dt, &input);
+                // Pin the full kinematic state (see ground-effect test): pinning
+                // only position let the gyro bias tilt the craft and the
+                // lower-latency loop chase it, swamping the D-min comparison.
+                phys.state.position = hover_pos;
+                phys.state.orientation = DQuat::IDENTITY;
+                phys.state.linear_velocity = DVec3::ZERO;
+                phys.state.angular_velocity = DVec3::ZERO;
+                phys.state.on_ground = false;
+                if k >= steps - 400 {
+                    sum += phys.pid_roll.last_terms().d.abs();
+                    n += 1;
+                }
+            }
+            sum / n as f64
+        };
+        let d_base = mean_abs_d(0.0);
+        let d_dmin = mean_abs_d(0.65);
 
         assert!(
             d_dmin < d_base * 0.9,
