@@ -115,7 +115,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    collider parity between editor preview and race (gate-frame transforms must match the live game's procedural collider build); empty/degenerate maps must be rejected before launch
 - source:  repo gap (test-fly.js set_world_colliders([]) stub; course-picker.js + gate-editor.js serialize/deserialize already shipped; main.js procedural collider push is the working reference)
 
-### [P14] One-tap "Tune this drone" from the post-race finish screen  [~]
+### [P14] One-tap "Tune this drone" from the post-race finish screen  [!] REWORK — branch auto/p14-tune-button RED: button calls window.fpvActions?.toggleAutotune() which does NOT exist (real path = handleActions({toggleAutotune:true}) in main.js). Builder's test injected a fake window.fpvActions → false green. Re-do wired to the real action dispatch.
 - value:   a pilot whose times have plateaued gets a direct path to autotune their current drone the moment they cross the line — when motivation to improve is highest — instead of hunting for the autotune panel in a menu
 - why now: finish-screen.js already renders a modal with Retry / Next / Continue buttons and imports from training.js for medals; autotune-runner.js + autotune-panel.js are fully wired behind the registered menu action toggleAutotune (main.js); a single button calling window.fpvActions?.toggleAutotune() closes the overlay and starts the scripted step-response session — pure surfacing of a shipped feature at peak intent
 - size:    S
@@ -123,7 +123,7 @@ Status tags: `[ ]` open · `[~]` in flight (CEO claimed it) · `[x]` shipped (mo
 - risk:    minimal; ensure the overlay dismiss path fully tears down (finish-screen onDismiss) before autotune opens so input focus isn't split
 - source:  repo gap (finish-screen.js buttons present, no toggleAutotune call; autotune-runner/panel + menu action shipped) + genre norm (VelociDrone surfaces a tune prompt after repeated DNFs)
 
-### [P15] Spec-Class race lock — class-enforced apples-to-apples leaderboards  [~]
+### [P15] Spec-Class race lock — class-enforced apples-to-apples leaderboards  [!] REWORK — branch auto/p15-spec-class-lock RED: logic-only in leaderboard.js, ZERO UI wiring (no class selector, entries untagged at main.js:952, no class-filtered render). Pure funcs tested green but feature absent. Re-do incl. the race-setup selector + entry tag + board filter.
 - value:   a pilot can lock a race session to a named spec class (5" Pro Spec, Freedom Spec, Cinewhoop) so every time on that board is comparable, matching exactly how MultiGP eSport and the VelociDrone Racing League actually score competition — fixes mixed-drone times polluting a single board
 - why now: leaderboard.js getBestEntryForCourse returns the best across ALL drones with no class concept, so a 5" time and a whoop time share one board today; spec classes are a thin layer — a class manifest mapping fleet drones to named classes, a session-level class field on the race setup, and a class filter on the leaderboard query/render; the per-drone fleet metadata to classify already exists in the drone roster
 - size:    S

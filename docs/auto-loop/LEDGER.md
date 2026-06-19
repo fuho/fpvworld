@@ -95,3 +95,11 @@ A freshly-spawned CEO reads this tail to inherit intent, not just status.
   reports and fold their fixes into CHARTER before more feature work; (4) reconcile ALL surviving
   auto/* branches (verify+merge the good ones under the new scoped-gate economics; drop the
   p10 dup + empty p8). dev HEAD at checkpoint = 1ff8e4e (+ this commit).
+- 2026-06-19 15:52 — KEY LEARNING: lean batch P14+P15 both came back RED, and the targeted
+  verify-sim caught defects the SCOPED UNIT TESTS PASSED. P14's test injected a fake
+  window.fpvActions (a contract prod never provides); P15 tested pure funcs that nothing calls
+  (no UI wiring). Builder-written tests assert fake/partial contracts → FALSE GREEN. Implication
+  for the new economics: the independent feature-works VERIFY-SIM is NON-NEGOTIABLE — scoped
+  tests + build alone would have shipped both broken. Add to charter/skills: verifiers must treat
+  a builder's own passing tests as UNTRUSTED and confirm the real wired contract in the live app;
+  builders must wire to real dispatch paths (grep for the hook before assuming window.fpvX exists).
