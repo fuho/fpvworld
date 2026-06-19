@@ -49,5 +49,7 @@ tools/filtersheet/artifacts/
 /*.png
 
 # Local Claude Code state (settings.local.json, locks, launch config, worktrees)
-.claude/
+# ...but DO track shared project skills under .claude/skills/
+.claude/*
+!.claude/skills/
 /*.jpeg
