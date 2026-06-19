@@ -190,6 +190,7 @@ let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
 let leaderboard = null;     // loaded lazily on first finish
+let racePbSplits = null;    // cumulative gate times from the current PB lap (for live sector deltas)
 let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
 // Guard: fire first_flight coachmarks once per session when the drone first
@@ -549,6 +550,13 @@ async function main() {
     const best = loadBestLap(courseName, raceDroneName);
     race.bestLapMs = best ? best.bestLapMs : null;
     raceRecordKey = `${courseName}::${raceDroneName}`;
+    // Load PB splits for the live sector delta HUD. Use the leaderboard (which
+    // stores splits) rather than course-store (which only stores bestLapMs).
+    if (!leaderboard) leaderboard = loadLeaderboard();
+    const pbEntry = getPersonalBest(leaderboard, courseName, modeConfig.mode, raceDroneName);
+    racePbSplits = (pbEntry && Array.isArray(pbEntry.splits) && pbEntry.splits.length > 0)
+      ? pbEntry.splits.slice()
+      : null;
     race.reset();
     raceFinished = false;
     raceGhostBuffer = null;
@@ -827,6 +835,12 @@ function _tickRace(activeState, activeConfig, now) {
     raceRecordKey = recordKey;
     const best = loadBestLap(raceCourseName, droneName);
     race.bestLapMs = best ? best.bestLapMs : null;
+    // Re-seed PB splits for the new drone (each drone has its own leaderboard key).
+    if (!leaderboard) leaderboard = loadLeaderboard();
+    const pbEntry = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName);
+    racePbSplits = (pbEntry && Array.isArray(pbEntry.splits) && pbEntry.splits.length > 0)
+      ? pbEntry.splits.slice()
+      : null;
     race.reset();
   }
 
@@ -975,6 +989,10 @@ function _tickRace(activeState, activeConfig, now) {
 
       // Check mode finish condition.
       const snap = race.snapshot(now);
+      // Update live PB splits so the next lap's sector HUD compares against
+      // the new best instead of the prior one. snap.lastSplits is the just-
+      // completed lap (available immediately after race.update signals lapCompleted).
+      if (event.isBest) racePbSplits = snap.lastSplits.slice();
       const finish = checkRaceFinish(snap, raceModeConfig);
       if (finish) {
         raceFinished = true;
@@ -1071,8 +1089,10 @@ function _tickRace(activeState, activeConfig, now) {
   const snap = race.snapshot(now);
   const hudTimePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
   updateRaceHud(snap, now, { timePenaltyMs: hudTimePenaltyMs });
-  // Sector display: compare current lap splits to last lap splits.
-  const sectors = computeSectors(snap.splits, snap.lastSplits);
+  // Sector display: compare current lap splits vs personal-best splits.
+  // racePbSplits is loaded at course-arm time and updated on each new PB,
+  // so the first lap after a PB reset gets an accurate reference immediately.
+  const sectors = computeSectors(snap.splits, racePbSplits);
   updateSectorHud(sectors, now);
 
   // --- Racing-line coach ghost + lap delta (P1) ---
