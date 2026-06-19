@@ -45,6 +45,7 @@ import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
 import { startTraining, stopTraining } from './training.js';
 import { showPlayerProfile } from './player-profile.js';
+import { showCampaignScreen } from './campaign-screen.js';
 import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge, cycleRenderPreset, lockAutoQuality, setAutoQualityEnabled, tickAutoQuality } from './render-quality.js';
 import { getPerf } from './perf-meter.js';
@@ -529,6 +530,10 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.togglePlayerProfile) {
     showPlayerProfile();
+  }
+
+  if (mergedActions.toggleCampaign) {
+    showCampaignScreen();
   }
 
   if (mergedActions.toggleFeatureFlags) {

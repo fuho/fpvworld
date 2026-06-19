@@ -87,6 +87,7 @@ export const ROLE_ACTIONS = {
   startTraining2: 'startTraining2',
   startTraining3: 'startTraining3',
   playerProfile: 'togglePlayerProfile',
+  campaign: 'toggleCampaign',
   selectDrone1: 'selectDrone0',
   selectDrone2: 'selectDrone1',
   selectDrone3: 'selectDrone2',
