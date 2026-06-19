@@ -35,22 +35,28 @@ export function getHudPalette() {
 //   Orange #E69F00 — pairs with blue; stands out equally
 const PALETTES = {
   off: {
-    COLOR_OK:   '#00ff88', // green  — armed, battery good, horizon lines
-    COLOR_WARN: '#ffaa00', // amber  — low battery, crosshair
-    COLOR_CRIT: '#ff3344', // red    — critical, crash
-    COLOR_DIM:  '#88ccff', // blue-white — secondary readouts
+    COLOR_OK:           '#00ff88', // green  — armed, battery good, horizon lines
+    COLOR_WARN:         '#ffaa00', // amber  — low battery, crosshair
+    COLOR_CRIT:         '#ff3344', // red    — critical, crash
+    COLOR_DIM:          '#88ccff', // blue-white — secondary readouts
+    COLOR_SPLIT_FASTER: '#00ff88', // green  — sector faster than PB (racing convention)
+    COLOR_SPLIT_SLOWER: '#cc44ff', // purple — sector slower than PB (racing convention)
   },
   deuteranopia: {
-    COLOR_OK:   '#0072B2', // blue   — replaces green (armed, ok)
-    COLOR_WARN: '#E69F00', // orange — amber is already safe; shift slightly
-    COLOR_CRIT: '#E69F00', // orange — replaces red (crash/critical; red invisible to deuteranopes)
-    COLOR_DIM:  '#88ccff',
+    COLOR_OK:           '#0072B2', // blue   — replaces green (armed, ok)
+    COLOR_WARN:         '#E69F00', // orange — amber is already safe; shift slightly
+    COLOR_CRIT:         '#E69F00', // orange — replaces red (crash/critical; red invisible to deuteranopes)
+    COLOR_DIM:          '#88ccff',
+    COLOR_SPLIT_FASTER: '#0072B2', // blue   — faster (green→blue swap)
+    COLOR_SPLIT_SLOWER: '#E69F00', // orange — slower (purple→orange; distinguishable by deuteranopes)
   },
   protanopia: {
-    COLOR_OK:   '#0072B2', // blue   — replaces green
-    COLOR_WARN: '#E69F00', // orange
-    COLOR_CRIT: '#E69F00', // orange — replaces red (red invisible to protanopes)
-    COLOR_DIM:  '#88ccff',
+    COLOR_OK:           '#0072B2', // blue   — replaces green
+    COLOR_WARN:         '#E69F00', // orange
+    COLOR_CRIT:         '#E69F00', // orange — replaces red (red invisible to protanopes)
+    COLOR_DIM:          '#88ccff',
+    COLOR_SPLIT_FASTER: '#0072B2', // blue   — faster
+    COLOR_SPLIT_SLOWER: '#E69F00', // orange — slower
   },
 };
 

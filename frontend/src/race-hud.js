@@ -262,7 +262,7 @@ export function updateSectorHud(sectors, nowMs) {
     return;
   }
 
-  const { COLOR_OK, COLOR_CRIT, COLOR_DIM } = getHudColors();
+  const { COLOR_SPLIT_FASTER, COLOR_SPLIT_SLOWER, COLOR_DIM } = getHudColors();
   const visible = sectors.slice(-3);
   container.innerHTML = visible.map((s, i) => {
     const t = formatLapTime(s.sectorMs);
@@ -270,7 +270,7 @@ export function updateSectorHud(sectors, nowMs) {
       ? formatSplitDelta(s.deltaMs)
       : '';
     const deltaColor = (s.deltaMs !== null && s.deltaMs !== undefined)
-      ? (s.deltaMs <= 0 ? COLOR_OK : COLOR_CRIT)
+      ? (s.deltaMs <= 0 ? COLOR_SPLIT_FASTER : COLOR_SPLIT_SLOWER)
       : COLOR_DIM;
     const sectorIndex = sectors.length - visible.length + i + 1;
     return `<div>S${sectorIndex}: ${t}` +

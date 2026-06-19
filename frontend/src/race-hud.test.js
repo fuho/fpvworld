@@ -54,10 +54,12 @@ vi.mock('./window-chrome.js', () => ({
 
 vi.mock('./hud-colors.js', () => ({
   getHudColors: vi.fn(() => ({
-    COLOR_OK:   '#00ff88',
-    COLOR_WARN: '#ffaa00',
-    COLOR_CRIT: '#ff3344',
-    COLOR_DIM:  '#88ccff',
+    COLOR_OK:           '#00ff88',
+    COLOR_WARN:         '#ffaa00',
+    COLOR_CRIT:         '#ff3344',
+    COLOR_DIM:          '#88ccff',
+    COLOR_SPLIT_FASTER: '#00ff88',
+    COLOR_SPLIT_SLOWER: '#cc44ff',
   })),
 }));
 
@@ -474,18 +476,19 @@ describe('updateRaceHud — row content', () => {
 // ---------------------------------------------------------------------------
 // updateSectorHud — sector delta colour selection
 // ---------------------------------------------------------------------------
-// Key behavioural contract: negative delta (faster) → COLOR_OK (green),
-// positive delta (slower) → COLOR_CRIT (red). Swapped colours = anti-feedback.
+// Key behavioural contract: negative delta (faster than PB) → COLOR_SPLIT_FASTER (green),
+// positive delta (slower than PB) → COLOR_SPLIT_SLOWER (purple). Swapped colours = anti-feedback.
+// Racing convention: green = beat your PB split, purple = slower than PB split.
 
 describe('updateSectorHud — delta colour selection', () => {
-  it('uses COLOR_OK (#00ff88) for a negative delta (sector faster than best)', () => {
+  it('uses COLOR_SPLIT_FASTER (#00ff88) for a negative delta (sector faster than PB)', () => {
     updateSectorHud([{ sectorMs: 2000, deltaMs: -500 }], 20_000_000);
     expect(sectorsEl.innerHTML).toContain('#00ff88');
   });
 
-  it('uses COLOR_CRIT (#ff3344) for a positive delta (sector slower than best)', () => {
+  it('uses COLOR_SPLIT_SLOWER (#cc44ff) for a positive delta (sector slower than PB)', () => {
     updateSectorHud([{ sectorMs: 2500, deltaMs: 300 }], 21_000_000);
-    expect(sectorsEl.innerHTML).toContain('#ff3344');
+    expect(sectorsEl.innerHTML).toContain('#cc44ff');
   });
 
   it('omits the delta span when deltaMs is null (no reference split)', () => {
@@ -493,9 +496,9 @@ describe('updateSectorHud — delta colour selection', () => {
     expect(sectorsEl.innerHTML).not.toContain('<span');
   });
 
-  it('omits COLOR_CRIT and COLOR_OK when deltaMs is null', () => {
+  it('omits COLOR_SPLIT_SLOWER and COLOR_SPLIT_FASTER when deltaMs is null', () => {
     updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 23_000_000);
-    expect(sectorsEl.innerHTML).not.toContain('#ff3344');
+    expect(sectorsEl.innerHTML).not.toContain('#cc44ff');
     expect(sectorsEl.innerHTML).not.toContain('#00ff88');
   });
 
