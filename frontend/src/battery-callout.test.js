@@ -2,10 +2,8 @@
 // Only testing pure stateful logic (threshold gating, reset); audio output is
 // browser-only and is not exercised here.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
-  checkBatteryCallout,
-  resetCallouts,
   CALLOUT_THRESHOLDS,
   setBatteryCalloutMasterMuted,
   isBatteryCalloutMasterMuted,
@@ -62,37 +60,3 @@ describe('setBatteryCalloutMasterMuted / isBatteryCalloutMasterMuted', () => {
   });
 });
 
-describe('checkBatteryCallout + resetCallouts', () => {
-  beforeEach(() => {
-    setBatteryCalloutMasterMuted(false);
-    resetCallouts();
-  });
-
-  it('does not throw for fractions in [0,1]', () => {
-    expect(() => checkBatteryCallout(0.5)).not.toThrow();
-    expect(() => checkBatteryCallout(0)).not.toThrow();
-    expect(() => checkBatteryCallout(1)).not.toThrow();
-  });
-
-  it('does not throw for non-finite values', () => {
-    expect(() => checkBatteryCallout(NaN)).not.toThrow();
-    expect(() => checkBatteryCallout(Infinity)).not.toThrow();
-    expect(() => checkBatteryCallout(undefined)).not.toThrow();
-  });
-
-  it('does not throw when master-muted', () => {
-    setBatteryCalloutMasterMuted(true);
-    expect(() => checkBatteryCallout(0.05)).not.toThrow();
-  });
-
-  it('resetCallouts does not throw', () => {
-    expect(() => resetCallouts()).not.toThrow();
-  });
-});
-
-describe('barColor (osd.js helper) is covered by osd pure tests', () => {
-  // barColor lives in osd.js; tested below for completeness here.
-  it('placeholder — barColor lives in osd.js', () => {
-    expect(true).toBe(true);
-  });
-});

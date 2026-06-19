@@ -48,31 +48,3 @@ describe('zoneColor', () => {
     expect(zoneColor(99)).toEqual(zoneColor(0));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Index math: row * samples + col (mirrors map-doc idx())
-// ---------------------------------------------------------------------------
-
-describe('grid index math', () => {
-  const samples = 3; // 3×3 grid
-
-  it('(0,0) → 0', () => {
-    expect(0 * samples + 0).toBe(0);
-  });
-
-  it('(col=2, row=0) → 2', () => {
-    expect(0 * samples + 2).toBe(2);
-  });
-
-  it('(col=0, row=1) → 3', () => {
-    expect(1 * samples + 0).toBe(3);
-  });
-
-  it('(col=2, row=2) → 8 (last cell)', () => {
-    expect(2 * samples + 2).toBe(8);
-  });
-
-  it('total cells = samples * samples', () => {
-    expect(samples * samples).toBe(9);
-  });
-});
