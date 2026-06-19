@@ -82,10 +82,17 @@ The pre-/clear physics+research agents partly survived. State now:
   banner). Backward-compatible (typeless→square). New "Flag Chicane" course + `flag()` helper.
   vitest 3668 green. >> ALL owner B1-B5 + B3 now SHIPPED to dev.
 
-## WAVE 4 IN-FLIGHT (off dev 7aa7ad6) — last item on the owner punch list
-- **tracks** RUNNING agent **a6411b01ba55974b2** (Opus, feat/race-tracks, ../oc_race_wt/tracks)
-  — recreate iconic tracks as bundled challenges: MultiGP UTT (5 gates+5 flags) FIRST, then 2-3
-  DRL archetypes. Uses gate-shapes `flag()` helper. Owner B6. Verify + merge.
+## WAVE 4 DONE+MERGED — tracks (B6) to dev `d7b74dc`. >> OWNER PUNCH LIST B1-B6 COMPLETE.
+- 4 iconic bundled courses: MultiGP UTT (5 gates+5 flags, the standard candle), Allianz Stadium
+  (8 gates climbing into stands, DRL shaped gates + LED finish), BMW Welt Showroom (7 gates, two
+  levels), Gates of Hell (8-gate vertical gauntlet to 22m). vitest 3729 green.
+
+## WAVE 5 IN-FLIGHT — INTEGRATION VERIFY (trust-but-verify the whole overhaul)
+- **verify** RUNNING agent **a31f5db0d78e90987** (Playwright, worktree ../oc_race_wt/verify
+  branch verify/smoke, OWN server port 4317 — owner's :3000 is LIVE, do not touch). Smoke-tests
+  all 6 features end-to-end: courses enumerate+load, '-'/'=' overlays don't collide, race-start
+  gates arming, tiny race, gate-shape rendering. Findings → next work. NOTE: owner's :3000 runs
+  dev w/ HMR, so all merges already hot-reloaded into their (sleeping) session.
 
 ## AFTER WAVE 4 (owner punch list complete) — candidate next work
 - Polish: gate orientation variants (tower/dive/launch tags exist, not yet used in layouts),
