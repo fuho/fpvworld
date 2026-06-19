@@ -83,6 +83,7 @@ import { createRecorder } from './replay-recorder.js';
 import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
+import { createFreestyleMode } from './freestyle-mode.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
 import {
@@ -152,6 +153,7 @@ let _hoverCenter = null;   // captured spawn XY (physics frame) for the active
                            // hover drill's target box; null when no hover drill
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
+let freestyle = null;      // Freestyle Trickline scoring mode (P11)
 let raceDroneName = null;  // last active drone name (for the record key below)
 let raceRecordKey = null;  // `${course}::${drone}` — re-seed best lap when it changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
@@ -445,6 +447,18 @@ async function main() {
   replayPlayer.init({ renderer, loopState });
   initReplayPanel(replayRecorder, replayPlayer);
 
+  // Freestyle Trickline mode (P11): scores rolls/flips/dives/low-passes during a
+  // timed run, posts to the freestyle leaderboard, and offers one-button cine
+  // capture of the run via the existing cine-director.
+  freestyle = createFreestyleMode({
+    getScene: () => sceneId,
+    getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
+    cineCtx: {
+      renderer, replayPlayer, replayRecorder, loopState,
+      getLabel: () => getDroneConfig(getActiveDroneId())?.name || 'freestyle',
+    },
+  });
+
   // Console/debug handles (HMR-safe, unlike importing the module twice).
   window.fpvSim = sim;
   window.fpvRenderer = renderer;
@@ -457,6 +471,7 @@ async function main() {
   window.fpvActiveDrone = () => getDroneConfig(getActiveDroneId()) || null;
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
+  window.fpvFreestyle = freestyle; // menu/console: start/stop runs, capture
 
   // Wire the stable fields of the hoisted action context now that renderer /
   // ghost / race are all initialized. `mapping` is written each frame in _tickInput.
@@ -1361,6 +1376,9 @@ function runFrame(now) {
     replayPlayer.setTarget(activeDroneId, getDroneConfig(activeDroneId));
     replayPlayer.update(now, frameDt);
   }
+
+  // Freestyle Trickline: tick the trick scorer + callouts when a run is live.
+  if (freestyle && activeState) freestyle.update(activeState, frameDt, now);
 
   // 3. Race: lap timing, countdown, leaderboard, finish-screen.
   _tickRace(activeState, activeConfig, now);
