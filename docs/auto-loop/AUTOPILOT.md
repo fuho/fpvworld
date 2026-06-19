@@ -59,10 +59,32 @@ The receiving session: set `stop_requested: true` in the LEDGER state block, set
 recorded cron id). Any in-flight wave finishes its current gate then stops. Confirm to the owner
 the cron is gone (otherwise it keeps re-spawning the loop every 15 min).
 
+## Token-exhaustion mechanics (the crux — read this)
+The cron schedule is **server-side and budget-independent**: it fires every 15 min whether or
+not you have tokens. But a fire that lands during exhaustion can't do work — the haiku agent it
+launches hits the usage limit and fails. So the sequence across a reset is:
+- fires during exhaustion → launch fails cheaply, no progress, schedule UNCHANGED;
+- first fire AFTER the window refills → haiku runs, reads the LEDGER, finds loop_status stale-
+  ACTIVE or IDLE, and re-spawns the CEO/CTO (opus). Recovery happens here.
+The CEO/CTO then RECOVERS from the LEDGER (CHARTER.md "RECOVERY"): it delegates an in-flight-state
+check to a cheap agent and reconciles any half-built wave before continuing — so a mid-wave kill
+doesn't strand or corrupt the loop, and recovery itself doesn't bloat the new CEO's context.
+
+TWO ASSUMPTIONS to verify in the daytime dry-run (both are why we smoke-test before trusting it
+overnight):
+1. **The cron keeps its schedule through consecutive failed fires.** Most schedulers do; some
+   auto-pause a job after N failures. If this platform auto-pauses, the loop won't self-resume
+   after a long exhaustion — confirm the cron is still active after a few forced failures.
+2. **The post-refill fire actually has budget and can spawn an opus agent.** Confirm a haiku
+   cron agent can launch an opus sub-agent (model escalation) in this environment.
+If either fails, the fallback is a manual re-trigger (the owner re-says the start phrase), or a
+longer-period cron — but the design's whole point is to not need that.
+
 ## Notes & honest limits
 - "Use all the tokens" is bounded by wall-clock-to-reset and the agent caps, not a live %
   readout — the loop paces to reset and the heartbeat refills each new window.
 - The heartbeat is haiku and only ever *decides + spawns*; all real work is the CEO/CTO (opus
-  orchestrator) → directors (Workflow per wave) → workers/verifiers. Delegation all the way down.
+  orchestrator) → Product Agent (fills the backlog) + directors (Workflow per wave) →
+  workers/verifiers. Delegation all the way down; nobody fills the CEO's context but the LEDGER.
 - If the cron platform is unavailable in a given session, fall back to re-arming a
   ScheduleWakeup each turn — but that will stall at the next multi-hour reset (known gap).

@@ -40,10 +40,20 @@ adds tests or refactors with no user-visible win is a failed wave.
   If a reset kills you mid-turn, the heartbeat sees ACTIVE-but-stale and re-spawns you — so a
   crash never strands the loop. Within a window, the baton-pass keeps status continuously ACTIVE.
 
+## PRODUCT INPUT (where features come from)
+Features come from `docs/auto-loop/PRODUCT-BACKLOG.md`, maintained by the Product Agent
+(`PRODUCT-AGENT.md`) — NOT invented by you. When the backlog has fewer than ~3 fresh open
+proposals, dispatch the Product Agent as a Workflow to top it up; it persists proposals to the
+backlog file and returns a one-line ack, so it never fills your context. You read the backlog
+FILE to choose, never the agent's research. The Product Agent proposes features only (never
+tests/refactors) — trust that framing.
+
 ## PER-WAVE LOOP
-1. Read `docs/auto-loop/LEDGER.md` (SSOT) + the candidate backlog at its tail. Pick the single
-   highest-value FEATURE. If genuinely torn between big bets, queue the question in the LEDGER
-   for the board and pick the safest valuable one — do NOT wake the owner, do NOT stall.
+1. Read `docs/auto-loop/LEDGER.md` (SSOT) + the top of `PRODUCT-BACKLOG.md`. Pick the single
+   highest-value open FEATURE (top of the ranked backlog). Mark it `[~]` in the backlog. If the
+   backlog is empty/low, top it up via the Product Agent first. If genuinely torn between big
+   bets, queue the question in the LEDGER for the board and pick the safest valuable one — do
+   NOT wake the owner, do NOT stall.
 2. Launch a `Workflow` as the wave director. In the script:
    - decompose the feature into worker units; build each in an isolated sibling worktree;
    - MODEL POLICY: haiku for discovery/mechanical units; sonnet for normal implementation;
@@ -56,6 +66,18 @@ adds tests or refactors with no user-visible win is a failed wave.
 3. If green, merge via the `merge-agent-branch` skill (merge-base check + node_modules-symlink
    strip + re-gate on dev). Serial only — one merge at a time. Do NOT push; do NOT touch master.
 4. Append a 3-line wave entry to the LEDGER (feature, commit, what shipped). Next wave.
+
+## RECOVERY (first thing on any (re)spawn — heartbeat-respawn or baton-pass)
+You may be starting after the previous CEO was killed mid-wave by a window reset. Before
+picking a new feature, RECONCILE — but delegate it, don't read git yourself:
+1. Spawn ONE cheap (haiku) agent: "report in-flight state — any `auto/*` worktree branches not
+   merged to dev, whether each is gated-green or partial/uncommitted, and the `[~]` items in
+   PRODUCT-BACKLOG.md. Return ≤8 lines: {branch, state, recommend merge|finish|discard}."
+2. Act on its verdict: gated-green → merge via `merge-agent-branch`; partial → either finish it
+   as this wave or discard the worktree and reset the backlog item to `[ ]`. Never leave a
+   half-built wave orphaned or a `[~]` claim stale.
+3. Then proceed to the normal per-wave loop. Recovery delegates exactly like everything else —
+   your context stays clean.
 
 ## STANDING CONSTRAINTS
 Never touch the root checkout except intentional `dev` merges; never restart the owner's :3000
