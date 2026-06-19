@@ -87,12 +87,20 @@ The pre-/clear physics+research agents partly survived. State now:
   (8 gates climbing into stands, DRL shaped gates + LED finish), BMW Welt Showroom (7 gates, two
   levels), Gates of Hell (8-gate vertical gauntlet to 22m). vitest 3729 green.
 
-## WAVE 5 IN-FLIGHT — INTEGRATION VERIFY (trust-but-verify the whole overhaul)
-- **verify** RUNNING agent **a31f5db0d78e90987** (Playwright, worktree ../oc_race_wt/verify
-  branch verify/smoke, OWN server port 4317 — owner's :3000 is LIVE, do not touch). Smoke-tests
-  all 6 features end-to-end: courses enumerate+load, '-'/'=' overlays don't collide, race-start
-  gates arming, tiny race, gate-shape rendering. Findings → next work. NOTE: owner's :3000 runs
-  dev w/ HMR, so all merges already hot-reloaded into their (sleeping) session.
+## WAVE 5 DONE — INTEGRATION VERIFY: ALL 6 FEATURES PASS, ZERO BUGS (Playwright, port 4317)
+- Confirmed end-to-end: app loads clean (0 console errors), all 6 new courses enumerate+load,
+  '-'/'=' overlays toggle INDEPENDENTLY (collision fix verified via window.fpvLoopState),
+  race-start BLOCKS arming pre-tone, tiny race loads small-scale, flag vs fly-through gates
+  render distinctly. Couldn't fly (no gamepad injection) — verified up to the armed-takeoff gate.
+  verify worktree + branch + screenshots removed; root checkout clean.
+- NOTE: owner's :3000 runs dev w/ HMR → all merges (incl. cinewhoop wasm) already hot-reloaded
+  into their sleeping session.
+
+## WAVE 6 IN-FLIGHT — polish (punch list already complete; extending the "iconic" promise)
+- **ledgates** RUNNING agent **a859e5cd00920b17a** (Opus, feat/race-ledgates,
+  ../oc_race_wt/ledgates) — DRL LED gate aesthetics: emissive/glowing frames + flags, per-track
+  accent color, hero finish-gate treatment; leverage post-fx.js bloom. Edits gate-mesh-factory.js
+  (+ gate-types/renderer). Backward-compatible. Visual → owner eyeballs; logic unit-tested.
 
 ## AFTER WAVE 4 (owner punch list complete) — candidate next work
 - Polish: gate orientation variants (tower/dive/launch tags exist, not yet used in layouts),
