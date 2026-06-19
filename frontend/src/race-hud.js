@@ -41,15 +41,18 @@ let lastSectorUpdateMs = 0;
 // (which would destroy + recreate #race-hud-sectors, wiping sector content
 // written by the last updateSectorHud call and leaving it blank until the next
 // 66 ms tick fires).
-let hudRowMode    = null;
-let hudRowGate    = null;
-let hudRowCur     = null;
-let hudRowLast    = null;
-let hudRowBest    = null;
-let hudRowPenalty = null;
-let hudRowSectors = null;
-let hudRowCoach = null;       // "vs OPTIMAL" delta row (racing-line coach)
+let hudRowMode       = null;
+let hudRowGate       = null;
+let hudRowCur        = null;
+let hudRowLast       = null;
+let hudRowBest       = null;
+let hudRowPenalty    = null;
+let hudRowSectors    = null;
+let hudRowCoach      = null;  // "vs OPTIMAL" delta row (racing-line coach)
 let lastCoachUpdateMs = 0;
+// --- P12 ghost-delta HUD state ---
+let hudRowGhostDelta    = null;  // live +/- gap vs the active ghost
+let lastGhostDeltaUpdateMs = 0;
 
 function ensureEl() {
   if (el) return el;
@@ -96,14 +99,17 @@ function ensureHudRows(node) {
     return row;
   }
 
-  hudRowMode    = makeRow('race-hud-mode');
-  hudRowGate    = makeRow('race-hud-gate');
-  hudRowCur     = makeRow('race-hud-cur');
-  hudRowLast    = makeRow('race-hud-last');
-  hudRowBest    = makeRow('race-hud-best');
-  hudRowPenalty = makeRow('race-hud-penalty');
-  hudRowCoach   = makeRow('race-hud-coach');
-  hudRowSectors = makeRow('race-hud-sectors');
+  hudRowMode       = makeRow('race-hud-mode');
+  hudRowGate       = makeRow('race-hud-gate');
+  hudRowCur        = makeRow('race-hud-cur');
+  hudRowLast       = makeRow('race-hud-last');
+  hudRowBest       = makeRow('race-hud-best');
+  hudRowPenalty    = makeRow('race-hud-penalty');
+  hudRowCoach      = makeRow('race-hud-coach');
+  // P12: ghost-delta row sits BELOW the coach row, ABOVE sectors, so the pilot
+  // sees "OPT: ... vs optimal" then "GHOST: +/-..." as a distinct second line.
+  hudRowGhostDelta = makeRow('race-hud-ghost-delta');
+  hudRowSectors    = makeRow('race-hud-sectors');
 }
 
 function ensureCountdownEl() {
@@ -202,7 +208,9 @@ export function resetRaceHud() {
   lastUpdateMs = 0;
   lastSectorUpdateMs = 0;
   lastCoachUpdateMs = 0;
+  lastGhostDeltaUpdateMs = 0;
   if (hudRowCoach) hudRowCoach.style.display = 'none';
+  if (hudRowGhostDelta) hudRowGhostDelta.style.display = 'none';
 }
 
 /// Hide the prominent progress badge and the next-gate chevron (e.g. when a
@@ -455,4 +463,110 @@ export function updateCoachDelta(deltaMs, nowMs) {
     `OPT : <span style="color:${color}">${_escHtml(formatted)}</span>` +
     ` <span style="color:#ffaa22;font-size:10px">vs optimal</span>`;
   hudRowCoach.style.display = '';
+}
+
+// ---------------------------------------------------------------------------
+// P12 — Live ghost-delta ticker
+// ---------------------------------------------------------------------------
+//
+// Sign convention (matches the finish delta direction):
+//   delta > 0 → pilot is BEHIND the ghost (pilot took longer to reach this
+//               position; ghost was faster). Shown in red with a "+" prefix.
+//   delta < 0 → pilot is AHEAD of the ghost (pilot reached this position
+//               earlier than the ghost did). Shown in green with a "-" prefix.
+//
+// Computation: given the pilot's current 3-D position, scan the ghost's
+// sample array for the sample CLOSEST in Euclidean distance to the pilot.
+// The gap is: delta = pilotElapsedS − ghost.t_at_closest_sample.
+// A positive delta means the pilot arrived here LATER than the ghost did
+// (pilot is slower = BEHIND). A negative delta means the pilot arrived
+// earlier (pilot is faster = AHEAD).
+//
+// This approach is purely spatial: it works regardless of whether the ghost
+// and the pilot started their laps at the same wall-clock time, requires no
+// separate progress metric, and the sign naturally matches the finish delta
+// (at the finish line, the pilot arrives at time T; the ghost crossed the same
+// point at time ghost_finish_time; delta = T − ghost_finish_time which is
+// exactly the finish delta when T = lapMs).
+
+/**
+ * Compute a signed live delta (seconds) between the pilot's current position
+ * on track and the equivalent point in the ghost's recorded run.
+ *
+ * Pure function — no DOM, no side-effects; vitest-safe.
+ *
+ * @param {Array}  ghostSamples   — ghost.playRun sample array ({t, position:{x,y,z}} each)
+ * @param {{x:number,y:number,z:number}} pilotPos — pilot's current world position (physics frame)
+ * @param {number} pilotElapsedS  — pilot's current lap elapsed time (seconds)
+ * @returns {number|null} signed delta in seconds, or null if inputs are invalid
+ */
+export function computeGhostDeltaMs(ghostSamples, pilotPos, pilotElapsedS) {
+  // Validate inputs.
+  if (
+    !ghostSamples || ghostSamples.length < 2 ||
+    !pilotPos ||
+    typeof pilotPos.x !== 'number' || typeof pilotPos.y !== 'number' || typeof pilotPos.z !== 'number' ||
+    !Number.isFinite(pilotElapsedS) || pilotElapsedS < 0
+  ) {
+    return null;
+  }
+
+  // Find the ghost sample closest (in 3-D Euclidean distance) to the pilot's
+  // current position. Linear scan: the sample buffer is small (≤600 decimated
+  // or ≤3000 live samples) and this runs at most 15 Hz (throttled), so the
+  // cost is negligible.
+  let bestIdx = 0;
+  let bestDist2 = Infinity;
+  for (let i = 0; i < ghostSamples.length; i++) {
+    const s = ghostSamples[i];
+    const dx = s.position.x - pilotPos.x;
+    const dy = s.position.y - pilotPos.y;
+    const dz = s.position.z - pilotPos.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestDist2) {
+      bestDist2 = d2;
+      bestIdx = i;
+    }
+  }
+
+  // ghost.t at the closest sample is when the ghost was at this track position.
+  const ghostTimeAtPilotPos = ghostSamples[bestIdx].t; // seconds since ghost run start
+
+  // delta > 0 → pilot arrived here later (BEHIND, red)
+  // delta < 0 → pilot arrived here earlier (AHEAD, green)
+  // Return as ms to match other HUD delta conventions.
+  return (pilotElapsedS - ghostTimeAtPilotPos) * 1000;
+}
+
+/**
+ * Show (or hide) the live ghost-delta row in the race HUD.
+ *
+ * deltaMs: number — signed gap in milliseconds. Positive = pilot is BEHIND
+ *          ghost (red "+"), negative = AHEAD (green "−"). Or null to hide.
+ * nowMs:   rAF timestamp for the 66 ms throttle guard.
+ */
+export function updateGhostDelta(deltaMs, nowMs) {
+  if (nowMs - lastGhostDeltaUpdateMs < 66) return;
+  lastGhostDeltaUpdateMs = nowMs;
+
+  // Ensure ensureHudRows has run (defend against call ordering — same pattern
+  // as updateCoachDelta).
+  const node = ensureEl();
+  ensureHudRows(node);
+
+  if (deltaMs === null || deltaMs === undefined || !Number.isFinite(deltaMs)) {
+    if (hudRowGhostDelta) hudRowGhostDelta.style.display = 'none';
+    return;
+  }
+
+  const { COLOR_OK, COLOR_CRIT } = getHudColors();
+  // Positive delta = pilot is BEHIND → red (bad); negative = AHEAD → green (good).
+  const color = deltaMs <= 0 ? COLOR_OK : COLOR_CRIT;
+  const sign = deltaMs >= 0 ? '+' : '';
+  const formatted = `${sign}${formatLapTime(Math.abs(deltaMs))}`;
+
+  hudRowGhostDelta.innerHTML =
+    `GHOST: <span style="color:${color}">${_escHtml(formatted)}</span>` +
+    ` <span style="color:#88ccff;font-size:10px">vs ghost</span>`;
+  hudRowGhostDelta.style.display = '';
 }

@@ -52,6 +52,7 @@ import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
   updateCountdownHud, setRaceModeLabel, updateSectorHud,
   updateCoachDelta,
+  computeGhostDeltaMs, updateGhostDelta,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
 import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
@@ -1234,6 +1235,29 @@ function _tickRace(activeState, activeConfig, now) {
   } else {
     updateCoachDelta(null, now);
   }
+
+  // === P12 ghost-delta hook ===
+  // Drive the live +/- ghost-delta ticker each frame during a live race.
+  // Reads the active ghost's sample array (ghost.playRun) at the pilot's
+  // current world position to compute a signed time gap: positive = BEHIND
+  // the ghost (red "+"), negative = AHEAD (green "−"). Hidden when no ghost
+  // is loaded/playing or when the race is not actively running.
+  //
+  // Ghost access: ghost.playing + ghost.playRun (set in GhostController
+  // when playback is active — either via togglePlayback() or loadGhost()).
+  // Elapsed time: snap.currentMs is the live lap clock from RaceTracker.snapshot().
+  // Position: activeState.position from the physics drone state (physics frame).
+  if (ghost && ghost.playing && ghost.playRun && snap.running && activeState && activeState.position) {
+    const ghostDeltaMs = computeGhostDeltaMs(
+      ghost.playRun,
+      activeState.position,          // {x, y, z} in physics frame
+      snap.currentMs / 1000,         // pilot's lap elapsed (seconds)
+    );
+    updateGhostDelta(ghostDeltaMs, now);
+  } else {
+    updateGhostDelta(null, now);
+  }
+  // === end P12 ===
 }
 
 /**
