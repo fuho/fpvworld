@@ -62,6 +62,32 @@ function flag(center, side, size = 'medium') {
   return { center, yaw_rad: 0, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m, type: 'flag', side };
 }
 
+// Real-world MultiGP gate openings as torus MAJOR RADII (opening DIAMETER =
+// 2 * radius_m), from docs/research/race-design.md §3.1 "Gate Sizes":
+//   Standard 5×5  = 1.52 m wide  → radius 0.76 m
+//   Championship  = 2.13 m wide  → radius ~1.07 m
+//   DRL LED finish = 3.66 m wide → radius ~1.83 m
+// Faithful openings make a recreated track FEEL the right size to thread.
+const STD_GATE_RADIUS_M = 0.76;   // MultiGP Standard 5×5
+const CHAMP_GATE_RADIUS_M = 1.07; // MultiGP Championship 7×6
+const FINISH_GATE_RADIUS_M = 1.83; // DRL LED hero finish (~12 ft)
+
+/**
+ * Build a fly-through gate of an arbitrary `type` (square | champ | round |
+ * tri | penta | hexa | finish) with an explicit opening radius. The iconic
+ * DRL-style tracks need shaped + finish gates the size-preset gate()/hoop()
+ * helpers don't cover, so this is the general fly-through entry point. yaw_rad
+ * is filled by withYaw() like every other gate.
+ */
+function typedGate(center, type = 'square', radius_m = STD_GATE_RADIUS_M, tube_radius_m = 0.08) {
+  return { center, yaw_rad: 0, radius_m, tube_radius_m, type };
+}
+
+/** A faithful MultiGP Standard 5×5 fly-through square gate (0.76 m radius). */
+function stdGate(center) {
+  return typedGate(center, 'square', STD_GATE_RADIUS_M, 0.08);
+}
+
 /**
  * Given an array of gates (with centers already set), fill in yaw_rad so
  * each gate faces the next. Last gate copies the second-to-last.
@@ -256,6 +282,147 @@ const flagChicane = withYaw([
   gate([  0, 74, 5], 'medium'),
 ]);
 
+// ===========================================================================
+// ICONIC REAL-WORLD TRACKS (feature B6) — recreations of famous FPV race
+// courses/events, grounded in docs/research/race-design.md §5 + R5. Each uses
+// the real gate vocabulary (Standard 5×5 squares, championship gates, DRL
+// shaped apertures, LED finish, flag turn-markers) at faithful openings and
+// footprints so a real pilot recognizes the layout. Authored at FULL 5"-class
+// scale; they flow through course-scale.js + gate-types normalization exactly
+// like the examples above.
+// ===========================================================================
+
+/**
+ * 8. MultiGP UTT — Universal Time Trial (THE standard candle)
+ *
+ * The reproducible benchmark of competitive FPV: the canonical UTT is
+ * 5 GATES + 5 FLAGS in a football-field footprint (~100 yd ≈ 90 m long, well
+ * under 50 m wide), flown as a single timed lap. Every MultiGP chapter sets up
+ * the identical layout so lap times are directly comparable worldwide
+ * (race-design.md §3.3 "UTT standard layout", §5 Track A).
+ *
+ * Faithful layout (x=east, y=north, z=up; all gates Standard 5×5 = 0.76 m
+ * radius, flagged turn-markers between/around them):
+ *   G1  start/finish gate, near end of the field
+ *   F1  flag (right)  — first turn marker, sweep the field out
+ *   G2  gate          — out leg
+ *   F2  flag (left)   — turn back across the field
+ *   G3  gate          — far end
+ *   F3  flag (right)  — hairpin around the far pylon
+ *   G4  gate          — return leg
+ *   F4  flag (left)   — last chicane marker
+ *   G5  gate          — penultimate, lines up the finish
+ *   F5  flag (right)  — final turn marker before the line
+ *  (lap closes back through G1)
+ *
+ * Footprint ≈ 38 m (E–W) × 86 m (N–S) — a football field. Single timed lap,
+ * ~20 s expert target.
+ */
+const multigpUTT = withYaw([
+  stdGate([   0,  -40, 3]),          // G1 start/finish
+  flag(  [  16,  -22, 3], 'right'),  // F1
+  stdGate([  18,    0, 3]),          // G2
+  flag(  [  10,   20, 3], 'left'),   // F2
+  stdGate([ -12,   34, 3]),          // G3 far end
+  flag(  [ -18,   16, 3], 'right'),  // F3 hairpin
+  stdGate([ -16,   -4, 3]),          // G4 return
+  flag(  [  -8,  -20, 3], 'left'),   // F4
+  stdGate([   4,  -30, 3]),          // G5
+  flag(  [  12,  -38, 3], 'right'),  // F5 final marker
+]);
+
+/**
+ * 9. Allianz Stadium — DRL stadium archetype (advanced)
+ *
+ * A DRL-style football-stadium bowl (race-design.md §5 Track H "Allianz
+ * Riviera", scaled to a ~110 m × 60 m playable envelope). Signature: a long
+ * fast straight down the pitch, then CLIMBING LOOPS up into the tiered seating
+ * and roof structure — big vertical range, generous spacing that rewards top
+ * speed, spectacle-first wide lines. Mixes Standard squares with DRL shaped
+ * apertures (triangle/pentagon/hexagon) and a tower-height gate up in the
+ * stands, finishing through a hero LED FINISH gate on the pitch.
+ *
+ * Layout (x=east, y=north, z=up):
+ *   G1  square,   pitch level — launch straight down the field
+ *   G2  square,   pitch level — flat-out straight
+ *   G3  tri,      starts the climb toward the south stand
+ *   G4  penta,    up in the lower tier
+ *   G5  hexa,     up in the roof structure (high point, ~16 m)
+ *   G6  square (tower height) — banked turn high in the opposite stand
+ *   G7  tri,      diving back down toward the pitch
+ *   G8  finish — hero LED gate (3.66 m) back on the pitch
+ */
+const allianzStadium = withYaw([
+  typedGate([ -50, -55,  3], 'square', STD_GATE_RADIUS_M),
+  typedGate([ -50,   0,  3], 'square', STD_GATE_RADIUS_M),
+  typedGate([ -40,  45,  6], 'tri',    CHAMP_GATE_RADIUS_M),
+  typedGate([ -10,  55, 11], 'penta',  CHAMP_GATE_RADIUS_M),
+  typedGate([  25,  50, 16], 'hexa',   CHAMP_GATE_RADIUS_M),
+  typedGate([  48,  10, 12], 'square', CHAMP_GATE_RADIUS_M), // banked, high in stand
+  typedGate([  40, -40,  6], 'tri',    CHAMP_GATE_RADIUS_M),
+  typedGate([   0, -55,  3], 'finish', FINISH_GATE_RADIUS_M),
+]);
+
+/**
+ * 10. BMW Welt Showroom — DRL indoor showroom (advanced)
+ *
+ * The BMW Welt Munich DRL round (race-design.md §3.1 + §5 Track G): pilots
+ * fly ABOVE floor exhibits at speed, weaving truss-mounted DRL SHAPE GATES
+ * (triangle / pentagon / hexagon / round) on a glossy multi-level showroom
+ * floor, every round ending through the branded HERO LED FINISH gate. Indoor,
+ * so a tighter ~46 m × 26 m footprint with a low roof — gates stay under ~9 m.
+ * Signature is the all-shaped-gate vocabulary + the hero finish.
+ *
+ * Layout (x=east, y=north, z=up):
+ *   G1  round,  ground straight over the entry exhibit
+ *   G2  tri,    truss-mounted, climb over a car display
+ *   G3  hexa,   mezzanine level
+ *   G4  penta,  weave back across, slightly lower
+ *   G5  round,  ground level slalom
+ *   G6  tri,    climb again toward the far truss
+ *   G7  finish — branded LED hero finish gate
+ */
+const bmwWelt = withYaw([
+  typedGate([ -20, -13, 2.5], 'round', STD_GATE_RADIUS_M),
+  typedGate([ -22,   4, 5.5], 'tri',   STD_GATE_RADIUS_M),
+  typedGate([  -6,  12, 8.5], 'hexa',  STD_GATE_RADIUS_M),
+  typedGate([  12,   8, 6.0], 'penta', STD_GATE_RADIUS_M),
+  typedGate([  20,  -4, 2.5], 'round', STD_GATE_RADIUS_M),
+  typedGate([   6, -12, 6.0], 'tri',   STD_GATE_RADIUS_M),
+  typedGate([ -10, -13, 3.0], 'finish', FINISH_GATE_RADIUS_M),
+]);
+
+/**
+ * 11. Gates of Hell — vertical gauntlet (technical)
+ *
+ * A vertical-gauntlet showpiece in the DRL "ladder/tower" spirit
+ * (race-design.md §3.2 ladders/towers + dive/launch gates). A tight footprint
+ * with a HUGE vertical range: punch UP through a stacked launch column, crest
+ * at altitude, then DIVE back down through a descending shaft of gates to a
+ * low finish. Round hoops read as the "rings" of the gauntlet; a finish gate
+ * caps it. Tests throttle/elevator control more than turning.
+ *
+ * Layout (x=east, y=north, z=up) — note the z column does the work:
+ *   G1  round,  low launch (z=2)   — punch up
+ *   G2  round,  climbing (z=8)
+ *   G3  round,  higher  (z=15)
+ *   G4  hexa,   crest   (z=22)     — top of the gauntlet
+ *   G5  round,  diving  (z=15)     — over a bit, start the descent
+ *   G6  round,  diving  (z=8)
+ *   G7  round,  low     (z=3)
+ *   G8  finish, ground  (z=2)      — hero LED finish at the bottom
+ */
+const gatesOfHell = withYaw([
+  typedGate([ -6,   6,  2], 'round', STD_GATE_RADIUS_M),
+  typedGate([ -3,   6,  8], 'round', STD_GATE_RADIUS_M),
+  typedGate([  0,   6, 15], 'round', STD_GATE_RADIUS_M),
+  typedGate([  3,   4, 24], 'hexa',  CHAMP_GATE_RADIUS_M), // crest
+  typedGate([  4,   0, 15], 'round', STD_GATE_RADIUS_M),
+  typedGate([  3,  -3,  8], 'round', STD_GATE_RADIUS_M),
+  typedGate([  0,  -5,  3], 'round', STD_GATE_RADIUS_M),
+  typedGate([ -4,  -7,  2], 'finish', FINISH_GATE_RADIUS_M),
+]);
+
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
@@ -309,6 +476,36 @@ export const BUNDLED_CHALLENGES = [
     description: 'MultiGP-style flag chicane: gates to fly through, flag pylons to round on the correct side. Cut the wrong side of a flag and it does not count.',
     tiers: { gold: 13000, silver: 17000, bronze: 23000 },
     course: { schema: 1, name: 'Flag Chicane', gates: flagChicane },
+  },
+
+  // --- Iconic real-world tracks (feature B6) -------------------------------
+  {
+    id: 'multigp-utt',
+    category: 'intermediate',
+    description: 'MultiGP Universal Time Trial — the standard candle: 5 gates + 5 flag turn-markers on a football-field footprint, flown as one timed lap. The benchmark every chapter runs worldwide.',
+    tiers: { gold: 20000, silver: 26000, bronze: 34000 },
+    course: { schema: 1, name: 'MultiGP UTT', gates: multigpUTT },
+  },
+  {
+    id: 'allianz-stadium',
+    category: 'advanced',
+    description: 'DRL stadium archetype: blast down the pitch, climb looping lines up into the tiered seating and roof through shaped LED gates, then dive back through the hero LED finish.',
+    tiers: { gold: 28000, silver: 36000, bronze: 48000 },
+    course: { schema: 1, name: 'Allianz Stadium', gates: allianzStadium },
+  },
+  {
+    id: 'bmw-welt-showroom',
+    category: 'advanced',
+    description: 'DRL indoor showroom (BMW Welt): weave truss-mounted triangle/pentagon/hexagon/round gates above the exhibit floor across two levels, finishing through the branded LED hero gate.',
+    tiers: { gold: 22000, silver: 29000, bronze: 39000 },
+    course: { schema: 1, name: 'BMW Welt Showroom', gates: bmwWelt },
+  },
+  {
+    id: 'gates-of-hell',
+    category: 'technical',
+    description: 'Vertical gauntlet: punch straight up a stacked column of rings to a 22 m crest, then dive the descending shaft to a low LED finish. Pure throttle-and-elevator precision.',
+    tiers: { gold: 16000, silver: 21000, bronze: 28000 },
+    course: { schema: 1, name: 'Gates of Hell', gates: gatesOfHell },
   },
 ];
 

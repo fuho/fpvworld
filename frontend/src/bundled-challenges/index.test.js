@@ -234,3 +234,118 @@ describe('Flag Chicane (turn-marker course)', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Iconic real-world tracks (feature B6) — recreations of famous FPV courses.
+// These tests assert the FAITHFUL signatures of each layout (gate/flag counts,
+// gate vocabulary, footprint, finish gate), not coverage padding.
+// ---------------------------------------------------------------------------
+
+describe('Iconic tracks (B6)', () => {
+  const byId = (id) => BUNDLED_CHALLENGES.find((c) => c.id === id);
+
+  function span(gates, axis) {
+    const v = gates.map((g) => g.center[axis]);
+    return Math.max(...v) - Math.min(...v);
+  }
+
+  describe('MultiGP UTT (the standard candle)', () => {
+    const utt = byId('multigp-utt');
+
+    it('is registered and named "MultiGP UTT"', () => {
+      expect(utt).toBeTruthy();
+      expect(utt.course.name).toBe('MultiGP UTT');
+    });
+
+    it('is the canonical 5 gates + 5 flags layout', () => {
+      const { gates } = deserializeCourse(utt.course);
+      const flythrough = gates.filter((g) => g.type !== 'flag');
+      const flags = gates.filter((g) => g.type === 'flag');
+      expect(flythrough).toHaveLength(5);
+      expect(flags).toHaveLength(5);
+    });
+
+    it('uses faithful MultiGP Standard 5×5 gates (≈0.76 m opening radius)', () => {
+      const { gates } = deserializeCourse(utt.course);
+      for (const g of gates.filter((x) => x.type === 'square')) {
+        expect(g.radius_m).toBeCloseTo(0.76, 2);
+      }
+    });
+
+    it('every flag carries a valid left|right side', () => {
+      const { gates } = deserializeCourse(utt.course);
+      for (const g of gates.filter((x) => x.type === 'flag')) {
+        expect(['left', 'right']).toContain(g.side);
+      }
+    });
+
+    it('fits a football-field footprint (under ~50 m wide, under ~100 m long)', () => {
+      const { gates } = deserializeCourse(utt.course);
+      expect(span(gates, 0)).toBeLessThan(50); // E–W width
+      expect(span(gates, 1)).toBeLessThan(100); // N–S length
+    });
+  });
+
+  describe('Allianz Stadium (DRL stadium archetype)', () => {
+    const t = byId('allianz-stadium');
+
+    it('is registered and ends through a hero LED finish gate', () => {
+      expect(t).toBeTruthy();
+      const { gates } = deserializeCourse(t.course);
+      expect(gates[gates.length - 1].type).toBe('finish');
+    });
+
+    it('uses DRL shaped apertures (tri/penta/hexa)', () => {
+      const { gates } = deserializeCourse(t.course);
+      const shapes = new Set(gates.map((g) => g.type));
+      expect(shapes.has('tri')).toBe(true);
+      expect(shapes.has('penta')).toBe(true);
+      expect(shapes.has('hexa')).toBe(true);
+    });
+
+    it('has big vertical range (climbs into the stands, >10 m of altitude)', () => {
+      const { gates } = deserializeCourse(t.course);
+      expect(span(gates, 2)).toBeGreaterThan(10);
+    });
+  });
+
+  describe('BMW Welt Showroom (DRL indoor showroom)', () => {
+    const t = byId('bmw-welt-showroom');
+
+    it('is registered and ends through a hero LED finish gate', () => {
+      expect(t).toBeTruthy();
+      const { gates } = deserializeCourse(t.course);
+      expect(gates[gates.length - 1].type).toBe('finish');
+    });
+
+    it('is built entirely from fly-through shaped/round/finish gates (no flags)', () => {
+      const { gates } = deserializeCourse(t.course);
+      expect(gates.some((g) => g.type === 'flag')).toBe(false);
+    });
+
+    it('stays within an indoor footprint (under ~50 m, under ~10 m ceiling)', () => {
+      const { gates } = deserializeCourse(t.course);
+      expect(span(gates, 0)).toBeLessThan(50);
+      expect(span(gates, 1)).toBeLessThan(50);
+      expect(Math.max(...gates.map((g) => g.center[2]))).toBeLessThan(10);
+    });
+  });
+
+  describe('Gates of Hell (vertical gauntlet)', () => {
+    const t = byId('gates-of-hell');
+
+    it('is registered and ends through a finish gate', () => {
+      expect(t).toBeTruthy();
+      const { gates } = deserializeCourse(t.course);
+      expect(gates[gates.length - 1].type).toBe('finish');
+    });
+
+    it('is dominated by vertical range, not horizontal (z span >> xy span)', () => {
+      const { gates } = deserializeCourse(t.course);
+      const vz = span(gates, 2);
+      expect(vz).toBeGreaterThan(15);
+      expect(vz).toBeGreaterThan(span(gates, 0));
+      expect(vz).toBeGreaterThan(span(gates, 1));
+    });
+  });
+});
