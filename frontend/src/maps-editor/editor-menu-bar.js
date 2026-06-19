@@ -153,6 +153,8 @@ function buildMenuDef(actions) {
         { label: 'Export JSON', key: 'Ctrl+E', onClick: () => actions.onExport?.() },
         { separator: true },
         { label: 'Test Fly',     key: 'Ctrl+T', onClick: () => actions.onTestFly?.() },
+        { separator: true },
+        { label: 'Send to Race', key: 'Ctrl+R', onClick: () => actions.onSendToRace?.() },
       ],
     },
 
@@ -419,7 +421,8 @@ export function initEditorMenuBar(actions = {}) {
     if (ctrl && e.key === 'o') { e.preventDefault(); actions.onOpen?.();     return; }
     if (ctrl && e.key === 's') { e.preventDefault(); actions.onSave?.();     return; }
     if (ctrl && e.key === 'e') { e.preventDefault(); actions.onExport?.();   return; }
-    if (ctrl && e.key === 't') { e.preventDefault(); actions.onTestFly?.();  return; }
+    if (ctrl && e.key === 't') { e.preventDefault(); actions.onTestFly?.();    return; }
+    if (ctrl && e.key === 'r') { e.preventDefault(); actions.onSendToRace?.(); return; }
 
     if (!ctrl) {
       if (e.key === 'Tab')  { e.preventDefault(); actions.onToggleMode?.(); return; }

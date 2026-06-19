@@ -22,6 +22,7 @@ import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
 import { startTestFly, registerRenderer } from './test-fly.js';
+import { sendToRace } from './send-to-race.js';
 import { createMap, toFile, fromFile, saveLocal, updateObject } from './map-doc.js';
 import { loadBuiltInWorld } from './procedural-to-mapdoc.js';
 import { getState, setState, subscribe } from './editor-state.js';
@@ -148,6 +149,17 @@ export function init(opts = {}) {
     },
     onExport: () => toFile(activeDoc),
     onTestFly: () => document.getElementById('btn-test-fly')?.click(),
+    onSendToRace: () => {
+      const result = sendToRace(activeDoc);
+      if (!result.ok) {
+        showEditorToast(`Cannot send to race: ${result.reason}`, { duration: 4000 });
+        return;
+      }
+      // Feedback toast + navigation hint.
+      showEditorToast(
+        `"${result.courseName}" saved to My Courses. Open the race picker (R key in the sim) to start.`,
+      );
+    },
     onUndo: null,
     onRedo: null,
     onToggleMode: () => _setMode(_viewport, mode === '2d' ? '3d' : '2d'),
