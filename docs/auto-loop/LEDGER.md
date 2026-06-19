@@ -96,11 +96,34 @@ The pre-/clear physics+research agents partly survived. State now:
 - NOTE: owner's :3000 runs dev w/ HMR → all merges (incl. cinewhoop wasm) already hot-reloaded
   into their sleeping session.
 
-## WAVE 6 IN-FLIGHT — polish (punch list already complete; extending the "iconic" promise)
-- **ledgates** RUNNING agent **a859e5cd00920b17a** (Opus, feat/race-ledgates,
-  ../oc_race_wt/ledgates) — DRL LED gate aesthetics: emissive/glowing frames + flags, per-track
-  accent color, hero finish-gate treatment; leverage post-fx.js bloom. Edits gate-mesh-factory.js
-  (+ gate-types/renderer). Backward-compatible. Visual → owner eyeballs; logic unit-tested.
+## WAVE 6 DONE+MERGED — DRL LED gate aesthetics (polish) to dev `f99bfea`
+- Emissive gate frames + glowing flag panels, accent resolution (explicit > course theme >
+  course-order hue > LED cyan), white-hot checkered hero FINISH gate. 4 iconic tracks themed.
+  Bloom-safe. Backward-compatible. vitest 3748.
+
+## WAVE 7 DONE+MERGED — adversarial bug-hunt + FIXES to dev `d4b1985`
+- Read-only bug-hunt (agent ab8b79ec) of the dynamic paths the browser verify couldn't fly
+  found 4 REAL gameplay bugs; I fixed + regression-tested all 4 (branch fix/race-logic):
+  - M1 (crit) race.js: one tick crossing two gate planes (lag/teleport/fast pass) stalled the
+    lap forever — update() now loops crossings, bounded to one lap. +regression test.
+  - M2 race-start.js: 2nd-offense DQ was structurally unreachable — de-dup flag now clears on
+    settle-back-to-pad. Rewrote the test to the real path.
+  - M3 main.js: RaceStart singleton never cleared → DQ leaked into later free-fly. Added
+    _endRaceStart() on finish/DNF.
+  - M4 main.js+race-start.js: pause let the wall-clock hold expire → countdown desync. Added
+    RaceStart.pauseShift(dt); early-start suspended while paused.
+  - m5/m6 (missed-gate +5s unwired) left by-design. vitest 3749 green.
+- ⚠ INCIDENT + RECOVERED: a `git add -A` in the racefix worktree committed its node_modules
+  SYMLINK, merged to dev, and clobbered the root's real install with a self-symlink. Fixed:
+  untracked it (`49a11ac`), `npm ci` restored it, `.gitignore` now also ignores slash-less
+  `node_modules`. See memory [[worktree-node-modules-symlink-trap]] — NEVER `git add -A` in a wt.
+
+## STATUS: OWNER PUNCH LIST B1-B6 + cinewhoop fix COMPLETE, VERIFIED, POLISHED, BUG-FIXED.
+dev @`49a11ac`, vitest 3749 + rust 255 green, builds clean, 33 commits since run base f6a3d77.
+All ../oc_race_wt/* (physics/research/gateviz/racingline/racestart/tinyrace/gateshapes/tracks/
+ledgates) are MERGED — safe to `git worktree remove`. racefix removed already.
+Remaining candidate work (lower value, owner-driven): cinelog35/air65 roll-step retune (FEEL),
+missed-gate +5s wiring, gate orientation variants, refactor large race.js/main.js.
 
 ## AFTER WAVE 4 (owner punch list complete) — candidate next work
 - Polish: gate orientation variants (tower/dive/launch tags exist, not yet used in layouts),

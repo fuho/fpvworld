@@ -10,6 +10,83 @@ onward, so the gap between releases reads as project velocity.
 
 ## [Unreleased]
 
+Race overhaul + cinewhoop vibration fix (autonomous run, 2026-06-19). Owner
+punch list B1–B6 plus the #1-pain vibration fix, shipped to `dev`, each unit
+individually gated (vitest green at every merge, builds clean) and the whole
+overhaul browser-smoke-tested end-to-end (0 bugs), then adversarially bug-hunted
+with 4 real gameplay bugs found and fixed. **Flight-feel change pending owner
+flight-test** (see Changed → gyro delay).
+
+### Added
+
+- **Race start sequence (B1)** (`race-start.js`): `RaceStart` state machine
+  Staging → Armed → RandomHold(0.5–3 s) → StartTone → Live. Teleport-to-pad,
+  arm-lock that genuinely blocks takeoff before the tone (15 % throttle cap,
+  enforced at the input poll + verified against the Rust motor-gating path),
+  jump-start detection (lift-off / throttle-punch / gate-cross) with a 1st-offense
+  −1-lap warning and 2nd-offense DQ, DRL-style countdown HUD.
+- **Race course visualization (B2)** (`race-course-viz.js`): floating gate
+  numbers, next-gate highlight, directional path arrow, per-gate accent color.
+  Toggle `-` (also Race-menu + TX-mappable as `courseViz`).
+- **Optimal racing line (B4)** (`racing-line.js`): centripetal Catmull-Rom line
+  through the gate sequence, Menger-curvature speed profile from per-drone
+  friction-circle limits (two-pass brake/accel), blue→white→red brake/hold/accel
+  coloring. Reuses the prediction-ribbon renderer. Toggle `=`.
+- **Tiny race course (B5)** (`course-scale.js`): global 0.25× course scale on
+  spacing/extent with a micro gate-opening clamp (~0.40 m) so whoop gates stay
+  flyable; "Whoop Bowl" bundled challenge (advisory star for whoop-class drones).
+- **Gate shapes + turn markers (B3)** (`gate-types.js`, `gate-mesh-factory.js`):
+  gates carry a scored `type`/`side`/`tag`. Two archetypes — fly-through
+  (square/round/hoop/shaped/finish, plane-crossing) and turn marker (flag/pylon,
+  scored by rounding the correct side; wrong side = no credit + "WRONG SIDE"
+  banner). Backward-compatible (typeless gate → square). "Flag Chicane" example.
+- **Iconic tracks (B6)** (`bundled-challenges/`): MultiGP UTT (5 gates + 5 flags,
+  the "standard candle"), Allianz Stadium, BMW Welt Showroom, Gates of Hell.
+- **DRL LED gate aesthetics**: emissive glowing gate frames + flag panels,
+  per-track theme color, white-hot double-bright checkered hero finish gate;
+  bloom-safe via the existing post-FX pipeline.
+- **Diagnostics & docs**: `rust/examples/vibe_trace.rs` (native limit-cycle
+  harness: per-drone gyro RMS, dominant frequency, motor saturation, current,
+  roll-step rise/overshoot; `FPV_GYRO_LPF_HZ` env sweep). Research docs
+  `docs/research/race-design.md` and `docs/research/cinewhoop-vibration.md`.
+
+### Changed
+
+- **Cinewhoop vibration fix (owner's #1 pain) — GLOBAL FEEL CHANGE, NEEDS
+  FLIGHT-TEST** (`rust/src/imu.rs`): gyro transport delay 2 → 1 sample (1 ms,
+  also more realistic for a 1 kHz loop). Root cause (two independent agents
+  converged): the 2-sample delay added ~25–40° of phase lag where low-inertia
+  high-authority cinewhoops close their rate loop, tipping them into a
+  motor-railing limit cycle (the 75 A "crazy current" was motors railing 0↔1).
+  Verified on the harness: cinelog35_v2 hover 75 A / 31 % sat / 120 °/s →
+  4 A / 0 % / clean; nazgul5_v3 unchanged. Side effect: removing the cycle
+  unlocks true full-throttle performance fleet-wide (some drones' top RPM ~2×,
+  climb 2–3×; values now near kv-limited max). WASM `rust/pkg` rebuilt so the
+  app gets it. A global gyro LPF was tried and **rejected** (adds lag → worse).
+- **Drone tunes**: `cinelog35_v2` pitch PID symmetrized to match roll (was a bad
+  asymmetric import); `toothpick_3in` yaw P 140 → 60 (was ~3× too hot for a 3").
+
+### Fixed
+
+- **Lap permanently stalls when one tick crosses two gate planes** (`race.js`,
+  M1, critical): a lag spike / fast pass / teleport crossing gate N and N+1 in
+  one frame credited only N, then `_prevPos` was past N+1 whose forward-crossing
+  test could never fire again. `update()` now loops the crossing test over the
+  segment, crediting each gate in order, bounded to one lap.
+- **2nd-offense DQ was structurally unreachable** (`race-start.js`, M2): the
+  per-window de-dup flag only cleared on re-stage. Now clears when the drone
+  settles back below lift-off, so a distinct second jump-start reaches DQ.
+- **Race-start DQ/arm-lock leaked into free-fly** (`main.js`, M3): the active
+  `RaceStart` singleton was never cleared, so a DQ'd heat blocked arming in all
+  later free-fly. Cleared on race finish / DNF dismissal.
+- **Pausing during the start sequence desynced the countdown** (`main.js`,
+  `race-start.js`, M4): the wall-clock random hold expired during a pause (GO
+  tone fired while frozen on the pad). The schedule is now frozen while paused;
+  early-start detection suspended while paused.
+- **`node_modules` symlink accidentally tracked** (`.gitignore`): a worktree's
+  `node_modules` symlink got committed and clobbered the root install; untracked
+  and `.gitignore` hardened (slash-less `node_modules`).
+
 ## [0.9.0] - 2026-06-18 15:00
 
 Autonomous code-health loop — 55 units across waves 1–8 (2026-06-18).
