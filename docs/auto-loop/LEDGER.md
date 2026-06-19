@@ -53,19 +53,14 @@ The pre-/clear physics+research agents partly survived. State now:
 - **research** DONE → `feat/race-research` @ `fa31a19` (docs/research/race-design.md:
   rules, gate prefab table w/ sizes, tinywhoop 1:4 scale + min-opening clamp, 6 iconic
   tracks incl. MultiGP UTT "standard candle" + DRL archetypes). Ready to feed features.
-- **physics** — gyro-LPF hypothesis DISPROVEN + REVERTED. The harness proved a global PT1
-  gyro LPF does NOT fix cinelog35_v2 vibration and makes it WORSE (pitch_rms 120→182,
-  overshoot 16.5→37.6%) + changes feel for all drones. KEPT the diagnostic harness:
-  `rust/examples/vibe_trace.rs` committed `3052747` on feat/race-physics (run:
-  `cd rust && cargo run --example vibe_trace --release -- ../frontend/drones/<d>.json`,
-  FPV_GYRO_LPF_HZ env for sweeps). REAL BUG (unsolved): cinelog35_v2 hover = PITCH-ONLY
-  limit cycle ~120 deg/s, motorSat 31%, 75A; roll stays ~0.6. Symmetric inertia (Ixx==Iyy),
-  symmetric mixer, and EVEN symmetric gains still blow up pitch only — energy injected
-  asymmetrically into pitch. Reproduces owner's exact complaint. Suspect: motor electrical
-  model (75A@45% is ~4x too high for a real cinewhoop) driving saturation→limit-cycle, or a
-  genuine engine pitch/roll asymmetry. Opus agent **a794975a02d77ae0c** RUNNING to root-cause
-  + fix + write docs/research/cinewhoop-vibration.md. Gate: pitch_rms ≤~5, sane current,
-  nazgul unchanged. VERIFY WITH HARNESS BEFORE MERGE — last fix was confidently wrong.
+- **physics** DONE+MERGED to dev `a437b9d`. See memory [[cinewhoop-vibration-fix]] for the
+  full story. TL;DR: two independent agents converged → root cause = gyro **transport delay**
+  (2-sample/2ms → phase lag → marginal-stability limit cycle on low-inertia cinewhoops); the
+  axis is a RED HERRING. Fix = imu.rs delay_samples 2→1 + symmetrize cinelog35_v2 pitch +
+  toothpick yaw P 140→60. Gyro-LPF hypothesis DISPROVEN (adds lag, worse). Verified via
+  vibe_trace harness (cinelog35_v2 75A/31%→4A/0%/clean; nazgul unchanged), cargo --lib 255/0,
+  fingerprints 10/10, **wasm pkg rebuilt+committed** (fd3eb6d). ⚠ GLOBAL FEEL CHANGE,
+  UNVALIDATED — full-throttle perf up ~2x fleet-wide; owner must flight-test, may revert.
 - **gateviz** DONE+MERGED to dev `7f10f54` — frontend/src/race-course-viz.js, toggle '-'.
 - **racingline** DONE+MERGED to dev `3ecece1` — frontend/src/racing-line.js, toggle '='
   (HOTKEY DECONFLICTED: both viz agents claimed '-' in parallel; I moved racing-line to '=' at
