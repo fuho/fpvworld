@@ -3,6 +3,133 @@
 import * as THREE from 'three';
 import { makeRng, range, threeToPhys, mesh, MAT, catenaryY } from './_kit.js';
 
+// ---------------------------------------------------------------------------
+// Internal helpers — do NOT export (keep the public API surface unchanged)
+// ---------------------------------------------------------------------------
+
+/**
+ * True catenary (hyperbolic cosine) height at normalised parameter t ∈ [0,1].
+ *
+ * The catenary hangs between `from` and `to` in 3-D. We work in the vertical
+ * plane that contains both endpoints. The shape is:
+ *
+ *   y(s) = a·cosh(s / a) + k
+ *
+ * where s is horizontal arc-length in that plane. `sag` is the maximum
+ * midpoint drop below the chord connecting the two endpoints — we solve for `a`
+ * numerically so the cosh curve droops by exactly that amount at the midpoint.
+ *
+ * Endpoint heights are honoured exactly: the returned y-value at t=0 equals
+ * from[1] and at t=1 equals to[1].
+ *
+ * @param {number[]} from  [x,y,z] world position of the wire's start (three.js frame)
+ * @param {number[]} to    [x,y,z] world position of the wire's end
+ * @param {number}   sag   Midpoint drop below the straight chord, in metres (≥ 0)
+ * @param {number}   t     Parameter in [0,1]
+ * @returns {number}  y coordinate (height) at parameter t
+ */
+function catenaryCoshY(from, to, sag, t) {
+  // Horizontal span in 3-D (XZ plane distance). Use the same `t` as horizontal
+  // parameter along the chord — this is the "parabolic" parametrisation but
+  // the vertical profile now follows a true cosh curve.
+  const dx = to[0] - from[0];
+  const dz = to[2] - from[2];
+  const horizSpan = Math.sqrt(dx * dx + dz * dz) || 1e-6; // avoid /0
+
+  // Horizontal position in the cable-plane at parameter t: [0, L]
+  const s = t * horizSpan;
+  const halfL = horizSpan * 0.5;
+
+  // For the true catenary  y(s) = a·cosh((s - halfL)/a) + k
+  //   • At the midpoint (s = halfL): y = a + k  (minimum, since cosh(0)=1)
+  //   • At the ends (s = 0 or L):   y = a·cosh(halfL/a) + k
+  //
+  // When sag = 0 we degrade to a straight chord (no numeric issues).
+  if (sag <= 0) {
+    // Linear interpolation of heights along the chord
+    return from[1] + (to[1] - from[1]) * t;
+  }
+
+  // The midpoint of the chord has height chordMid.
+  const chordMid = (from[1] + to[1]) * 0.5;
+  // The lowest point of the catenary (at s = halfL for a level span) sits
+  // at chordMid - sag.
+  // For an unequal-height span the midpoint of the chord is still the
+  // reference; sag is defined relative to the chord midpoint.
+  //
+  // We need to find `a` such that:
+  //   a·cosh(halfL/a) - a = sag
+  //   i.e. a·(cosh(halfL/a) - 1) = sag
+  //
+  // Solve with Newton-Raphson on f(a) = a·(cosh(L/2a) - 1) - sag = 0.
+  // For large `a` the wire is almost straight; for small `a` it sags more.
+  // Initial guess: from the parabola approximation, sag ≈ L²/(8a) → a ≈ L²/(8·sag).
+
+  let a = (horizSpan * horizSpan) / (8 * sag);
+  // Clamp to a sensible range so cosh doesn't overflow.
+  a = Math.max(a, 0.01);
+
+  for (let iter = 0; iter < 30; iter++) {
+    const u = halfL / a;
+    const coshu = Math.cosh(u);
+    const sinhu = Math.sinh(u);
+    const f  = a * (coshu - 1) - sag;
+    const df = (coshu - 1) - u * sinhu; // d/da [a*(cosh(L/2a)-1)]
+    if (Math.abs(df) < 1e-14) break;
+    const da = -f / df;
+    a = Math.max(a + da, 0.001);
+    if (Math.abs(da) < 1e-9) break;
+  }
+
+  // catenary height in local cable-plane frame (origin at midpoint of span,
+  // hanging downward from the chord midpoint):
+  //   h_local(s) = a·cosh((s - halfL)/a) - a
+  // Maps to:
+  //   h_local(0) = h_local(L) = a·cosh(halfL/a) - a  = sag
+  //   h_local(halfL) = 0   (at the chord midpoint, no extra drop here yet)
+  //
+  // We want the catenary to drop BELOW the chord, so:
+  //   y_catenary(t) = chord_y(t) - [sag - h_local(s)]
+  //                 = chord_y(t) - sag + a·cosh((s - halfL)/a) - a
+  const chordY = from[1] + (to[1] - from[1]) * t;
+  const localH = a * Math.cosh((s - halfL) / a) - a;
+  // localH goes from sag (at the ends, t=0 and t=1) to 0 (at mid).
+  // "sag - localH" gives the extra drop below the chord at each point.
+  return chordY - (sag - localH);
+}
+
+// ---------------------------------------------------------------------------
+// Rust-streak helper — adds a seeded drip-streak decal (flat thin box) on a
+// surface, oriented vertically. Visual only; no colliders.
+// ---------------------------------------------------------------------------
+function addRustStreaks(group, rng, count, xRange, yBase, yTop, z, rustColor) {
+  const mat = new THREE.MeshLambertMaterial({
+    color: rustColor ?? 0x7a4020,
+    transparent: true,
+    opacity: 0.45,
+  });
+  for (let i = 0; i < count; i++) {
+    const sx = range(rng, xRange[0], xRange[1]);
+    const sh = range(rng, 0.15, 0.6);
+    const sy = range(rng, yBase, yTop - sh);
+    const streak = mesh(new THREE.BoxGeometry(range(rng, 0.03, 0.07), sh, 0.01), mat,
+      sx, sy + sh / 2, z);
+    group.add(streak);
+  }
+}
+
+// Bolt-head detail — a ring of small cylinder studs at a given radius and y.
+function addBoltRing(group, mat, count, radius, y, z = 0, boltR = 0.025, boltH = 0.04) {
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const bx = Math.cos(a) * radius;
+    const bz = Math.sin(a) * radius + z;
+    const bolt = mesh(new THREE.CylinderGeometry(boltR, boltR, boltH, 5), mat, bx, y, bz);
+    bolt.rotation.x = Math.PI / 2; // face outward
+    group.add(bolt);
+  }
+}
+
 // --- 3. power pole + wire span -----------------------------------------------
 
 export function createPowerPole(seed = 1, { height = 9 } = {}) {
@@ -13,35 +140,78 @@ export function createPowerPole(seed = 1, { height = 9 } = {}) {
   // Pole body — more segments, slight taper
   group.add(mesh(new THREE.CylinderGeometry(r * 0.7, r, height, 10), MAT.wood, 0, height / 2, 0));
 
-  // Cross-arm
+  // Base collar — prevents the pole from "floating" out of the ground
+  const collarMat = new THREE.MeshLambertMaterial({ color: 0x5a4030 });
+  group.add(mesh(new THREE.CylinderGeometry(r * 1.4, r * 1.6, 0.3, 8), collarMat, 0, 0.15, 0));
+
+  // Primary cross-arm
   const armW = range(rng, 1.6, 2.2);
   const armY = height - 0.5;
   group.add(mesh(new THREE.BoxGeometry(armW, 0.12, 0.12), MAT.wood, 0, armY, 0));
 
-  // Support braces from pole to cross-arm ends
+  // Secondary lower cross-arm (narrower — neutral/ground wires)
+  const arm2W = armW * 0.65;
+  const arm2Y = armY - 1.1;
+  group.add(mesh(new THREE.BoxGeometry(arm2W, 0.10, 0.10), MAT.wood, 0, arm2Y, 0));
+
+  // Support braces from pole to cross-arm ends (both arms)
   const braceMat = new THREE.MeshLambertMaterial({ color: 0x7a5c35 });
   for (const xs of [-1, 1]) {
+    // Primary arm brace
     const brace = mesh(new THREE.BoxGeometry(0.06, 0.4, 0.06), braceMat,
       xs * armW * 0.25, armY - 0.2, 0);
     brace.rotation.z = xs * 0.45;
     group.add(brace);
+    // Secondary arm brace
+    const brace2 = mesh(new THREE.BoxGeometry(0.05, 0.32, 0.05), braceMat,
+      xs * arm2W * 0.25, arm2Y - 0.16, 0);
+    brace2.rotation.z = xs * 0.45;
+    group.add(brace2);
   }
 
-  // Insulators — tapered dark cylinders on the arm
+  // Insulators — tapered dark cylinders on both arms
+  const insulatorMat = new THREE.MeshLambertMaterial({ color: 0x2a2a40 });
   for (const xs of [-1, 0, 1]) {
-    // Lower insulator
-    group.add(mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 6), MAT.metalDark,
+    // Primary arm insulators
+    group.add(mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 6), insulatorMat,
       xs * armW * 0.45, armY + 0.12, 0));
     // Insulator top cap disc
-    group.add(mesh(new THREE.CylinderGeometry(0.07, 0.04, 0.04, 6), MAT.metalDark,
+    group.add(mesh(new THREE.CylinderGeometry(0.07, 0.04, 0.04, 6), insulatorMat,
       xs * armW * 0.45, armY + 0.22, 0));
+    // Insulator petticoat (lower flange, adds drama)
+    group.add(mesh(new THREE.CylinderGeometry(0.065, 0.05, 0.03, 6), insulatorMat,
+      xs * armW * 0.45, armY + 0.07, 0));
   }
+
+  // Secondary arm insulators (just two — left/right)
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.15, 6), insulatorMat,
+      xs * arm2W * 0.45, arm2Y + 0.10, 0));
+    group.add(mesh(new THREE.CylinderGeometry(0.06, 0.035, 0.03, 6), insulatorMat,
+      xs * arm2W * 0.45, arm2Y + 0.18, 0));
+  }
+
+  // Metal band / hoop tying arm to pole at primary arm — suggests a real lag-bolt assembly
+  const bandMat = new THREE.MeshLambertMaterial({ color: 0x888880 });
+  group.add(mesh(new THREE.CylinderGeometry(r * 1.05, r * 1.05, 0.08, 8), bandMat, 0, armY, 0));
+  group.add(mesh(new THREE.CylinderGeometry(r * 1.05, r * 1.05, 0.08, 8), bandMat, 0, arm2Y, 0));
 
   // Staple / U-bolt near base (visual grounding wire detail)
   group.add(mesh(new THREE.BoxGeometry(r * 3, 0.04, 0.03), braceMat, 0, height * 0.12, r + 0.01));
 
+  // Rust streak drips on the south face of the pole
+  addRustStreaks(group, rng, 3, [-r * 0.5, r * 0.5], height * 0.15, height * 0.6, r + 0.005);
+
+  // Wire attachment point — tiny hook cylinder on the tip of each insulator cap
+  const hookMat = new THREE.MeshLambertMaterial({ color: 0x606060 });
+  for (const xs of [-1, 0, 1]) {
+    group.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 4), hookMat,
+      xs * armW * 0.45, armY + 0.27, 0));
+  }
+
   return {
     group,
+    // wireAnchors: positions where wires connect — top of insulator hooks
     wireAnchors: [-armW * 0.45, 0, armW * 0.45].map((x) => [x, armY + 0.2, 0]),
     colliders: [
       { type: 'capsule', a: [0, 0, 0], b: [0, 0, height], radius: r },
@@ -58,7 +228,9 @@ export function createWireSpan(from, to, { sag = 0.8, segments = 16 } = {}) {
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const x = from[0] + (to[0] - from[0]) * t;
-    const y = catenaryY(from, to, sag, t);
+    // True catenary (cosh) sag — replaces the parabolic catenaryY approximation.
+    // The curve EXACTLY starts at from[1] (t=0) and ends at to[1] (t=1).
+    const y = catenaryCoshY(from, to, sag, t);
     const z = from[2] + (to[2] - from[2]) * t;
     pts.push(new THREE.Vector3(x, y, z));
     if (i > 0) {
@@ -90,6 +262,13 @@ export function createFence(seed = 1, { length = 12, height = 1.1, spacing = 2.0
   // Post cap mat — lighter wood tone
   const capMat = new THREE.MeshLambertMaterial({ color: 0xb0905a });
   const postMat = new THREE.MeshLambertMaterial({ color: 0x9a7a55 });
+  // Rail colours — slight variation per span for a weathered look
+  const railPalette = [0x9a7a55, 0x907050, 0xa48060, 0x8a6a48, 0x9e7c58];
+  // Rust / grime detail material
+  const grimeMat = new THREE.MeshLambertMaterial({
+    color: 0x7a5535, transparent: true, opacity: 0.4,
+  });
+  const stapleMat = new THREE.MeshLambertMaterial({ color: 0x888880 });
 
   for (let i = 0; i < posts; i++) {
     const x = i * step;
@@ -106,27 +285,50 @@ export function createFence(seed = 1, { length = 12, height = 1.1, spacing = 2.0
     // Decorative post cap — a small pyramid-ish bevel on top
     const capGeo = new THREE.CylinderGeometry(0.04, 0.06, 0.1, 4);
     const cap = mesh(capGeo, capMat, x, g + height + 0.05, 0);
-    cap.rotation.y = Math.PI / 4; // rotate 45° so the square aligns with the post
+    cap.rotation.y = Math.PI / 4;
     group.add(cap);
+
+    // Weathering: occasional dark knot mark on post face
+    if (rng() > 0.55) {
+      group.add(mesh(new THREE.BoxGeometry(0.04, range(rng, 0.06, 0.12), 0.01), grimeMat,
+        x + range(rng, -0.02, 0.02), g + range(rng, height * 0.3, height * 0.7), 0.046));
+    }
 
     colliders.push({ type: 'capsule', a: [x, 0, g], b: [x, 0, g + height], radius: 0.05 });
   }
 
-  // Rails — two per span with weathered knots suggested by colour variation
+  // Rails — two per span with weathered knots suggested by colour variation.
+  // Rails start and end exactly at post centres so there are NO gaps.
   for (const fy of [height * 0.55, height * 0.95]) {
     for (let i = 0; i < posts - 1; i++) {
+      // Rail endpoints sit flush at post-face centres
       const x0 = i * step, x1 = (i + 1) * step;
       const y0 = base[i] + fy, y1 = base[i + 1] + fy;
-      const len = Math.hypot(x1 - x0, y1 - y0);
-      // Slight rail colour variation per span — pick from a tight palette
-      const railPalette = [0x9a7a55, 0x907050, 0xa48060, 0x8a6a48, 0x9e7c58];
+      const railLen = Math.hypot(x1 - x0, y1 - y0);
       const railMat = new THREE.MeshLambertMaterial({
         color: railPalette[i % railPalette.length],
       });
-      const rail = mesh(new THREE.BoxGeometry(len, 0.07, 0.04), railMat,
+      // Use BoxGeometry so rails have visible thickness (not flat)
+      const rail = mesh(new THREE.BoxGeometry(railLen, 0.07, 0.04), railMat,
         (x0 + x1) / 2, (y0 + y1) / 2, 0);
       rail.rotation.z = Math.atan2(y1 - y0, x1 - x0);
       group.add(rail);
+
+      // End connector plates — small overlapping squares where rail meets post
+      const plateMat = new THREE.MeshLambertMaterial({ color: 0x888870 });
+      for (const ex of [x0, x1]) {
+        const ey = ex === x0 ? y0 : y1;
+        group.add(mesh(new THREE.BoxGeometry(0.05, 0.09, 0.05), plateMat, ex, ey, 0));
+      }
+
+      // Occasional weathering streak on a rail span
+      if (rng() > 0.6) {
+        const wx = (x0 + x1) / 2 + range(rng, -step * 0.3, step * 0.3);
+        const wy = (y0 + y1) / 2;
+        group.add(mesh(new THREE.BoxGeometry(range(rng, 0.04, 0.1), 0.02, 0.02), grimeMat,
+          wx, wy, 0.022));
+      }
+
       colliders.push({
         type: 'capsule', a: [x0, 0, y0], b: [x1, 0, y1], radius: 0.035,
       });
@@ -134,7 +336,6 @@ export function createFence(seed = 1, { length = 12, height = 1.1, spacing = 2.0
   }
 
   // Wire tension staples — tiny U shapes halfway up each post (visual only)
-  const stapleMat = new THREE.MeshLambertMaterial({ color: 0x888880 });
   for (let i = 0; i < posts; i++) {
     const x = i * step;
     const g = base[i];
@@ -194,6 +395,16 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
     }
   }
 
+  // Gusset plates at the top of each leg (where legs meet the tank base ring)
+  const gussetMat = new THREE.MeshLambertMaterial({ color: 0x4a5560 });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const gx = Math.cos(a) * legSpread * 0.5;
+    const gz = Math.sin(a) * legSpread * 0.5;
+    const gy = height - tankH;
+    group.add(mesh(new THREE.BoxGeometry(0.22, 0.22, 0.06), gussetMat, gx, gy, gz));
+  }
+
   // Tank body — more cylinder segments for rounder silhouette
   const tankMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a6 });
   group.add(mesh(new THREE.CylinderGeometry(tankR, tankR, tankH, 20), tankMat, 0, tankY, 0));
@@ -204,11 +415,18 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
     const rbY = tankY - tankH / 2 + tankH * ((rb + 1) / 4);
     group.add(mesh(new THREE.CylinderGeometry(tankR + 0.04, tankR + 0.04, 0.08, 20), rivetBandMat,
       0, rbY, 0));
+    // Bolt ring on each rivet band
+    const boltRingMat = new THREE.MeshLambertMaterial({ color: 0x3a4550 });
+    addBoltRing(group, boltRingMat, 16, tankR + 0.05, rbY, 0, 0.02, 0.05);
   }
 
   // Conical roof
   group.add(mesh(new THREE.CylinderGeometry(0.01, tankR, tankR * 0.5, 20), MAT.metalDark,
     0, height + tankR * 0.25, 0));
+
+  // Vent pipe on roof
+  group.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 6), MAT.metalDark,
+    tankR * 0.3, height + tankR * 0.5 + 0.25, 0));
 
   // Ladder — thin rungs on one side running up the leg to the tank
   const ladderMat = new THREE.MeshLambertMaterial({ color: 0x4a5560 });
@@ -230,6 +448,23 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
   group.add(mesh(new THREE.TorusGeometry(tankR + 0.12, 0.04, 5, 20), rivetBandMat,
     0, tankY - tankH / 2 - 0.15, 0));
 
+  // Rust streaks dripping down the tank body — seeded so each instance differs
+  const rustStreakCount = 3 + Math.floor(rng() * 4);
+  const rustMat = new THREE.MeshLambertMaterial({
+    color: 0x7a3810, transparent: true, opacity: 0.38,
+  });
+  for (let rs = 0; rs < rustStreakCount; rs++) {
+    const ra = rng() * Math.PI * 2;
+    const rx = Math.cos(ra) * (tankR + 0.01);
+    const rz = Math.sin(ra) * (tankR + 0.01);
+    const rh = range(rng, 0.2, 0.7);
+    const ry = range(rng, tankY - tankH * 0.4, tankY + tankH * 0.3);
+    const streak = mesh(new THREE.BoxGeometry(range(rng, 0.04, 0.09), rh, 0.01), rustMat,
+      rx, ry, rz);
+    streak.rotation.y = ra;
+    group.add(streak);
+  }
+
   colliders.push({
     type: 'capsule',
     a: [0, 0, height - tankH],
@@ -249,6 +484,11 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {})
 
   // Deck slab
   group.add(mesh(new THREE.BoxGeometry(span, deckT, width), MAT.metalDark,
+    0, deckH + deckT / 2, 0));
+
+  // Expansion joint seam detail at mid-span — a thin dark line
+  const seamMat = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+  group.add(mesh(new THREE.BoxGeometry(0.05, deckT + 0.01, width + 0.02), seamMat,
     0, deckH + deckT / 2, 0));
 
   // Side guard rails — more visual detail: top bar + bottom bar + verticals
@@ -288,6 +528,31 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {})
     }
   }
 
+  // Bolt rows on the truss chords — adds mechanical thickness/realism
+  const boltMat = new THREE.MeshLambertMaterial({ color: 0x404448 });
+  const boltStep = span / Math.max(trussCount * 2, 4);
+  for (let b = 0; b <= Math.round(span / boltStep); b++) {
+    const bx = -span / 2 + b * boltStep;
+    for (const zs of [-1, 1]) {
+      const rz = zs * (width / 2 - 0.16);
+      group.add(mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.07, 5), boltMat,
+        bx, deckH + deckT * 0.5, rz));
+    }
+  }
+
+  // Rust streaks on the underside of the deck — seeded
+  const deckRustMat = new THREE.MeshLambertMaterial({
+    color: 0x6a3010, transparent: true, opacity: 0.35,
+  });
+  const streakCount = 2 + Math.floor(rng() * 3);
+  for (let rs = 0; rs < streakCount; rs++) {
+    const sx = range(rng, -span * 0.4, span * 0.4);
+    const sh = range(rng, 0.3, 0.9);
+    const sz = range(rng, -width * 0.3, width * 0.3);
+    group.add(mesh(new THREE.BoxGeometry(0.06, sh, 0.015), deckRustMat,
+      sx, deckH - sh / 2, sz));
+  }
+
   // Pillars — wider at base, concrete texture colour
   const pillarW = 0.8;
   const pillarMat = new THREE.MeshLambertMaterial({ color: 0xb0a898 });
@@ -300,6 +565,12 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {})
     // Pillar cap beam
     group.add(mesh(new THREE.BoxGeometry(pillarW + 0.2, 0.2, width + 0.1), pillarMat,
       xs * (span / 2 - pillarW / 2), deckH - 0.1, 0));
+    // Pillar construction joint lines — horizontal seams suggesting poured lifts
+    const jointMat = new THREE.MeshLambertMaterial({ color: 0x908880 });
+    for (const jy of [deckH * 0.33, deckH * 0.66]) {
+      group.add(mesh(new THREE.BoxGeometry(pillarW + 0.01, 0.04, width * 0.8 + 0.01), jointMat,
+        xs * (span / 2 - pillarW / 2), jy, 0));
+    }
   }
 
   const box = (x, y, z, hx, hy, hz) => (
@@ -341,6 +612,32 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
   pipe.castShadow = true;
   group.add(pipe);
 
+  // End flanges — flat annular rings so the pipe "connects" to something
+  const flangeMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(pipeColor).multiplyScalar(0.8),
+  });
+  for (const ez of [-length / 2, length / 2]) {
+    // Outer flange ring
+    const flangeGeo = new THREE.CylinderGeometry(
+      radius + wallT + 0.14, radius + wallT + 0.14, 0.09, 20, 1, false,
+    );
+    const flange = new THREE.Mesh(flangeGeo, flangeMat);
+    flange.rotation.x = Math.PI / 2;
+    flange.position.set(0, radius + wallT, ez);
+    group.add(flange);
+
+    // Inner flange (annular wall disc) — closes the wall thickness visually
+    const innerFlangeGeo = new THREE.RingGeometry(radius, radius + wallT + 0.14, 20);
+    const innerFlange = new THREE.Mesh(innerFlangeGeo, flangeMat);
+    innerFlange.rotation.x = Math.PI / 2;
+    innerFlange.position.set(0, radius + wallT, ez + (ez < 0 ? 0.046 : -0.046));
+    group.add(innerFlange);
+
+    // Bolt ring around the flange
+    const boltFM = new THREE.MeshLambertMaterial({ color: 0x3a3a3a });
+    addBoltRing(group, boltFM, 12, radius + wallT + 0.1, radius + wallT, ez, 0.022, 0.08);
+  }
+
   // Reinforcing ribs — flat rings around the outside every ~2m
   const ribCount = Math.max(2, Math.floor(length / 2.2));
   const ribMat = new THREE.MeshLambertMaterial({
@@ -357,7 +654,6 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
   }
 
   // Grime / rust streaks — darker rings near the ribs
-  // Grime: blend ~65% pipe colour + 35% rust brown (precomputed mix)
   const pc = pipeColor;
   const grimeColor = Math.floor(
     ((pc >> 16 & 0xff) * 0.65 + 0x5a * 0.35) * 0x10000 +
@@ -379,6 +675,24 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
     grimeM.rotation.x = Math.PI / 2;
     grimeM.position.set(0, radius + wallT, gz);
     group.add(grimeM);
+  }
+
+  // Extra rust drip streaks on the exterior — seeded vertical drips
+  const rustDripMat = new THREE.MeshLambertMaterial({
+    color: 0x7a3010, transparent: true, opacity: 0.42, side: THREE.DoubleSide,
+  });
+  const dripCount = 2 + Math.floor(rng() * 4);
+  for (let d = 0; d < dripCount; d++) {
+    const da = rng() * Math.PI * 2;
+    const dz = range(rng, -length / 2 + 0.5, length / 2 - 0.5);
+    const dh = range(rng, 0.15, 0.5);
+    const dr = radius + wallT + 0.015;
+    const dripGeo = new THREE.CylinderGeometry(0.025, 0.01, dh, 4, 1, true);
+    const drip = new THREE.Mesh(dripGeo, rustDripMat);
+    drip.rotation.x = Math.PI / 2;
+    drip.rotation.z = da;
+    drip.position.set(Math.cos(da) * dr, (radius + wallT) + Math.sin(da) * dr, dz);
+    group.add(drip);
   }
 
   const colliders = [];
