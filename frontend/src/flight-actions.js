@@ -482,6 +482,17 @@ export function handleActions(mergedActions, ctx) {
     race.reset();
   }
 
+  // Rewind to just before the last passed gate, facing the next gate.
+  // Race progress (nextGate, splits, lapStartMs) is PRESERVED — the pilot
+  // simply gets a second attempt at the section they just flew. Delegates
+  // the actual teleport to window.fpvRewindToGate which is wired in main.js
+  // after sim + race + terrain are all initialised.
+  if (mergedActions.rewindToGate) {
+    if (typeof window !== 'undefined' && typeof window.fpvRewindToGate === 'function') {
+      window.fpvRewindToGate();
+    }
+  }
+
   // Open the course picker (E key): delegates to window.fpvOpenCoursePicker
   // which is wired in main.js after race + minimap are initialised.
   if (mergedActions.openCoursePicker && window.fpvOpenCoursePicker) {

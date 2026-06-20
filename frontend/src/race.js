@@ -313,6 +313,63 @@ export class RaceTracker {
     return event;
   }
 
+  /// Return the spawn pose for a "rewind to last gate" respawn WITHOUT mutating
+  /// any tracker state (nextGate, lapStartMs, splits, etc. are all preserved).
+  ///
+  /// The pose positions the drone just BEFORE the last passed gate (BACK_M metres
+  /// behind its plane on the approach side) with a yaw angle that faces the center
+  /// of the NEXT gate to chase.  Returns null when:
+  ///   - no gates are loaded, OR
+  ///   - the lap hasn't started yet (no gate has been passed, nextGate === 0 and
+  ///     lapStartMs is null), meaning there is no "last passed gate" to rewind to.
+  ///
+  /// When on the very first gate of a running lap (nextGate === 1), the last
+  /// passed gate is gate 0 (the start line); the method returns a pose behind it
+  /// facing gate 1, giving the pilot the chance to re-run the opening section.
+  ///
+  /// Return shape: { position: [x, y, z], yaw_rad: number }
+  /// The caller (main.js) is responsible for Z-clamping to the terrain/water
+  /// surface and for zeroing the drone's velocity.
+  rewindTarget(BACK_M = 6) {
+    if (this.gateCount === 0) return null;
+    // No gate has been passed yet — nothing to rewind to.
+    if (this.nextGate === 0 && this.lapStartMs === null) return null;
+    // Determine which gate was last passed.  nextGate advances AFTER a pass, so
+    // "last passed" is nextGate − 1 (wrapping for safety, but normal play should
+    // never underflow past 0 when lapStartMs is non-null).
+    const lastPassedIdx = Math.max(0, this.nextGate - 1);
+    const lastGate = this.gates[lastPassedIdx];
+    if (!lastGate || !lastGate.center) return null;
+
+    // Approach axis for the last passed gate: the direction you fly THROUGH it.
+    const axis = this._axes[lastPassedIdx];
+    // Spawn BACK_M behind the gate plane on the approach side (−axis direction).
+    const cx = lastGate.center[0];
+    const cy = lastGate.center[1];
+    const cz = lastGate.center[2];
+    const spawnX = cx - axis[0] * BACK_M;
+    const spawnY = cy - axis[1] * BACK_M;
+    // Z: use the gate's center height so the drone spawns at gate altitude;
+    // the caller (main.js) clamps this to max(terrain, water) + margin.
+    const spawnZ = cz;
+
+    // Compute yaw toward the NEXT gate center.  nextGate is already the gate
+    // being chased; if we're on the last gate of the course (e.g. the finish
+    // was just crossed and nextGate rolled back to 1) point toward gate 0/1.
+    const nextIdx = this.nextGate % this.gateCount;
+    const nextGate = this.gates[nextIdx];
+    let yaw_rad = lastGate.yaw_rad || 0; // fallback: face the same way the gate does
+    if (nextGate && nextGate.center) {
+      const dx = nextGate.center[0] - spawnX;
+      const dy = nextGate.center[1] - spawnY;
+      // In the physics frame, body +Y is "forward" with yaw = 0.
+      // yaw_rad = atan2(dx, dy) gives the bearing so that (sin(yaw), cos(yaw)) = (dx, dy).
+      yaw_rad = Math.atan2(dx, dy);
+    }
+
+    return { position: [spawnX, spawnY, spawnZ], yaw_rad };
+  }
+
   /// Advance nextGate to the last gate, returning the number of skipped gates.
   /// Used by the +5s ruleset: when the pilot crosses the finish plane while
   /// intermediate gates are outstanding, call this first so the tracker credits

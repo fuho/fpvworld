@@ -543,3 +543,104 @@ describe('RaceTracker — turn markers (flag/pylon)', () => {
     expect(bad.correct).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// FEAT-6: RaceTracker.rewindTarget() — rewind spawn pose for last-passed gate
+// ---------------------------------------------------------------------------
+
+describe('RaceTracker rewindTarget()', () => {
+  // Straight 3-gate course along +y, gates at y = 0, 10, 20.
+  // All gates face +y so their axis is (0, 1, 0). The "approach side" is the
+  // -y half-space, so the rewind spawn should be 6 m BEHIND the gate on the
+  // -y side, i.e. at (gate.center[1] - 6).
+  let course;
+  let tracker;
+  beforeEach(() => {
+    course = straightCourse(); // 3 gates at y=0, y=10, y=20
+    tracker = new RaceTracker(course, null);
+  });
+
+  it('returns null when no gates are loaded', () => {
+    const t = new RaceTracker([], null);
+    expect(t.rewindTarget()).toBeNull();
+  });
+
+  it('returns null before any gate has been passed (nextGate===0, no lap running)', () => {
+    // Nothing flown yet — no last gate to rewind to.
+    expect(tracker.rewindTarget()).toBeNull();
+  });
+
+  it('returns a valid pose near gate 0 when gate 0 was just passed (nextGate===1)', () => {
+    flyThrough(tracker, course[0], 1000); // passes gate 0, nextGate → 1
+    expect(tracker.nextGate).toBe(1);
+
+    const target = tracker.rewindTarget();
+    expect(target).not.toBeNull();
+    // Position array
+    expect(Array.isArray(target.position)).toBe(true);
+    expect(target.position).toHaveLength(3);
+    // Spawned BEFORE gate 0 (which is at y=0): should be at roughly y = -6
+    // (6 m behind the gate plane on the approach side).
+    const [spawnX, spawnY, spawnZ] = target.position;
+    expect(spawnX).toBeCloseTo(0, 1); // gate is centered on x=0
+    expect(spawnY).toBeCloseTo(-6, 1); // 6 m behind the gate along -y
+    expect(spawnZ).toBeCloseTo(0, 1); // gate center z = 0
+    // yaw_rad must be a finite number
+    expect(typeof target.yaw_rad).toBe('number');
+    expect(Number.isFinite(target.yaw_rad)).toBe(true);
+  });
+
+  it('returns a pose near gate 2 and facing gate 3 after passing gate 2 (nextGate===2)', () => {
+    flyThrough(tracker, course[0], 1000); // nextGate → 1
+    flyThrough(tracker, course[1], 3000); // passes gate 1, nextGate → 2
+
+    expect(tracker.nextGate).toBe(2);
+    const target = tracker.rewindTarget();
+    expect(target).not.toBeNull();
+
+    const [, spawnY] = target.position;
+    // Gate 1 is at y=10; spawn 6 m behind it along -y → y ≈ 4
+    expect(spawnY).toBeCloseTo(4, 1);
+
+    // yaw should face toward gate 2 (at y=20) from the spawn (y≈4) along +y:
+    // dx = 0, dy = 20 - 4 = 16 → atan2(0, 16) ≈ 0
+    expect(target.yaw_rad).toBeCloseTo(0, 2);
+  });
+
+  it('does NOT mutate nextGate, lapStartMs, or splits', () => {
+    flyThrough(tracker, course[0], 1000); // nextGate=1, lapStartMs=1000
+    flyThrough(tracker, course[1], 3000); // nextGate=2, splits=[2000]
+
+    const nextBefore = tracker.nextGate;
+    const lapStartBefore = tracker.lapStartMs;
+    const splitsBefore = tracker.splits.slice();
+
+    tracker.rewindTarget(); // must be read-only
+
+    expect(tracker.nextGate).toBe(nextBefore);
+    expect(tracker.lapStartMs).toBe(lapStartBefore);
+    expect(tracker.splits).toEqual(splitsBefore);
+  });
+
+  it('yaw_rad points from the spawn toward the next gate (geometry)', () => {
+    // Fly through gate 0 so nextGate = 1.
+    flyThrough(tracker, course[0], 1000);
+    const target = tracker.rewindTarget();
+    expect(target).not.toBeNull();
+
+    const [sx, sy] = target.position;
+    // Next gate (idx 1) is at (0, 10, 0).
+    const dx = course[1].center[0] - sx; // 0 - 0 = 0
+    const dy = course[1].center[1] - sy; // 10 - (-6) = 16
+    const expectedYaw = Math.atan2(dx, dy); // atan2(0, 16) ≈ 0
+    expect(target.yaw_rad).toBeCloseTo(expectedYaw, 4);
+  });
+
+  it('accepts a custom BACK_M distance and adjusts spawn accordingly', () => {
+    flyThrough(tracker, course[0], 1000); // last gate = gate 0 at y=0
+    // Gate 0 axis is (0,1,0); BACK_M=3 → spawn at y = 0 - 3 = -3
+    const target = tracker.rewindTarget(3);
+    expect(target).not.toBeNull();
+    expect(target.position[1]).toBeCloseTo(-3, 1);
+  });
+});
