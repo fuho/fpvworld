@@ -28,7 +28,10 @@ First run on a fresh machine needs: `npm i -D playwright && npx playwright insta
 ## 3. If Rust was touched (`rust/src/**` or `Cargo.toml`)
 ```bash
 cd <repo>/rust
-cargo test --lib                  # 255 tests, green
+cargo test --lib                  # build/verify: ~255 inline unit tests, green
+cargo test                        # MERGE GATE: all targets — also runs the 87 integration
+                                  #   tests incl. validation_fingerprint. `--lib` SILENTLY
+                                  #   SKIPS these — the merge gate MUST run the full `cargo test`.
 wasm-pack build --target web      # rebuilds rust/pkg/ — frontend sees Rust ONLY through this
 ```
 Then **commit `rust/pkg/*`** with the change and **re-run steps 1–2** (the built frontend must

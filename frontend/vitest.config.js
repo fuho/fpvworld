@@ -5,5 +5,6 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./src/test-setup.js'],
     include: ['src/**/*.test.js'],
+    reporters: process.stdout.isTTY ? ['default'] : ['dot'],
   },
 });
