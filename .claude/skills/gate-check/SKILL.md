@@ -5,6 +5,13 @@ description: Run the full green-gate before committing or merging any change in 
 
 # Gate check — prove a change before committing
 
+> **Shortcut:** `scripts/gate.sh` runs this whole checklist as one command
+> (auto-detects whether Rust changed → adds `cargo test` + WASM rebuild). Use
+> `--full` to force Rust steps, `--quick` for a fast vitest+build-only sanity
+> (not a merge gate). The manual steps below are the contract it implements —
+> read them to understand *why* each step exists. In a worktree, prefer running
+> the steps explicitly so paths stay inside the worktree's own tree.
+
 Baselines (regression = fewer tests or any red): **frontend vitest 3749**, **Rust 255**.
 All commands use absolute working dirs; never `cd` away from a worktree's own tree.
 
