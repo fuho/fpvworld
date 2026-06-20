@@ -13,6 +13,7 @@ export const RaceMode = {
   TIME_TRIAL: 'time_trial',
   N_LAPS: 'n_laps',
   GATE_RUSH: 'gate_rush',
+  ELIMINATION: 'elimination', // pace-pursuit: DNF if you fall behind the pace by ELIM_MARGIN_MS at any gate
 };
 
 // ---------------------------------------------------------------------------
@@ -73,7 +74,11 @@ export function createModeConfig(mode, opts = {}) {
     ? (Number.isFinite(opts.laps) && opts.laps > 0 ? Math.round(opts.laps) : 3)
     : null;
   const gateRushTarget = mode === RaceMode.GATE_RUSH ? 1 : null;
-  return { mode, laps, gateRushTarget };
+  // ELIMINATION reuses single-pass semantics: one lap through all gates, finishes
+  // when lapCount >= 1 (all gates cleared). The pace-based DNF check is separate,
+  // handled in main.js via checkPursuitElimination (FEAT-5 pursuit elimination).
+  const eliminationTarget = mode === RaceMode.ELIMINATION ? 1 : null;
+  return { mode, laps, gateRushTarget, eliminationTarget };
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +116,16 @@ export function checkRaceFinish(snap, modeConfig) {
       // nextGate:0} the real tracker never produces — a false green.)
       if (snap.lapCount >= 1) {
         return { reason: 'gate rush complete' };
+      }
+      return null;
+
+    case RaceMode.ELIMINATION:
+      // Finish condition: pilot cleared all gates (lapCount >= 1) without being
+      // eliminated. The pace-deficit DNF check fires separately in main.js via
+      // checkPursuitElimination (FEAT-5 pursuit elimination hook) — it ends the
+      // run before lapCount ever reaches 1 if the pilot falls behind pace.
+      if (snap.lapCount >= 1) {
+        return { reason: 'elimination complete — beat the pace!' };
       }
       return null;
 

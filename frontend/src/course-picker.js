@@ -113,10 +113,11 @@ let activeRuleset = RaceRuleset.STRICT; // persists across tab switches within a
 // ---------------------------------------------------------------------------
 
 const MODE_OPTIONS = [
-  { label: 'Time Trial',   mode: RaceMode.TIME_TRIAL, laps: 1 },
-  { label: '3-Lap Race',   mode: RaceMode.N_LAPS,     laps: 3 },
-  { label: '5-Lap Race',   mode: RaceMode.N_LAPS,     laps: 5 },
-  { label: 'Gate Rush',    mode: RaceMode.GATE_RUSH,  laps: 1 },
+  { label: 'Time Trial',   mode: RaceMode.TIME_TRIAL,  laps: 1 },
+  { label: '3-Lap Race',   mode: RaceMode.N_LAPS,      laps: 3 },
+  { label: '5-Lap Race',   mode: RaceMode.N_LAPS,      laps: 5 },
+  { label: 'Gate Rush',    mode: RaceMode.GATE_RUSH,   laps: 1 },
+  { label: 'Elimination',  mode: RaceMode.ELIMINATION, laps: 1 }, // FEAT-5: beat the pace or DNF
 ];
 
 // ---------------------------------------------------------------------------
