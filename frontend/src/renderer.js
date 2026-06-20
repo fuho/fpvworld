@@ -738,7 +738,53 @@ export class Renderer {
     this.racingLine.visible = false;
     this.racingLine.renderOrder = 1;
     this.scene.add(this.racingLine);
-    this._racingTmp = { cur: new THREE.Vector3(), nxt: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) };
+
+    // Pooled directional chevrons riding the racing-line ribbon, mirroring the
+    // trajectory ribbon's chevron pool (same arrow shape + reuse-by-index +
+    // hide-the-tail pattern). The racing line carries no per-sample attitude,
+    // so each chevron is built from a frame derived purely from the path
+    // geometry: nose down-track (tangent), the ribbon's flat width axis, and a
+    // roll proportional to the local turn so the arrow banks where the line
+    // banks. Spaced by arc length (~0.5 m) so spacing reads in metres, not
+    // sample count, on the variable-density spline.
+    this.racingChevrons = [];
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 1);
+    shape.lineTo(-0.55, -0.5);
+    shape.lineTo(0, -0.15);
+    shape.lineTo(0.55, -0.5);
+    shape.closePath();
+    const chevGeo = new THREE.ShapeGeometry(shape);
+    for (let i = 0; i < 256; i++) {
+      const m = new THREE.Mesh(
+        chevGeo,
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      m.visible = false;
+      m.renderOrder = 2;
+      this.scene.add(m);
+      this.racingChevrons.push(m);
+    }
+
+    this._racingTmp = {
+      cur: new THREE.Vector3(),
+      nxt: new THREE.Vector3(),
+      right: new THREE.Vector3(),
+      up: new THREE.Vector3(0, 1, 0),
+      // scratch for chevron orientation so the per-frame update never allocates
+      tan: new THREE.Vector3(),
+      side: new THREE.Vector3(),
+      normal: new THREE.Vector3(),
+      mat3: new THREE.Matrix4(),
+      q: new THREE.Quaternion(),
+      roll: new THREE.Quaternion(),
+      color: new THREE.Color(),
+    };
   }
 
   // Draw (or hide) the optimal racing line. `positions` and `colors` are flat
@@ -751,14 +797,24 @@ export class Renderer {
     const count = positions ? positions.length / 3 : 0;
     if (!positions || count < 2) {
       ribbon.visible = false;
+      for (const c of this.racingChevrons) c.visible = false;
       return;
     }
     const n = Math.min(count, this._trajMaxSamples);
-    const { cur, nxt, right, up } = this._racingTmp;
+    const { cur, nxt, right, up, tan, side, normal, mat3, q, roll, color } = this._racingTmp;
     const pos = ribbon.geometry.getAttribute('position');
     const col = ribbon.geometry.getAttribute('color');
     const wb = this.droneConfigs?.get(this.activeDroneId)?.frame?.wheelbase_m ?? 0.1;
     const half = Math.max(wb * 1.5, 0.15); // a touch wider than the craft
+
+    // Chevrons are dropped by accumulated arc length so they land ~every 0.5 m
+    // regardless of the spline's variable sample density. We reuse the pool by
+    // index and hide the unused tail, exactly like the trajectory ribbon.
+    const chevEveryM = 0.5;
+    const chevScale = Math.max(half * 1.4, 0.2);
+    let arc = 0;
+    let nextChevAt = chevEveryM; // skip the very first sample
+    let chevrons = 0;
 
     for (let k = 0; k < n; k++) {
       const o = k * 3;
@@ -768,6 +824,7 @@ export class Renderer {
       const o2 = ((k + 1) % count) * 3;
       nxt.set(positions[o2], positions[o2 + 2] + 0.02, -positions[o2 + 1]);
       right.subVectors(nxt, cur);
+      const segLen = right.length();
       if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
       // Band lies flat: width axis = tangent x up (horizontal, perpendicular).
       right.cross(up);
@@ -780,7 +837,47 @@ export class Renderer {
       const b = colors ? colors[o + 2] : 1;
       col.setXYZ(2 * k, r, g, b);
       col.setXYZ(2 * k + 1, r, g, b);
+
+      // Drop a directional chevron each time we've walked ~0.5 m of arc length.
+      arc += segLen;
+      while (arc >= nextChevAt && chevrons < this.racingChevrons.length && k < n - 1) {
+        nextChevAt += chevEveryM;
+        const c = this.racingChevrons[chevrons++];
+        // Down-track tangent (three frame); the chevron arrow is authored
+        // nose-+Y with its face normal +Z.
+        tan.subVectors(nxt, cur);
+        if (tan.lengthSq() < 1e-9) tan.set(1, 0, 0);
+        tan.normalize();
+        // Ribbon-plane width axis (tangent x up) and the up-facing arrow normal.
+        side.copy(tan).cross(up);
+        if (side.lengthSq() < 1e-9) side.set(1, 0, 0);
+        side.normalize();
+        normal.copy(side).cross(tan).normalize();
+        // Bank: lean the arrow about its tangent in proportion to the local
+        // turn, so it banks into corners the way the line itself banks. The
+        // turn (and its left/right sign) is the vertical component of
+        // prevTangent x currentTangent; a hairpin is capped to a believable
+        // lean so it still reads as flow rather than spinning flat.
+        const op = ((k + n - 1) % count) * 3;
+        // previous tangent (prev -> cur) in the three frame
+        const ptx = cur.x - positions[op];
+        const ptz = cur.z - -positions[op + 1];
+        const pmag = Math.hypot(ptx, ptz) || 1;
+        // y-up component of (prevTan x curTan), normalised — sin(turn angle)
+        const turnSin = (ptx * tan.z - ptz * tan.x) / pmag;
+        const bank = THREE.MathUtils.clamp(turnSin * 2.0, -0.7, 0.7);
+        mat3.makeBasis(side, tan, normal);
+        q.setFromRotationMatrix(mat3);
+        roll.setFromAxisAngle(tan, bank);
+        c.quaternion.copy(roll).multiply(q);
+        c.position.copy(cur);
+        c.scale.setScalar(chevScale);
+        c.material.color.copy(color.setRGB(r, g, b));
+        c.visible = true;
+      }
     }
+    for (let i = chevrons; i < this.racingChevrons.length; i++) this.racingChevrons[i].visible = false;
+
     pos.needsUpdate = true;
     col.needsUpdate = true;
     ribbon.geometry.setDrawRange(0, (n - 1) * 6);
