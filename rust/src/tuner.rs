@@ -20,7 +20,7 @@ use crate::analysis::{analyze_axes, AnalysisOpts, AxisSummary};
 use crate::controller::ControllerInput;
 use crate::drone::DroneConfig;
 use crate::pid::{PidConfig, PidProfile};
-use crate::simulation::Simulation;
+use crate::simulation::{ControllerId, DroneId, Simulation};
 
 /// Betaflight clamp ranges, in configurator units.
 pub const P_RANGE: (f64, f64) = (10.0, 150.0);
@@ -124,9 +124,14 @@ pub fn default_wind() -> WindSpec {
     }
 }
 
-/// Fly ONE axis's isolated step program on a fresh sim and return that axis's
-/// step-response summary. `axis`: 0=roll, 1=pitch, 2=yaw.
-fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> AxisSummary {
+/// Spawn a fresh sim with `config`, airborne at 50 m in god mode, armed, with
+/// body rate zeroed — the common starting state for every tuner flight so the
+/// only excitation is the commanded stick program (no ground contact, no crash,
+/// no residual rotation). Returns the sim plus the drone and controller ids.
+fn spawn_airborne(
+    config: &DroneConfig,
+    wind: Option<WindSpec>,
+) -> (Simulation, DroneId, ControllerId) {
     let mut sim = Simulation::new();
     if let Some(w) = wind {
         sim.set_wind(glam::DVec3::from(w.steady));
@@ -141,9 +146,6 @@ fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> Ax
 
     {
         let drone = sim.get_drone_mut(drone_id).unwrap();
-        // Spawn airborne well clear of the terrain so ground contact never
-        // perturbs the rate-loop step response, and freeze crashes (god mode).
-        // Zero the body rate so the only excitation is the commanded step.
         drone.set_position(glam::DVec3::new(0.0, 0.0, 50.0));
         drone.set_god_mode(true);
         drone.arm();
@@ -152,12 +154,16 @@ fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> Ax
         st.angular_velocity = glam::DVec3::ZERO;
         drone.engine.set_state(st);
     }
+    (sim, drone_id, ctrl)
+}
 
-    let schedule = build_axis_schedule(axis);
+/// Run one scripted `schedule` to completion on `sim`, driving `ctrl` in Acro +
+/// Air Mode. Steps at the fixed tuner timestep so flights are deterministic.
+fn run_schedule(sim: &mut Simulation, ctrl: ControllerId, schedule: &Schedule) {
     let steps = (schedule.total_s / TUNER_DT).ceil() as usize;
     for k in 0..steps {
         let t = k as f64 * TUNER_DT;
-        let (roll, pitch, yaw, throttle) = sample(&schedule, t);
+        let (roll, pitch, yaw, throttle) = sample(schedule, t);
         sim.set_controller_input(
             ctrl,
             ControllerInput {
@@ -172,10 +178,31 @@ fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> Ax
         );
         sim.step(TUNER_DT);
     }
+}
 
+/// Fly ONE axis's isolated step program on a fresh sim and return that axis's
+/// step-response summary. `axis`: 0=roll, 1=pitch, 2=yaw.
+fn fly_one_axis(config: &DroneConfig, wind: Option<WindSpec>, axis: usize) -> AxisSummary {
+    let (mut sim, drone_id, ctrl) = spawn_airborne(config, wind);
+    run_schedule(&mut sim, ctrl, &build_axis_schedule(axis));
     let drone = sim.get_drone(drone_id).unwrap();
     let frames = drone.engine.blackbox_frames();
     analyze_axes(frames, &AnalysisOpts::default())[axis]
+}
+
+/// Fly a representative roll→pitch→yaw step program on a single continuous
+/// armed flight using `config`'s PIDs, and return the recorded flight as
+/// Betaflight `.bbl` bytes — openable in Blackbox Explorer for native physics
+/// inspection (no browser round-trip). Returns an empty Vec if nothing recorded.
+pub fn fly_for_blackbox(config: &DroneConfig, wind: Option<WindSpec>) -> Vec<u8> {
+    let (mut sim, drone_id, ctrl) = spawn_airborne(config, wind);
+    // All three axes back-to-back on ONE flight so the single log shows each
+    // axis's step response in sequence (roll, then pitch, then yaw).
+    for axis in 0..3 {
+        run_schedule(&mut sim, ctrl, &build_axis_schedule(axis));
+    }
+    let drone = sim.get_drone(drone_id).unwrap();
+    drone.engine.export_blackbox().unwrap_or_default()
 }
 
 /// Fly the scripted step-response program and return the per-axis summaries

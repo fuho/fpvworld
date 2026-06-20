@@ -16,6 +16,9 @@
 //!   --profile NAME   objective feel-profile: balanced | racy | smooth (default balanced)
 //!   --all-profiles   tune all three profiles and write each (overrides --profile)
 //!   --out PATH       write tuned PIDs JSON here (default: stdout-only)
+//!   --bbl PATH       also fly the TUNED config and write a Betaflight .bbl log
+//!                    here (openable in Blackbox Explorer). For --all-profiles
+//!                    this is a stem: PATH.<profile>.bbl
 //!   --quiet          suppress the human-readable report (still writes --out)
 //!
 //! Examples:
@@ -37,6 +40,7 @@ struct Args {
     profile: String,
     all_profiles: bool,
     out: Option<String>,
+    bbl: Option<String>,
     quiet: bool,
 }
 
@@ -49,6 +53,7 @@ fn parse_args() -> Result<Args, String> {
     let mut profile = "balanced".to_string();
     let mut all_profiles = false;
     let mut out: Option<String> = None;
+    let mut bbl: Option<String> = None;
     let mut quiet = false;
 
     while let Some(arg) = a.next() {
@@ -71,6 +76,7 @@ fn parse_args() -> Result<Args, String> {
             "--profile" => profile = a.next().ok_or("--profile needs a value")?,
             "--all-profiles" => all_profiles = true,
             "--out" => out = Some(a.next().ok_or("--out needs a value")?),
+            "--bbl" => bbl = Some(a.next().ok_or("--bbl needs a value")?),
             "--quiet" => quiet = true,
             "-h" | "--help" => return Err("help".to_string()),
             other => {
@@ -93,6 +99,7 @@ fn parse_args() -> Result<Args, String> {
         profile,
         all_profiles,
         out,
+        bbl,
         quiet,
     })
 }
@@ -100,7 +107,7 @@ fn parse_args() -> Result<Args, String> {
 const USAGE: &str = "\
 autotune <drone.json> [--iters N] [--tol F] [--wind]
          [--profile balanced|racy|smooth] [--all-profiles]
-         [--out PATH] [--quiet]";
+         [--out PATH] [--bbl PATH] [--quiet]";
 
 fn main() -> ExitCode {
     let args = match parse_args() {
@@ -182,9 +189,39 @@ fn main() -> ExitCode {
                 println!("wrote tuned PIDs -> {path}");
             }
         }
+
+        // Optionally fly the tuned config once more and dump a Betaflight .bbl
+        // so the result can be inspected natively in Blackbox Explorer.
+        if let Some(bbl) = &args.bbl {
+            let mut tuned_cfg = base.clone();
+            tuned_cfg.fc.pid = profile.clone();
+            let bytes = tuner::fly_for_blackbox(&tuned_cfg, wind);
+            let path = if args.all_profiles {
+                format!("{bbl}.{prof}.bbl")
+            } else {
+                bbl.clone()
+            };
+            if let Err(e) = write_bbl(&path, &bytes) {
+                eprintln!("error: cannot write {path}: {e}");
+                return ExitCode::FAILURE;
+            }
+            if !args.quiet {
+                println!("wrote blackbox ({} bytes) -> {path}", bytes.len());
+            }
+        }
     }
 
     ExitCode::SUCCESS
+}
+
+/// Write raw `.bbl` bytes, creating parent dirs as needed.
+fn write_bbl(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = std::path::Path::new(path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(path, bytes)
 }
 
 fn fmt_summary(s: &AxisSummary) -> String {
