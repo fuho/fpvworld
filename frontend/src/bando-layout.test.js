@@ -75,6 +75,7 @@ vi.mock('three', () => {
     add(...objs) { this.children.push(...objs); return this; }
     traverse(fn) { fn(this); this.children.forEach(c => { if (c.traverse) c.traverse(fn); }); }
     updateMatrixWorld() {}
+    lookAt() { return this; }
   }
 
   class FakeMesh extends FakeObj {
