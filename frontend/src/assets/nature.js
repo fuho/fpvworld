@@ -12,17 +12,24 @@ export function createTree(seed = 1, { height = null } = {}) {
   const h = height ?? range(rng, 5, 11);
   const trunkH = h * range(rng, 0.35, 0.5);
   const trunkR = h * range(rng, 0.022, 0.035);
+
+  // Slight lean for character — small random tilt on x/z axes
+  const leanX = range(rng, -0.06, 0.06);
+  const leanZ = range(rng, -0.06, 0.06);
+
   const group = new THREE.Group();
 
-  // The trunk runs all the way to the crown center, so canopy and trunk
-  // always connect no matter how the blobs scatter.
+  // The trunk runs all the way to the crown base so branches and canopy
+  // always connect no matter how they scatter.
   const crownY = trunkH + (h - trunkH) * 0.45;
 
-  // Trunk: more cylinder segments + slight taper variation for visual richness.
+  // Trunk: tapered cylinder with slight lean applied as rotation on the group
   const trunk = mesh(
     new THREE.CylinderGeometry(trunkR * 0.55, trunkR, crownY, 10),
     MAT.bark, 0, crownY / 2, 0,
   );
+  trunk.rotation.x = leanX;
+  trunk.rotation.z = leanZ;
   group.add(trunk);
 
   // Exposed root flares at the base — 3–4 radial ridges for drama.
@@ -44,52 +51,101 @@ export function createTree(seed = 1, { height = null } = {}) {
     group.add(root);
   }
 
-  // Mid-trunk bark knot / branch stub for silhouette variety.
-  if (rng() > 0.4) {
-    const stubY = trunkH * range(rng, 0.5, 0.8);
-    const stubA = rng() * Math.PI * 2;
-    const stubLen = trunkR * range(rng, 2.5, 4.0);
-    const stub = mesh(
-      new THREE.CylinderGeometry(trunkR * 0.25, trunkR * 0.35, stubLen, 6),
-      MAT.bark,
-      Math.cos(stubA) * (trunkR + stubLen * 0.4), stubY,
-      Math.sin(stubA) * (trunkR + stubLen * 0.4),
+  // --- Branches: 2-4 real branches growing from upper trunk ------------------
+  // Each branch is a tapered cylinder angled outward and upward. We record the
+  // world tip position of each branch so canopy clusters can anchor to them.
+
+  const branchCount = 2 + Math.floor(rng() * 3); // 2–4
+  const branchTips = []; // { x, y, z } of branch tip in group-local space
+
+  const barkColors = [0x6b4a2f, 0x5d3e25, 0x7a5535, 0x634428];
+  for (let i = 0; i < branchCount; i++) {
+    const angle = (i / branchCount) * Math.PI * 2 + rng() * 0.9; // azimuth
+    const heightFrac = range(rng, 0.55, 0.90);  // fraction of trunk height
+    const baseY = trunkH * heightFrac;           // where it sprouts from trunk
+    const brLen = trunkR * range(rng, 5, 10);   // branch length
+    const elev = range(rng, 0.35, 0.65);         // elevation angle (radians from horizontal)
+
+    // Tip in group-local space
+    const tipX = Math.cos(angle) * brLen * Math.cos(elev);
+    const tipY = baseY + brLen * Math.sin(elev);
+    const tipZ = Math.sin(angle) * brLen * Math.cos(elev);
+    branchTips.push({ x: tipX, y: tipY, z: tipZ });
+
+    // Branch cylinder: base at trunk surface, tip outward
+    // Centre = midpoint between trunk top-of-base and tip
+    const midX = tipX * 0.5;
+    const midY = (baseY + tipY) * 0.5;
+    const midZ = tipZ * 0.5;
+
+    const bColIdx = Math.floor(rng() * barkColors.length);
+    const brMat = new THREE.MeshLambertMaterial({ color: barkColors[bColIdx] });
+    const brR = trunkR * range(rng, 0.28, 0.42);
+    const branch = mesh(
+      new THREE.CylinderGeometry(brR * 0.5, brR, brLen, 6),
+      brMat,
+      midX, midY, midZ,
     );
-    stub.rotation.z = Math.cos(stubA) * (Math.PI / 4);
-    stub.rotation.x = -Math.sin(stubA) * (Math.PI / 4);
-    group.add(stub);
+    // Rotate the cylinder (default along Y) to point from base to tip
+    branch.rotation.order = 'YXZ';
+    branch.rotation.y = -angle;                   // azimuth
+    branch.rotation.z = -(Math.PI / 2 - elev);   // tilt from vertical
+
+    group.add(branch);
   }
 
-  // Canopy: higher-detail icosahedra (detail 2 instead of 1)
-  const r0 = (h - trunkH) * range(rng, 0.4, 0.5);
-  const core = mesh(new THREE.IcosahedronGeometry(r0, 2), MAT.leaf, 0, crownY, 0);
-  core.scale.y = range(rng, 0.75, 0.9);
-  group.add(core);
+  // Canopy: large core blob anchored to the trunk top (crownY),
+  // then additional blobs anchored to each branch tip — NO floating.
+  const r0 = (h - trunkH) * range(rng, 0.38, 0.52);
+  const leafColors = [0x3f7a2e, 0x2e5c22, 0x4a8a36, 0x355e25, 0x3a7030, 0x276020, 0x518a38];
 
-  // More canopy blobs with higher geometry detail
-  const blobs = 3 + Math.floor(rng() * 4);
-  for (let i = 0; i < blobs; i++) {
-    const r = r0 * range(rng, 0.55, 0.85);
-    const d = (r0 + r) * 0.55 * rng();
-    const a = rng() * Math.PI * 2;
-    const lift = range(rng, -0.3, 0.7);
-    const detail = rng() > 0.4 ? 2 : 1;
-    const blob = mesh(
-      new THREE.IcosahedronGeometry(r, detail),
-      rng() < 0.5 ? MAT.leaf : MAT.leafDark,
-      Math.cos(a) * d,
-      crownY + lift * d,
-      Math.sin(a) * d,
+  // Helper: add a canopy cluster (1 core + 1-2 satellites) around a point
+  const addCluster = (cx, cy, cz, baseR) => {
+    const detail = baseR > 1.2 ? 2 : 1;
+    const core = mesh(
+      new THREE.IcosahedronGeometry(baseR, detail),
+      MAT.leaf,
+      cx, cy, cz,
     );
-    blob.scale.y = range(rng, 0.7, 0.95);
-    // Per-blob color tint for richer canopy — pick from a small palette
-    const blobColors = [0x3f7a2e, 0x2e5c22, 0x4a8a36, 0x355e25, 0x3a7030, 0x276020];
-    blob.material = new THREE.MeshLambertMaterial({
-      color: blobColors[Math.floor(rng() * blobColors.length)],
-    });
-    group.add(blob);
+    core.scale.y = range(rng, 0.72, 0.92);
+    const cIdx = Math.floor(rng() * leafColors.length);
+    core.material = new THREE.MeshLambertMaterial({ color: leafColors[cIdx] });
+    group.add(core);
+
+    // 1-2 smaller satellite blobs overlapping the core so they always connect
+    const satCount = 1 + Math.floor(rng() * 2);
+    for (let s = 0; s < satCount; s++) {
+      const sr = baseR * range(rng, 0.45, 0.72);
+      const sa = rng() * Math.PI * 2;
+      const sElev = range(rng, -0.3, 0.5);
+      // Place satellite OVERLAPPING the core by keeping distance < baseR + sr
+      const sdist = (baseR + sr) * range(rng, 0.4, 0.75);
+      const sx = cx + Math.cos(sa) * sdist * Math.cos(sElev);
+      const sy = cy + sdist * Math.sin(sElev);
+      const sz = cz + Math.sin(sa) * sdist * Math.cos(sElev);
+      const sDetail = sr > 0.8 ? 1 : 0;
+      const sat = mesh(
+        new THREE.IcosahedronGeometry(sr, sDetail),
+        MAT.leaf,
+        sx, sy, sz,
+      );
+      sat.scale.y = range(rng, 0.7, 0.95);
+      const sIdx = Math.floor(rng() * leafColors.length);
+      sat.material = new THREE.MeshLambertMaterial({ color: leafColors[sIdx] });
+      group.add(sat);
+    }
+  };
+
+  // Crown cluster at top of trunk
+  addCluster(0, crownY, 0, r0);
+
+  // One cluster per branch tip — each anchored to the tip, no gap
+  for (const tip of branchTips) {
+    const br = r0 * range(rng, 0.45, 0.72);
+    addCluster(tip.x, tip.y, tip.z, br);
   }
 
+  // Collider: trunk capsule only — numerically identical to original formula
   return {
     group,
     colliders: [
@@ -155,6 +211,19 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
     rock.rotation.z = range(rng, -0.1, 0.1);
     group.add(rock);
 
+    // Moss patches on top of larger rocks — thin ellipsoid cap for organic feel
+    if (r > maxR * 0.55 && rng() > 0.45) {
+      const mossPalette = [0x4a7030, 0x3d6028, 0x527838, 0x456830];
+      const mossColor = mossPalette[Math.floor(rng() * mossPalette.length)];
+      const mossMat = new THREE.MeshLambertMaterial({ color: mossColor });
+      const mossR = r * range(rng, 0.45, 0.70);
+      const mossGeo = new THREE.SphereGeometry(mossR, 6, 4,
+        0, Math.PI * 2, 0, Math.PI * 0.45); // upper hemisphere cap only
+      const moss = mesh(mossGeo, mossMat, x, g + r * 0.55 + r * range(rng, 0.35, 0.55), z);
+      moss.rotation.y = rng() * Math.PI * 2;
+      group.add(moss);
+    }
+
     // Small accent pebbles around large rocks
     if (r > maxR * 0.6 && rng() > 0.4) {
       const pebbleCount = 1 + Math.floor(rng() * 3);
@@ -211,41 +280,43 @@ export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt 
   const variantCount = grassColors.length;
   const perVariant = Math.ceil(count / variantCount);
 
-  // Tuft = two quads crossed at 90 deg, merged into one geometry so a tuft
-  // reads as a clump from every angle instead of a lone billboard card.
-  // Add a third diagonal quad for extra volume at minimal cost.
-  const buildBladeGeo = (heightScale = 1.0) => {
-    const p1 = new THREE.PlaneGeometry(0.35, 0.45 * heightScale);
-    p1.translate(0, 0.2 * heightScale, 0);
-    const p2 = p1.clone();
-    p2.rotateY(Math.PI / 2);
-    const p3 = p1.clone();
-    p3.rotateY(Math.PI / 4);
+  // Tuft = three quads at 60° intervals (more coverage than 90°) forming a
+  // star cross-section. Shift geometry down by half height so local origin sits
+  // at the base of the tuft — tuft bottom is at y=0, top at y=height.
+  // This guarantees tufts SIT ON THE GROUND when placed at gAt() with no offset.
+  const buildTuftGeo = (tuftH = 0.45, tuftW = 0.35) => {
+    // Three planes at 0°, 60°, 120° for denser star silhouette
+    const planes = [0, Math.PI / 3, 2 * Math.PI / 3].map((angle) => {
+      const p = new THREE.PlaneGeometry(tuftW, tuftH);
+      // Shift so bottom edge sits at y=0 (local origin = ground level)
+      p.translate(0, tuftH / 2, 0);
+      p.rotateY(angle);
+      return p;
+    });
 
-    const pos1 = p1.getAttribute('position');
-    const pos2 = p2.getAttribute('position');
-    const pos3 = p3.getAttribute('position');
-    const merged = new Float32Array((pos1.count + pos2.count + pos3.count) * 3);
-    merged.set(pos1.array, 0);
-    merged.set(pos2.array, pos1.count * 3);
-    merged.set(pos3.array, (pos1.count + pos2.count) * 3);
+    const totalVerts = planes.reduce((s, p) => s + p.getAttribute('position').count, 0);
+    const merged = new Float32Array(totalVerts * 3);
+    let offset = 0;
+    const idxArrays = [];
+    let idxBase = 0;
+    for (const p of planes) {
+      const posAttr = p.getAttribute('position');
+      merged.set(posAttr.array, offset * 3);
+      const rawIdx = p.getIndex().array;
+      idxArrays.push(...Array.from(rawIdx).map((i) => i + idxBase));
+      idxBase += posAttr.count;
+      offset += posAttr.count;
+    }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(merged, 3));
-    const idx1 = p1.getIndex().array;
-    const idx2 = p2.getIndex().array;
-    const idx3 = p3.getIndex().array;
-    geo.setIndex([
-      ...idx1,
-      ...idx2.map((i) => i + pos1.count),
-      ...idx3.map((i) => i + pos1.count + pos2.count),
-    ]);
+    geo.setIndex(idxArrays);
     geo.computeVertexNormals();
     return geo;
   };
 
-  const bladeGeo = buildBladeGeo(1.0);
-  const tallBladeGeo = buildBladeGeo(1.4);
+  const bladeGeo = buildTuftGeo(0.45, 0.35);
+  const tallBladeGeo = buildTuftGeo(0.63, 0.30);
 
   const result = new THREE.Group();
   const m = new THREE.Matrix4();
@@ -274,7 +345,7 @@ export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt 
     const batchSize = endIdx - startIdx;
     if (batchSize <= 0) continue;
 
-    // Roughly half each variant uses tall blades
+    // Roughly 25% of each variant uses tall blades
     const tallCount = Math.floor(batchSize * 0.25);
     const shortCount = batchSize - tallCount;
 
@@ -287,8 +358,9 @@ export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt 
         if (positions[i].isTall) continue;
         const { x, z, s } = positions[i];
         q.setFromAxisAngle(up, rng() * Math.PI);
+        // Place at gAt() exactly — tuft origin IS the base, so no vertical offset
         m.compose(
-          new THREE.Vector3(x, gAt(x, -z) - 0.04, z),
+          new THREE.Vector3(x, gAt(x, -z), z),
           q,
           new THREE.Vector3(s, s, s),
         );
@@ -299,7 +371,7 @@ export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt 
         const idx = startIdx + ci;
         const { x, z, s } = positions[Math.min(idx, count - 1)];
         q.setFromAxisAngle(up, rng() * Math.PI);
-        m.compose(new THREE.Vector3(x, gAt(x, -z) - 0.04, z), q, new THREE.Vector3(s, s, s));
+        m.compose(new THREE.Vector3(x, gAt(x, -z), z), q, new THREE.Vector3(s, s, s));
         instShort.setMatrixAt(ci++, m);
       }
       instShort.instanceMatrix.needsUpdate = true;
@@ -322,7 +394,7 @@ export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt 
         const { x, z, s } = positions[i];
         q.setFromAxisAngle(up, rng() * Math.PI);
         m.compose(
-          new THREE.Vector3(x, gAt(x, -z) - 0.04, z),
+          new THREE.Vector3(x, gAt(x, -z), z),
           q,
           new THREE.Vector3(s * 0.85, s, s * 0.85),
         );
