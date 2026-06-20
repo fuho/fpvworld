@@ -232,6 +232,9 @@ export const MENU = [
     // Standalone tool pages — open in a new tab so the sim keeps running.
     { label: 'Asset library', href: '/library' },
     { label: 'Audio lab', href: '/audiolab' },
+    { label: 'Filter lab', href: '/filterlab' },
+    { label: 'Map editor', href: '/maps/editor' },
+    { label: '3D builder', href: '/builder' },
   ] },
 ];
 
