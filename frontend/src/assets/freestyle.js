@@ -16,10 +16,17 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
   const group = new THREE.Group();
   const colliders = [];
 
-  // Slightly stained concrete
-  const conMat = new THREE.MeshLambertMaterial({ color: 0x9a9488 });
+  // Aged, weathered concrete — pick from a small palette of stained greys
+  const concretePalette = [0x9a9488, 0x908880, 0xa09a8e, 0x88857c, 0x9a9282, 0x9c9590];
+  const baseColor = concretePalette[Math.floor(rng() * concretePalette.length)];
+  const conMat = new THREE.MeshLambertMaterial({ color: baseColor });
 
-  const sideW = (width - holeW) / 2;         // width of each side slab
+  // Darker stain / shadow at the base
+  const baseMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.75),
+  });
+
+  const sideW = (width - holeW) / 2;
 
   // Left slab
   group.add(mesh(new THREE.BoxGeometry(sideW, height, t), conMat,
@@ -58,6 +65,74 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
     center: threeToPhys(0, height + capH / 2, 0),
     half: [(width + 0.04) / 2, (t + 0.06) / 2, capH / 2], yaw: 0 });
 
+  // === Visual polish ===
+
+  // Rebar stubs exposed at the top — vertical steel rods poking up from crest
+  const rebarMat = new THREE.MeshLambertMaterial({ color: 0x7a4a2a });
+  const rebarCount = 3 + Math.floor(rng() * 4);
+  for (let rb = 0; rb < rebarCount; rb++) {
+    const rx = range(rng, -width / 2 + 0.3, width / 2 - 0.3);
+    // Skip the hole zone
+    if (Math.abs(rx) < holeW / 2 + 0.1) continue;
+    const rlen = range(rng, 0.15, 0.45);
+    const rbar = mesh(new THREE.CylinderGeometry(0.015, 0.015, rlen, 4), rebarMat,
+      rx, height + capH + rlen / 2, 0);
+    rbar.rotation.z = range(rng, -0.2, 0.2); // slight random lean
+    group.add(rbar);
+  }
+
+  // Crack lines — thin dark strips on the slab faces (visual only)
+  const crackMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.5),
+    transparent: true,
+    opacity: 0.7,
+  });
+  const crackCount = 2 + Math.floor(rng() * 4);
+  for (let ck = 0; ck < crackCount; ck++) {
+    const cx = range(rng, -width / 2 + 0.4, width / 2 - 0.4);
+    const cy = range(rng, 0.3, height * 0.85);
+    const cl = range(rng, 0.4, 1.8);
+    const ca = range(rng, -0.6, 0.6); // angle from vertical
+    // Skip if in front of the hole gap
+    if (Math.abs(cx) < holeW / 2 && cy > holeY && cy < holeY + holeH) continue;
+    const crack = mesh(new THREE.BoxGeometry(0.025, cl, t + 0.01), crackMat,
+      cx, cy, 0);
+    crack.rotation.z = ca;
+    group.add(crack);
+  }
+
+  // Stain / water run-off streaks on the bottom section
+  const streakMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.55),
+    transparent: true,
+    opacity: 0.4,
+  });
+  const streakCount = 3 + Math.floor(rng() * 4);
+  for (let sk = 0; sk < streakCount; sk++) {
+    const sx = range(rng, -width / 2 + 0.3, width / 2 - 0.3);
+    if (Math.abs(sx) < holeW / 2) continue;
+    const sl = range(rng, 0.5, 2.0);
+    const sw = range(rng, 0.03, 0.09);
+    const sy = range(rng, sl / 2, height - sl / 2);
+    group.add(mesh(new THREE.BoxGeometry(sw, sl, t + 0.015), streakMat, sx, sy, 0));
+  }
+
+  // Hole-edge reveals — thin lips inside the opening framing the bore
+  const holeRevealMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.6),
+  });
+  const revealD = t * 0.6;
+  // Side reveals
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(revealD, holeH, 0.06), holeRevealMat,
+      xs * (holeW / 2) - xs * revealD / 2, holeY + holeH / 2, -t / 2 - 0.03));
+  }
+  // Bottom and top reveals
+  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.06), holeRevealMat,
+    0, holeY + revealD / 2, -t / 2 - 0.03));
+  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.06), holeRevealMat,
+    0, holeY + holeH - revealD / 2, -t / 2 - 0.03));
+
   return { group, colliders };
 }
 
@@ -65,51 +140,102 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
 
 // Stood on end, open top and bottom — classic FPV dive challenge.
 // Ring of 12 capsules approximates the wall shell; bore is fully open.
-// Wall thickness ~0.18 m, slightly rough concrete tint.
 export function createDiveTube(seed = 1, { radius = 1.4, height = 4 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const wallT = 0.18;
   const outerR = radius + wallT;
+
   // Slight colour variation — weathered concrete
   const tint = Math.floor(range(rng, 0, 12));
+  const baseColor = new THREE.Color(0xb0ab9f + tint * 0x010101);
   const concreteMat = new THREE.MeshLambertMaterial({
-    color: (0xb0ab9f + tint * 0x010101),
+    color: baseColor,
+    side: THREE.DoubleSide,
+  });
+  const innerMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.75),
     side: THREE.DoubleSide,
   });
 
-  // Main tube wall: open-ended cylinder
-  const wallGeo = new THREE.CylinderGeometry(outerR, outerR, height, 24, 1, true);
+  // Main tube wall: open-ended cylinder — more segments for rounder look
+  const wallGeo = new THREE.CylinderGeometry(outerR, outerR, height, 28, 1, true);
   const tube = new THREE.Mesh(wallGeo, concreteMat);
   tube.position.y = height / 2;
   tube.castShadow = true;
   tube.receiveShadow = true;
   group.add(tube);
 
-  // Inner bore wall so it reads as thick concrete when looking down
-  const boreGeo = new THREE.CylinderGeometry(radius, radius, height, 24, 1, true);
-  const bore = new THREE.Mesh(boreGeo, concreteMat);
+  // Inner bore wall — darker so it reads as thick concrete when looking down
+  const boreGeo = new THREE.CylinderGeometry(radius, radius, height, 28, 1, true);
+  const bore = new THREE.Mesh(boreGeo, innerMat);
   bore.position.y = height / 2;
   bore.castShadow = false;
   bore.receiveShadow = true;
   group.add(bore);
 
-  // Rim rings (top and bottom lips add visual mass, ~0.06 m tall)
-  const rimH = 0.06;
+  // Rim rings (top and bottom lips) — thicker and more prominent
+  const rimH = 0.1;
   for (const yOff of [0, height]) {
-    const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR + 0.04, outerR + 0.04, rimH, 24, 1, false),
+    // Outer rim
+    const outerRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(outerR + 0.07, outerR + 0.07, rimH, 28, 1, false),
       concreteMat,
     );
-    rim.position.y = yOff + rimH / 2 * (yOff === 0 ? -1 : 1);
-    rim.castShadow = true;
-    group.add(rim);
+    outerRim.position.y = yOff + rimH / 2 * (yOff === 0 ? -1 : 1);
+    outerRim.castShadow = true;
+    group.add(outerRim);
+
+    // Top flat annulus cap — very thin open cylinder to show the wall cross-section
+    const topCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(outerR + 0.06, outerR + 0.06, 0.04, 28, 1, false),
+      concreteMat,
+    );
+    topCap.position.y = yOff + (yOff === 0 ? -rimH : rimH);
+    group.add(topCap);
+  }
+
+  // Wear lines / horizontal crack bands
+  const wearMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.55),
+    transparent: true,
+    opacity: 0.5,
+    side: THREE.DoubleSide,
+  });
+  const wearCount = 2 + Math.floor(rng() * 3);
+  for (let w = 0; w < wearCount; w++) {
+    const wy = range(rng, height * 0.1, height * 0.9);
+    const wh = range(rng, 0.04, 0.1);
+    const wearRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(outerR + 0.01, outerR + 0.01, wh, 24, 1, true),
+      wearMat,
+    );
+    wearRing.position.y = wy;
+    group.add(wearRing);
+  }
+
+  // Moss patches — darker green blobs on the lower exterior
+  if (rng() > 0.3) {
+    const mossMat = new THREE.MeshLambertMaterial({
+      color: 0x4a6638,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const mossH = range(rng, 0.4, 1.2);
+    const mossRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(outerR + 0.01, outerR + 0.01, mossH, 16, 1, true),
+      mossMat,
+    );
+    mossRing.position.y = mossH / 2;
+    // Partial arc (partial rotation scale won't work on cylinder easily — just use it)
+    group.add(mossRing);
   }
 
   // Colliders: 12 capsule staves around the wall mid-radius; open top+bottom
   const colliders = [];
   const n = 12;
-  const staveR = (Math.PI * outerR) / n; // slightly oversized to close shell
+  const staveR = (Math.PI * outerR) / n;
   const midR = radius + wallT / 2;
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
