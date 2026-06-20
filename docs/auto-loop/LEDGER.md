@@ -9,9 +9,9 @@
 ```
 enabled:             true    # owner re-triggered 2026-06-20 01:05 CEST for an overnight run ("see you in the morning"). Stop = "stop autonomous work".
 stop_requested:      false
-loop_status:         ACTIVE  # CTO-bg-1781921474 — wave 1 (ASSET-6/7) MERGED+gated green; next = BUG-2 crash-toggle (scope JS-only to dodge Rust gate).
+loop_status:         ACTIVE  # CTO-bg-1781921474 — waves 1 (ASSET-6/7) + 2 (BUG-2) MERGED+gated green. Buildable backlog DRAINED; assessing top-up-vs-IDLE.
 lease_holder:        CTO-bg-1781921474
-lease_expires_at:    2026-06-20 05:01 CEST  # renewed at wave-1 boundary (now 04:31); never past 06:50
+lease_expires_at:    2026-06-20 05:18 CEST  # renewed at wave-2 boundary (now 04:48); never past 06:50
 window_resets_at:    2026-06-20 06:50 CEST     # CORRECTED: actual reset was ~01:50 (earlier than the 02:16 estimate); next reset = now(02:07)+4h44m
 heartbeat_cron_id:   67c99957  # SESSION-LOCAL CronCreate, recurring "26 2,7,12,17,22" (~5h ≈ token-window length, each fire ~10m after a refill). Has the STALE-ACTIVE respawn rule (respawns if past window_resets_at AND loop_status:ACTIVE AND lease still held = a reset-kill, even if lease_expires_at looks future). Dies if this terminal/REPL closes. NOT cloud (cloud routines run isolated from the local repo). Replaced 7be83e2a (deleted) which lacked the stale-active rule. Delete via CronDelete on stop.
 last_heartbeat:      2026-06-20 02:56 CEST   # cron 67c99957 fire: lease valid (0207, exp 03:30) + not stale-active → no-op, orchestrator alive (on wave 3/4)
@@ -133,6 +133,16 @@ Prior closed runs: race overhaul + cinewhoop fix → `RUN-2026-06-19-race-overha
   main.js:848 disarm + training-eval gate on a settings-panel localStorage `fpvsim_*` toggle) to DODGE the
   pre-existing red cinelog Rust gate; only touch realistic.rs/world.rs thresholds if unavoidable (then run cargo
   ALL targets + rebuild rust/pkg, and the cinelog 43.5-vs-≤25 red is a HUMAN decision — do NOT silently re-pin).
+- 2026-06-20 wave 2 of CTO-bg-1781921474 (DONE — dev 011b0a4): merged **BUG-2** crash-mode toggle (default OFF).
+  New `fpvsim.crashesEnabled` setting (Sim-menu 'Crashes' item, registered in SETTINGS_SCHEMA). DEFAULT suppresses
+  crash overlay/DNF/training-fail + keeps craft armed-and-flying on hard contact; opt-in restores today's behavior.
+  Mechanism (B): gate JS crash consequences + re-arm in main.js (~1810) — deliberately NOT god_mode (which freezes
+  battery SoC, undesirable for normal no-crash flight). JS-ONLY — ZERO rust/ touched (dodged the pre-existing red
+  cinelog Rust gate; no cargo/pkg rebuild needed). New files crash-mode.js + crash-mode.test.js. Both toggle states
+  independent opus verify-sim PASS (:4811): default=no overlay/no DNF/stays armed; enabled=overlay+disarm return.
+  Persists across reload. Full gate GREEN (4225 vitest, build, e2e). Worktree pruned, branch deleted, janitor clean,
+  :3000 alive. ⇒ BUILDABLE BACKLOG NOW DRAINED — all FEAT/ASSET/BUG-2 shipped; only human-verdict items remain:
+  BUG-0 (cinelog re-pin = HUMAN), BUG-1 (p3/p5 feel-changes = owner flight-test), test-cleanup (blocked on BUG-0).
 - NOTHING in flight. dev HEAD **6dd85bc** (was 0562714 at this CTO's spawn). CTO-bg-1781917453 shipped waves 5+6+7
   (8 items: FEAT-3/4/5 + ASSET-1/2/3/4/5). Held branches on disk: auto/p3-gyro-noise + auto/p5-translational-lift
   (deferred FEEL changes — owner flight-test), auto/test-cleanup (blocked on HUMAN cinelog re-pin decision). No
