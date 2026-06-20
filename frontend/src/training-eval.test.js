@@ -86,16 +86,16 @@ describe('DRILL_STAGES', () => {
   // BUG-4 sizing regressions: hover-hold boxes and Gate Sprint config
   // ---------------------------------------------------------------------------
 
-  it('hover_hold_1 has the correct target box half-extents (1.5, 1.5, 1.0)', () => {
+  it('hover_hold_1 has the correct target box half-extents (3.0, 3.0, 2.0)', () => {
     const stage = DRILL_STAGES.find((s) => s.id === 'hover_hold_1');
     expect(stage).toBeTruthy();
-    expect(stage.params.boxHalfM).toEqual({ x: 1.5, y: 1.5, z: 1.0 });
+    expect(stage.params.boxHalfM).toEqual({ x: 3.0, y: 3.0, z: 2.0 });
   });
 
-  it('hover_hold_2 has the correct target box half-extents (0.8, 0.8, 0.5)', () => {
+  it('hover_hold_2 has the correct target box half-extents (1.6, 1.6, 1.0)', () => {
     const stage = DRILL_STAGES.find((s) => s.id === 'hover_hold_2');
     expect(stage).toBeTruthy();
-    expect(stage.params.boxHalfM).toEqual({ x: 0.8, y: 0.8, z: 0.5 });
+    expect(stage.params.boxHalfM).toEqual({ x: 1.6, y: 1.6, z: 1.0 });
   });
 
   it('gate_pass_1 requiredGates is above 5', () => {
