@@ -17,6 +17,10 @@ and PIDtoolbox. Verified end-to-end against Explorer v2025.12.1.
   gets `H Sim note:log truncated at frame cap` when the cap hits).
 - API: `WasmSimulation.export_blackbox(droneId)` returns the bytes
   (`window.fpvSim.export_blackbox(0)` in the console).
+- **Headless** (no browser): `cargo run --bin autotune -- <drone.json> --bbl
+  out.bbl` flies the tuned config and writes a `.bbl` straight from the native
+  Rust core (same encoder). Useful for inspecting physics changes in Blackbox
+  Explorer without the app — see the headless-harness section in the README.
 
 ## What's recorded per frame
 

@@ -118,9 +118,37 @@ wasm-pack build --target web
 cd ../frontend
 npm install
 npm run dev
+
+# One-time: install the pre-commit WASM-staleness guard
+cd .. && scripts/install-hooks.sh
 ```
 
-Run the physics test suite with `cargo test` in `rust/`.
+### Dev loop
+
+```bash
+scripts/watch.sh     # while coding: scoped Rust + vitest re-run on save
+scripts/gate.sh      # before commit: the full green-gate (vitest + build + e2e,
+                     #   plus cargo test + WASM rebuild if Rust changed)
+```
+
+`scripts/gate.sh` is the one-command green-gate; `scripts/install-hooks.sh` adds a
+pre-commit guard that blocks committing Rust code without a rebuilt `rust/pkg/`.
+See [scripts/README.md](scripts/README.md) and [TESTING.md](TESTING.md) for the
+full contract.
+
+### Headless physics harness
+
+The Rust core is native-buildable (no browser) and deterministic. The `autotune`
+binary flies scripted step-response maneuvers and optimizes PIDs offline:
+
+```bash
+cd rust
+cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
+  --out tuning-output/nazgul5_v3 --bbl tuning-output/nazgul5_v3
+```
+
+`--bbl PATH` writes a Betaflight `.bbl` of the tuned flight, openable in
+[Blackbox Explorer](https://blackbox.betaflight.com). See `--help` for all flags.
 
 ### Project structure
 
@@ -130,6 +158,8 @@ Run the physics test suite with `cargo test` in `rust/`.
   - `motor.rs`, `battery.rs` — power train
   - `blackbox.rs` — recorder + .bbl encoder
   - `world.rs` — island terrain, launch pad, gates, world colliders
+  - `tuner.rs`, `analysis.rs`, `bin/autotune.rs` — headless PID tuner +
+    step-response analysis (native, deterministic; `autotune --bbl` exports)
   - `presets/` — test-fixture drone configs (the flyable library is
     `frontend/drones/*.json`; the audio lab also spawns these)
 - `frontend/` — JS + Three.js
@@ -146,6 +176,8 @@ Run the physics test suite with `cargo test` in `rust/`.
     wasm presets), fitted from factory thrust data where published
   - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
   - `src/asset-gallery.js` — the `/library` asset-browser entry (assets.html)
+- `scripts/` — dev-loop helpers: `gate.sh` (green-gate), `watch.sh`,
+  the WASM-staleness pre-commit guard, `install-hooks.sh` ([scripts/README.md](scripts/README.md))
 
 ## License
 

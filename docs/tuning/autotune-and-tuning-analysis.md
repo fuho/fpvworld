@@ -5,6 +5,15 @@
 > direction for fixing the "everything feels mistuned" problem. No code changed by
 > this doc. File:line refs are accurate as of branch `dev` on this date — verify
 > before relying on a specific line number.
+>
+> **Update (2026-06-21): the headless Rust auto-tuner described below as "the
+> correct fix" is SHIPPED.** `rust/src/bin/autotune.rs` + `tuner.rs` +
+> `analysis.rs`: deterministic Nelder-Mead over P/I/D/FF on all three axes with
+> balanced/racy/smooth objective profiles. Run it with
+> `cargo run --bin autotune -- <drone.json> [--all-profiles] [--out PATH]
+> [--bbl PATH]`; `--bbl` exports the tuned flight as a Betaflight `.bbl`. The
+> design rationale below still holds; treat the "missing piece" framing as
+> historical.
 
 ## TL;DR
 

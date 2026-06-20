@@ -77,6 +77,11 @@ Agreed sequencing (2026-06-10). Each track ends in a flyable, committed state.
       as a tune), no closed loop. O-panel with per-axis report + fit quality.
       Active test on later axes is best-effort (acro attitude accumulates);
       passive analysis of real flight is the reliable path
+- [x] Headless native Rust auto-tuner (2026-06-21): `cargo run --bin autotune`
+      optimizes P/I/D/FF on all axes via deterministic Nelder-Mead against the
+      real sim plant (balanced/racy/smooth profiles); `--bbl` exports the tuned
+      flight as a Betaflight `.bbl`. Closes the "headless tuner" design item
+      (docs/tuning/autotune-and-tuning-analysis.md)
 - [x] rc_link_hz / level strength / angle limit knobs in the tuning panel
       (2026-06-12)
 

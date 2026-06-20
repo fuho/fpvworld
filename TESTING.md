@@ -2,18 +2,48 @@
 
 ## The loop
 
+Tight inner loop while coding (scoped tests re-run on save):
+
 ```bash
-cd rust && cargo test            # 87 unit/integration tests, <1 s
-wasm-pack build --target web     # output is checked in under rust/pkg
-cd ../frontend && npm run dev    # vite on port 3000
+scripts/watch.sh            # cargo-watch on Rust unit tests + vitest --watch
 ```
 
-Run `cargo test` after every Rust change; the physics tests are the
-contract (preset rate tracking, flip recovery, ground contact, battery,
-flight modes, blackbox round-trip). The preset tunes and conventions are
-pinned by tests on purpose — if `test_all_presets_track_commanded_rates`
-or the angle-mode tests fail after a change, the change altered flight
-behavior, not the test.
+The full green-gate before every commit / merge — one command:
+
+```bash
+scripts/gate.sh            # the whole gate (see below)
+scripts/gate.sh --quick    # fast vitest + build only — a sanity check, NOT a merge gate
+```
+
+`gate.sh` runs (counts current as of 2026-06-21, regression = fewer or any red):
+
+- **frontend vitest** (4191 tests) + `vite build`;
+- a headless-Chromium **e2e smoke** (`npm run e2e`) that arms and flies a drone
+  — the only check that proves the real app actually boots (vitest + build pass
+  on barrel-export breaks, dead gestures and NaN HUDs);
+- when `rust/src` or `Cargo.toml` changed: the full Rust suite (`cargo test` —
+  349 tests across all targets, **including the `validation_fingerprint`
+  goldens**) and a `wasm-pack build` of `rust/pkg/`. `cargo test --lib` alone
+  **skips the integration goldens** — always run the full `cargo test` at the gate.
+
+Install the hooks once per clone:
+
+```bash
+scripts/install-hooks.sh   # adds a pre-commit WASM-staleness guard (LFS hooks untouched)
+```
+
+The guard blocks committing Rust **production** code without a rebuilt
+`rust/pkg/` — the frontend sees physics only through `pkg/`, so a stale `pkg/`
+silently ships old physics. Test-only Rust edits (changes confined to a file's
+bottom `#[cfg(test)]` module) are auto-allowed. See `scripts/README.md`.
+
+Run the gate after every Rust change; the physics tests are the contract (preset
+rate tracking, flip recovery, ground contact, battery, flight modes, blackbox
+round-trip). The preset tunes and conventions are pinned by tests on purpose — if
+`test_all_presets_track_commanded_rates` or the angle-mode tests fail after a
+change, the change altered flight behavior, not the test. For physics/feel
+changes also run the `physics-fingerprint` check (the goldens are global and easy
+to regress silently).
 
 ## Browser verification via Playwright
 

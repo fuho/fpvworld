@@ -12,7 +12,8 @@ description: Run the full green-gate before committing or merging any change in 
 > read them to understand *why* each step exists. In a worktree, prefer running
 > the steps explicitly so paths stay inside the worktree's own tree.
 
-Baselines (regression = fewer tests or any red): **frontend vitest 3749**, **Rust 255**.
+Baselines as of 2026-06-21 (regression = fewer tests or any red): **frontend
+vitest 4191**, **Rust 262 lib / 349 all targets**.
 All commands use absolute working dirs; never `cd` away from a worktree's own tree.
 
 ## 1. Frontend tests + build (always)
@@ -35,7 +36,7 @@ First run on a fresh machine needs: `npm i -D playwright && npx playwright insta
 ## 3. If Rust was touched (`rust/src/**` or `Cargo.toml`)
 ```bash
 cd <repo>/rust
-cargo test --lib                  # build/verify: ~255 inline unit tests, green
+cargo test --lib                  # build/verify: ~262 inline unit tests, green
 cargo test                        # MERGE GATE: all targets — also runs the 87 integration
                                   #   tests incl. validation_fingerprint. `--lib` SILENTLY
                                   #   SKIPS these — the merge gate MUST run the full `cargo test`.
