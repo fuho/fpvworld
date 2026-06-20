@@ -21,15 +21,22 @@ last_wave_completed: 2026-06-20 overnight run — 8 features + 4 bug fixes + who
 ## STATUS: IDLE — no run in flight.
 Last closed run: **overnight feature + world-asset waves 2026-06-20** → `docs/auto-loop/RUN-2026-06-20-overnight-feature-asset-waves.md` (8 features, 4 bug fixes, whole-library asset polish; dev `09507e1`→`7d83615`, 59 commits, all gate-green, zero Rust touched).
 Prior closed runs: feature-waves-b + reconcile → `RUN-2026-06-19-feature-waves-b.md`; race overhaul → `RUN-2026-06-19-race-overhaul.md`; v0.9.0 code-health → `RUN-2026-06-18-wide-sprint.md`.
-`dev` HEAD `7d83615`. **Unpushed** — owner pushes (origin/dev `c1cbf64`, ~30+ commits behind).
+`dev` HEAD `1d7aabd`. **Unpushed** — owner pushes (origin/dev `c1cbf64`, ~30+ commits behind).
 
 ## ⚠ OPEN ITEMS FOR THE NEXT WINDOW (all are HUMAN-decision / owner-action — buildable backlog is DRAINED)
-1. **BUG-0 — cinelog35 climb-rate regression** — `validate_cinelog35_climb_rate` FAILS (43.5 m/s vs ≤25 tol),
-   `rust/tests/validation_metrics.rs:793`. PRE-EXISTING. HUMAN decision: fix climb physics OR deliberately re-pin
-   the tolerance (do NOT let an agent silently re-pin). Blocks `auto/test-cleanup` from merging.
+1. ✅ **BUG-0 — cinelog35 climb-rate — RESOLVED 2026-06-20 (dev `1d7aabd`).** Was the physics, not the gate:
+   axial drag area (drag_areas_m2 z) was an untuned 0.005 scalar → 43.5 m/s climb. Fixed to 0.06 (measured
+   0.0233 m² silhouette from owner's photogrammetry mesh × axial Cd ~2.6) → climb 21.6 m/s, in the real
+   15-25 band (corroborated by sister-craft GPS top speeds). Gate ≤25 KEPT (now justified). Surgical/per-craft:
+   only cinelog35 mean_vz fingerprint moved (re-pinned 28.27→20.08); feel preserved (TWR/hover/RPM/current
+   unchanged, drag ∝ v²). Full gate green, wasm rebuilt. 3 inconsistent climb figures reconciled to [3,25].
 2. **BUG-1 — held feel-change branches (owner flight-test → keep or revert):** `auto/p3-gyro-noise`,
    `auto/p5-translational-lift`. Worktree `../oc_p5-translational-lift_wt` left on disk for inspection.
-3. **`auto/test-cleanup`** — built green except BUG-0's red; lands gate-honesty + speed. Merge once BUG-0 resolved.
+3. **`auto/test-cleanup`** — built green except BUG-0's red; lands gate-honesty + speed. **NOW UNBLOCKED** (BUG-0
+   fixed) — re-gate against current dev `1d7aabd` and merge if green.
+6. **Flyable real CineLog35 model (SHELVED by owner until a systemic solution):** `assets/GLBs/CineLog35.glb`
+   (untracked, 40 MB, Tripo AI mesh, 1.44 M tris, props fused to body). To use needs ~100× decimation +
+   rescale/reorient + prop separation. Do NOT pursue until owner has a systemic asset pipeline. Don't delete/commit it.
 4. **Push** — `dev` is ~30+ commits ahead of `origin/dev`; owner pushes when ready.
 5. Buildable FEAT/ASSET/BUG backlog is otherwise **exhausted**. A fresh run should top up the backlog (CPO/Product-Agent,
    features-first) before spinning feature waves.
