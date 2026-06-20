@@ -34,6 +34,7 @@ export { MEDAL_GLYPH, MEDAL_COLOR, medalFor, nextTierDelta } from './training-me
 // Internal aliases used by _showResult() below.
 import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training-medals.js';
 import { loadProfile } from './player-profile.js';
+import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
 // ---------------------------------------------------------------------------
 // Session + persistence + progression — extracted to training-session.js;
@@ -69,7 +70,11 @@ import { hudLabelText, resultLineText, buildDrillLadderHtml, applyTipsToEl } fro
 // DOM overlay (deferred — never executed at import time)
 // ---------------------------------------------------------------------------
 
-let _overlayEl = null;
+// Persistent panel body element — created once, registered with window-chrome
+// so it gets a drag handle, bg-cycle button, and position/bg persisted to
+// fpvwin_training in localStorage. Rebuilt inner HTML on each startTraining().
+let _panelEl = null;
+let _overlayEl = null; // alias to _panelEl body element (for _updateHud compat)
 let _activeSession = null;
 let _onStopCallback = null;
 let _tipInterval = null;
@@ -123,7 +128,13 @@ export function updateTraining(droneState, dtMs, onPass, onFail) {
 
 function _destroyOverlay() {
   if (_tipInterval) { _tipInterval(); _tipInterval = null; }
-  if (_overlayEl && _overlayEl.parentNode) {
+  // Close via window-chrome (hides the window; does NOT remove it from the DOM
+  // so position/bg persist across sessions and the panel can reopen without
+  // re-registering).  Falls back to direct DOM removal if window-chrome is
+  // unavailable (e.g. test environments that stub document only).
+  if (_panelEl) {
+    closeWindow('training-panel');
+  } else if (_overlayEl && _overlayEl.parentNode) {
     _overlayEl.parentNode.removeChild(_overlayEl);
   }
   _overlayEl = null;
@@ -159,14 +170,31 @@ function _buildOverlay(stage) {
   const seqStatus = getDrillSequenceStatus(profile);
   const ladderHtml = buildDrillLadderHtml(seqStatus, stageIndex, profile);
 
-  const el = document.createElement('div');
-  el.id = 'training-overlay';
-  el.innerHTML = `
+  // Create the persistent panel body the first time, then re-use it.
+  // window-chrome wraps it in a draggable .app-window frame.
+  if (!_panelEl) {
+    _panelEl = document.createElement('div');
+    _panelEl.id = 'training-panel';
+    // Append to body so registerWindow can move it into #window-layer.
+    const container = document.getElementById('ui-overlay') || document.body;
+    container.appendChild(_panelEl);
+    registerWindow(_panelEl, {
+      id: 'training-panel',
+      title: 'Training',
+      defaultSize: { width: 360 },
+      defaultPos: { top: 44, center: true },
+      persistOpen: true,
+      startOpen: false,
+      onClose: () => { stopTraining(); },
+    });
+  }
+
+  // Rebuild the body HTML for this drill (title, brief, ladder, meter).
+  _panelEl.innerHTML = `
     <div class="tr-card">
       <div class="tr-header">
         <span class="tr-badge">TRAINING</span>
         <span class="tr-title" id="tr-title"></span>
-        <button class="tr-quit" title="Quit drill" aria-label="Quit drill">✕</button>
       </div>
       <div class="tr-brief" id="tr-brief"></div>
       <div class="tr-target-box" id="tr-target-box">
@@ -187,35 +215,30 @@ function _buildOverlay(stage) {
     </div>
   `;
 
-  el.querySelector('#tr-title').textContent = stage.title;
-  el.querySelector('#tr-brief').textContent = stage.brief;
+  _panelEl.querySelector('#tr-title').textContent = stage.title;
+  _panelEl.querySelector('#tr-brief').textContent = stage.brief;
 
   // Tips cycle — rotate through all tips every 6 s while overlay is active.
   if (_tipInterval) { _tipInterval(); _tipInterval = null; }
-  const tipsEl = el.querySelector('#tr-tips');
+  const tipsEl = _panelEl.querySelector('#tr-tips');
   _tipInterval = applyTipsToEl(tipsEl, stage.tips);
 
-  el.querySelector('.tr-quit').addEventListener('click', () => {
-    stopTraining();
-  });
-
   // Wire up "▶ Start" buttons in the ladder
-  el.querySelectorAll('.tr-drill-start').forEach((btn) => {
+  _panelEl.querySelectorAll('.tr-drill-start').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = parseInt(btn.dataset.drillIndex, 10);
       if (Number.isFinite(idx)) {
         const cb = _onStopCallback;
         _onStopCallback = null;
         _activeSession = null;
-        _destroyOverlay();
+        // Don't destroy overlay — just rebuild with new stage content.
         startTraining(idx, cb);
       }
     });
   });
 
-  const container = document.getElementById('ui-overlay') || document.body;
-  container.appendChild(el);
-  _overlayEl = el;
+  _overlayEl = _panelEl; // alias for _updateHud / _showResult compat
+  openWindow('training-panel');
 }
 
 /// Update the in-flight HUD elements each frame.
@@ -307,33 +330,24 @@ function _injectStyles() {
 
   const style = document.createElement('style');
   style.id = 'training-styles';
+  // Styles are scoped to #training-panel (the .win-body inside window-chrome).
+  // window-chrome owns position/z-index/drag — we only style the content.
   style.textContent = `
-    #training-overlay {
-      position: fixed;
-      top: 44px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 180;
-      pointer-events: auto;
+    #training-panel {
       font-family: 'Courier New', monospace;
+      min-width: 280px;
     }
-    #training-overlay .tr-card {
-      background: rgba(12, 12, 30, 0.94);
-      border: 1px solid rgba(0, 255, 136, 0.4);
-      border-radius: 8px;
-      padding: 14px 18px 12px;
-      min-width: 320px;
-      max-width: 400px;
+    #training-panel .tr-card {
+      padding: 10px 14px 10px;
       color: #cfe;
-      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
     }
-    #training-overlay .tr-header {
+    #training-panel .tr-header {
       display: flex;
       align-items: center;
       gap: 8px;
       margin-bottom: 8px;
     }
-    #training-overlay .tr-badge {
+    #training-panel .tr-badge {
       background: rgba(0, 255, 136, 0.15);
       border: 1px solid rgba(0, 255, 136, 0.4);
       border-radius: 4px;
@@ -343,29 +357,19 @@ function _injectStyles() {
       letter-spacing: 0.12em;
       padding: 2px 7px;
     }
-    #training-overlay .tr-title {
+    #training-panel .tr-title {
       color: #e8f0ff;
       font-size: 14px;
       font-weight: bold;
       flex: 1;
     }
-    #training-overlay .tr-quit {
-      background: none;
-      border: none;
-      color: #778;
-      font-size: 15px;
-      cursor: pointer;
-      padding: 2px 4px;
-      line-height: 1;
-    }
-    #training-overlay .tr-quit:hover { color: #ff5566; }
-    #training-overlay .tr-brief {
+    #training-panel .tr-brief {
       font-size: 12px;
       color: #9ab;
       margin-bottom: 10px;
       line-height: 1.5;
     }
-    #training-overlay .tr-target-box {
+    #training-panel .tr-target-box {
       border: 2px dashed rgba(0, 200, 255, 0.4);
       border-radius: 6px;
       padding: 8px 12px;
@@ -375,17 +379,17 @@ function _injectStyles() {
       gap: 10px;
       transition: border-color 0.15s, background 0.15s;
     }
-    #training-overlay .tr-target-box.tr-target-in {
+    #training-panel .tr-target-box.tr-target-in {
       border-color: rgba(0, 255, 136, 0.7);
       background: rgba(0, 255, 136, 0.07);
     }
-    #training-overlay .tr-target-label {
+    #training-panel .tr-target-label {
       font-size: 10px;
       color: #7aa;
       letter-spacing: 0.1em;
       flex: 1;
     }
-    #training-overlay .tr-indicator {
+    #training-panel .tr-indicator {
       width: 14px;
       height: 14px;
       border-radius: 50%;
@@ -393,60 +397,60 @@ function _injectStyles() {
       border: 2px solid rgba(255, 80, 80, 0.9);
       transition: background 0.12s, border-color 0.12s;
     }
-    #training-overlay .tr-indicator.tr-indicator-in {
+    #training-panel .tr-indicator.tr-indicator-in {
       background: rgba(0, 255, 136, 0.8);
       border-color: rgba(0, 255, 136, 1);
     }
-    #training-overlay .tr-meter-wrap {
+    #training-panel .tr-meter-wrap {
       display: flex;
       align-items: center;
       gap: 10px;
       margin-bottom: 10px;
     }
-    #training-overlay .tr-meter-bg {
+    #training-panel .tr-meter-bg {
       flex: 1;
       height: 8px;
       background: rgba(255,255,255,0.08);
       border-radius: 4px;
       overflow: hidden;
     }
-    #training-overlay .tr-meter-fill {
+    #training-panel .tr-meter-fill {
       height: 100%;
       width: 0%;
       background: linear-gradient(90deg, #00aa55, #00ff88);
       border-radius: 4px;
       transition: width 0.12s;
     }
-    #training-overlay .tr-meter-label {
+    #training-panel .tr-meter-label {
       font-size: 11px;
       color: #9ab;
       min-width: 72px;
       text-align: right;
     }
-    #training-overlay .tr-tips {
+    #training-panel .tr-tips {
       font-size: 11px;
       color: #7a9cc2;
       font-style: italic;
       line-height: 1.4;
     }
     /* Result screen */
-    #training-overlay .tr-result-badge {
+    #training-panel .tr-result-badge {
       font-size: 36px;
       font-weight: bold;
       text-align: center;
       letter-spacing: 0.15em;
       padding: 12px 0 6px;
     }
-    #training-overlay .tr-result-badge.tr-pass { color: #00ff88; }
-    #training-overlay .tr-result-badge.tr-fail { color: #ff4455; }
-    #training-overlay .tr-result-line {
+    #training-panel .tr-result-badge.tr-pass { color: #00ff88; }
+    #training-panel .tr-result-badge.tr-fail { color: #ff4455; }
+    #training-panel .tr-result-line {
       text-align: center;
       font-size: 13px;
       color: #9ab;
       margin-bottom: 16px;
     }
-    #training-overlay #tr-retry,
-    #training-overlay #tr-quit-result {
+    #training-panel #tr-retry,
+    #training-panel #tr-quit-result {
       display: block;
       width: 100%;
       margin-bottom: 6px;
@@ -456,30 +460,30 @@ function _injectStyles() {
       font-size: 12px;
       cursor: pointer;
     }
-    #training-overlay #tr-retry {
+    #training-panel #tr-retry {
       background: rgba(0, 255, 136, 0.8);
       color: #04130b;
       border: none;
       font-weight: bold;
     }
-    #training-overlay #tr-quit-result {
+    #training-panel #tr-quit-result {
       background: #1a1a38;
       color: #9ab;
       border: 1px solid #2a2a50;
     }
-    #training-overlay #tr-retry:hover,
-    #training-overlay #tr-quit-result:hover { filter: brightness(1.12); }
-    #training-overlay .tr-medal {
+    #training-panel #tr-retry:hover,
+    #training-panel #tr-quit-result:hover { filter: brightness(1.12); }
+    #training-panel .tr-medal {
       text-align: center;
       font-size: 28px;
       font-weight: bold;
       letter-spacing: 0.1em;
       margin: 6px 0;
     }
-    #training-overlay .tr-medal-gold   { color: #ffd700; }
-    #training-overlay .tr-medal-silver { color: #c0c0c0; }
-    #training-overlay .tr-medal-bronze { color: #cd7f32; }
-    #training-overlay .tr-next-tier {
+    #training-panel .tr-medal-gold   { color: #ffd700; }
+    #training-panel .tr-medal-silver { color: #c0c0c0; }
+    #training-panel .tr-medal-bronze { color: #cd7f32; }
+    #training-panel .tr-next-tier {
       text-align: center;
       font-size: 11px;
       color: #8a9cc0;
@@ -487,24 +491,24 @@ function _injectStyles() {
       font-style: italic;
     }
     /* Drill ladder section */
-    #training-overlay .tr-ladder-section {
+    #training-panel .tr-ladder-section {
       margin-top: 10px;
       border-top: 1px solid rgba(0, 255, 136, 0.15);
       padding-top: 8px;
     }
-    #training-overlay .tr-ladder-heading {
+    #training-panel .tr-ladder-heading {
       font-size: 9px;
       letter-spacing: 0.14em;
       color: rgba(0, 255, 136, 0.55);
       margin-bottom: 6px;
       font-weight: bold;
     }
-    #training-overlay .tr-ladder {
+    #training-panel .tr-ladder {
       display: flex;
       flex-direction: column;
       gap: 3px;
     }
-    #training-overlay .tr-drill-row {
+    #training-panel .tr-drill-row {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -513,45 +517,45 @@ function _injectStyles() {
       font-size: 11px;
       transition: background 0.1s;
     }
-    #training-overlay .tr-drill-row-locked {
+    #training-panel .tr-drill-row-locked {
       opacity: 0.38;
     }
-    #training-overlay .tr-drill-row-completed {
+    #training-panel .tr-drill-row-completed {
       color: #8ecfa0;
     }
-    #training-overlay .tr-drill-row-next {
+    #training-panel .tr-drill-row-next {
       background: rgba(0, 255, 136, 0.08);
       border: 1px solid rgba(0, 255, 136, 0.22);
       color: #d0ffe8;
     }
-    #training-overlay .tr-drill-row-active {
+    #training-panel .tr-drill-row-active {
       background: rgba(0, 200, 255, 0.1);
       border: 1px solid rgba(0, 200, 255, 0.3);
     }
-    #training-overlay .tr-drill-icon {
+    #training-panel .tr-drill-icon {
       width: 16px;
       text-align: center;
       flex-shrink: 0;
       font-size: 10px;
     }
-    #training-overlay .tr-drill-done {
+    #training-panel .tr-drill-done {
       color: #00cc66;
       font-weight: bold;
     }
-    #training-overlay .tr-drill-next-icon {
+    #training-panel .tr-drill-next-icon {
       color: #00ff88;
     }
-    #training-overlay .tr-drill-name {
+    #training-panel .tr-drill-name {
       flex: 1;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #training-overlay .tr-drill-medal {
+    #training-panel .tr-drill-medal {
       font-size: 12px;
       flex-shrink: 0;
     }
-    #training-overlay .tr-drill-start {
+    #training-panel .tr-drill-start {
       background: rgba(0, 255, 136, 0.75);
       color: #04130b;
       border: none;
@@ -563,8 +567,8 @@ function _injectStyles() {
       cursor: pointer;
       flex-shrink: 0;
     }
-    #training-overlay .tr-drill-start:hover { filter: brightness(1.15); }
-    #training-overlay .tr-ladder-empty {
+    #training-panel .tr-drill-start:hover { filter: brightness(1.15); }
+    #training-panel .tr-ladder-empty {
       font-size: 11px;
       color: #778;
       font-style: italic;
