@@ -44,7 +44,7 @@ export const DRILL_STAGES = [
     evalType: EvalType.HOVER_HOLD,
     params: {
       targetAltM: 2.0,       // centre altitude of the target box (m, world up)
-      boxHalfM: { x: 1.5, y: 1.5, z: 1.0 }, // half-extents → 3×3 m wide, 2 m tall
+      boxHalfM: { x: 3.0, y: 3.0, z: 2.0 }, // half-extents → 6×6 m wide, 4 m tall
       holdDurationMs: 5000,  // total time-on-target needed to pass
       decayFactor: 0.5,      // off-target, hold drains at half the fill rate (forgiving)
       timeLimitMs: 60000,    // hard time limit (failure if not completed)
@@ -63,7 +63,7 @@ export const DRILL_STAGES = [
     evalType: EvalType.HOVER_HOLD,
     params: {
       targetAltM: 2.0,
-      boxHalfM: { x: 0.8, y: 0.8, z: 0.5 }, // tighter: 1.6×1.6 m wide, 1 m tall
+      boxHalfM: { x: 1.6, y: 1.6, z: 1.0 }, // tighter: 3.2×3.2 m wide, 2 m tall
       holdDurationMs: 8000,
       decayFactor: 0.5,
       timeLimitMs: 90000,
