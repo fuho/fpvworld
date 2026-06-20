@@ -57,39 +57,59 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
   const crownY = h;
   const crownZ = h * leanZ;
 
-  // Frond fan: flat elongated cones drooping outward from the crown.
-  // More fronds, plus a midrib detail strip on each.
+  // Frond fan: each frond is a real pinnate leaf — an arching midrib spine with
+  // a double row of leaflet blades feathering off it — instead of a single cone
+  // "blob". Each frond is authored flat in a local sub-group at the crown then
+  // rotated outward + drooped, so the leaflets read as distinct fingers.
+  // The crown footprint (max frond reach) is unchanged from the previous cone
+  // version so the canopy silhouette stays within the same envelope.
   const frondCount = 9 + Math.floor(rng() * 5); // 9–13
   const frondLen = h * range(rng, 0.48, 0.62);
-  const frondR = frondLen * 0.070;
+  const frondR = frondLen * 0.070; // retained: leaflet/blade scale reference
   const midribMat = new THREE.MeshLambertMaterial({ color: 0x2a5a1e });
+  // Reused leaflet geometries (two tones), kept small to stay inside frondLen.
+  const leafletGeo = new THREE.BoxGeometry(frondR * 1.6, 0.012, frondLen * 0.16);
   for (let i = 0; i < frondCount; i++) {
     const angle = (i / frondCount) * Math.PI * 2 + rng() * 0.4;
     const droop = range(rng, 0.28, 0.55); // downward tilt
     const frondMat = rng() < 0.65 ? MAT.leaf : MAT.leafDark;
-    const frond = mesh(
-      new THREE.ConeGeometry(frondR, frondLen, 6, 2),
-      frondMat,
-      crownX + Math.cos(angle) * frondLen * 0.5,
-      crownY - droop * frondLen * 0.5,
-      crownZ + Math.sin(angle) * frondLen * 0.5,
-    );
-    // Point outward and droop down.
-    frond.rotation.z = -(Math.PI / 2 - Math.atan(droop));
-    frond.rotation.y = -angle;
-    group.add(frond);
 
-    // Midrib — thin dark strip along the frond centreline
-    const midrib = mesh(
-      new THREE.CylinderGeometry(frondR * 0.08, frondR * 0.08, frondLen * 0.90, 4),
-      midribMat,
-      crownX + Math.cos(angle) * frondLen * 0.5,
-      crownY - droop * frondLen * 0.5,
-      crownZ + Math.sin(angle) * frondLen * 0.5,
+    // Sub-group authored along local +z (the midrib points "outward"), origin
+    // at the crown. We rotate the whole sub-group to aim it and droop it.
+    const frondGroup = new THREE.Group();
+    frondGroup.position.set(crownX, crownY, crownZ);
+
+    // Arching midrib spine: a thin tapered cylinder laid along +z.
+    const spine = mesh(
+      new THREE.CylinderGeometry(frondR * 0.10, frondR * 0.16, frondLen, 5),
+      midribMat, 0, 0, frondLen * 0.5,
     );
-    midrib.rotation.z = -(Math.PI / 2 - Math.atan(droop));
-    midrib.rotation.y = -angle;
-    group.add(midrib);
+    spine.rotation.x = Math.PI / 2; // lay the cylinder along z
+    frondGroup.add(spine);
+
+    // Leaflet blades feathering off both sides of the spine, shortening toward
+    // the tip so the frond tapers to a point.
+    const leaflets = 7;
+    for (let l = 1; l <= leaflets; l++) {
+      const t = l / (leaflets + 1);
+      const z = t * frondLen;
+      const taper = 1 - t * 0.7;            // blades shrink toward the tip
+      const sweep = 0.55 + t * 0.35;        // blades sweep back more near tip
+      for (const side of [-1, 1]) {
+        const blade = mesh(leafletGeo, l % 2 === 0 ? MAT.leaf : frondMat, 0, 0, 0);
+        blade.scale.set(taper, 1, taper * 1.1);
+        // Offset out to the side of the spine, angled back and slightly up.
+        blade.position.set(side * frondR * 1.0 * taper, 0, z);
+        blade.rotation.y = -side * sweep;
+        blade.rotation.x = -0.18;            // tilt blade plane up off the spine
+        frondGroup.add(blade);
+      }
+    }
+
+    // Aim the frond outward (about y) and droop it down (about x of the group).
+    frondGroup.rotation.y = -angle;
+    frondGroup.rotation.x = droop; // nose-down arc
+    group.add(frondGroup);
   }
 
   // Coconut cluster at the crown base — 2–4 spheres nestled among frond bases
@@ -185,6 +205,23 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
       MAT.wood, 0, -0.8, pz,
     ));
   }
+
+  // Safety handrail down one side — posts + a top rail, so the deck reads as a
+  // walkable pier rather than a bare raft. Kept on the +x edge and within the
+  // existing width footprint (posts sit on the deck, no overhang). Not collided
+  // (the deck box collider already covers landings; the rail is fly-over).
+  const railMat = new THREE.MeshLambertMaterial({ color: 0x6a4f30 });
+  const railX = width / 2 - 0.10;
+  const railTopY = deckY + 0.62;
+  const railPosts = Math.max(3, Math.round(length / 1.8));
+  for (let r = 0; r < railPosts; r++) {
+    const rz = -length / 2 + 0.3 + (r / (railPosts - 1)) * (length - 0.6);
+    group.add(mesh(new THREE.BoxGeometry(0.06, 0.62, 0.06), railMat, railX, deckY + 0.31, rz));
+  }
+  // Continuous top rail spanning the posts.
+  group.add(mesh(new THREE.BoxGeometry(0.06, 0.06, length - 0.5), railMat, railX, railTopY, 0));
+  // Mid rail for a finished look.
+  group.add(mesh(new THREE.BoxGeometry(0.045, 0.045, length - 0.5), railMat, railX, deckY + 0.32, 0));
 
   // Deck cleats — small stubby bollards near the end and sides
   const cleatMat = new THREE.MeshLambertMaterial({ color: 0x4a4040 });
@@ -354,6 +391,16 @@ export function createSmallBoat(seed = 1, _opts = {}) {
   group.add(mesh(new THREE.BoxGeometry(0.10, 0.04, 0.28), oarMat,
     bm * 0.20, hullH * 0.73, len * 0.43));
 
+  // Rowlocks — small U-shaped oar pivots on the gunwale at the mid thwart.
+  const rowlockMat = new THREE.MeshLambertMaterial({ color: 0x777777 });
+  for (const xs of [-1, 1]) {
+    const rl = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 5, 8), rowlockMat);
+    rl.rotation.x = Math.PI / 2;
+    rl.position.set(xs * bm * 0.45, hullH + 0.07, 0);
+    rl.castShadow = true;
+    group.add(rl);
+  }
+
   // Single box collider for the solid hull mass
   const physCenter = threeToPhys(0, hullH / 2, 0);
   const colliders = [
@@ -482,6 +529,49 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
   lanternGlow.position.set(0, lanternY + lanternH / 2, 0);
   group.add(lanternGlow);
 
+  // --- Rotating beacon -------------------------------------------------------
+  // A drum lens + twin emissive light "beams" that sweep around the lantern,
+  // the way a real Fresnel optic rotates. Animated self-contained via
+  // onBeforeRender (the WebGLRenderer fires it per-frame during render()),
+  // so no external tick wiring or new imports are needed. Kept entirely inside
+  // the lantern room footprint, so the collider/silhouette are unchanged.
+  const beaconPivot = new THREE.Group();
+  beaconPivot.position.set(0, lanternY + lanternH / 2, 0);
+  // Brass/dark optic drum the beams emit from.
+  const optic = mesh(
+    new THREE.CylinderGeometry(lanternR * 0.32, lanternR * 0.32, lanternH * 0.55, 10),
+    MAT.metalDark, 0, 0, 0,
+  );
+  beaconPivot.add(optic);
+  // Two opposed light panels (the rotating "flash"), emissive so they read as
+  // a glowing beam against the glass even without a real spotlight.
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff2b0, transparent: true, opacity: 0.9,
+  });
+  for (const s of [-1, 1]) {
+    const beam = new THREE.Mesh(
+      new THREE.BoxGeometry(lanternR * 0.10, lanternH * 0.5, lanternR * 0.62),
+      beamMat,
+    );
+    beam.position.set(s * lanternR * 0.30, 0, 0);
+    beaconPivot.add(beam);
+  }
+  // Deterministic per-lighthouse rotation rate + phase from the seed so a
+  // given lighthouse always sweeps the same way.
+  const beaconRate = range(rng, 0.5, 0.9); // rev/s analogue (rad scaled below)
+  const beaconPhase = rng() * Math.PI * 2;
+  beaconPivot.rotation.y = beaconPhase;
+  // Self-animating: spin about y based on wall-clock time. Idempotent w.r.t.
+  // frame timing — uses absolute time, not accumulated dt. The callback is
+  // hung on the optic *mesh* (not the Group) because THREE.js only fires
+  // onBeforeRender for renderable objects pushed to the render list; a bare
+  // Group has no geometry and would never be ticked.
+  optic.onBeforeRender = () => {
+    const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+    beaconPivot.rotation.y = beaconPhase + t * beaconRate * Math.PI;
+  };
+  group.add(beaconPivot);
+
   // Lantern glazing frame — vertical mullion strips
   const mullionMat = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });
   const mullionCount = 8;
@@ -541,6 +631,39 @@ export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16
   // three (cx, surfaceZ, -cy).  The caller places the group via position.set,
   // so keep the local origin at (0, 0, 0) and let world-layout position it.
   m.receiveShadow = true;
+
+  // --- Rippling water -------------------------------------------------------
+  // Animate the disk's vertices into a gentle cross-wave swell so the lake
+  // reads as living water instead of a flat plate. The displacement is a few
+  // centimetres of vertical bob only — well inside the existing surfaceZ /
+  // radius envelope, so no collider or silhouette change. Self-contained via
+  // onBeforeRender (fired per-frame by the WebGLRenderer for this mesh), so no
+  // external animation wiring or new import is needed. The shared LAKE_MAT
+  // export is untouched — only the per-instance geometry breathes.
+  const pos = geo.attributes.position;
+  const baseY = new Float32Array(pos.count);
+  const baseX = new Float32Array(pos.count);
+  const baseZ = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    baseX[i] = pos.getX(i);
+    baseY[i] = pos.getY(i);
+    baseZ[i] = pos.getZ(i);
+  }
+  const rippleAmp = 0.06;          // metres of vertical swell (kept tiny)
+  m.onBeforeRender = () => {
+    const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+    for (let i = 0; i < pos.count; i++) {
+      const x = baseX[i];
+      const z = baseZ[i];
+      // Two crossing sine swells of different wavelength/heading.
+      const wave =
+        Math.sin(x * 0.45 + t * 0.9) * 0.6 +
+        Math.sin(z * 0.37 - t * 0.7) * 0.4 +
+        Math.sin((x + z) * 0.22 + t * 0.5) * 0.3;
+      pos.setY(i, baseY[i] + wave * rippleAmp);
+    }
+    pos.needsUpdate = true;
+  };
 
   // Shoreline ring — a slightly larger, slightly opaque ring around the lake edge
   // to simulate the shallow/lighter water at the bank without a hard geometric clip.
