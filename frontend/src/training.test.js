@@ -1061,17 +1061,42 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
   // "sink" element so that _buildOverlay can call .textContent = ... and
   // .addEventListener(...) without crashing — these aren't what BUG-3 tests
   // need to verify.  The tests only check parent-child mounting relationships.
+  //
+  // Updated for BUG-5: registerWindow (window-chrome.js) calls
+  // bodyEl.classList.add('win-body') and win.classList.toggle(...) — the stub
+  // elements must carry a minimal classList shim to avoid TypeError.
   function makeSinkEl(tag) {
+    const _classes = new Set();
+    const _styleProps = {};
+    const styleProxy = new Proxy(_styleProps, {
+      get(t, k) {
+        if (k === 'removeProperty') return (p) => { delete t[p]; };
+        return t[k];
+      },
+      set(t, k, v) { t[k] = v; return true; },
+    });
     const el = {
       tagName: String(tag).toUpperCase(),
       id: '',
-      style: {},
+      style: styleProxy,
       innerHTML: '',
       dataset: {},
       _text: '',
       childNodes: [],
       parentNode: null,
       _listeners: {},
+      // Minimal classList shim — add/remove/toggle/contains only.
+      classList: {
+        add: (...cls) => { for (const c of cls) _classes.add(c); },
+        remove: (...cls) => { for (const c of cls) _classes.delete(c); },
+        toggle: (cls, force) => {
+          if (force === true) { _classes.add(cls); return true; }
+          if (force === false) { _classes.delete(cls); return false; }
+          if (_classes.has(cls)) { _classes.delete(cls); return false; }
+          _classes.add(cls); return true;
+        },
+        contains: (cls) => _classes.has(cls),
+      },
     };
     Object.defineProperty(el, 'textContent', {
       get() { return this._text; },
@@ -1093,6 +1118,8 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
     // .textContent = ... and .addEventListener() calls never throw.
     el.querySelector = (_sel) => makeSinkEl('div');
     el.querySelectorAll = (_sel) => [];
+    el.setPointerCapture = () => {};
+    el.releasePointerCapture = () => {};
     return el;
   }
 
@@ -1105,6 +1132,7 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
   const _origDocument = global.document;
   const _origWindow = global.window;
   const _origLocalStorage = global.localStorage;
+  const _origRaf = global.requestAnimationFrame;
 
   function installDom() {
     byId = new Map();
@@ -1134,9 +1162,28 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
       head,
     };
 
-    // Minimal window stub (training.js doesn't use window directly in _buildOverlay,
-    // but _injectStyles checks _stylesInjected guard — no window needed).
-    global.window = { addEventListener: () => {}, removeEventListener: () => {} };
+    // Window stub — extended for BUG-5: window-chrome.js reads window.localStorage
+    // (at module-load), window.__fpvWindows (registry), and window.innerWidth
+    // (applyDefaultPos cascade), and calls requestAnimationFrame (defaultPos.center).
+    // A no-op localStorage stub prevents TypeError when saveState is called.
+    const stubStorage = {
+      _store: {},
+      getItem(k) { return k in this._store ? this._store[k] : null; },
+      setItem(k, v) { this._store[k] = v; },
+      removeItem(k) { delete this._store[k]; },
+    };
+    global.window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      __fpvWindows: new Map(),
+      localStorage: stubStorage,
+      innerWidth: 1280,
+      innerHeight: 800,
+      requestAnimationFrame: () => {},
+    };
+    // window-chrome uses bare `requestAnimationFrame` (not window.rAF) for the
+    // center-pos raf callback — provide it as a no-op global as well.
+    global.requestAnimationFrame = () => {};
   }
 
   function installLandingCard() {
@@ -1165,6 +1212,7 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
     global.document = _origDocument;
     global.window = _origWindow;
     global.localStorage = _origLocalStorage;
+    global.requestAnimationFrame = _origRaf;
   });
 
   it('removes #landing-card-overlay from DOM when starting a drill', () => {
@@ -1201,14 +1249,19 @@ describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () =
   });
 
   it('Start button is the topmost hit-target (no landing-card overlay covering it)', () => {
-    // Verify that after startTraining the training overlay is mounted and the
-    // landing card is gone — simulating the pointer-events race that was BUG-3.
+    // Verify that after startTraining the training panel is mounted (inside the
+    // window-chrome .app-window wrapper) and the landing card is gone —
+    // simulating the pointer-events race that was BUG-3.
+    // BUG-5 note: the panel is now #training-panel (wrapped in window-chrome),
+    // not the old bare #training-overlay.
     installLandingCard();
     startTraining(0);
 
-    const overlay = document.getElementById('training-overlay');
-    expect(overlay).not.toBeNull();
-    expect(overlay.parentNode).not.toBeNull(); // mounted
+    const panel = document.getElementById('training-panel');
+    expect(panel).not.toBeNull();
+    // The panel must be mounted somewhere in the DOM (parentNode set by
+    // registerWindow → layer().appendChild(win), which appended to body in stub).
+    expect(panel.parentNode).not.toBeNull();
 
     // Landing card is detached — would no longer intercept pointer events.
     const lc = byId.get('landing-card-overlay');
