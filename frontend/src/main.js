@@ -768,6 +768,37 @@ async function main() {
   // the picker modal (used by Retry and Next-course affordances).
   window.fpvArmRace = _armRace;
 
+  // Rewind to just before the last passed gate, facing the next gate.
+  // Race progress (nextGate / splits / lapStartMs) is NOT reset — the pilot
+  // simply gets a second pass at the section they just flew.
+  // Called by: the 'rewindToGate' action in flight-actions.js (hotkey / TX
+  // switch) and directly from verify-sim / the console.
+  window.fpvRewindToGate = function rewindToGate() {
+    if (!race) return;
+    const target = race.rewindTarget();
+    if (!target) {
+      // No gate has been passed yet — nothing to rewind to.
+      flashBanner('rewind-gate', 'No gate passed yet — fly through gate 0 first');
+      return;
+    }
+    const aid = getActiveDroneId();
+    try {
+      // Teleport: reset velocity/orientation first, then place at the rewind pose.
+      sim.reset_drone(aid);
+      setArmed(false);
+      // Z-clamp: never spawn below terrain/water surface (mirrors _armRace staging).
+      const [rx, ry, rz] = target.position;
+      const sz = Math.max(stagingSurfaceZ(rx, ry), rz);
+      sim.set_drone_position(aid, rx, ry, sz);
+      // Face the drone toward the next gate.
+      if (typeof sim.set_drone_yaw === 'function') {
+        sim.set_drone_yaw(aid, target.yaw_rad);
+      }
+    } catch (e) {
+      console.error('rewindToGate teleport failed:', e);
+    }
+  };
+
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
 
