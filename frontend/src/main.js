@@ -45,7 +45,7 @@ import { RaceTracker } from './race.js';
 import { isTurnMarker } from './gate-types.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
-  RaceRuleset, missedGateCount,
+  RaceRuleset, missedGateCount, computeStartStagePose,
 } from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
 import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-line.js';
@@ -798,6 +798,77 @@ async function main() {
       console.error('rewindToGate teleport failed:', e);
     }
   };
+
+  // Quick-restart (Backspace): re-stage at the start line facing gate 0, zero
+  // the lap timer, and return to Staging (arm-locked) — no menu navigation.
+  // The pilot presses arm to begin the Armed phase (random hold + tone) exactly
+  // as on the initial start. Only meaningful when an active race course is loaded;
+  // in free-fly it falls back to a plain reset (no race course = no start line).
+  //
+  // Arm ordering is preserved: sim.arm_drone() fires BEFORE raceStart.armNow()
+  // so a failed sim arm never leaves the phase advanced past Staging (stuck-arm).
+  //
+  // Called by: the 'quickRestartRace' action in flight-actions.js (Backspace key
+  // listener below) and directly from window.fpvQuickRestartRace (console / menu).
+  window.fpvQuickRestartRace = function quickRestartRace() {
+    const aid = getActiveDroneId();
+    try {
+      sim.reset_drone(aid);  // zero velocity / orientation / disarm in physics
+      setArmed(false);       // mirror disarm in JS state
+    } catch (e) {
+      console.error('quickRestartRace: reset_drone failed:', e);
+      return; // can't safely continue if reset failed
+    }
+
+    // Re-stage at the start line if a race course is loaded.
+    const gates = race && race.gates && race.gates.length ? race.gates : null;
+    const pose = computeStartStagePose(gates ? gates[0] : null);
+    try {
+      if (pose) {
+        const sz = stagingSurfaceZ(pose.x, pose.y);
+        sim.set_drone_position(aid, pose.x, pose.y, sz);
+        if (typeof sim.set_drone_yaw === 'function') {
+          sim.set_drone_yaw(aid, pose.yaw_rad);
+        }
+      } else {
+        // Free-fly (no gates): fall back to default spawn.
+        sim.set_drone_position(aid, spawnX(aid), 0, spawnZ());
+      }
+    } catch (e) {
+      console.error('quickRestartRace: teleport failed:', e);
+    }
+
+    // Zero the lap timer and restart the start sequence.
+    if (race) race.reset();
+    raceFinished = false;
+    hideFinishScreen();
+    resetRaceHud(); // zero throttle timestamps so first update renders immediately
+
+    // Re-create the RaceStart (fresh Staging state, no DQ carry-over).
+    raceStart = new RaceStart({ ruleset: raceModeConfig.ruleset });
+    setActiveRaceStart(raceStart);
+    raceCountdown = null;
+
+    flashBanner('quick-restart', 'Restarting — press ARM to stage');
+  };
+
+  // Backspace → quick-restart hotkey. Wired as a direct keydown listener
+  // (like fullscreen.js) so it stays off the input.js KEY_MAP (which can't be
+  // changed within this feature's file constraint). Guarded like all key handlers:
+  // no-op while typing in an input field. HMR-safe via the __fpvQuickRestartInit flag.
+  if (!window.__fpvQuickRestartInit) {
+    window.__fpvQuickRestartInit = true;
+    window.addEventListener('keydown', (e) => {
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Backspace' && !e.repeat) {
+        e.preventDefault();
+        if (typeof window.fpvQuickRestartRace === 'function') {
+          window.fpvQuickRestartRace();
+        }
+      }
+    });
+  }
 
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
