@@ -35,7 +35,7 @@ Covers 8 drone configs (6 JSON + 2 Rust presets) across 4 metrics each.
 | Drone | Source | TWR | Hover % | Climb rate | Flight time |
 |---|---|---|---|---|---|
 | micro_whoop | JSON + preset | 2.0–5.0 | 30–60% | 0.5–4 m/s | 2–8 min |
-| cinelog35 | preset + JSON | 2.5–5.0 | 30–60% | 1–10 m/s | 3–12 min |
+| cinelog35 | preset + JSON | 2.5–5.0 | 30–60% | 3–25 m/s | 3–12 min |
 | mini_freestyle | JSON + preset | 1.0–3.0 | 35–75% | 0.5–8 m/s | 0.2–4 min |
 | nazgul5_v3 | JSON | 2.0–5.0 | 30–60% | 2–15 m/s | 2–8 min |
 | ft5_mkii | JSON | 2.0–5.5 | 30–60% | 2–15 m/s | 2–8 min |

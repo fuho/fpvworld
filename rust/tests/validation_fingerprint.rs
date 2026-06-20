@@ -176,7 +176,9 @@ fn fingerprint_cinelog35_preset() {
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
     check("cinelog35 preset",    "mean_rpm",    49018.6, fp.mean_rpm,       0.05);
     check("cinelog35 preset",    "mean_current",   81.295, fp.mean_current_a, 0.05);
-    check("cinelog35 preset",    "mean_vz",        28.27, fp.mean_vz,        0.05);
+    // Re-pinned 28.27 -> 20.08: ducted axial-drag fix (drag_areas_m2 z 0.005 -> 0.06)
+    // brings full-throttle climb into the real cinewhoop envelope. See cinelog35.rs.
+    check("cinelog35 preset",    "mean_vz",        20.08, fp.mean_vz,        0.05);
 }
 
 #[test]

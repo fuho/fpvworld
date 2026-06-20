@@ -779,7 +779,12 @@ fn validate_helion10_flight_time() {
 fn validate_cinelog35_climb_rate() {
     let cfg = presets::get_preset("cinelog35").unwrap();
     let vz = measure_climb_rate(cfg);
-    // Cinewhoops: 8–15 m/s vertical. Accept [3.0, 25.0].
+    // Ducted 3.5" cinewhoop. Real max vertical climb sits ~15-25 m/s: GPS-measured
+    // sister craft (Cinebot35 ~140-150, Protek35 >120, CineApe35 ~102 km/h) cap the
+    // HORIZONTAL top speed, and a draggy ducted craft climbs well below that. Sim now
+    // ~21.6 m/s after the axial-drag calibration (see presets/cinelog35.rs). Upper
+    // bound 25 is the physically-defensible ceiling (was catching the old 43.5 m/s
+    // runaway from an untuned vertical drag area). Accept [3.0, 25.0].
     let pass = vz >= 3.0 && vz <= 25.0;
     print_row(
         "CineLog35 V2 (preset)",
