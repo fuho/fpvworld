@@ -3,6 +3,20 @@
 import * as THREE from 'three';
 import { makeRng, range, threeToPhys, mesh, MAT, hyperboloidR } from './_kit.js';
 
+// Helper: build a thin cylindrical strut between two 3-D world points.
+function makeDiagonalBar(group, from, to, radius, mat) {
+  const dir = new THREE.Vector3().subVectors(to, from);
+  const len = dir.length();
+  if (len < 0.01) return;
+  const geo = new THREE.CylinderGeometry(radius, radius, len, 5);
+  const bar = new THREE.Mesh(geo, mat);
+  const mid = new THREE.Vector3().addVectors(from, to).multiplyScalar(0.5);
+  bar.position.copy(mid);
+  bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  bar.castShadow = true;
+  group.add(bar);
+}
+
 // --- 26. chimney (tall tapering brick stack, power-loop target) ---------------
 
 // Real industrial chimneys: ~1.2 m base radius tapering to ~0.65 m crown.
@@ -263,28 +277,45 @@ export function createAntennaTower(seed = 1, { height = 20 } = {}) {
     });
   }
 
-  // Horizontal ring beams and X-bracing at each panel boundary
-  for (let s = 0; s <= sections; s++) {
-    const t = s / sections;
-    const h = height * t;
-    const hw = baseHalf + (topHalf - baseHalf) * t; // half-width at this level
-    const span = hw * 2 * Math.SQRT2;               // diagonal of the square
-    const barR = 0.03;
-    // Two diagonal cross-members per face pair
-    for (let axis = 0; axis < 2; axis++) {
-      const bar = mesh(new THREE.BoxGeometry(barR * 2, barR * 2, span), MAT.metal,
-        0, h, 0);
-      bar.rotation.y = (axis / 2) * Math.PI / 2;
-      group.add(bar);
+  // Per-face X-bracing between every pair of consecutive section levels,
+  // plus a horizontal ring plate at each level boundary.
+  // Corner angles: π/4, 3π/4, 5π/4, 7π/4  (indices 0-3)
+  const cornerAngles = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
+  for (let s = 0; s < sections; s++) {
+    const t0 = s / sections;
+    const t1 = (s + 1) / sections;
+    const h0 = height * t0;
+    const h1 = height * t1;
+    const hw0 = baseHalf + (topHalf - baseHalf) * t0;
+    const hw1 = baseHalf + (topHalf - baseHalf) * t1;
+
+    // Corner world positions at each level
+    const corners0 = cornerAngles.map(a => new THREE.Vector3(Math.cos(a) * hw0, h0, Math.sin(a) * hw0));
+    const corners1 = cornerAngles.map(a => new THREE.Vector3(Math.cos(a) * hw1, h1, Math.sin(a) * hw1));
+
+    // X-brace each of the 4 faces (face i connects corner i → corner (i+1)%4)
+    for (let f = 0; f < 4; f++) {
+      const n = (f + 1) % 4;
+      // Bar 1: corner[f] at h0 → corner[n] at h1
+      makeDiagonalBar(group, corners0[f], corners1[n], 0.025, MAT.metalDark);
+      // Bar 2: corner[n] at h0 → corner[f] at h1
+      makeDiagonalBar(group, corners0[n], corners1[f], 0.025, MAT.metalDark);
     }
-    // Horizontal ring plate at each panel level
-    if (s > 0) {
-      const ringPlate = mesh(
-        new THREE.TorusGeometry(hw * Math.SQRT2, 0.025, 4, 4),
-        MAT.metalDark, 0, h, 0,
-      );
-      group.add(ringPlate);
-    }
+
+    // Horizontal ring plate at the top of each section
+    const ringPlate = mesh(
+      new THREE.TorusGeometry(hw1 * Math.SQRT2, 0.025, 4, 4),
+      MAT.metalDark, 0, h1, 0,
+    );
+    group.add(ringPlate);
+  }
+  // Ring plate at ground level (base)
+  {
+    const ringPlate = mesh(
+      new THREE.TorusGeometry(baseHalf * Math.SQRT2, 0.025, 4, 4),
+      MAT.metalDark, 0, 0, 0,
+    );
+    group.add(ringPlate);
   }
 
   // Mid-tower access platform (service walkway at ~40 % height)
@@ -377,13 +408,45 @@ export function createCrane(seed = 1, { mastH = 18, jib = 12 } = {}) {
   const yellow = new THREE.MeshLambertMaterial({ color: 0xf5c518 });
   const yellowDark = new THREE.MeshLambertMaterial({ color: 0xd4a810 });
 
-  // Mast — open lattice look: 4 corner tubes + cross-bracing visible as dark slots
-  group.add(mesh(new THREE.BoxGeometry(mastW, mastH, mastW), yellow, 0, mastH / 2, 0));
-  // Slight taper hint: a darker inner core so it doesn't read as solid.
-  group.add(mesh(
-    new THREE.BoxGeometry(mastW * 0.38, mastH, mastW * 0.38),
-    MAT.metalDark, 0, mastH / 2, 0,
-  ));
+  // Mast — true lattice: 4 corner tubes + X-brace on all 4 faces per section
+  const mastOffset = mastW * 0.4;
+  const mastCornerOffsets = [
+    [ mastOffset,  mastOffset],
+    [-mastOffset,  mastOffset],
+    [-mastOffset, -mastOffset],
+    [ mastOffset, -mastOffset],
+  ];
+  // 4 corner legs (full mast height)
+  for (const [cx, cz] of mastCornerOffsets) {
+    group.add(mesh(
+      new THREE.CylinderGeometry(0.06, 0.07, mastH, 6),
+      yellow, cx, mastH / 2, cz,
+    ));
+  }
+  // X-brace on each of the 4 faces, every 1.8 m section
+  const mastSections = Math.ceil(mastH / 1.8);
+  for (let s = 0; s < mastSections; s++) {
+    const y0 = s * (mastH / mastSections);
+    const y1 = (s + 1) * (mastH / mastSections);
+    // Face 0: corners 0→1  (front, +z)
+    // Face 1: corners 1→2  (left,  -x)
+    // Face 2: corners 2→3  (back,  -z)
+    // Face 3: corners 3→0  (right, +x)
+    for (let f = 0; f < 4; f++) {
+      const [ax, az] = mastCornerOffsets[f];
+      const [bx, bz] = mastCornerOffsets[(f + 1) % 4];
+      const A0 = new THREE.Vector3(ax, y0, az);
+      const A1 = new THREE.Vector3(ax, y1, az);
+      const B0 = new THREE.Vector3(bx, y0, bz);
+      const B1 = new THREE.Vector3(bx, y1, bz);
+      makeDiagonalBar(group, A0, B1, 0.028, MAT.metalDark);
+      makeDiagonalBar(group, B0, A1, 0.028, MAT.metalDark);
+    }
+    // Horizontal ring at top of each section
+    if (s > 0) {
+      group.add(mesh(new THREE.BoxGeometry(mastW + 0.06, 0.06, mastW + 0.06), MAT.metalDark, 0, y0, 0));
+    }
+  }
 
   // Mast access ladder along one face
   const mastRungGeo = new THREE.CylinderGeometry(0.022, 0.022, mastW * 0.7, 5);
@@ -418,23 +481,48 @@ export function createCrane(seed = 1, { mastH = 18, jib = 12 } = {}) {
   group.add(mesh(new THREE.BoxGeometry(0.06, cabH * 1.1, 0.06),
     MAT.metalDark, mastW * 1.0, mastH + cabH * 0.5, -(mastW * 0.9)));
 
-  // Jib extending in +x from top of cab.
+  // Jib extending in +x from top of cab — open truss (top chord + bottom chord + bracing).
   const jibY = mastH + cabH + jibH / 2;
-  group.add(mesh(new THREE.BoxGeometry(jib, jibH, jibH), yellow, jib / 2, jibY, 0));
-
-  // Jib truss bracing — triangular supports along jib top chord
-  const jibBraceCount = 4;
-  for (let b = 0; b < jibBraceCount; b++) {
-    const bx = (b / jibBraceCount) * jib + jib / jibBraceCount / 2;
-    group.add(mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, jibH * 1.6, 4),
-      yellowDark, bx, jibY + jibH * 0.5, 0,
-    ));
+  const jibChordR = 0.05;
+  // Top chord
+  group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellow, jib / 2, jibY + jibH * 0.35, 0));
+  // Bottom chord
+  group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellow, jib / 2, jibY - jibH * 0.35, 0));
+  // Side rails (two thin flanges)
+  for (const zOff of [-jibH * 0.35, jibH * 0.35]) {
+    group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellowDark, jib / 2, jibY, zOff));
+  }
+  // Vertical + diagonal braces every ~1.5 m
+  const jibPanels = Math.ceil(jib / 1.5);
+  for (let p = 0; p <= jibPanels; p++) {
+    const bx = (p / jibPanels) * jib;
+    const topPt   = new THREE.Vector3(bx, jibY + jibH * 0.35,  0);
+    const botPt   = new THREE.Vector3(bx, jibY - jibH * 0.35,  0);
+    makeDiagonalBar(group, topPt, botPt, jibChordR, yellowDark);
+    if (p < jibPanels) {
+      const bx2 = ((p + 1) / jibPanels) * jib;
+      makeDiagonalBar(group, topPt, botPt.clone().setX(bx2), jibChordR * 0.8, yellowDark);
+    }
   }
 
-  // Counter-jib extending in -x, sits at same height.
+  // Counter-jib extending in -x — open truss
   const cjibX = -counterJib / 2;
-  group.add(mesh(new THREE.BoxGeometry(counterJib, jibH, jibH), yellow, cjibX, jibY, 0));
+  // Top chord
+  group.add(mesh(new THREE.BoxGeometry(counterJib, jibH * 0.25, jibH * 0.25), yellow, cjibX, jibY + jibH * 0.35, 0));
+  // Bottom chord
+  group.add(mesh(new THREE.BoxGeometry(counterJib, jibH * 0.25, jibH * 0.25), yellow, cjibX, jibY - jibH * 0.35, 0));
+  // Braces
+  const cjibPanels = Math.ceil(counterJib / 1.5);
+  for (let p = 0; p <= cjibPanels; p++) {
+    const bx = -(p / cjibPanels) * counterJib;
+    const topPt = new THREE.Vector3(bx, jibY + jibH * 0.35, 0);
+    const botPt = new THREE.Vector3(bx, jibY - jibH * 0.35, 0);
+    makeDiagonalBar(group, topPt, botPt, jibChordR, yellowDark);
+    if (p < cjibPanels) {
+      const bx2 = -((p + 1) / cjibPanels) * counterJib;
+      makeDiagonalBar(group, topPt, botPt.clone().setX(bx2), jibChordR * 0.8, yellowDark);
+    }
+  }
   // Counter-weight block at tip of counter-jib.
   group.add(mesh(new THREE.BoxGeometry(jibH * 1.5, jibH * 2.0, jibH * 1.5), MAT.metalDark,
     -counterJib + jibH, jibY - jibH * 0.5, 0));
