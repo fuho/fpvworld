@@ -3,6 +3,11 @@ use std::rc::Rc;
 use glam::{DQuat, DVec3};
 
 use super::aero::{self, AeroParams};
+use super::contact::{
+    CONTACT_SOLVER_ITERATIONS, CRASH_IMPACT_SPEED, CRASH_TILT_MIN_SPEED, CRASH_TILT_UP_Z,
+    FRAME_HALF_HEIGHT_M, GROUND_BOUNCE_MIN_SPEED, GROUND_FRICTION_MU, GROUND_FRICTION_MU_TUMBLE,
+    GROUND_PLOUGH_PER_S, GROUND_RESTITUTION, PROP_STRIKE_DAMAGE_PER_M_S, PROP_STRIKE_MIN_SPEED,
+};
 use super::PhysicsEngine;
 use crate::battery::BatteryModel;
 use crate::blackbox::{BbFrame, Blackbox};
@@ -177,48 +182,6 @@ const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 const ANG_DAMP_K0: f64 = 0.458;
 /// RPM-proportional damping coefficient (s⁻¹ per rad/s of mean motor speed).
 const ANG_DAMP_K1: f64 = 4.566e-4;
-
-// Ground contact model. The terrain heightfield is the dirt/concrete
-// surface; a resting craft holds its CoG resting_cog_height_m above it.
-/// Coulomb friction coefficient against the ground (grass-ish).
-const GROUND_FRICTION_MU: f64 = 0.7;
-/// Effective friction once the craft is down and not under power: a crashed
-/// quad doesn't glide on its belly, the arms and props dig into the dirt.
-const GROUND_FRICTION_MU_TUMBLE: f64 = 1.6;
-/// Velocity-proportional "ploughing" drag (1/s) for an unpowered slide:
-/// models the frame snagging the ground; on top of Coulomb friction this
-/// stops a 12 m/s crash slide within a few meters instead of ten.
-const GROUND_PLOUGH_PER_S: f64 = 2.5;
-/// Fraction of vertical speed kept on a hard bounce.
-const GROUND_RESTITUTION: f64 = 0.25;
-/// Impacts slower than this don't bounce at all.
-const GROUND_BOUNCE_MIN_SPEED: f64 = 1.0;
-/// Speed into the surface that counts as a crash (~0.6 m drop).
-const CRASH_IMPACT_SPEED: f64 = 3.5;
-/// Touching down tilted past ~72 deg means the props hit first.
-const CRASH_TILT_UP_Z: f64 = 0.3;
-const CRASH_TILT_MIN_SPEED: f64 = 1.0;
-/// Sequential-impulse sweeps over the contact set per physics step. The
-/// contacts couple through the body, so a few passes settle the residuals.
-const CONTACT_SOLVER_ITERATIONS: usize = 4;
-/// A spinning prop rim striking faster than this starts chipping.
-const PROP_STRIKE_MIN_SPEED: f64 = 2.0;
-/// Damage fraction accumulated per m/s of strike speed beyond the threshold:
-/// a 5 m/s prop-first hit wrecks the prop, a slow graze only chips it. The
-/// damage fraction then feeds the motor model's thrust and drag-torque
-/// coefficients (thrust ∝ (1-d)^3), so RPM/current/yaw all follow — it is no
-/// longer a linear post-hoc thrust multiplier.
-const PROP_STRIKE_DAMAGE_PER_M_S: f64 = 0.25;
-
-/// Edge-on (body x/y) drag area as a fraction of the disc-plane area.
-/// A starting guess pending flight tests; ducted whoops are draggier
-/// edge-on (~0.5) — tie to a prop-geometry layer if one appears.
-const EDGE_ON_AREA_FRACTION: f64 = 0.35;
-
-/// Ground-effect height offset: keeps the prop-disc height estimate
-/// (CoG height minus this) at dirt level for a resting craft, across all
-/// frame classes.
-const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 
 /// Per-engine wind/turbulence seed; independent of the gyro/propwash streams so
 /// turbulence is reproducible regardless of flight path.
@@ -1023,7 +986,8 @@ impl RealisticPhysics {
             Some([ax, ay, az]) => DVec3::new(ax, ay, az),
             None => {
                 let area = self.config.cross_sectional_area;
-                DVec3::new(area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area)
+                let edge = self.aero_params.edge_on_area_fraction;
+                DVec3::new(area * edge, area * edge, area)
             }
         };
         let half_rho_cd = 0.5 * config::AIR_DENSITY * self.config.drag_coefficient;
@@ -2488,8 +2452,8 @@ mod tests {
         let v = DVec3::new(3.0, -2.0, 4.0);
         // Explicit areas equal to the fallback synthesis: identical drag.
         let area = create_micro_whoop_config().cross_sectional_area;
-        let equivalent =
-            [area * EDGE_ON_AREA_FRACTION, area * EDGE_ON_AREA_FRACTION, area];
+        let edge = aero::AeroParams::default().edge_on_area_fraction;
+        let equivalent = [area * edge, area * edge, area];
         let fallback = drag_with(None, v);
         let explicit = drag_with(Some(equivalent), v);
         assert!(

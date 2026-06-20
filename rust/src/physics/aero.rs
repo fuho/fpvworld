@@ -68,6 +68,12 @@ pub struct AeroParams {
     /// (≤ ~10 RPM) gets no inflow-efficiency gain on a crashed/sliding craft.
     pub tl_omega_min: f64,
 
+    // ── Bluff-body drag ────────────────────────────────────────────────────
+    /// Edge-on (body x/y) drag area as a fraction of the disc-plane area.
+    /// A starting guess pending flight tests; ducted whoops are draggier
+    /// edge-on (~0.5) — tie to a prop-geometry layer if one appears.
+    pub edge_on_area_fraction: f64,
+
     // ── Propwash / vortex-ring turbulence ──────────────────────────────────
     /// Descent speed (m/s along the thrust axis) where propwash starts — above
     /// a normal landing approach, so only proper drops wash out.
@@ -115,6 +121,7 @@ impl Default for AeroParams {
             k_tl: 7.0e-5,
             tl_max_frac: 0.06,
             tl_omega_min: 1.0,
+            edge_on_area_fraction: 0.35,
             propwash_onset_m_s: 3.0,
             propwash_full_m_s: 8.0,
             propwash_torque_scale: 0.12,
