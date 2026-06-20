@@ -79,7 +79,8 @@ import {
   getTopEntries, getPersonalBest,
 } from './leaderboard.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
-import { showCoursePicker } from './course-picker.js';
+import { showCoursePicker, getSelectedSpecClass } from './course-picker.js';
+import { classForDrone, filterBySpecClass } from './spec-class.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
@@ -168,6 +169,7 @@ let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
 let freestyle = null;      // Freestyle Trickline scoring mode (P11)
 let raceDroneName = null;  // last active drone name (for the record key below)
+let raceSpecClass = 'All'; // spec class chosen in the course-picker at race-arm time
 let raceRecordKey = null;  // `${course}::${drone}` — re-seed best lap when it changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
@@ -665,6 +667,16 @@ async function main() {
     raceCourseTiers = tiers || null;
     raceCourseTheme = theme;
     raceModeConfig = modeConfig;
+    // Spec class: read the picker's selection (set just before this call via the
+    // UI selector). Falls back to deriving it from the active drone's prop diameter
+    // when the picker wasn't shown (e.g. Retry from the finish screen).
+    raceSpecClass = (() => {
+      const fromPicker = getSelectedSpecClass();
+      if (fromPicker && fromPicker !== 'All') return fromPicker;
+      // Retry / Next path: derive from active drone when picker not re-opened.
+      const config = getDroneConfig(getActiveDroneId());
+      return classForDrone(config);
+    })();
     race.setGates(gates);
     // Apply the course's optional LED accent THEME (a 0xRRGGBB int) before
     // building the gate meshes so the frames glow in the track's colour; passing
@@ -1273,6 +1285,7 @@ function _tickRace(activeState, activeConfig, now) {
           courseName: raceCourseName,
           mode: raceModeConfig.mode,
           timestamp: Date.now(),
+          specClass: raceSpecClass,  // FEAT-4: stamp chosen spec class for leaderboard filtering
           ...(ghostSamples ? { ghost: ghostSamples } : {}),
         });
         if (added) saveLeaderboard(leaderboard);
@@ -1282,7 +1295,10 @@ function _tickRace(activeState, activeConfig, now) {
           const profileChanged = recordCompletion(playerProfile, raceCourseName, raceCourseName, event.lapMs, raceCourseTiers);
           if (profileChanged) saveProfile(playerProfile);
         }
-        const topEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, dn, 3);
+        // FEAT-4: fetch a wider set (10) then filter by spec class so the board
+        // shows at most 3 entries from the same class as the active race class.
+        const allTopEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, dn, 10);
+        const topEntries = filterBySpecClass(allTopEntries, raceSpecClass).slice(0, 3);
         const deltaMs = (pbBefore && !event.isBest) ? event.lapMs - pbBefore.lapMs : null;
 
         // Snapshot the course context so finish-screen buttons can re-arm.
@@ -1332,6 +1348,7 @@ function _tickRace(activeState, activeConfig, now) {
           penaltyLaps: lapPenalty,
           timePenaltyMs,
           leaderboard: topEntries,
+          specClass: raceSpecClass,  // FEAT-4: shown as a label in the leaderboard header
           tiers: raceCourseTiers,
           courseCtx: finishCourseCtx,
           splits: finishSplits,

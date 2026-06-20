@@ -19,9 +19,49 @@ import { BUNDLED_CHALLENGES, TINY_COURSE_ID, isTinyDrone } from './bundled-chall
 import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
 import { MEDAL_GLYPH, medalFor } from './training.js';
 import { formatLapTime } from './race.js';
+import { SPEC_CLASSES, classForDrone } from './spec-class.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
+
+// ---------------------------------------------------------------------------
+// Spec-class selector state
+// ---------------------------------------------------------------------------
+
+/**
+ * The spec class the pilot selected before starting this race. Set in the
+ * course-picker UI and read by main.js via getSelectedSpecClass() immediately
+ * before arming the race. Defaults to 'All' (no filtering).
+ */
+let _selectedSpecClass = 'All';
+
+/**
+ * Return the currently selected spec class from the course-picker selector.
+ * Called by main.js after the pilot clicks Start Race / a challenge Start button.
+ * Returns 'All' when the picker has never been opened or the user didn't change it.
+ */
+export function getSelectedSpecClass() {
+  return _selectedSpecClass;
+}
+
+/**
+ * Derive an initial spec-class suggestion from the active drone so the selector
+ * opens on the right class. Reads window.fpvActiveDrone (injected by main.js).
+ * Falls back to 'All' if the hook is absent or the drone has no diameter data.
+ */
+function _suggestClassFromActiveDrone() {
+  const getter = typeof window !== 'undefined' ? window.fpvActiveDrone : null;
+  if (typeof getter !== 'function') return 'All';
+  try {
+    const config = getter();
+    const derived = classForDrone(config);
+    // 'Open' fallback means the diameter was missing or invalid — keep 'All' in
+    // that case so the board doesn't silently hide existing entries.
+    return derived !== 'Open' ? derived : 'All';
+  } catch {
+    return 'All';
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Ghost-leaderboard helpers
@@ -107,6 +147,9 @@ export function showCoursePicker(onStart) {
 
   activeTab = 'challenges';
   activeRuleset = RaceRuleset.STRICT; // reset to default each time the picker opens
+  // Pre-seed the class selector to match the active drone so the pilot doesn't
+  // have to change it manually each session. 'All' is the safe fallback.
+  _selectedSpecClass = _suggestClassFromActiveDrone();
   _render(onStart);
   openWindow(PANEL_ID);
 }
@@ -169,6 +212,28 @@ function _wireRulesetRadios() {
   }
 }
 
+/** Build the spec-class selector HTML (a <select> element). */
+function _specClassHTML() {
+  const options = SPEC_CLASSES.map(c =>
+    `<option value="${c}"${c === _selectedSpecClass ? ' selected' : ''}>${c === 'All' ? 'All classes' : c}</option>`
+  ).join('');
+  return `
+    <div style="margin-bottom:12px">
+      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">SPEC CLASS (leaderboard filter)</div>
+      <select id="cp-spec-class" style="width:100%;background:#101030;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:4px;padding:4px 6px;font:inherit">
+        ${options}
+      </select>
+    </div>
+  `;
+}
+
+/** Wire the spec-class selector after a render so _selectedSpecClass stays in sync. */
+function _wireSpecClassSelect() {
+  const sel = panelEl.querySelector('#cp-spec-class');
+  if (!sel) return;
+  sel.addEventListener('change', () => { _selectedSpecClass = sel.value; });
+}
+
 /** Full re-render of the panel contents. */
 function _render(onStart) {
   if (!panelEl) return;
@@ -189,6 +254,7 @@ function _render(onStart) {
 
   _styleInputs(panelEl);
   _wireRulesetRadios();
+  _wireSpecClassSelect();
 
   // Wire tab buttons
   panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
@@ -284,6 +350,7 @@ function _renderChallenges(onStart, tabBarHTML) {
     </div>
     ${tabBarHTML}
     ${_rulesetHTML()}
+    ${_specClassHTML()}
     <div style="max-height:55vh;overflow-y:auto">
       ${challengeItems}
     </div>
@@ -374,6 +441,7 @@ function _renderMyCourses(onStart, tabBarHTML) {
     </div>
 
     ${_rulesetHTML()}
+    ${_specClassHTML()}
 
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button id="cp-start" style="flex:1">Start Race</button>

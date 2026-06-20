@@ -165,7 +165,7 @@ function _modeLabel(mode, lapCount) {
  * @returns {HTMLElement}
  */
 function _buildOverlay(result, onDismiss) {
-  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx, splits, timePenaltyMs = 0 } = result;
+  const { lapMs, isBest, deltaMs, mode, lapCount, leaderboard = [], dnf = false, dnfReason = null, courseCtx, splits, timePenaltyMs = 0, specClass } = result;
 
   const el = document.createElement('div');
   el.id = 'finish-screen';
@@ -364,7 +364,11 @@ function _buildOverlay(result, onDismiss) {
       textAlign: 'left',
     });
     const header = document.createElement('div');
-    header.textContent = 'LEADERBOARD';
+    // FEAT-4: annotate the leaderboard header with the active spec class so the
+    // pilot knows which class the board is filtered to (or "ALL CLASSES" when
+    // the filter is 'All' / absent).
+    const classLabel = specClass && specClass !== 'All' ? specClass.toUpperCase() : 'ALL CLASSES';
+    header.textContent = `LEADERBOARD — ${classLabel}`;
     Object.assign(header.style, {
       color: '#7a9cc2',
       fontSize: '11px',
