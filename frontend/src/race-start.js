@@ -286,6 +286,34 @@ export function missedGateCount(expected, crossed, gateCount) {
 }
 
 // ---------------------------------------------------------------------------
+// Start-line staging pose helper — pure, no DOM/wasm, vitest-safe.
+// ---------------------------------------------------------------------------
+
+/// How far behind gate 0's plane the drone is staged (m). The drone is placed
+/// on the approach side so the pilot faces the gate at arm time.
+export const STAGING_BACK_M = 6;
+
+/// Compute the (x, y, yaw_rad) staging pose for the start line, given gate 0.
+/// Returns { x, y, yaw_rad } or null if gate0 is falsy / has no center.
+/// The drone is placed STAGING_BACK_M behind gate 0's plane along its axis
+/// (axis = (sin yaw, cos yaw)) so the pilot approaches gate 0 head-on.
+/// Z clamping (terrain / water surface) is caller-side because it needs sim access.
+///
+/// @param {{ center: [number, number, number], yaw_rad?: number } | null} gate0
+/// @returns {{ x: number, y: number, yaw_rad: number } | null}
+export function computeStartStagePose(gate0) {
+  if (!gate0 || !gate0.center) return null;
+  const yaw = gate0.yaw_rad || 0;
+  const ax = Math.sin(yaw);
+  const ay = Math.cos(yaw);
+  return {
+    x: gate0.center[0] - ax * STAGING_BACK_M,
+    y: gate0.center[1] - ay * STAGING_BACK_M,
+    yaw_rad: yaw,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Singleton accessor — lets flight-actions.js (canArm) and main.js's input poll
 // (throttleCap) query the active RaceStart without a circular import or threading
 // it through every call site. main.js owns the instance and registers it here.

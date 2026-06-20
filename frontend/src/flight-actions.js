@@ -493,6 +493,17 @@ export function handleActions(mergedActions, ctx) {
     }
   }
 
+  // Quick-restart: re-stage at the start line facing gate 0, zero the timer,
+  // disarm (Staging). The pilot must press arm to begin the Armed phase
+  // (random hold + tone) exactly as on the initial arm. No menu navigation.
+  // Delegates the actual teleport + RaceStart rebuild to window.fpvQuickRestartRace
+  // which is wired in main.js after sim + race + terrain are all initialised.
+  if (mergedActions.quickRestartRace) {
+    if (typeof window !== 'undefined' && typeof window.fpvQuickRestartRace === 'function') {
+      window.fpvQuickRestartRace();
+    }
+  }
+
   // Open the course picker (E key): delegates to window.fpvOpenCoursePicker
   // which is wired in main.js after race + minimap are initialised.
   if (mergedActions.openCoursePicker && window.fpvOpenCoursePicker) {
