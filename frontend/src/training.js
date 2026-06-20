@@ -132,6 +132,22 @@ function _destroyOverlay() {
 function _buildOverlay(stage) {
   _injectStyles();
 
+  // The first-run landing card (tutorial.js) sits at z-index 210 with
+  // pointer-events: auto and inset: 0 — it covers the entire viewport and
+  // will silently swallow every click on the training overlay (z-index 180)
+  // if it is still visible.  Starting a drill is an implicit choice, so
+  // dismiss the card and mark the tutorial seen so it won't reappear.
+  const landingCard = document.getElementById('landing-card-overlay');
+  if (landingCard && landingCard.parentNode) {
+    landingCard.parentNode.removeChild(landingCard);
+    // Mark tutorial seen so the card doesn't re-appear on the next page load.
+    try {
+      if (globalThis.localStorage) {
+        globalThis.localStorage.setItem('fpv_tutorial_seen', '1');
+      }
+    } catch { /* ignore — private-browsing / storage quota */ }
+  }
+
   const stageIndex = DRILL_STAGES.findIndex((s) => s.id === stage.id);
 
   // Build drill ladder from the canonical player profile (loadProfile reads the
