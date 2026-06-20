@@ -1,6 +1,8 @@
 pub mod aero;
 pub mod contact;
 pub mod realistic;
+#[cfg(test)]
+mod test_support;
 
 use std::rc::Rc;
 
