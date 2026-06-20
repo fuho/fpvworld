@@ -1077,6 +1077,12 @@ export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {})
 
   const poleR = 0.055;
   const poleH = height + 0.2;
+  // Collider footprint is pinned to the original dev values so the visual
+  // detail pass does NOT shift physics (the Rust collider system keys off
+  // these). Decoupled from the slightly thicker/taller visual pole above.
+  const colPoleR = 0.05;
+  const colPoleH = height + 0.15;
+  const colBarY = height + 0.1;
 
   // Upright poles — structural tube with visible stiffening ribs
   for (const xs of [-1, 1]) {
@@ -1118,8 +1124,8 @@ export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {})
     colliders.push({
       type: 'capsule',
       a: threeToPhys(xs * width / 2, 0, 0),
-      b: threeToPhys(xs * width / 2, poleH, 0),
-      radius: poleR,
+      b: threeToPhys(xs * width / 2, colPoleH, 0),
+      radius: colPoleR,
     });
   }
 
@@ -1137,8 +1143,8 @@ export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {})
   }
   colliders.push({
     type: 'box',
-    center: threeToPhys(0, height + 0.12, 0),
-    half: [width / 2 + poleR, poleR, poleR],
+    center: threeToPhys(0, colBarY, 0),
+    half: [width / 2 + colPoleR, colPoleR * 0.8, colPoleR * 0.8],
     yaw: 0,
   });
 

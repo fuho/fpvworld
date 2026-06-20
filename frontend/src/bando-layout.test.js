@@ -25,6 +25,9 @@ vi.mock('three', () => {
     getY(i) { return this._data[i * 3 + 1] || 0; }
     getZ(i) { return this._data[i * 3 + 2] || 0; }
     setXYZ(i, x, y, z) { this._data[i*3]=x; this._data[i*3+1]=y; this._data[i*3+2]=z; }
+    setX(i, x) { this._data[i*3] = x; }
+    setY(i, y) { this._data[i*3+1] = y; }
+    setZ(i, z) { this._data[i*3+2] = z; }
     needsUpdate = false;
   }
 
