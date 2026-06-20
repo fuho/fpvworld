@@ -25,6 +25,7 @@ import { showBanner, clearBanner, flashBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
 import { initOsd, updateOsd } from './osd.js';
+import { areCrashesSuppressed } from './crash-mode.js';
 import { initMinimap, drawMinimap } from './minimap.js';
 import {
   GhostController,
@@ -1794,6 +1795,35 @@ function runFrame(now) {
       activeConfig = config;
     }
   }
+
+  // No-crash mode (the "Crashes" toggle, DEFAULT OFF): suppress the crash
+  // CONSEQUENCES while leaving physics — including battery drain — untouched.
+  // We do NOT use Rust god_mode here: god_mode freezes battery state-of-charge
+  // (lib.rs:286) and the battery OSD is a live feature in normal flight. Instead
+  // we zero the per-frame `crashed` snapshot flag (gating EVERY downstream
+  // consumer in one place: DNF, training-fail, the "*** CRASH ***" overlay, the
+  // crash VFX, the UI label, the replay recorder, freestyle scoring) and re-arm
+  // the FC if it self-disarmed on this frame's impact, so flight just continues.
+  // The craft is not teleported/zeroed on crash, so re-arming resumes from the
+  // current pose + velocity. When the user opts IN, none of this runs and the
+  // existing crash system behaves exactly as before.
+  if (areCrashesSuppressed() && activeState) {
+    const rawCrashedThisFrame = !!activeState.crashed;
+    if (rawCrashedThisFrame) {
+      // The FC disarms itself on impact (engine: crashed=true → armed=false).
+      // If the pilot intended to be flying (UI still armed), re-arm so the craft
+      // keeps flying. arm() also clears `crashed` for the next frame.
+      if (isArmed() && !activeState.armed) {
+        try { sim.arm_drone(activeDroneId); } catch { /* drone gone — ignore */ }
+        // Keep this frame's snapshot consistent with the re-arm so the
+        // UI/disarm-sync below doesn't mark the craft disarmed.
+        activeState.armed = true;
+      }
+      // Hide the crash from every downstream consumer this frame.
+      activeState.crashed = false;
+    }
+  }
+
   // setFpvCameraConfig uses activeConfig captured above (avoids getDroneConfig re-call).
   renderer.setFpvCameraConfig(activeConfig?.camera);
 
