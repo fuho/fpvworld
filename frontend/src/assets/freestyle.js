@@ -117,6 +117,48 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
     group.add(mesh(new THREE.BoxGeometry(sw, sl, t + 0.015), streakMat, sx, sy, 0));
   }
 
+  // Bold graffiti tags on the front face — the bando signature. Bright spray
+  // strokes laid just proud of the slab at z = -t/2 (never grows footprint).
+  const graffitiPalette = [0xe23b5a, 0x2fa8e0, 0xf5c518, 0x3fc46a, 0xe06fd0, 0xff7a1a, 0x1c1c1c];
+  const tagCount = 1 + Math.floor(rng() * 3);
+  for (let tg = 0; tg < tagCount; tg++) {
+    const xs = rng() < 0.5 ? -1 : 1;
+    // Centre the tag on one of the side slabs (clear of the hole gap).
+    const tagCx = xs * (holeW / 2 + sideW / 2) + range(rng, -sideW * 0.25, sideW * 0.25);
+    const tagCy = range(rng, height * 0.3, height * 0.75);
+    const gm = new THREE.MeshLambertMaterial({
+      color: graffitiPalette[Math.floor(rng() * graffitiPalette.length)],
+    });
+    const strokes = 3 + Math.floor(rng() * 4);
+    for (let s = 0; s < strokes; s++) {
+      const sw = range(rng, 0.3, Math.min(1.1, sideW * 0.5));
+      const sh = range(rng, 0.25, 0.8);
+      const stroke = mesh(new THREE.BoxGeometry(sw, sh, 0.012), gm,
+        tagCx + range(rng, -sideW * 0.2, sideW * 0.2),
+        tagCy + range(rng, -0.5, 0.5),
+        -t / 2 - 0.01);
+      stroke.rotation.z = range(rng, -0.4, 0.4);
+      group.add(stroke);
+    }
+  }
+
+  // Pock-marks / spall scars — small recessed chips dotted across the faces.
+  const pockMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.65), flatShading: true,
+  });
+  const pockCount = 4 + Math.floor(rng() * 6);
+  for (let pk = 0; pk < pockCount; pk++) {
+    const px = range(rng, -width / 2 + 0.2, width / 2 - 0.2);
+    if (Math.abs(px) < holeW / 2 + 0.05) continue;
+    const py = range(rng, 0.3, height - 0.2);
+    const ps = range(rng, 0.05, 0.14);
+    const zs2 = rng() < 0.5 ? 1 : -1;
+    const pock = mesh(new THREE.TetrahedronGeometry(ps, 0), pockMat,
+      px, py, zs2 * (t / 2 - ps * 0.4));
+    pock.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+    group.add(pock);
+  }
+
   // Hole-edge reveals — thin lips inside the opening framing the bore
   const holeRevealMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(baseColor).multiplyScalar(0.6),
@@ -212,6 +254,47 @@ export function createDiveTube(seed = 1, { radius = 1.4, height = 4 } = {}) {
     );
     wearRing.position.y = wy;
     group.add(wearRing);
+  }
+
+  // Graffiti tags wrapped onto the exterior — bright vertical spray strokes
+  // pinned just inside outerR so the footprint/collider radius is unchanged.
+  const graffitiPalette = [0xe23b5a, 0x2fa8e0, 0xf5c518, 0x3fc46a, 0xe06fd0, 0xff7a1a];
+  const tagCount = 2 + Math.floor(rng() * 3);
+  for (let tg = 0; tg < tagCount; tg++) {
+    const ta = rng() * Math.PI * 2;
+    const ty = range(rng, height * 0.25, height * 0.75);
+    const gm = new THREE.MeshLambertMaterial({
+      color: graffitiPalette[Math.floor(rng() * graffitiPalette.length)],
+    });
+    const strokes = 2 + Math.floor(rng() * 3);
+    for (let s = 0; s < strokes; s++) {
+      const sw = range(rng, 0.18, 0.5);
+      const sh = range(rng, 0.5, 1.4);
+      const aoff = range(rng, -0.25, 0.25);
+      const a = ta + aoff;
+      const stroke = mesh(new THREE.BoxGeometry(sw, sh, 0.02), gm,
+        Math.cos(a) * (outerR - 0.005), ty + range(rng, -0.4, 0.4), Math.sin(a) * (outerR - 0.005));
+      stroke.lookAt(Math.cos(a) * (outerR + 2), ty, Math.sin(a) * (outerR + 2));
+      stroke.rotation.z += range(rng, -0.2, 0.2);
+      group.add(stroke);
+    }
+  }
+
+  // Spalled chips around the rim lips — broken-edge wear on top & bottom crests.
+  const rimChipMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(baseColor).multiplyScalar(0.7), flatShading: true,
+  });
+  for (const yOff of [0, height]) {
+    const chipCount = 4 + Math.floor(rng() * 5);
+    for (let c = 0; c < chipCount; c++) {
+      const ca = rng() * Math.PI * 2;
+      const cs = range(rng, 0.05, 0.13);
+      const cr = outerR - cs * 0.3;
+      const chip = mesh(new THREE.TetrahedronGeometry(cs, 0), rimChipMat,
+        Math.cos(ca) * cr, yOff + (yOff === 0 ? cs * 0.4 : -cs * 0.4), Math.sin(ca) * cr);
+      chip.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+      group.add(chip);
+    }
   }
 
   // Moss patches — darker green blobs on the lower exterior

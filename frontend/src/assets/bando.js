@@ -28,6 +28,46 @@ const matChip = new THREE.MeshLambertMaterial({ color: 0x807870, flatShading: tr
 const matRebar = new THREE.MeshLambertMaterial({ color: 0x7a4a28 });
 const matBolt = new THREE.MeshLambertMaterial({ color: 0x4a5560 });
 
+// Graffiti spray colours — bright tags pop against grey concrete (drama > subtlety).
+const matGraffiti = [
+  new THREE.MeshLambertMaterial({ color: 0xe23b5a }), // red
+  new THREE.MeshLambertMaterial({ color: 0x2fa8e0 }), // cyan-blue
+  new THREE.MeshLambertMaterial({ color: 0xf5c518 }), // yellow
+  new THREE.MeshLambertMaterial({ color: 0x3fc46a }), // green
+  new THREE.MeshLambertMaterial({ color: 0xe06fd0 }), // magenta
+  new THREE.MeshLambertMaterial({ color: 0xff7a1a }), // orange
+  new THREE.MeshLambertMaterial({ color: 0x1c1c1c }), // black outline tag
+];
+// Grime / water-streak / soot wash — dark translucent splotches.
+const matGrime = new THREE.MeshLambertMaterial({
+  color: 0x3a352e, flatShading: true, transparent: true, opacity: 0.42,
+});
+const matSoot = new THREE.MeshLambertMaterial({
+  color: 0x222018, flatShading: true, transparent: true, opacity: 0.5,
+});
+const matMoss = new THREE.MeshLambertMaterial({
+  color: 0x4a6638, flatShading: true, transparent: true, opacity: 0.55,
+});
+
+// Paint a flat graffiti tag on a vertical face. Quad of jagged spray boxes
+// laid just proud of the surface; deterministic from the supplied rng.
+function _graffitiTag(group, rng, cx, cy, cz, faceNormal, maxW, maxH) {
+  const gm = matGraffiti[Math.floor(rng() * matGraffiti.length)];
+  const strokes = 3 + Math.floor(rng() * 4);
+  const proud = 0.012;
+  const nz = faceNormal; // +1 or -1 along Z (panel faces are X/Z thin)
+  for (let s = 0; s < strokes; s++) {
+    const sw = range(rng, maxW * 0.18, maxW * 0.55);
+    const sh = range(rng, maxH * 0.12, maxH * 0.4);
+    const ox = range(rng, -maxW / 2 + sw / 2, maxW / 2 - sw / 2);
+    const oy = range(rng, -maxH / 2 + sh / 2, maxH / 2 - sh / 2);
+    const stroke = mesh(new THREE.BoxGeometry(sw, sh, 0.01),
+      gm, cx + ox, cy + oy, cz + nz * proud);
+    stroke.rotation.z = range(rng, -0.35, 0.35);
+    group.add(stroke);
+  }
+}
+
 // --------------------------------------------------------------------------
 // Frame-conversion box collider helper (same pattern as structures.js).
 // --------------------------------------------------------------------------
@@ -46,10 +86,41 @@ export function createConcreteColumn(seed, { height = 5, radius = 0.35 } = {}) {
   const group = new THREE.Group();
   const colliders = [];
 
-  // Main shaft — more cylinder segments, pronounced taper
-  const geo = new THREE.CylinderGeometry(radius * 0.88, radius * 1.12, height, 10);
+  // Main shaft — more cylinder segments, pronounced taper. Jitter the surface
+  // vertices a touch so the concrete reads as cast-and-chipped, not machined.
+  const geo = new THREE.CylinderGeometry(radius * 0.88, radius * 1.12, height, 10, 4);
+  {
+    const pos = geo.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const vx = pos.getX(v), vy = pos.getY(v), vz = pos.getZ(v);
+      const r = Math.hypot(vx, vz);
+      if (r > 1e-4) {
+        const j = range(rng, -0.018, 0.012); // mostly inward = pitted
+        pos.setXYZ(v, vx * (1 + j / r), vy, vz * (1 + j / r));
+      }
+    }
+    geo.computeVertexNormals();
+  }
   const col = mesh(geo, matConcrete, 0, height / 2, 0);
   group.add(col);
+
+  // Graffiti tag at a comfortable tagging height on one face.
+  _graffitiTag(group, rng,
+    0, height * range(rng, 0.25, 0.5), radius * 0.9, 1,
+    radius * 1.4, height * 0.3);
+
+  // Vertical grime / water run-off streaks down two sides.
+  const colStreaks = 2 + Math.floor(rng() * 3);
+  for (let st = 0; st < colStreaks; st++) {
+    const sa = rng() * Math.PI * 2;
+    const sl = range(rng, height * 0.3, height * 0.7);
+    const sy = range(rng, sl / 2, height - sl / 2);
+    const sw = range(rng, 0.02, 0.05);
+    const streak = mesh(new THREE.BoxGeometry(sw, sl, 0.012), matGrime,
+      Math.cos(sa) * (radius + 0.01), sy, Math.sin(sa) * (radius + 0.01));
+    streak.lookAt(Math.cos(sa) * (radius + 2), sy, Math.sin(sa) * (radius + 2));
+    group.add(streak);
+  }
 
   // Base plinth — square, subtly proud of the column face.
   const plinthH = 0.22;
@@ -176,6 +247,29 @@ export function createMetalGirder(seed, { length = 10, height = 0.4, width = 0.3
     group.add(rustPat);
   }
 
+  // Rust pitting along the web — small dark scabs that climb with rust level.
+  const pitCount = 4 + Math.floor(rng() * 6 + rustLevel * 5);
+  for (let pp = 0; pp < pitCount; pp++) {
+    const pz = range(rng, -length / 2 + 0.1, length / 2 - 0.1);
+    const py = range(rng, flangeT, height - flangeT);
+    const ps = range(rng, 0.02, 0.06);
+    const scab = mesh(new THREE.TetrahedronGeometry(ps, 0), matRustDark,
+      webT / 2 + ps * 0.3, py, pz);
+    scab.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+    group.add(scab);
+  }
+
+  // Vertical rust drip streaks bleeding down from bolt rows.
+  const dripStreaks = 2 + Math.floor(rng() * 4);
+  for (let ds = 0; ds < dripStreaks; ds++) {
+    const dz = range(rng, -length / 2 + 0.2, length / 2 - 0.2);
+    const dl = range(rng, height * 0.4, height * 0.9);
+    const drip = mesh(new THREE.BoxGeometry(0.02, dl, 0.008),
+      new THREE.MeshLambertMaterial({ color: 0x7a3a18, transparent: true, opacity: 0.5 }),
+      flangeW / 2 - 0.005, height - flangeT - dl / 2, dz);
+    group.add(drip);
+  }
+
   // End plates at both z terminations
   const endPlate = new THREE.BoxGeometry(flangeW + 0.04, height + 0.02, 0.04);
   group.add(mesh(endPlate, bodyMat, 0, height / 2, -length / 2));
@@ -270,6 +364,56 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
         cladMat, 0, cy, zs * d / 2,
       ));
     }
+  }
+
+  // ------ graffiti murals on the long (side) walls -----------------------
+  // Big bold tags at pilot height — drama over subtlety. Decals hug the
+  // interior face (just inside x = ±w/2) so they never grow the footprint.
+  const tagCount = 3 + Math.floor(rng() * 4);
+  for (let tg = 0; tg < tagCount; tg++) {
+    const xs = rng() < 0.5 ? -1 : 1;
+    const tx = xs * (w / 2 - t / 2);
+    const tz = range(rng, -d / 2 + 2, d / 2 - 2);
+    const ty = range(rng, 1.5, wallH * 0.7);
+    const gm = matGraffiti[Math.floor(rng() * matGraffiti.length)];
+    const strokes = 3 + Math.floor(rng() * 4);
+    for (let s = 0; s < strokes; s++) {
+      const sw = range(rng, 0.6, 2.2);
+      const sh = range(rng, 0.4, 1.4);
+      const decal = mesh(new THREE.BoxGeometry(0.02, sh, sw), gm,
+        tx - xs * (t / 2 + 0.012),
+        ty + range(rng, -0.6, 0.6),
+        tz + range(rng, -0.8, 0.8));
+      decal.rotation.x = range(rng, -0.25, 0.25);
+      group.add(decal);
+    }
+  }
+
+  // ------ soot scorch & grime washes near the door openings --------------
+  // Smoke staining above the front/back fly-throughs reads as bando fire damage.
+  for (const zs of [-1, 1]) {
+    const grimeBlobs = 2 + Math.floor(rng() * 3);
+    for (let gb = 0; gb < grimeBlobs; gb++) {
+      const gx = range(rng, -w * 0.4, w * 0.4);
+      const gy = range(rng, wallH * 0.4, wallH * 0.95);
+      const gw = range(rng, 1.0, 3.0);
+      const gh = range(rng, 0.8, 2.2);
+      group.add(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
+        gb % 2 === 0 ? matSoot : matGrime,
+        gx, gy, zs * (d / 2 - t / 2 - 0.012)));
+    }
+  }
+
+  // ------ moss creep along the wall bases (north & south long walls) -----
+  const mossPatches = 4 + Math.floor(rng() * 5);
+  for (let mp = 0; mp < mossPatches; mp++) {
+    const xs = rng() < 0.5 ? -1 : 1;
+    const mx = xs * (w / 2 - t / 2 - 0.012);
+    const mz = range(rng, -d / 2 + 1, d / 2 - 1);
+    const mw = range(rng, 0.8, 2.5);
+    const mh = range(rng, 0.4, 1.2);
+    group.add(mesh(new THREE.BoxGeometry(0.02, mh, mw), matMoss,
+      mx, range(rng, mh / 2, 1.6), mz));
   }
 
   return { group, colliders };
@@ -460,11 +604,35 @@ export function createRustedPipe(seed, { length = 6, radius = 0.08 } = {}) {
   const group = new THREE.Group();
   const colliders = [];
 
-  // Pipe body — more segments for a rounder look
-  const geo = new THREE.CylinderGeometry(radius, radius, length, 12);
+  // Pipe body — more segments for a rounder look, with a pitted rusted skin.
+  const geo = new THREE.CylinderGeometry(radius, radius, length, 12, 8);
+  {
+    const pos = geo.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const vx = pos.getX(v), vy = pos.getY(v), vz = pos.getZ(v);
+      const r = Math.hypot(vx, vz);
+      if (r > 1e-4) {
+        const j = range(rng, -radius * 0.18, radius * 0.06); // pitted/flaking
+        pos.setXYZ(v, vx * (1 + j / r), vy, vz * (1 + j / r));
+      }
+    }
+    geo.computeVertexNormals();
+  }
   const p = mesh(geo, matRust, 0, 0, 0);
   p.rotation.x = Math.PI / 2;
   group.add(p);
+
+  // Crusty rust scabs flaking off the barrel.
+  const scabCount = 3 + Math.floor(rng() * 5);
+  for (let sc = 0; sc < scabCount; sc++) {
+    const sa = rng() * Math.PI * 2;
+    const sz = range(rng, -length / 2 + 0.2, length / 2 - 0.2);
+    const ss = range(rng, radius * 0.4, radius * 0.9);
+    const scab = mesh(new THREE.TetrahedronGeometry(ss, 0), matRustDark,
+      Math.cos(sa) * (radius + ss * 0.2), Math.sin(sa) * (radius + ss * 0.2), sz);
+    scab.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+    group.add(scab);
+  }
 
   // Flange rings at both ends — beefier and more detailed
   const flangeR = radius * 2.4;
@@ -541,6 +709,11 @@ export function createDebrisPile(seed, { count = 8, spread = 2 } = {}) {
   // Extra debris types beyond just box/tet
   const types = ['box', 'tet', 'slab', 'rod', 'chunk'];
 
+  // Remember each piece so decorative wear can be added in a SECOND pass after
+  // all colliders are placed — keeps the rng sequence the colliders depend on
+  // byte-identical (decoration must never perturb collider placement).
+  const pieces = [];
+
   for (let i = 0; i < count; i++) {
     const px = range(rng, -spread, spread);
     const pz = range(rng, -spread, spread);
@@ -601,12 +774,46 @@ export function createDebrisPile(seed, { count = 8, spread = 2 } = {}) {
     m.rotation.set(type === 'rod' ? rx + Math.PI / 2 : rx, ry, rz);
     group.add(m);
 
+    pieces.push({ type, px, pz, hx, hy, hz, rx, ry, rz });
+
     colliders.push({
       type: 'box',
       center: threeToPhys(px, hy, pz),
       half: [hx, hz, hy],
       yaw: ry,
     });
+  }
+
+  // --- second pass: decorative wear (rng draws here cannot shift colliders) --
+  for (const pc of pieces) {
+    const { type, px, pz, hx, hy, hz, rx, ry, rz } = pc;
+    // Spray-paint fleck on the bigger flat fragments — a fly-by hit of colour.
+    if ((type === 'slab' || type === 'box') && rng() < 0.4) {
+      const gm = matGraffiti[Math.floor(rng() * matGraffiti.length)];
+      const fleck = mesh(new THREE.BoxGeometry(hx * range(rng, 0.4, 0.9), 0.006, hz * range(rng, 0.4, 0.9)),
+        gm, px, hy * 2 + 0.004, pz);
+      fleck.rotation.set(rx, ry, rz);
+      group.add(fleck);
+    }
+    // Moss/grime crust on a few low chunks.
+    if (rng() < 0.3) {
+      const crust = mesh(new THREE.TetrahedronGeometry(hx * range(rng, 0.2, 0.4), 0),
+        rng() < 0.5 ? matMoss : matGrime, px, hy * 0.6, pz);
+      crust.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+      group.add(crust);
+    }
+  }
+
+  // A couple of tangled rebar loops snaking across the pile — bando signature.
+  const tangleCount = 1 + Math.floor(rng() * 2);
+  for (let tn = 0; tn < tangleCount; tn++) {
+    const tx = range(rng, -spread, spread);
+    const tz = range(rng, -spread, spread);
+    const tr = range(rng, 0.15, 0.4);
+    const tor = mesh(new THREE.TorusGeometry(tr, 0.012, 4, 8, Math.PI * range(rng, 0.8, 1.6)),
+      matRebar, tx, range(rng, 0.05, 0.2), tz);
+    tor.rotation.set(range(rng, -1.2, -0.4), rng() * Math.PI, range(rng, -0.4, 0.4));
+    group.add(tor);
   }
 
   return { group, colliders };
