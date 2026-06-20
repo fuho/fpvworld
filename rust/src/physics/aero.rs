@@ -113,6 +113,177 @@ pub struct AeroParams {
     pub vrs_blend_margin: f64,
 }
 
+// ── Aero force/thrust-modifier logic on RealisticPhysics ───────────────────
+// These methods read the craft state + AeroParams and stage the propwash
+// burble, the VRS mean-thrust correction, and the ground-effect boost. They
+// live here (rather than realistic.rs) so the aero subsystem owns its logic as
+// well as its coefficients. The hub-force / translational-lift term stays in
+// `calculate_forces` because it is interleaved with the integrator's thrust /
+// gravity / drag force-and-torque accumulation.
+use super::contact::FRAME_HALF_HEIGHT_M;
+use super::realistic::RealisticPhysics;
+use crate::config;
+use glam::DVec3;
+
+impl RealisticPhysics {
+    pub(in crate::physics) fn update_propwash(&mut self, dt: f64) {
+        let p = self.aero_params;
+        let up = self.state.orientation * DVec3::Z;
+        let v = self.state.linear_velocity;
+        let axial = v.dot(up); // negative = descending through the disc
+        let horizontal = (v.x * v.x + v.y * v.y).sqrt();
+
+        let mut intensity = 0.0;
+        if axial < -p.propwash_onset_m_s && horizontal < 1.5 * axial.abs() {
+            intensity = ((-axial - p.propwash_onset_m_s)
+                / (p.propwash_full_m_s - p.propwash_onset_m_s))
+                .clamp(0.0, 1.0);
+            // Higher disc loading sits deeper in its own wake.
+            let weight = config::GRAVITY * self.config.total_mass_kg();
+            let r = self.config.props.diameter_m * 0.5;
+            let disc_area = self.config.motors.len() as f64 * std::f64::consts::PI * r * r;
+            if disc_area > 1e-9 {
+                intensity *= (weight / disc_area / p.propwash_ref_disc_loading).min(2.0);
+            }
+        }
+
+        // Filters keep running on the raw noise so the burble fades in with
+        // its shape already developed; intensity scales it outside.
+        let amp = intensity
+            * config::GRAVITY
+            * self.config.total_mass_kg()
+            * self.config.frame.arm_length_m
+            * p.propwash_torque_scale;
+        let nx = self.propwash_rng.next_symmetric();
+        let ny = self.propwash_rng.next_symmetric();
+        self.propwash_torque = DVec3::new(
+            amp * self.propwash_torque_lp[0].apply(nx, dt),
+            amp * self.propwash_torque_lp[1].apply(ny, dt),
+            0.0,
+        );
+        for i in 0..4 {
+            let n = self.propwash_rng.next_symmetric();
+            self.propwash_flutter[i] =
+                1.0 + p.propwash_flutter * intensity * self.propwash_flutter_lp[i].apply(n, dt);
+        }
+
+        // ── Epic 6: Wayne Johnson VRS mean thrust correction ─────────────────
+        // The stochastic burble above supplies the OSCILLATION pilots fight;
+        // this supplies the MEAN thrust reduction in the VRS window (Johnson
+        // 1980 cubic in λ = v_z/v_h). Layered: vrs_mean_factor shifts the mean,
+        // propwash_flutter provides the zero-mean oscillation. Same
+        // horizontal < 1.5·|axial| gate as the burble.
+        self.vrs_mean_factor = self.compute_vrs_mean_factor(axial, horizontal);
+    }
+
+    /// Compute the Wayne Johnson VRS mean thrust correction factor.
+    ///
+    /// Returns a multiplier in `(0, 1]`: 1.0 outside the VRS window (hover,
+    /// climbing, fast forward descent); < 1.0 inside, following the Johnson
+    /// cubic. `axial_descent` is the velocity along the body thrust axis
+    /// (negative = descending); `horizontal` is the horizontal speed.
+    pub(in crate::physics) fn compute_vrs_mean_factor(
+        &self,
+        axial_descent: f64,
+        horizontal: f64,
+    ) -> f64 {
+        let p = self.aero_params;
+        // Only apply when descending and slow enough sideways to stay in own wake.
+        if axial_descent >= 0.0 || horizontal >= 1.5 * axial_descent.abs() {
+            return 1.0;
+        }
+
+        // Hover induced velocity: v_h = sqrt(T / (2 * rho * A_total))
+        // Use current total thrust; clamp to a small positive floor so a
+        // fully-stopped motor set doesn't produce NaN.
+        let total_thrust = self.state.motors.iter().map(|m| m.thrust).sum::<f64>().max(1e-6);
+        let r = self.config.props.diameter_m * 0.5;
+        let disc_area = self.config.motors.len() as f64 * std::f64::consts::PI * r * r;
+        let v_h = (total_thrust / (2.0 * config::AIR_DENSITY * disc_area.max(1e-9))).sqrt();
+        if v_h < 1e-6 {
+            return 1.0; // disc is idle; no induced flow to compare against
+        }
+
+        // Normalised descent speed: λ < 0 in descent.
+        let lambda = axial_descent / v_h; // negative
+
+        // Only apply in the VRS window.
+        if lambda >= p.vrs_onset_lambda || lambda <= p.vrs_deep_lambda {
+            return 1.0;
+        }
+
+        // Johnson cubic polynomial: T_vrs/T_hover as a function of λ.
+        // Reference: Johnson (1980) "Helicopter Theory" §4-3.
+        // At λ = 0:  ratio = C0 = 1.0 (momentum theory exact at hover).
+        // At λ ≈ -1: ratio ≈ 0.85 (deep VRS, ~15% thrust loss).
+        // At λ ≈ -2: ratio → 1.0 (windmill-brake state, momentum theory
+        //             applicable again with the opposite sign convention).
+        let ratio = p.vrs_jw_c0
+            + p.vrs_jw_c1 * lambda
+            + p.vrs_jw_c2 * lambda * lambda
+            + p.vrs_jw_c3 * lambda * lambda * lambda;
+
+        // The polynomial directly gives the thrust ratio T_vrs/T_hover.
+        // Clamp to [0, 1]: we model thrust LOSS only, never gain, via this
+        // path (gains are from TL / ground effect on the climb side).
+        let raw_factor = ratio.clamp(0.0, 1.0);
+
+        // Smooth blend at the onset edge (λ → vrs_onset_lambda from below)
+        // and at the deep edge (λ → vrs_deep_lambda from above).
+        // Uses a cosine ramp over p.vrs_blend_margin in λ so there is no
+        // discontinuity in thrust as the craft enters or exits VRS.
+        let onset_blend = if lambda > p.vrs_onset_lambda - p.vrs_blend_margin {
+            // λ is within blend margin of the onset edge.
+            let t = (p.vrs_onset_lambda - lambda) / p.vrs_blend_margin; // 0→1 as λ moves into VRS
+            let t = t.clamp(0.0, 1.0);
+            0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-in
+        } else {
+            1.0
+        };
+        let deep_blend = if lambda < p.vrs_deep_lambda + p.vrs_blend_margin {
+            // λ is within blend margin of the deep edge.
+            let t = (lambda - p.vrs_deep_lambda) / p.vrs_blend_margin; // 0→1 as λ moves toward onset
+            let t = t.clamp(0.0, 1.0);
+            0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-out from deep side
+        } else {
+            1.0
+        };
+        let blend = onset_blend * deep_blend;
+
+        // Blend between 1.0 (no correction) and raw_factor (full Johnson correction).
+        1.0 - blend * (1.0 - raw_factor)
+    }
+
+    /// In-ground-effect thrust multiplier, the classic image-rotor form
+    /// 1/(1 - (R/4h)^2) capped at GROUND_EFFECT_FACTOR, faded back to 1.0 by
+    /// 1.5 prop diameters up. One height for all motors — per-motor height
+    /// over slopes is overkill.
+    pub(in crate::physics) fn ground_effect_boost(&self) -> f64 {
+        let ground = self
+            .terrain
+            .height_at(self.state.position.x, self.state.position.y);
+        // The terrain surface is the resting CoG plane; the prop discs sit
+        // roughly half a frame height closer to the dirt than the CoG.
+        let h = self.state.position.z - ground - FRAME_HALF_HEIGHT_M;
+        let r = self.config.props.diameter_m * 0.5;
+        let fade_top = 1.5 * self.config.props.diameter_m;
+        if h >= fade_top {
+            return 1.0;
+        }
+        let raw = if h > r * 0.5 {
+            let x = r / (4.0 * h);
+            (1.0 / (1.0 - x * x)).min(config::GROUND_EFFECT_FACTOR)
+        } else {
+            // Below the formula's validity the boost saturates.
+            config::GROUND_EFFECT_FACTOR
+        };
+        // Fade the residual boost out over the last half diameter so there
+        // is no step at the band's upper edge.
+        let fade = ((fade_top - h) / (0.5 * self.config.props.diameter_m)).clamp(0.0, 1.0);
+        1.0 + (raw - 1.0) * fade
+    }
+}
+
 impl Default for AeroParams {
     fn default() -> Self {
         Self {
