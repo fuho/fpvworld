@@ -787,6 +787,30 @@
     }
     /* The windows live in #window-layer (outside #ui-overlay) — hide them too. */
     body.hud-hidden #window-layer { display: none !important; }
+    /* Tune button — floating in-flight shortcut to toggle the Autotune panel. */
+    .tune-btn {
+      position: absolute;
+      bottom: 48px;
+      right: 10px;
+      padding: 4px 10px;
+      background: rgba(0, 0, 0, 0.55);
+      color: #00ff88;
+      border: 1px solid #00ff88;
+      border-radius: 4px;
+      font-size: 11px;
+      font-family: monospace;
+      cursor: pointer;
+      pointer-events: auto;
+      z-index: 20;
+      letter-spacing: 0.04em;
+      transition: background 0.15s, color 0.15s;
+    }
+    .tune-btn:hover { background: rgba(0, 255, 136, 0.18); }
+    .tune-btn--active {
+      background: rgba(0, 255, 136, 0.30);
+      color: #fff;
+      border-color: #fff;
+    }
   </style>
 </head>
 <body>
