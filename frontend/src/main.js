@@ -66,6 +66,7 @@ import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFacto
 // speeds the true shift is only ~5%; ~2.4× makes a pass clearly audible. Tunable.
 const FLYBY_DOPPLER_DRAMA = 2.4;
 import { initMenuBar } from './menu-bar.js';
+import { initTuneButton, updateTuneButton } from './tune-button.js';
 import { hydrateFeelOverridesFromStorage } from './feature-flags-panel.js';
 import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 import { initFullscreen } from './fullscreen.js';
@@ -626,6 +627,7 @@ async function main() {
 
   initTelemetryChart();
   initOsd(); // goggles-style overlay canvas over the FPV view (Z to toggle)
+  initTuneButton(); // floating in-flight Tune shortcut button inside #ui-overlay
   initSignalVfx(); // sync-loss blink overlay above WebGL canvas
   // Promote the always-on HUD readouts into draggable/resizable windows.
   initHudWindows(renderer);
@@ -1653,6 +1655,7 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
   }
   const linkSignal = renderer._signalSmoother?.value ?? 1;
   updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal);
+  updateTuneButton(); // sync active-state CSS class with autotune-panel open state
   updateSignalVfx(linkSignal, renderer.getCameraMode(), frameDt);
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
   // Sky dome: update uniforms from scene state (fog/background) + renderer sun.
