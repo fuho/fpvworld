@@ -204,6 +204,11 @@ export const MENU = [
     { label: 'Reset drone', action: 'reset' },
     { label: 'Fix drone (recharge + props)', action: 'fix' },
     { label: 'God mode', action: 'toggleGodMode' },
+    // Crashes (DEFAULT OFF = no-crash mode): when off, a hard contact won't pop
+    // the crash overlay / DNF a race / fail a drill — flight just continues.
+    // Check = crashes ENABLED (opt-in to today's behavior).
+    { label: 'Crashes', onClick: () => { if (typeof window !== 'undefined') window.fpvCrashMode?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvCrashMode?.isEnabled?.()) },
     { label: 'Turtle mode', action: 'toggleTurtleMode' },
     { label: 'Flight mode', action: 'cycleFlightMode' },
     { label: 'Airmode', action: 'toggleAirmode' },

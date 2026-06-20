@@ -64,6 +64,8 @@ export const SETTINGS_SCHEMA = [
   { id: 'renderQualityPreset', kind: 'exact', key: 'fpvsim.renderQualityPreset', label: 'Render quality preset (Low/Med/High)', owner: 'render-quality.js', safe: true },
   { id: 'autoQuality',        kind: 'exact', key: 'fpvsim.autoQuality',       label: 'Auto-quality (FPS-driven preset switching)', owner: 'render-quality.js', safe: true },
   { id: 'renderQualityLock',  kind: 'exact', key: 'fpvsim.renderQualityLock', label: 'Render quality user lock (disables auto-quality)', owner: 'render-quality.js', safe: true },
+  // --- Gameplay --------------------------------------------------------------
+  { id: 'crashesEnabled', kind: 'exact', key: 'fpvsim.crashesEnabled', label: 'Crashes enabled (off = no-crash mode)', owner: 'crash-mode.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.
