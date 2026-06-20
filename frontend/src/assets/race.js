@@ -14,14 +14,16 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
   // Materials — frame orange + accent white + emissive accent lights
   const matFrame = MAT.gate;
   const matAlt   = MAT.gateAlt;
-  const matLight = new THREE.MeshLambertMaterial({ color: 0xffff88, emissive: 0xffcc00, emissiveIntensity: 0.8 });
+  const matLight = new THREE.MeshLambertMaterial({ color: 0xffff88, emissive: 0xffcc00, emissiveIntensity: 1.2 });
   const matCap   = new THREE.MeshLambertMaterial({ color: 0xcc5500 }); // darker cap/bevel
+  const matNum   = new THREE.MeshLambertMaterial({ color: 0x111111 }); // number plate face
 
-  // Main frame bars — slightly thicker for presence
-  const horiz = new THREE.BoxGeometry(inner + 2 * bar, bar, bar);
-  const vert  = new THREE.BoxGeometry(bar, inner, bar);
+  // Thicker frame bars — real structural members
+  const barDepth = bar * 1.5; // depth (z) gives real 3-D thickness
+  const horiz = new THREE.BoxGeometry(inner + 2 * bar, bar, barDepth);
+  const vert  = new THREE.BoxGeometry(bar, inner, barDepth);
 
-  // Top bar with bevelled cap edges (two thin strips top + bottom face of bar)
+  // Top bar
   const topBarY  = legH + inner + bar / 2 + bar / 2;
   const botBarY  = legH - bar / 2 + bar / 2;
   group.add(mesh(horiz, matFrame, 0, topBarY, 0));
@@ -29,53 +31,89 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
   group.add(mesh(vert, matFrame, -o, yC, 0));
   group.add(mesh(vert, matFrame,  o, yC, 0));
 
-  // Bevel strip on top/bottom of each horizontal bar (reads as chamfered edge)
-  const capStrip = new THREE.BoxGeometry(inner + 2 * bar + 0.01, bar * 0.18, bar * 1.1);
-  group.add(mesh(capStrip, matCap, 0, topBarY + bar * 0.41, 0));
-  group.add(mesh(capStrip, matCap, 0, topBarY - bar * 0.41, 0));
-  group.add(mesh(capStrip, matCap, 0, botBarY + bar * 0.41, 0));
-  group.add(mesh(capStrip, matCap, 0, botBarY - bar * 0.41, 0));
+  // Thick bevel strips — chamfered look on all four sides of each bar
+  const bevelH = bar * 0.22, bevelZ = barDepth * 0.5 + bevelH * 0.5;
+  const bevelGeo = new THREE.BoxGeometry(inner + 2 * bar + 0.01, bevelH, bevelH);
+  for (const y of [topBarY, botBarY]) {
+    group.add(mesh(bevelGeo, matCap, 0, y + bar * 0.39 + bevelH * 0.5, 0));
+    group.add(mesh(bevelGeo, matCap, 0, y - bar * 0.39 - bevelH * 0.5, 0));
+    // Front + back chamfer strips
+    const bevelFaceGeo = new THREE.BoxGeometry(inner + 2 * bar + 0.01, bar, bevelH);
+    group.add(mesh(bevelFaceGeo, matCap, 0, y,  bevelZ));
+    group.add(mesh(bevelFaceGeo, matCap, 0, y, -bevelZ));
+  }
 
-  // Corner gussets at the four frame corners (square cap blocks)
-  const gussetSize = bar * 1.4;
-  const gGeo = new THREE.BoxGeometry(gussetSize, gussetSize, gussetSize);
+  // Corner gussets — chunky corner plates
+  const gussetSize = bar * 2.0;
+  const gGeo = new THREE.BoxGeometry(gussetSize, gussetSize, barDepth * 1.1);
   for (const [gx, gy] of [[-o, legH], [o, legH], [-o, legH + inner + bar], [o, legH + inner + bar]]) {
     group.add(mesh(gGeo, matCap, gx, gy, 0));
   }
 
-  // Accent LED strips on the inner edge of the top bar — small emissive dots
-  const dotGeo  = new THREE.SphereGeometry(bar * 0.18, 5, 4);
-  const dotCount = 5;
+  // Number plate on the gate face — a flat contrasting plate at eye level
+  // centred in the opening, inset from the front face so it reads as a decal
+  const plateW = inner * 0.25, plateH = inner * 0.18;
+  const plate = mesh(new THREE.BoxGeometry(plateW, plateH, bar * 0.3), matAlt, 0, yC, barDepth * 0.6);
+  group.add(plate);
+  // Dark numeral block on plate
+  const numW = plateW * 0.55, numH = plateH * 0.7;
+  group.add(mesh(new THREE.BoxGeometry(numW, numH, bar * 0.15), matNum, 0, yC, barDepth * 0.76));
+  // Vertical bar of the numeral (stylised "1" shape)
+  group.add(mesh(new THREE.BoxGeometry(numW * 0.22, numH * 0.75, bar * 0.12), matAlt, 0, yC, barDepth * 0.82));
+
+  // LED strip along the INSIDE FACE of all four frame members (16 emissive dots)
+  const dotGeo  = new THREE.SphereGeometry(bar * 0.2, 6, 4);
+  const dotCount = 6;
   for (let i = 0; i < dotCount; i++) {
     const dx = -inner / 2 + (i + 0.5) * (inner / dotCount);
-    group.add(mesh(dotGeo, matLight, dx, topBarY, -bar * 0.6));
-    group.add(mesh(dotGeo, matLight, dx, botBarY,  bar * 0.6));
+    group.add(mesh(dotGeo, matLight, dx, topBarY, -barDepth * 0.5));
+    group.add(mesh(dotGeo, matLight, dx, botBarY,  barDepth * 0.5));
+  }
+  const dotCountV = 5;
+  for (let j = 0; j < dotCountV; j++) {
+    const dy = legH + (j + 0.5) * (inner / dotCountV);
+    group.add(mesh(dotGeo, matLight, -o, dy, -barDepth * 0.5));
+    group.add(mesh(dotGeo, matLight,  o, dy, -barDepth * 0.5));
   }
 
-  // Legs — two-tone with a reflective white band near the top.
-  const legGeo = new THREE.BoxGeometry(bar, legH, bar);
+  // Legs — hollow-section look with reflective chevron bands
+  const legGeo = new THREE.BoxGeometry(bar, legH, barDepth);
   for (const xs of [-1, 1]) {
     group.add(mesh(legGeo, matAlt, xs * o, legH / 2, 0));
-    // Reflective chevron band on each leg
+    // Chevron safety band near top of each leg
     group.add(mesh(
-      new THREE.BoxGeometry(bar * 1.05, legH * 0.18, bar * 1.05),
+      new THREE.BoxGeometry(bar * 1.1, legH * 0.18, barDepth * 1.1),
       matCap, xs * o, legH * 0.78, 0,
     ));
-    // Ankle bracket (small box at foot)
+    // Wider ankle bracket that connects to ground
+    const footW = bar * 3.5, footD = barDepth * 2.2, footH = bar * 0.9;
     group.add(mesh(
-      new THREE.BoxGeometry(bar * 2.2, bar * 0.7, bar * 2.2),
-      MAT.metalDark, xs * o, bar * 0.35, 0,
+      new THREE.BoxGeometry(footW, footH, footD),
+      MAT.metalDark, xs * o, footH / 2, 0,
     ));
+    // Anchor bolt heads on foot (4 bolts)
+    const boltGeo2 = new THREE.CylinderGeometry(bar * 0.18, bar * 0.18, bar * 0.4, 6);
+    for (const [fbx, fbz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      group.add(mesh(boltGeo2, MAT.metalDark,
+        xs * o + fbx * footW * 0.3,
+        footH + bar * 0.2,
+        fbz * footD * 0.35));
+    }
+    // Gusset triangle on the leg junction with top frame
+    const gussetPlate = mesh(
+      new THREE.BoxGeometry(bar * 1.3, bar * 1.3, barDepth * 1.2),
+      matCap, xs * o, legH + bar * 0.65, 0,
+    );
+    group.add(gussetPlate);
   }
 
-  // Bolt heads along the vertical posts (6 per side, alternating sides)
-  const boltGeo = new THREE.CylinderGeometry(bar * 0.16, bar * 0.16, bar * 0.12, 6);
-  const boltCount = 4;
+  // Bolt heads along the vertical posts
+  const boltGeo = new THREE.CylinderGeometry(bar * 0.18, bar * 0.18, bar * 0.16, 6);
+  const boltCount = 5;
   for (const xs of [-1, 1]) {
     for (let b = 0; b < boltCount; b++) {
-      const by = legH * 0.18 + b * (legH * 0.6 / boltCount);
-      const bz = xs * bar * 0.55;
-      const bolt = mesh(boltGeo, MAT.metalDark, xs * o, by, bz);
+      const by = legH * 0.15 + b * (legH * 0.65 / boltCount);
+      const bolt = mesh(boltGeo, MAT.metalDark, xs * o, by, barDepth * 0.52);
       bolt.rotation.x = Math.PI / 2;
       group.add(bolt);
     }
@@ -100,81 +138,93 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
 
 // --- 15. flag pylon ------------------------------------------------------------------
 
-// Tall slalom marker with a triangular flag — classic race-course furniture.
+// Tall slalom marker with a cloth-plane flag (NOT a cone) — classic race-course furniture.
 export function createFlagPylon(seed = 1, { height = 4 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
-  const r = 0.05;
+  const r = 0.055;
 
-  // Main pole — tapered carbon-fibre look with metalDark
-  group.add(mesh(new THREE.CylinderGeometry(r * 0.75, r * 1.4, height, 10), MAT.metalDark, 0, height / 2, 0));
+  // Main pole — tapered, with segmented rings to hint at jointed sections
+  group.add(mesh(new THREE.CylinderGeometry(r * 0.7, r * 1.5, height, 12), MAT.metalDark, 0, height / 2, 0));
 
-  // Reflective tape bands: 3 alternating white bands along the pole
-  const bandGeo = new THREE.CylinderGeometry(r * 1.5, r * 1.5, height * 0.04, 10);
-  const matRefl = new THREE.MeshLambertMaterial({ color: 0xeeeeee, emissive: 0xffffff, emissiveIntensity: 0.15 });
-  for (let b = 0; b < 3; b++) {
-    const by = height * (0.25 + b * 0.22);
-    group.add(mesh(bandGeo, matRefl, 0, by, 0));
+  // Segmented joint rings along the pole (reads as multi-piece carbon pole)
+  const jointGeo = new THREE.CylinderGeometry(r * 1.9, r * 1.9, r * 0.55, 12);
+  for (let j = 0; j < 3; j++) {
+    group.add(mesh(jointGeo, MAT.metalDark, 0, height * (0.28 + j * 0.22), 0));
   }
 
-  // Weighted base foot — disc at ground level
-  group.add(mesh(
-    new THREE.CylinderGeometry(r * 4.5, r * 5, r * 1.8, 12),
-    MAT.metalDark, 0, r * 0.9, 0,
-  ));
-  // Base weight rim ring
-  group.add(mesh(
-    new THREE.TorusGeometry(r * 4, r * 0.8, 5, 14),
-    new THREE.MeshLambertMaterial({ color: 0x333333 }),
-    0, r * 1.6, 0,
-  ));
+  // Reflective tape bands — alternating white/orange for high visibility
+  const tapeGeo = new THREE.CylinderGeometry(r * 2.1, r * 2.1, height * 0.045, 12);
+  const matReflW = new THREE.MeshLambertMaterial({ color: 0xeeeeee, emissive: 0xffffff, emissiveIntensity: 0.2 });
+  const matReflO = new THREE.MeshLambertMaterial({ color: 0xff6a00, emissive: 0xff8800, emissiveIntensity: 0.15 });
+  for (let b = 0; b < 4; b++) {
+    const by = height * (0.18 + b * 0.18);
+    group.add(mesh(tapeGeo, b % 2 === 0 ? matReflW : matReflO, 0, by, 0));
+  }
 
-  // Flag — triangular pennant with a bent fly tip for wind realism
-  const flagH = height * 0.32;
-  const flagL = flagH * 1.5;
-  const tipBend = flagL * 0.12;
-  const fGeo = new THREE.BufferGeometry();
-  fGeo.setAttribute('position', new THREE.Float32BufferAttribute([
-    0, 0, 0,                              // hoist top
-    0, -flagH, 0,                         // hoist bottom
-    flagL * 0.55, -flagH * 0.45, tipBend * 0.4, // mid-fly crease
-    flagL, -flagH * 0.5, tipBend,         // fly tip
-  ], 3));
-  fGeo.setIndex([0, 1, 2, 0, 2, 3, 1, 3, 2]);
+  // Base weight system — heavy cast foot + ground anchor spikes
+  group.add(mesh(
+    new THREE.CylinderGeometry(r * 5, r * 6, r * 2.0, 12),
+    MAT.metalDark, 0, r, 0,
+  ));
+  // Rubber base rim (soft ring around foot for safety)
+  const rimGeo = new THREE.TorusGeometry(r * 5.2, r * 1.1, 6, 16);
+  const matRubber = new THREE.MeshLambertMaterial({ color: 0x1c1c1c });
+  const rim = mesh(rimGeo, matRubber, 0, r * 2.0, 0);
+  rim.rotation.x = Math.PI / 2;
+  group.add(rim);
+  // Four radial anchor tabs on base
+  const tabGeo = new THREE.BoxGeometry(r * 2, r * 0.7, r * 7);
+  for (let t = 0; t < 4; t++) {
+    const ta = t * Math.PI / 2;
+    const tab = mesh(tabGeo, MAT.metalDark, Math.cos(ta) * r * 4, r * 0.35, Math.sin(ta) * r * 4);
+    tab.rotation.y = ta;
+    group.add(tab);
+  }
+
+  // Flag — cloth PLANE with subtle ripple (NOT a cone).
+  // A subdivided plane mesh with vertex displacement gives the fabric look.
+  const flagH = height * 0.34;
+  const flagW = flagH * 1.65;
+  const flagSegsW = 6, flagSegsH = 4;
+  const fGeo = new THREE.PlaneGeometry(flagW, flagH, flagSegsW, flagSegsH);
+
+  // Ripple the vertices to simulate fabric billowing
+  const fPos = fGeo.attributes.position;
+  for (let vi = 0; vi < fPos.count; vi++) {
+    const u = (fPos.getX(vi) + flagW / 2) / flagW; // 0 at hoist, 1 at fly
+    const v = (fPos.getY(vi) + flagH / 2) / flagH;
+    // Amplitude increases toward the fly (free) edge — anchored at hoist
+    const wave = Math.sin(u * Math.PI * 1.8) * 0.06 * flagH * u;
+    const billow = Math.sin(v * Math.PI) * 0.04 * flagH * u;
+    fPos.setZ(vi, wave + billow);
+  }
   fGeo.computeVertexNormals();
 
   const flagColor = rng() < 0.5 ? 0xff6a00 : 0xe6007e;
-  const flag = new THREE.Mesh(fGeo, new THREE.MeshLambertMaterial({
-    color: flagColor,
-    side: THREE.DoubleSide,
-  }));
-  flag.position.set(0, height - 0.05, 0);
-  flag.rotation.y = range(rng, -0.4, 0.4);
+  const flagMat = new THREE.MeshLambertMaterial({ color: flagColor, side: THREE.DoubleSide });
+  const flag = new THREE.Mesh(fGeo, flagMat);
+  // Pivot at hoist (left edge) — shift so origin is at pole attachment
+  flag.position.set(flagW / 2, height - flagH / 2 - 0.05, 0);
+  flag.rotation.y = range(rng, -0.25, 0.25);
   group.add(flag);
 
-  // Fold seam stripe on flag (thin contrasting strip along mid-crease)
-  const seamGeo = new THREE.BufferGeometry();
-  const seamColor = flagColor === 0xff6a00 ? 0xcc4400 : 0xaa0055;
-  seamGeo.setAttribute('position', new THREE.Float32BufferAttribute([
-    0, 0, 0,
-    flagL * 0.55, -flagH * 0.45, tipBend * 0.4 + 0.005,
-    flagL, -flagH * 0.5, tipBend + 0.005,
-    0, -flagH * 0.08, 0.005,
-  ], 3));
-  seamGeo.setIndex([0, 3, 1, 1, 3, 2]);
-  seamGeo.computeVertexNormals();
-  const seam = new THREE.Mesh(seamGeo, new THREE.MeshLambertMaterial({
-    color: seamColor, side: THREE.DoubleSide,
-  }));
-  seam.position.set(0, height - 0.05, 0);
-  seam.rotation.y = flag.rotation.y;
-  group.add(seam);
+  // Contrasting stripe across middle of flag face (sponsor stripe / visibility band)
+  const stripeGeo = new THREE.PlaneGeometry(flagW * 0.9, flagH * 0.18);
+  const stripeMat = new THREE.MeshLambertMaterial({
+    color: flagColor === 0xff6a00 ? 0xffffff : 0xffcc00,
+    side: THREE.DoubleSide,
+  });
+  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+  stripe.position.set(flagW / 2, height - flagH / 2 - 0.05, 0.008);
+  stripe.rotation.y = flag.rotation.y;
+  group.add(stripe);
 
-  // Top tip ball
+  // Top tip beacon
   group.add(mesh(
-    new THREE.SphereGeometry(r * 1.4, 7, 5),
-    new THREE.MeshLambertMaterial({ color: 0xffffee, emissive: 0xffff88, emissiveIntensity: 0.5 }),
-    0, height + r * 1.4, 0,
+    new THREE.SphereGeometry(r * 1.6, 8, 6),
+    new THREE.MeshLambertMaterial({ color: 0xffffee, emissive: 0xffff88, emissiveIntensity: 0.8 }),
+    0, height + r * 1.6, 0,
   ));
 
   return {
@@ -206,63 +256,99 @@ export function createHoopGate(seed = 1, { radius = 2, tube = 0.12 } = {}) {
 
   // Accent colour cycling — orange or vivid cyan per seed
   const accentColor = seed % 3 === 0 ? 0x00d4ff : seed % 3 === 1 ? 0xff6a00 : 0xe6007e;
-  const matRing  = new THREE.MeshLambertMaterial({ color: accentColor });
-  const matInner = new THREE.MeshLambertMaterial({
-    color: accentColor, emissive: accentColor, emissiveIntensity: 0.25,
+  const matRing    = new THREE.MeshLambertMaterial({ color: accentColor });
+  const matInner   = new THREE.MeshLambertMaterial({
+    color: accentColor, emissive: accentColor, emissiveIntensity: 0.45,
   });
-  const matLeg   = MAT.gateAlt;
+  const matLed     = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.9 });
+  const matLeg     = MAT.gateAlt;
 
-  // Outer torus ring — 24 radial segments for smooth silhouette
-  const torusGeo = new THREE.TorusGeometry(radius, tube, 10, 24);
+  // Outer torus ring — 16 radial segments for smooth silhouette; real tube depth
+  const torusGeo = new THREE.TorusGeometry(radius, tube * 1.25, 14, 28);
   const ring = mesh(torusGeo, matRing, 0, cy, 0);
   ring.rotation.y = range(rng, -0.15, 0.15);
   group.add(ring);
 
-  // Inner glow ring (slightly thinner torus behind the main one)
-  const innerGeo = new THREE.TorusGeometry(radius - tube * 0.15, tube * 0.45, 8, 24);
-  const innerRing = mesh(innerGeo, matInner, 0, cy, 0.01);
+  // Inner emissive glow ring (thinner, rides behind the main ring)
+  const innerGeo = new THREE.TorusGeometry(radius - tube * 0.05, tube * 0.5, 10, 28);
+  const innerRing = mesh(innerGeo, matInner, 0, cy, tube * 0.5);
   innerRing.rotation.y = ring.rotation.y;
   group.add(innerRing);
 
-  // Race number disc — small flat disc at the 12-o'clock position of the ring
+  // Number plate at 12-o'clock — thick disc with dark numeral inset
   const numDisc = mesh(
-    new THREE.CylinderGeometry(tube * 2.5, tube * 2.5, tube * 0.6, 12),
+    new THREE.CylinderGeometry(tube * 3.5, tube * 3.5, tube * 0.8, 14),
     new THREE.MeshLambertMaterial({ color: 0xffffff }),
-    0, cy + radius - tube * 0.3, 0,
+    0, cy + radius, 0,
   );
   numDisc.rotation.x = Math.PI / 2;
   group.add(numDisc);
+  // Numeral cutout (dark disc inset)
+  const numFace = mesh(
+    new THREE.CylinderGeometry(tube * 2.2, tube * 2.2, tube * 0.25, 12),
+    new THREE.MeshLambertMaterial({ color: 0x111111 }),
+    0, cy + radius, tube * 0.45,
+  );
+  numFace.rotation.x = Math.PI / 2;
+  group.add(numFace);
 
-  // Two vertical legs from ground to ring bottom — with mounting flanges
-  const legR = tube * 1.1;
-  const legGeo = new THREE.CylinderGeometry(legR, legR * 1.3, legH, 8);
+  // LED bead ring — 12 small emissive spheres evenly around the torus
+  const ledCount = 12;
+  for (let l = 0; l < ledCount; l++) {
+    const angle = (l / ledCount) * Math.PI * 2;
+    const lx = Math.cos(angle) * radius;
+    const ly = cy + Math.sin(angle) * radius;
+    const lz = tube * 1.4;
+    group.add(mesh(new THREE.SphereGeometry(tube * 0.28, 6, 4), matLed, lx, ly, lz));
+  }
+
+  // Two vertical legs — with foot flanges and top mounting brackets
+  const legR = tube * 1.4;
+  const legGeo = new THREE.CylinderGeometry(legR * 0.85, legR * 1.3, legH, 10);
   const xOff = radius * 0.72;
   for (const xs of [-1, 1]) {
     group.add(mesh(legGeo, matLeg, xs * xOff, legH / 2, 0));
-    // Foot flange plate
+    // Wide foot flange plate connects leg to ground
     group.add(mesh(
-      new THREE.CylinderGeometry(legR * 2.8, legR * 3.2, legR * 0.6, 8),
-      MAT.metalDark, xs * xOff, legR * 0.3, 0,
+      new THREE.CylinderGeometry(legR * 3.5, legR * 4, legR * 0.8, 10),
+      MAT.metalDark, xs * xOff, legR * 0.4, 0,
     ));
+    // Foot anchor bolts (3 around flange)
+    const fboltGeo = new THREE.CylinderGeometry(legR * 0.28, legR * 0.28, legR * 0.55, 6);
+    for (let b = 0; b < 3; b++) {
+      const ba = b * Math.PI * 2 / 3;
+      group.add(mesh(fboltGeo, MAT.metalDark,
+        xs * xOff + Math.cos(ba) * legR * 2.8,
+        legR * 0.6,
+        Math.sin(ba) * legR * 2.8,
+      ));
+    }
     // Top mounting bracket where leg meets ring
     group.add(mesh(
-      new THREE.CylinderGeometry(legR * 2, legR * 2, legR * 0.5, 8),
+      new THREE.CylinderGeometry(legR * 2.5, legR * 2.5, legR * 0.7, 10),
       MAT.metalDark, xs * xOff, legH, 0,
     ));
-    // Bolt detail on bracket
-    const boltGeo = new THREE.CylinderGeometry(legR * 0.35, legR * 0.35, legR * 0.7, 6);
+    // Bolt detail on bracket (4 bolts)
+    const boltGeo = new THREE.CylinderGeometry(legR * 0.32, legR * 0.32, legR * 0.65, 6);
     for (let b = 0; b < 4; b++) {
       const ba = (b / 4) * Math.PI * 2;
-      const bx = xs * xOff + Math.cos(ba) * legR * 1.4;
-      const bz = Math.sin(ba) * legR * 1.4;
+      const bx = xs * xOff + Math.cos(ba) * legR * 1.6;
+      const bz = Math.sin(ba) * legR * 1.6;
       const bolt = mesh(boltGeo, MAT.metalDark, bx, legH, bz);
       bolt.rotation.x = Math.PI / 2;
       group.add(bolt);
     }
+    // Reinforcing diagonal brace from leg to ring (visual only)
+    const braceY = legH + radius * 0.3;
+    const braceH = braceY - legH * 0.7;
+    group.add(mesh(
+      new THREE.CylinderGeometry(legR * 0.4, legR * 0.4, braceH, 6),
+      MAT.metalDark, xs * xOff * 0.9, legH * 0.7 + braceH / 2, 0,
+    ));
   }
 
-  // Reflective stripe band around the ring at quarter-points (4 white arcs)
-  const stripeGeo = new THREE.TorusGeometry(radius, tube * 1.08, 6, 4, Math.PI * 0.25);
+  // Quarter-point reflective stripe arcs on the ring
+  const stripeGeo = new THREE.TorusGeometry(radius * 1.005, tube * 0.4, 6, 6, Math.PI * 0.22);
   const matStripe = new THREE.MeshLambertMaterial({ color: 0xffffff });
   for (let q = 0; q < 4; q++) {
     const stripeRing = mesh(stripeGeo, matStripe, 0, cy, 0);
@@ -305,6 +391,7 @@ export function createLadderGate(seed = 1, { width = 3, height = 4 } = {}) {
   const colliders = [];
 
   const bar  = 0.10;                    // bar/post cross-section
+  const barD = bar * 1.6;              // depth (real 3-D thickness)
   const legH = 0.35;                    // bottom of lower opening above ground
   const midY = legH + height * range(rng, 0.38, 0.44); // divider bar centre
   const topY = legH + height;           // top bar centre
@@ -313,11 +400,11 @@ export function createLadderGate(seed = 1, { width = 3, height = 4 } = {}) {
   const matGate = MAT.gate;
   const matAlt  = MAT.gateAlt;
   const matCap  = new THREE.MeshLambertMaterial({ color: 0xcc5500 });
-  const matLight = new THREE.MeshLambertMaterial({ color: 0xffff88, emissive: 0xffcc00, emissiveIntensity: 0.9 });
+  const matLight = new THREE.MeshLambertMaterial({ color: 0xffff88, emissive: 0xffcc00, emissiveIntensity: 1.1 });
 
-  // geometry helper: horizontal bar spanning full width
+  // geometry helper: horizontal bar spanning full width with real depth
   const hBar = (y, mat) =>
-    mesh(new THREE.BoxGeometry(width + bar * 2, bar, bar), mat, 0, y, 0);
+    mesh(new THREE.BoxGeometry(width + bar * 2, bar, barD), mat, 0, y, 0);
 
   // Bottom bar — white base
   group.add(hBar(legH, matAlt));
@@ -326,57 +413,78 @@ export function createLadderGate(seed = 1, { width = 3, height = 4 } = {}) {
   // Top bar — orange
   group.add(hBar(topY, matGate));
 
-  // Bevel strips on divider and top bar (depth shadow lines)
-  for (const y of [midY, topY]) {
-    group.add(mesh(new THREE.BoxGeometry(width + bar * 2 + 0.01, bar * 0.15, bar * 1.05), matCap, 0, y + bar * 0.43, 0));
-    group.add(mesh(new THREE.BoxGeometry(width + bar * 2 + 0.01, bar * 0.15, bar * 1.05), matCap, 0, y - bar * 0.43, 0));
+  // Chamfer bevel strips on all bars (top and bottom edges)
+  const bevelW = width + bar * 2 + 0.01;
+  const bevelH = bar * 0.18;
+  for (const y of [legH, midY, topY]) {
+    group.add(mesh(new THREE.BoxGeometry(bevelW, bevelH, barD * 1.05), matCap, 0, y + bar * 0.41 + bevelH * 0.5, 0));
+    group.add(mesh(new THREE.BoxGeometry(bevelW, bevelH, barD * 1.05), matCap, 0, y - bar * 0.41 - bevelH * 0.5, 0));
+    // Front + back faces of bars (depth direction)
+    group.add(mesh(new THREE.BoxGeometry(bevelW, bar, bevelH), matCap, 0, y,  barD * 0.52));
+    group.add(mesh(new THREE.BoxGeometry(bevelW, bar, bevelH), matCap, 0, y, -barD * 0.52));
   }
 
-  // End caps on each bar — small square blocks at each corner
-  const capGeo = new THREE.BoxGeometry(bar * 1.6, bar * 1.6, bar * 1.6);
+  // End caps on each bar — substantial square blocks
+  const capGeo = new THREE.BoxGeometry(bar * 2.0, bar * 2.0, barD * 1.2);
   for (const y of [legH, midY, topY]) {
     for (const xs of [-1, 1]) {
       group.add(mesh(capGeo, matCap, xs * hw, y, 0));
     }
   }
 
-  // Left / right uprights (full height from ground) — now with panel grooves
+  // Left / right uprights (full height from ground) — hollow-section box profile
   const postH = topY + bar / 2;
   for (const xs of [-1, 1]) {
     group.add(mesh(
-      new THREE.BoxGeometry(bar, postH, bar),
+      new THREE.BoxGeometry(bar, postH, barD),
       matAlt, xs * hw, postH / 2, 0,
     ));
-    // Groove lines on post face (thin dark recessed bands)
-    const grooveGeo = new THREE.BoxGeometry(bar * 0.25, postH * 0.9, bar * 1.02);
-    group.add(mesh(grooveGeo, matCap, xs * hw + xs * bar * 0.35, postH / 2, 0));
+    // Panel groove lines on post face
+    const grooveGeo = new THREE.BoxGeometry(bar * 0.28, postH * 0.92, barD * 1.04);
+    group.add(mesh(grooveGeo, matCap, xs * hw + xs * bar * 0.38, postH / 2, 0));
+    // Weld stitch marks along grooves
+    for (let s = 0; s < 5; s++) {
+      const sy = postH * (0.12 + s * 0.16);
+      group.add(mesh(
+        new THREE.BoxGeometry(bar * 0.15, bar * 0.3, barD * 1.06),
+        MAT.metalDark, xs * hw + xs * bar * 0.38, sy, 0,
+      ));
+    }
+
+    // Ground foot bracket — wide plate connecting post to ground
+    const footW = bar * 4, footD = barD * 2;
+    group.add(mesh(
+      new THREE.BoxGeometry(footW, bar * 0.9, footD),
+      MAT.metalDark, xs * hw, bar * 0.45, 0,
+    ));
+    // Anchor bolt heads on foot
+    const boltGeo2 = new THREE.CylinderGeometry(bar * 0.22, bar * 0.22, bar * 0.5, 6);
+    for (const [sbx, sbz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      group.add(mesh(boltGeo2, MAT.metalDark,
+        xs * hw + sbx * footW * 0.3,
+        bar * 0.82,
+        sbz * footD * 0.35));
+    }
   }
 
-  // Chevron accent stripe on the divider bar
-  const stripes = 4;
+  // Chevron accent stripes on the divider bar
+  const stripes = 5;
   for (let i = 0; i < stripes; i++) {
     const x = -width / 2 + (i + 0.5) * (width / stripes);
     const mat = i % 2 === 0 ? matGate : matAlt;
     group.add(mesh(
-      new THREE.BoxGeometry(width / stripes * 0.55, bar * 1.02, bar * 1.02),
+      new THREE.BoxGeometry(width / stripes * 0.6, bar * 1.04, barD * 1.04),
       mat, x, midY, 0,
     ));
   }
 
-  // LED light dots on the underside of the divider bar
-  const dotGeo = new THREE.SphereGeometry(bar * 0.22, 5, 4);
-  const ldCount = 4;
+  // LED light dots on the underside of the divider bar and top bar
+  const dotGeo = new THREE.SphereGeometry(bar * 0.24, 6, 4);
+  const ldCount = 5;
   for (let d = 0; d < ldCount; d++) {
     const dx = -width / 2 + (d + 0.5) * (width / ldCount);
-    group.add(mesh(dotGeo, matLight, dx, midY - bar * 0.62, 0));
-  }
-
-  // Foot brackets at base of each post
-  for (const xs of [-1, 1]) {
-    group.add(mesh(
-      new THREE.BoxGeometry(bar * 3, bar * 0.7, bar * 3),
-      MAT.metalDark, xs * hw, bar * 0.35, 0,
-    ));
+    group.add(mesh(dotGeo, matLight, dx, midY - bar * 0.62, -barD * 0.5));
+    group.add(mesh(dotGeo, matLight, dx, topY - bar * 0.62, -barD * 0.5));
   }
 
   // collider helpers
@@ -418,71 +526,94 @@ export function createLimboGate(seed = 1, { width = 4, barHeight = 1.4 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
 
-  const legR    = range(rng, 0.055, 0.075);
-  const barR    = legR * 0.9;
+  const legR    = range(rng, 0.065, 0.085);
+  const barR    = legR * 0.95;
   const legW    = barHeight;
   const halfW   = width / 2;
 
   const matPipe  = MAT.gate;
   const matBand  = MAT.gateAlt;
-  const matRefl  = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff88, emissiveIntensity: 0.4 });
+  const matRefl  = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff88, emissiveIntensity: 0.6 });
   const matFoot  = MAT.metalDark;
 
-  // Two vertical uprights — with reinforcing collars and foot plates
+  // Two vertical uprights — chunky with reinforcing ribs and ground flanges
   for (const xs of [-1, 1]) {
+    // Main upright pipe
     group.add(mesh(
-      new THREE.CylinderGeometry(legR, legR * 1.2, legW, 10),
+      new THREE.CylinderGeometry(legR, legR * 1.25, legW, 12),
       matPipe, xs * halfW, legW / 2, 0,
     ));
-    // Foot plate
+
+    // Three reinforcing rib collars along the leg height
+    const ribGeo = new THREE.CylinderGeometry(legR * 1.7, legR * 1.7, legR * 0.85, 12);
+    for (let rb = 0; rb < 3; rb++) {
+      group.add(mesh(ribGeo, matFoot, xs * halfW, legW * (0.2 + rb * 0.28), 0));
+    }
+
+    // Warning stripe band near top of leg
     group.add(mesh(
-      new THREE.CylinderGeometry(legR * 3.5, legR * 4, legR * 0.7, 10),
-      matFoot, xs * halfW, legR * 0.35, 0,
+      new THREE.CylinderGeometry(legR * 1.65, legR * 1.65, legW * 0.14, 12),
+      matBand, xs * halfW, legW * 0.72, 0,
     ));
-    // Reinforcing collar 1/3 up the leg
+
+    // Large foot plate that sits ON the ground (no floating)
     group.add(mesh(
-      new THREE.CylinderGeometry(legR * 1.6, legR * 1.6, legR * 1.2, 10),
-      matFoot, xs * halfW, legW * 0.32, 0,
+      new THREE.CylinderGeometry(legR * 5, legR * 5.5, legR * 1.0, 12),
+      matFoot, xs * halfW, legR * 0.5, 0,
     ));
-    // Warning stripe band on leg
-    group.add(mesh(
-      new THREE.CylinderGeometry(legR * 1.55, legR * 1.55, legW * 0.12, 10),
-      matBand, xs * halfW, legW * 0.65, 0,
-    ));
+    // Foot anchor bolt pattern
+    const fbGeo = new THREE.CylinderGeometry(legR * 0.35, legR * 0.35, legR * 0.7, 6);
+    for (let b = 0; b < 4; b++) {
+      const ba = b * Math.PI / 2 + Math.PI / 4;
+      group.add(mesh(fbGeo, matFoot,
+        xs * halfW + Math.cos(ba) * legR * 3.5,
+        legR * 0.85,
+        Math.sin(ba) * legR * 3.5,
+      ));
+    }
+
+    // Gusset plate connecting leg to bar
+    const gussetGeo = new THREE.BoxGeometry(legR * 2.5, legR * 2, legR * 4);
+    group.add(mesh(gussetGeo, matFoot, xs * halfW, barHeight - legR, 0));
   }
 
-  // Horizontal bar spanning the top of both legs
-  const barSpan = width + legR * 4;
+  // Horizontal bar spanning the top of both legs — wider/thicker than before
+  const barSpan = width + legR * 5;
   const bar = mesh(
-    new THREE.CylinderGeometry(barR, barR, barSpan, 10),
+    new THREE.CylinderGeometry(barR * 1.1, barR * 1.1, barSpan, 12),
     matPipe, 0, barHeight, 0,
   );
   bar.rotation.z = Math.PI / 2;
   group.add(bar);
 
-  // Three alternating stripe bands on the bar (hazard candy-cane look)
-  const stripeW = barSpan * 0.12;
-  const stripeOffsets = [-barSpan * 0.28, 0, barSpan * 0.28];
-  for (const ox of stripeOffsets) {
-    const s = mesh(
-      new THREE.CylinderGeometry(barR + 0.006, barR + 0.006, stripeW, 10),
-      matBand, ox, barHeight, 0,
+  // Candy-cane hazard stripes on the bar (alternating orange/white bands)
+  const stripeCount = 5;
+  const stripeW = barSpan * 0.1;
+  for (let si = 0; si < stripeCount; si++) {
+    const ox = -barSpan * 0.38 + si * barSpan * 0.19;
+    const sm = mesh(
+      new THREE.CylinderGeometry(barR * 1.22, barR * 1.22, stripeW, 12),
+      si % 2 === 0 ? matBand : matPipe, ox, barHeight, 0,
     );
-    s.rotation.z = Math.PI / 2;
-    group.add(s);
+    sm.rotation.z = Math.PI / 2;
+    group.add(sm);
   }
 
-  // Reflective end caps on bar
+  // Large emissive end caps on bar — high visibility
   for (const xs of [-1, 1]) {
-    const cap = mesh(
-      new THREE.SphereGeometry(barR * 1.1, 8, 6),
+    group.add(mesh(
+      new THREE.SphereGeometry(barR * 1.55, 10, 8),
       matRefl, xs * barSpan / 2, barHeight, 0,
-    );
-    group.add(cap);
+    ));
+    // LED ring just inside the end cap
+    const ledRingGeo = new THREE.TorusGeometry(barR * 1.1, barR * 0.25, 5, 10);
+    const ledRing = mesh(ledRingGeo, matRefl, xs * barSpan / 2 - xs * barR * 1.8, barHeight, 0);
+    ledRing.rotation.y = Math.PI / 2;
+    group.add(ledRing);
   }
 
-  // Bolt rings where bar meets uprights
-  const boltRingGeo = new THREE.TorusGeometry(legR * 1.8, legR * 0.35, 5, 10);
+  // Bolt flange rings where bar meets uprights
+  const boltRingGeo = new THREE.TorusGeometry(legR * 2.1, legR * 0.45, 6, 12);
   for (const xs of [-1, 1]) {
     const br = mesh(boltRingGeo, matFoot, xs * halfW, barHeight, 0);
     br.rotation.x = Math.PI / 2;
@@ -499,94 +630,119 @@ export function createLimboGate(seed = 1, { width = 4, barHeight = 1.4 } = {}) {
   };
 }
 
-// --- 20. slalom flag (single pole + stiff rectangular banner) ----------------
+// --- 20. slalom flag (single pole + cloth-plane rectangular banner) ----------------
 
 // Alternates gate (orange) / gateAlt (white) colour so adjacent flags in a
 // course read OGOG… when placed with incrementing seeds.
-// Banner hangs from a short horizontal arm at the top and is modelled as a
-// rigid BoxGeometry — "stiff in the wind" rather than a cloth drape.
+// Banner is a CLOTH PLANE with subtle ripple geometry — NOT a box, NOT a cone.
 export function createSlalomFlag(seed = 1, { height = 3 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
 
-  const poleR = 0.028;
+  const poleR = 0.032;
 
-  // Pole — carbon fibre-ish dark, with reflective tape rings every 40 cm
+  // Pole — carbon fibre-ish dark, with segmented joint rings
   group.add(mesh(
-    new THREE.CylinderGeometry(poleR * 0.75, poleR, height, 10),
+    new THREE.CylinderGeometry(poleR * 0.7, poleR * 1.05, height, 12),
     MAT.metalDark, 0, height / 2, 0,
   ));
 
-  // Reflective tape rings (3 white bands)
-  const tapeGeo = new THREE.CylinderGeometry(poleR * 1.6, poleR * 1.6, height * 0.04, 10);
-  const matTape = new THREE.MeshLambertMaterial({ color: 0xeeeeee, emissive: 0xffffff, emissiveIntensity: 0.2 });
-  for (let t = 0; t < 3; t++) {
-    group.add(mesh(tapeGeo, matTape, 0, height * (0.22 + t * 0.22), 0));
+  // Joint rings along pole (three sections visible)
+  const jRingGeo = new THREE.CylinderGeometry(poleR * 2.0, poleR * 2.0, poleR * 0.6, 12);
+  for (let j = 0; j < 2; j++) {
+    group.add(mesh(jRingGeo, MAT.metalDark, 0, height * (0.3 + j * 0.3), 0));
   }
 
-  // Ground anchor foot disc
+  // Reflective tape rings — alternating white/accent
+  const tapeGeo = new THREE.CylinderGeometry(poleR * 2.2, poleR * 2.2, height * 0.04, 12);
+  const matTapeW = new THREE.MeshLambertMaterial({ color: 0xeeeeee, emissive: 0xffffff, emissiveIntensity: 0.2 });
+  const matTapeC = (seed % 2 === 0) ? MAT.gate : MAT.gateAlt;
+  for (let t = 0; t < 4; t++) {
+    group.add(mesh(tapeGeo, t % 2 === 0 ? matTapeW : matTapeC, 0, height * (0.15 + t * 0.17), 0));
+  }
+
+  // Ground anchor foot disc + sandbag weight block
   group.add(mesh(
-    new THREE.CylinderGeometry(poleR * 5.5, poleR * 6, poleR * 2, 12),
-    MAT.metalDark, 0, poleR, 0,
+    new THREE.CylinderGeometry(poleR * 6, poleR * 7, poleR * 2.2, 12),
+    MAT.metalDark, 0, poleR * 1.1, 0,
   ));
-  // Sandbag (squashed box at the base, reads as weight block)
   const sandbagMat = new THREE.MeshLambertMaterial({ color: 0x9e8e6a });
   group.add(mesh(
-    new THREE.BoxGeometry(poleR * 10, poleR * 4, poleR * 14),
-    sandbagMat, 0, poleR * 2, poleR * 4,
+    new THREE.BoxGeometry(poleR * 12, poleR * 5, poleR * 16),
+    sandbagMat, 0, poleR * 2.5, poleR * 5,
+  ));
+  // Sandbag tie string detail
+  group.add(mesh(
+    new THREE.BoxGeometry(poleR * 12.5, poleR * 1.2, poleR * 1.2),
+    MAT.metalDark, 0, poleR * 4.5, poleR * 5,
   ));
 
-  // Pick alternating colour
-  const bannerMat = (seed % 2 === 0) ? MAT.gate : MAT.gateAlt;
-  const bannerAccentMat = (seed % 2 === 0) ? MAT.gateAlt : MAT.gate;
+  // Colour pick — alternating per seed
+  const bannerColor = (seed % 2 === 0) ? 0xff6a00 : 0xffffff;
+  const accentColor = (seed % 2 === 0) ? 0xffffff : 0xff6a00;
+  const bannerMat = new THREE.MeshLambertMaterial({ color: bannerColor, side: THREE.DoubleSide });
+  const accentMat = new THREE.MeshLambertMaterial({ color: accentColor, side: THREE.DoubleSide });
 
   // Short horizontal arm at pole tip
-  const armLen = 0.22;
-  const armY = height - 0.04;
-  const arm = mesh(new THREE.CylinderGeometry(0.012, 0.012, armLen, 7), MAT.metalDark,
+  const armLen = 0.26;
+  const armY = height - 0.06;
+  const arm = mesh(new THREE.CylinderGeometry(0.014, 0.014, armLen, 8), MAT.metalDark,
     armLen / 2, armY, 0);
   arm.rotation.z = Math.PI / 2;
   group.add(arm);
 
-  // Snap clip at arm/pole junction
+  // Snap clip
   group.add(mesh(
-    new THREE.SphereGeometry(0.018, 7, 5),
+    new THREE.SphereGeometry(0.02, 7, 5),
     MAT.metalDark, 0, armY, 0,
   ));
 
-  // Stiff rectangular banner with fabric fold detail
-  const bannerW = range(rng, height * 0.22, height * 0.28);
-  const bannerH = bannerW * 0.55;
-  const bannerThick = 0.018;
+  // CLOTH PLANE banner with fabric ripple vertices
+  const bannerW = range(rng, height * 0.24, height * 0.30);
+  const bannerH = bannerW * 0.58;
   const bx = armLen * 0.5 + bannerW * 0.5;
   const by = armY - bannerH / 2;
 
-  // Main banner body
-  group.add(mesh(
-    new THREE.BoxGeometry(bannerW, bannerH, bannerThick),
-    bannerMat, bx, by, 0,
-  ));
+  const segsW = 8, segsH = 5;
+  const bGeo = new THREE.PlaneGeometry(bannerW, bannerH, segsW, segsH);
+  const bPos = bGeo.attributes.position;
+  for (let vi = 0; vi < bPos.count; vi++) {
+    const u = (bPos.getX(vi) + bannerW / 2) / bannerW; // 0 at hoist, 1 at fly
+    const v = (bPos.getY(vi) + bannerH / 2) / bannerH;
+    // Anchor at hoist (u≈0), billow increases toward fly edge
+    const ripple = Math.sin(u * Math.PI * 2.2 + 0.5) * 0.022 * bannerW * u;
+    const vertWave = Math.sin(v * Math.PI) * 0.012 * bannerH * u;
+    bPos.setZ(vi, ripple + vertWave);
+  }
+  bGeo.computeVertexNormals();
 
-  // Fold crease strip (darker accent along top edge of banner)
-  group.add(mesh(
-    new THREE.BoxGeometry(bannerW, bannerH * 0.12, bannerThick * 1.4),
-    bannerAccentMat, bx, by + bannerH / 2 - bannerH * 0.06, bannerThick * 0.2,
-  ));
+  const banner = new THREE.Mesh(bGeo, bannerMat);
+  banner.position.set(bx, by, 0);
+  group.add(banner);
 
-  // Diagonal stripe on banner face for visual punch
-  const stripeW = bannerW * 0.28;
-  const diag = mesh(
-    new THREE.BoxGeometry(stripeW, bannerH * 1.05, bannerThick * 1.6),
-    bannerAccentMat, bx - bannerW * 0.12, by, bannerThick * 0.5,
-  );
-  diag.rotation.z = 0.32;
-  group.add(diag);
+  // Contrasting accent stripe across upper portion of banner face
+  const stripeH = bannerH * 0.22;
+  const sGeo = new THREE.PlaneGeometry(bannerW * 0.9, stripeH, 4, 2);
+  const sPos = sGeo.attributes.position;
+  for (let vi = 0; vi < sPos.count; vi++) {
+    const u = (sPos.getX(vi) + bannerW * 0.45) / (bannerW * 0.9);
+    sPos.setZ(vi, Math.sin(u * Math.PI * 2.2 + 0.5) * 0.022 * bannerW * u + 0.006);
+  }
+  sGeo.computeVertexNormals();
+  const stripe = new THREE.Mesh(sGeo, accentMat);
+  stripe.position.set(bx, by + bannerH * 0.35, 0);
+  group.add(stripe);
 
-  // Guy-line anchors: two small eyelet rings at top corners of banner
-  const eyeGeo = new THREE.TorusGeometry(0.008, 0.003, 4, 8);
-  const matMetal = MAT.metalDark;
+  // Bottom hem roll (cylindrical rod sewn into flag hem — keeps flag taut)
+  const hemGeo = new THREE.CylinderGeometry(0.009, 0.009, bannerW, 8);
+  const hemRod = mesh(hemGeo, MAT.metalDark, bx, by - bannerH / 2, 0);
+  hemRod.rotation.z = Math.PI / 2;
+  group.add(hemRod);
+
+  // Guy-line eyelet rings at top corners of banner
+  const eyeGeo = new THREE.TorusGeometry(0.009, 0.004, 4, 8);
   for (const ex of [-1, 1]) {
-    const eye = mesh(eyeGeo, matMetal, bx + ex * bannerW * 0.44, by + bannerH * 0.45, 0);
+    const eye = mesh(eyeGeo, MAT.metalDark, bx + ex * bannerW * 0.44, by + bannerH * 0.46, 0);
     eye.rotation.x = Math.PI / 2;
     group.add(eye);
   }
@@ -609,47 +765,65 @@ export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
   const group = new THREE.Group();
   const colliders = [];
 
-  const legR = height * 0.085;
+  const legR = height * 0.088;
   const legX = span / 2 - legR;
 
   const legColor = rng() < 0.6 ? 0xff6a00 : 0xe6007e;
-  const matLeg   = new THREE.MeshLambertMaterial({ color: legColor });
-  const matBand  = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const matLeg    = new THREE.MeshLambertMaterial({ color: legColor });
+  const matBand   = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const matBanner = new THREE.MeshLambertMaterial({ color: 0xffd700, side: THREE.DoubleSide });
-  const matDark  = new THREE.MeshLambertMaterial({ color: 0x333333 });
-  const matLight = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff00, emissiveIntensity: 0.6 });
+  const matDark   = new THREE.MeshLambertMaterial({ color: 0x333333 });
+  const matLight  = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff00, emissiveIntensity: 0.9 });
 
-  // Inflatable legs — 5 colour bands with weld seam rings between bands
-  const bands = 5;
+  // Inflatable legs — plump segmented tubes with visible weld seam rings
+  const bands = 6;
   const bandH = height / bands;
   for (const xs of [-1, 1]) {
     for (let b = 0; b < bands; b++) {
       const mat = b % 2 === 0 ? matLeg : matBand;
+      // Slightly bulging mid-section on each band (inflatable look)
+      const bulge = b % 2 === 0 ? legR * 1.06 : legR;
       group.add(mesh(
-        new THREE.CylinderGeometry(legR, legR, bandH, 14),
+        new THREE.CylinderGeometry(bulge, legR, bandH, 16),
         mat, xs * legX, bandH * b + bandH / 2, 0,
       ));
-      // Weld seam ring between bands (slight radius proud)
+      // Weld seam ring at each junction
       if (b < bands - 1) {
         const seamY = bandH * (b + 1);
         const seam = mesh(
-          new THREE.TorusGeometry(legR * 1.02, legR * 0.07, 5, 14),
+          new THREE.TorusGeometry(legR * 1.04, legR * 0.09, 6, 16),
           matDark, xs * legX, seamY, 0,
         );
         seam.rotation.x = Math.PI / 2;
         group.add(seam);
       }
     }
-    // Ground anchor foot disc
+
+    // Heavy ground base disc + anchor chain eyes
     group.add(mesh(
-      new THREE.CylinderGeometry(legR * 1.35, legR * 1.5, legR * 0.6, 14),
-      matDark, xs * legX, legR * 0.3, 0,
+      new THREE.CylinderGeometry(legR * 1.6, legR * 1.8, legR * 0.8, 16),
+      matDark, xs * legX, legR * 0.4, 0,
     ));
-    // Top tie-off nub at crown
+    // Ground anchor bolts (3 bolts in triangular pattern)
+    const anchorGeo = new THREE.CylinderGeometry(legR * 0.3, legR * 0.3, legR * 0.8, 6);
+    for (let ab = 0; ab < 3; ab++) {
+      const aa = ab * Math.PI * 2 / 3;
+      group.add(mesh(anchorGeo, matDark,
+        xs * legX + Math.cos(aa) * legR * 1.3,
+        legR * 0.4,
+        Math.sin(aa) * legR * 1.3,
+      ));
+    }
+
+    // Top tie-off nub and lanyard ring
     group.add(mesh(
-      new THREE.SphereGeometry(legR * 0.5, 8, 6),
+      new THREE.SphereGeometry(legR * 0.52, 10, 7),
       matDark, xs * legX, height, 0,
     ));
+    const lanyardGeo = new THREE.TorusGeometry(legR * 0.38, legR * 0.1, 4, 8);
+    const lanyard = mesh(lanyardGeo, matDark, xs * legX, height + legR * 0.4, 0);
+    lanyard.rotation.x = Math.PI / 2;
+    group.add(lanyard);
 
     // Leg collider
     colliders.push({
@@ -660,54 +834,73 @@ export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
     });
   }
 
-  // Semicircular arch crown — half torus
+  // Semicircular arch crown — half torus, plump and dramatic
   const archR = legX;
-  const tubeR = legR * 0.9;
-  const archGeo = new THREE.TorusGeometry(archR, tubeR, 12, 28, Math.PI);
+  const tubeR = legR * 1.05;
+  const archGeo = new THREE.TorusGeometry(archR, tubeR, 14, 32, Math.PI);
   const archMesh = new THREE.Mesh(archGeo, matLeg);
   archMesh.rotation.z = Math.PI;
   archMesh.position.set(0, height, 0);
   archMesh.castShadow = true;
   group.add(archMesh);
 
-  // Weld seam on arch (thin contrasting torus around the same arc)
-  const archSeamGeo = new THREE.TorusGeometry(archR, tubeR * 1.04, 6, 28, Math.PI * 0.08);
-  for (let s = 0; s < 5; s++) {
+  // Weld seam segments on arch
+  const archSeamGeo = new THREE.TorusGeometry(archR, tubeR * 1.05, 6, 8, Math.PI * 0.1);
+  for (let s = 0; s < 6; s++) {
     const sm = new THREE.Mesh(archSeamGeo, matDark);
-    sm.rotation.z = Math.PI - s * Math.PI / 5;
+    sm.rotation.z = Math.PI - s * Math.PI / 6;
     sm.position.set(0, height, 0);
     group.add(sm);
   }
 
-  // Sponsor logo strip on arch crown top (bright accent)
-  const logoStrip = new THREE.TorusGeometry(archR, tubeR * 0.3, 5, 14, Math.PI * 0.3);
+  // Sponsor logo strip on arch crown top (bright arc)
+  const logoStrip = new THREE.TorusGeometry(archR * 1.0, tubeR * 0.35, 6, 16, Math.PI * 0.32);
   const logo = new THREE.Mesh(logoStrip, matBand);
   logo.rotation.z = Math.PI + Math.PI / 2;
   logo.position.set(0, height, 0);
   group.add(logo);
 
-  // Accent LED lights along the arch underside
-  const ledGeo = new THREE.SphereGeometry(tubeR * 0.28, 5, 4);
-  const ledCount = 8;
+  // Dense LED strip along arch underside (12 LEDs)
+  const ledGeo = new THREE.SphereGeometry(tubeR * 0.32, 6, 4);
+  const ledCount = 12;
   for (let l = 0; l < ledCount; l++) {
     const angle = Math.PI * (l + 0.5) / ledCount;
     const lx = Math.cos(angle) * archR;
     const ly = Math.sin(angle) * archR;
-    group.add(mesh(ledGeo, matLight, -lx, height + ly, 0));
+    group.add(mesh(ledGeo, matLight, -lx, height + ly, -tubeR * 0.6));
   }
 
-  // Banner: flat ribbon just below arch crown
-  const bannerH = height * 0.18;
-  group.add(mesh(
-    new THREE.BoxGeometry(span - legR * 2, bannerH, 0.04),
-    matBanner, 0, height - bannerH / 2 - tubeR * 0.5, 0,
-  ));
+  // Fabric banner — cloth PLANE with ripple, spans full opening
+  // NOT just a flat box — subdivided plane with vertex displacement
+  const bannerH = height * 0.20;
+  const bannerW = span - legR * 2.5;
+  const bGeoSegsW = 10, bGeoSegsH = 4;
+  const bannerGeo = new THREE.PlaneGeometry(bannerW, bannerH, bGeoSegsW, bGeoSegsH);
+  const bPos = bannerGeo.attributes.position;
+  for (let vi = 0; vi < bPos.count; vi++) {
+    const u = (bPos.getX(vi) + bannerW / 2) / bannerW;
+    const v = (bPos.getY(vi) + bannerH / 2) / bannerH;
+    const bulge = Math.sin(u * Math.PI) * 0.035 * bannerH;
+    const ripple = Math.sin(u * Math.PI * 3.5) * 0.012 * bannerH;
+    const sag = (1 - Math.sin(v * Math.PI)) * 0.02 * bannerH;
+    bPos.setZ(vi, bulge + ripple + sag);
+  }
+  bannerGeo.computeVertexNormals();
+  const bannerMesh = new THREE.Mesh(bannerGeo, matBanner);
+  bannerMesh.position.set(0, height - bannerH / 2 - tubeR * 0.55, 0);
+  group.add(bannerMesh);
 
-  // Text-bar sub-strip on banner (contrasting darker band at bottom)
-  group.add(mesh(
-    new THREE.BoxGeometry(span - legR * 2, bannerH * 0.22, 0.05),
-    matDark, 0, height - bannerH - tubeR * 0.5 + bannerH * 0.11, 0,
-  ));
+  // Text bar sub-strip on banner (contrasting darker band at bottom of banner)
+  const subStripGeo = new THREE.PlaneGeometry(bannerW, bannerH * 0.24, 6, 1);
+  const subStrip = new THREE.Mesh(subStripGeo, matDark);
+  subStrip.position.set(0, height - bannerH - tubeR * 0.55 + bannerH * 0.12, 0.01);
+  group.add(subStrip);
+
+  // Banner top hem rod (keeps banner taut — reads as a rigid top rail)
+  const hemGeo = new THREE.CylinderGeometry(tubeR * 0.15, tubeR * 0.15, bannerW, 10);
+  const hem = mesh(hemGeo, matDark, 0, height - tubeR * 0.55, 0);
+  hem.rotation.z = Math.PI / 2;
+  group.add(hem);
 
   return { group, colliders };
 }
@@ -723,16 +916,16 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
   const group = new THREE.Group();
   const colliders = [];
 
-  const legR = 0.055;
-  const legSpread = height * 0.28;
+  const legR = 0.065;
+  const legSpread = height * 0.30;
   const lean = range(rng, 0.06, 0.12);
   const cx = gap / 2;
-  const barR = 0.04;
+  const barR = 0.048;
 
   const matLeg  = MAT.gate;
   const matBar  = MAT.gateAlt;
   const matFoot = MAT.metalDark;
-  const matLight = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff44, emissiveIntensity: 0.7 });
+  const matLight = new THREE.MeshLambertMaterial({ color: 0xffffcc, emissive: 0xffff44, emissiveIntensity: 0.9 });
 
   const addPylon = (xs) => {
     const apexX = xs * (cx - lean * height);
@@ -742,7 +935,7 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
     const fx = xs * cx, fz = -legSpread;
     const fl = Math.sqrt((apexX - fx) ** 2 + apexY ** 2 + (0 - fz) ** 2);
     const front = mesh(
-      new THREE.CylinderGeometry(legR * 0.9, legR, fl, 8),
+      new THREE.CylinderGeometry(legR * 0.85, legR * 1.1, fl, 10),
       matLeg, (apexX + fx) / 2, apexY / 2, (0 + fz) / 2,
     );
     front.lookAt(new THREE.Vector3(apexX, apexY, 0));
@@ -759,7 +952,7 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
     const bx = xs * cx, bz = legSpread;
     const bl = Math.sqrt((apexX - bx) ** 2 + apexY ** 2 + (0 - bz) ** 2);
     const back = mesh(
-      new THREE.CylinderGeometry(legR * 0.9, legR, bl, 8),
+      new THREE.CylinderGeometry(legR * 0.85, legR * 1.1, bl, 10),
       matLeg, (apexX + bx) / 2, apexY / 2, (0 + bz) / 2,
     );
     back.lookAt(new THREE.Vector3(apexX, apexY, 0));
@@ -772,32 +965,61 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
       radius: legR,
     });
 
-    // Foot base plates at each leg ground point
+    // Foot base plates at each leg ground point (large — connects firmly to ground)
     for (const [fbx, fbz] of [[fx, fz], [bx, bz]]) {
       group.add(mesh(
-        new THREE.CylinderGeometry(legR * 3.5, legR * 4, legR * 0.7, 8),
-        matFoot, fbx, legR * 0.35, fbz,
+        new THREE.CylinderGeometry(legR * 4.5, legR * 5, legR * 0.9, 10),
+        matFoot, fbx, legR * 0.45, fbz,
       ));
+      // Three anchor bolts on each foot
+      const abGeo = new THREE.CylinderGeometry(legR * 0.32, legR * 0.32, legR * 0.55, 6);
+      for (let ab = 0; ab < 3; ab++) {
+        const aa = ab * Math.PI * 2 / 3;
+        group.add(mesh(abGeo, matFoot,
+          fbx + Math.cos(aa) * legR * 3.2,
+          legR * 0.55,
+          fbz + Math.sin(aa) * legR * 3.2,
+        ));
+      }
     }
 
-    // Reflective collar stripes at 1/3 and 2/3 height on each leg
-    // (approximate mid-point of each leg cylinder)
+    // Reinforcing collar stripes at 1/3 and 2/3 of each leg
     const midFront = new THREE.Vector3((apexX + fx) / 2, apexY / 2, (0 + fz) / 2);
     const midBack  = new THREE.Vector3((apexX + bx) / 2, apexY / 2, (0 + bz) / 2);
+    const collarGeo = new THREE.CylinderGeometry(legR * 1.8, legR * 1.8, legR * 1.6, 10);
     for (const mpos of [midFront, midBack]) {
-      const col = mesh(
-        new THREE.CylinderGeometry(legR * 1.6, legR * 1.6, legR * 1.2, 8),
+      const col = mesh(collarGeo,
         new THREE.MeshLambertMaterial({ color: 0xffffff }),
         mpos.x, mpos.y, mpos.z,
       );
       group.add(col);
     }
 
-    // Apex beacon light (emissive sphere at A-frame tip)
+    // Diagonal cross-brace between front and back legs (X-brace for rigidity)
+    const braceLen = Math.sqrt((fz - bz) ** 2) * 0.6;
+    const brace1 = mesh(
+      new THREE.CylinderGeometry(legR * 0.45, legR * 0.45, braceLen, 8),
+      matFoot, xs * cx, height * 0.3, 0,
+    );
+    brace1.rotation.x = Math.PI / 4;
+    group.add(brace1);
+    const brace2 = mesh(
+      new THREE.CylinderGeometry(legR * 0.45, legR * 0.45, braceLen, 8),
+      matFoot, xs * cx, height * 0.3, 0,
+    );
+    brace2.rotation.x = -Math.PI / 4;
+    group.add(brace2);
+
+    // Apex beacon light — chunky emissive orb
     group.add(mesh(
-      new THREE.SphereGeometry(legR * 2, 7, 5),
+      new THREE.SphereGeometry(legR * 2.5, 8, 6),
       matLight, apexX, apexY, 0,
     ));
+    // Beacon ring
+    const beaconRingGeo = new THREE.TorusGeometry(legR * 2.0, legR * 0.4, 5, 10);
+    const beaconRing = mesh(beaconRingGeo, matFoot, apexX, apexY, 0);
+    beaconRing.rotation.x = Math.PI / 2;
+    group.add(beaconRing);
 
     return apexX;
   };
@@ -805,17 +1027,17 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
   const apexL = addPylon(-1);
   const apexR = addPylon(1);
 
-  // Top bar connecting apexes — with reflective stripe bands
+  // Top bar connecting apexes — prominent with alternating bands
   const barLen = apexR - apexL;
   const topBar = mesh(
-    new THREE.CylinderGeometry(barR, barR, barLen, 8),
+    new THREE.CylinderGeometry(barR * 1.1, barR * 1.1, barLen, 10),
     matBar, (apexL + apexR) / 2, height, 0,
   );
   topBar.rotation.z = Math.PI / 2;
   group.add(topBar);
 
-  // Three accent stripe bands on the top bar
-  const barBandGeo = new THREE.CylinderGeometry(barR * 1.35, barR * 1.35, barLen * 0.12, 8);
+  // Accent stripe bands on the top bar
+  const barBandGeo = new THREE.CylinderGeometry(barR * 1.5, barR * 1.5, barLen * 0.14, 10);
   const matBarBand = new THREE.MeshLambertMaterial({ color: 0xff6a00 });
   for (const ox of [-barLen * 0.3, 0, barLen * 0.3]) {
     const bb = mesh(barBandGeo, matBarBand, (apexL + apexR) / 2 + ox, height, 0);
@@ -839,6 +1061,7 @@ export function createPylonGate(seed = 1, { gap = 3, height = 3.5 } = {}) {
 // A number block at eye-level gives pilots a visual count tag.
 // Only the poles collide — the banner cloth is visual only (let drones punch
 // through fabric, never invisible walls).
+// Banner is a CLOTH PLANE with fabric ripple — not a flat box.
 export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -849,41 +1072,47 @@ export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {})
   const bannerCol = COLOURS[seed % COLOURS.length];
   const accentCol = COLOURS[(seed + 2) % COLOURS.length];
   const bannerMat = new THREE.MeshLambertMaterial({ color: bannerCol, side: THREE.DoubleSide });
-  const accentMat = new THREE.MeshLambertMaterial({ color: accentCol });
+  const accentMat = new THREE.MeshLambertMaterial({ color: accentCol, side: THREE.DoubleSide });
   const matDark   = MAT.metalDark;
 
-  const poleR = 0.05;
-  const poleH = height + 0.15;
+  const poleR = 0.055;
+  const poleH = height + 0.2;
 
-  // Upright poles — with ground anchor flanges and mounting brackets
+  // Upright poles — structural tube with visible stiffening ribs
   for (const xs of [-1, 1]) {
-    const lean = range(rng, -0.02, 0.02);
+    const lean = range(rng, -0.018, 0.018);
     const pole = mesh(
-      new THREE.CylinderGeometry(poleR * 0.85, poleR, poleH, 10),
+      new THREE.CylinderGeometry(poleR * 0.85, poleR * 1.05, poleH, 12),
       matDark, xs * width / 2, poleH / 2, 0,
     );
     pole.rotation.z = lean * xs;
     group.add(pole);
 
-    // Ground flange (anchor disc)
+    // Stiffening rings along the pole (3 collars)
+    const stiffGeo = new THREE.CylinderGeometry(poleR * 1.75, poleR * 1.75, poleR * 0.7, 12);
+    for (let sr = 0; sr < 3; sr++) {
+      group.add(mesh(stiffGeo, matDark, xs * width / 2, poleH * (0.22 + sr * 0.25), 0));
+    }
+
+    // Ground flange — wide disc that sits flush with ground
     group.add(mesh(
-      new THREE.CylinderGeometry(poleR * 3.5, poleR * 4, poleR * 0.9, 10),
-      matDark, xs * width / 2, poleR * 0.45, 0,
+      new THREE.CylinderGeometry(poleR * 4.5, poleR * 5, poleR * 1.1, 12),
+      matDark, xs * width / 2, poleR * 0.55, 0,
     ));
 
     // Anchor bolt heads (4 bolts around the flange)
-    const boltGeo = new THREE.CylinderGeometry(poleR * 0.4, poleR * 0.4, poleR * 0.6, 6);
+    const boltGeo = new THREE.CylinderGeometry(poleR * 0.42, poleR * 0.42, poleR * 0.7, 6);
     for (let b = 0; b < 4; b++) {
       const ba = b * Math.PI / 2 + Math.PI / 4;
-      const bx = xs * width / 2 + Math.cos(ba) * poleR * 2.8;
-      const bz = Math.sin(ba) * poleR * 2.8;
-      group.add(mesh(boltGeo, matDark, bx, poleR * 0.7, bz));
+      const bx = xs * width / 2 + Math.cos(ba) * poleR * 3.3;
+      const bz = Math.sin(ba) * poleR * 3.3;
+      group.add(mesh(boltGeo, matDark, bx, poleR * 0.85, bz));
     }
 
-    // Banner grip bracket near top (small box clamp)
+    // Banner grip bracket at top — L-bracket clamp
     group.add(mesh(
-      new THREE.BoxGeometry(poleR * 3.5, poleR * 2.5, poleR * 2),
-      matDark, xs * width / 2, height * 0.92, -poleR * 1.0,
+      new THREE.BoxGeometry(poleR * 4, poleR * 2.8, poleR * 2.2),
+      matDark, xs * width / 2, height * 0.93, -poleR * 1.1,
     ));
 
     colliders.push({
@@ -894,67 +1123,112 @@ export function createCheckpointBanner(seed = 1, { width = 2, height = 3 } = {})
     });
   }
 
-  // Top cross-bar with end caps
+  // Top cross-bar — heavy rectangular section
   group.add(mesh(
-    new THREE.BoxGeometry(width + poleR * 2, poleR * 1.6, poleR * 1.6),
-    matDark, 0, height + 0.1, 0,
+    new THREE.BoxGeometry(width + poleR * 2.5, poleR * 2.0, poleR * 2.0),
+    matDark, 0, height + 0.12, 0,
   ));
-  // Bar end caps
+  // Bar end caps — square block stops
   for (const xs of [-1, 1]) {
     group.add(mesh(
-      new THREE.BoxGeometry(poleR * 1.8, poleR * 2.2, poleR * 2.2),
-      matDark, xs * (width / 2 + poleR), height + 0.1, 0,
+      new THREE.BoxGeometry(poleR * 2.2, poleR * 2.8, poleR * 2.8),
+      matDark, xs * (width / 2 + poleR * 1.1), height + 0.12, 0,
     ));
   }
   colliders.push({
     type: 'box',
-    center: threeToPhys(0, height + 0.1, 0),
-    half: [width / 2 + poleR, poleR * 0.8, poleR * 0.8],
+    center: threeToPhys(0, height + 0.12, 0),
+    half: [width / 2 + poleR, poleR, poleR],
     yaw: 0,
   });
 
-  // Banner cloth — two-layer for depth: back panel slightly wider
-  const panelT = 0.015;
-  group.add(mesh(
-    new THREE.BoxGeometry(width - poleR * 2, height, panelT),
-    bannerMat, 0, height / 2, 0,
-  ));
+  // FABRIC banner — cloth plane with gentle ripple and sag
+  // NOT a flat box. Subdivided PlaneGeometry with vertex displacement.
+  const panelW = width - poleR * 1.8;
+  const panelH = height;
+  const pSegsW = 8, pSegsH = 6;
+  const panelGeo = new THREE.PlaneGeometry(panelW, panelH, pSegsW, pSegsH);
+  const pPos = panelGeo.attributes.position;
+  for (let vi = 0; vi < pPos.count; vi++) {
+    const u = (pPos.getX(vi) + panelW / 2) / panelW;
+    const v = (pPos.getY(vi) + panelH / 2) / panelH;
+    // Billow — more pronounced in the middle
+    const billow = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.04 * panelH;
+    // Horizontal ripple (fabric stretched across a frame sags slightly)
+    const hRipple = Math.sin(u * Math.PI * 4.5) * 0.008 * panelH;
+    // Vertical drape sag (top taut, bottom hangs slightly forward)
+    const vSag = (1 - v) * (1 - v) * 0.025 * panelH;
+    pPos.setZ(vi, billow + hRipple + vSag);
+  }
+  panelGeo.computeVertexNormals();
 
-  // Horizontal fold seam stripes on banner (3 bands across the flag)
-  const seamH = height * 0.06;
-  const seamMat = new THREE.MeshLambertMaterial({ color: bannerCol, emissive: bannerCol, emissiveIntensity: 0.12 });
+  const bannerMesh = new THREE.Mesh(panelGeo, bannerMat);
+  bannerMesh.position.set(0, height / 2, 0);
+  group.add(bannerMesh);
+
+  // Horizontal fold seam stripes (accent colour bands across flag — sewn panels)
+  const seamH = height * 0.065;
   for (let s = 0; s < 3; s++) {
-    const sy = height * (0.22 + s * 0.28);
-    group.add(mesh(
-      new THREE.BoxGeometry(width - poleR * 2 + 0.01, seamH, panelT * 1.5),
-      accentMat, 0, sy, panelT * 0.8,
-    ));
+    const sy = height * (0.2 + s * 0.28);
+    const seamGeo = new THREE.PlaneGeometry(panelW, seamH, 6, 1);
+    const sSP = seamGeo.attributes.position;
+    for (let vi = 0; vi < sSP.count; vi++) {
+      const u = (sSP.getX(vi) + panelW / 2) / panelW;
+      sSP.setZ(vi, Math.sin(u * Math.PI) * Math.sin((sy / panelH) * Math.PI) * 0.04 * panelH + 0.008);
+    }
+    seamGeo.computeVertexNormals();
+    const seam = new THREE.Mesh(seamGeo, accentMat);
+    seam.position.set(0, sy, 0);
+    group.add(seam);
   }
 
-  // Number block: contrasting accent rectangle in the lower third
-  const blockH = height * 0.28;
-  const blockW = width * 0.45;
+  // Number block: contrasting accent rectangle in lower third (number "frame")
+  const blockH = height * 0.30;
+  const blockW = width * 0.48;
+  const numGeo = new THREE.PlaneGeometry(blockW, blockH, 4, 3);
+  const nPos = numGeo.attributes.position;
+  const nY = blockH / 2 + height * 0.1;
+  for (let vi = 0; vi < nPos.count; vi++) {
+    const u = (nPos.getX(vi) + blockW / 2) / blockW;
+    const v = (nPos.getY(vi) + blockH / 2) / blockH;
+    const globalV = (nY - blockH / 2 + nPos.getY(vi) + blockH / 2) / panelH;
+    nPos.setZ(vi, Math.sin(u * Math.PI) * Math.sin(globalV * Math.PI) * 0.04 * panelH + 0.012);
+  }
+  numGeo.computeVertexNormals();
+  const numBlock = new THREE.Mesh(numGeo, accentMat);
+  numBlock.position.set(0, nY, 0);
+  group.add(numBlock);
+
+  // Border edge rail on accent block (thin dark outline box)
+  const railT = poleR * 0.65;
   group.add(mesh(
-    new THREE.BoxGeometry(blockW, blockH, panelT * 1.5),
-    accentMat, 0, blockH / 2 + height * 0.12, panelT,
+    new THREE.BoxGeometry(blockW + railT, railT * 1.2, 0.015),
+    matDark, 0, nY + blockH / 2, 0.014,
+  ));
+  group.add(mesh(
+    new THREE.BoxGeometry(blockW + railT, railT * 1.2, 0.015),
+    matDark, 0, nY - blockH / 2, 0.014,
+  ));
+  group.add(mesh(
+    new THREE.BoxGeometry(railT * 1.2, blockH + railT, 0.015),
+    matDark, -blockW / 2 - railT * 0.5, nY, 0.014,
+  ));
+  group.add(mesh(
+    new THREE.BoxGeometry(railT * 1.2, blockH + railT, 0.015),
+    matDark, blockW / 2 + railT * 0.5, nY, 0.014,
   ));
 
-  // Border edge rail on accent block (thin dark outline)
-  const railT = poleR * 0.6;
+  // Top accent bar (bright strip along top of banner)
   group.add(mesh(
-    new THREE.BoxGeometry(blockW + railT, railT, panelT * 2),
-    matDark, 0, blockH / 2 + height * 0.12 + blockH / 2, panelT,
-  ));
-  group.add(mesh(
-    new THREE.BoxGeometry(blockW + railT, railT, panelT * 2),
-    matDark, 0, blockH / 2 + height * 0.12 - blockH / 2, panelT,
+    new THREE.BoxGeometry(panelW, height * 0.085, 0.02),
+    accentMat, 0, height - height * 0.0425, 0.01,
   ));
 
-  // Top accent bar (bright contrasting strip along top of banner)
-  group.add(mesh(
-    new THREE.BoxGeometry(width - poleR * 2, height * 0.08, panelT * 2),
-    accentMat, 0, height - height * 0.04, panelT * 0.5,
-  ));
+  // Banner top hem rod (rod through sewn sleeve at top of banner)
+  const hemRodGeo = new THREE.CylinderGeometry(poleR * 0.4, poleR * 0.4, panelW, 8);
+  const hemRod = mesh(hemRodGeo, matDark, 0, height, 0);
+  hemRod.rotation.z = Math.PI / 2;
+  group.add(hemRod);
 
   return { group, colliders };
 }
