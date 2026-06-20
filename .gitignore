@@ -49,8 +49,10 @@ tools/filtersheet/artifacts/
 # Debug/verification screenshots dropped in the repo root (e.g. shadow checks)
 /*.png
 
-# Local Claude Code state (settings.local.json, locks, launch config, worktrees)
-# ...but DO track shared project skills under .claude/skills/
+# Local Claude Code state (settings.local.json, locks, worktrees, .DS_Store) stays
+# untracked — settings.local.json holds machine-absolute paths. But DO track the
+# shareable bits: project skills and the portable launch config.
 .claude/*
 !.claude/skills/
+!.claude/launch.json
 /*.jpeg

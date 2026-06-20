@@ -15,6 +15,21 @@ Reserved for the next autonomous feature loop (CEO/CTO autopilot — see
 
 ### Added
 
+- **Dev-loop tooling** (`scripts/`): `gate.sh` runs the whole green-gate as one
+  command (auto-detects Rust changes → adds full `cargo test` + WASM rebuild;
+  `--full`/`--quick`/`--no-e2e` flags); `watch.sh` + npm `test:watch`/`watch`
+  give tight inner-loop feedback; `npm run gate`/`gate:quick` expose the gate
+  from `frontend/`. See `scripts/README.md`.
+- **WASM-staleness pre-commit guard** (`scripts/check-wasm-fresh.sh`, installed
+  via `scripts/install-hooks.sh`): blocks committing Rust production code without
+  a rebuilt `rust/pkg/` (the frontend sees physics only through `pkg/`), while
+  auto-allowing test-only Rust edits. Leaves the Git LFS hooks untouched.
+- **Autotune Betaflight `.bbl` export** (`autotune --bbl PATH`): flies the tuned
+  config (roll→pitch→yaw on one continuous armed flight) and writes a Betaflight
+  blackbox log openable in Blackbox Explorer — the last gap in the headless
+  harness now that the codec is wired to the CLI. `--all-profiles` writes
+  `PATH.<profile>.bbl`.
+
 ### Changed
 
 ### Fixed
