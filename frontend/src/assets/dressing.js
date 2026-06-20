@@ -10,6 +10,9 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 // drum so every solid barrel deflects; stacked pair shares one taller capsule.
 export function createBarrels(seed = 1, { count = 5 } = {}) {
   const rng = makeRng(seed);
+  // Separate stream for cosmetic wear so adding dents never perturbs the
+  // primary rng that drives drum placement / colliders (keeps layout stable).
+  const wear = makeRng(seed ^ 0x9e3779b9);
   const group = new THREE.Group();
   const colliders = [];
 
@@ -93,6 +96,39 @@ export function createBarrels(seed = 1, { count = 5 } = {}) {
       matBand, x, groundY + 0.015, z,
     ));
 
+    // Dents — shallow inward-facing facets pressed into the body. Modelled as
+    // thin dark patches sitting just below the surface (DR*0.94 stays well
+    // inside the DR footprint) so the drum reads as battered, not pristine.
+    const dentMat = new THREE.MeshLambertMaterial({ color: rustColor });
+    const dentN = 1 + Math.floor(wear() * 3); // 1-3 dents per drum
+    for (let dn = 0; dn < dentN; dn++) {
+      const da = wear() * Math.PI * 2;
+      const dyFrac = range(wear, 0.22, 0.82);
+      const dent = mesh(
+        dent1Geo,
+        dentMat,
+        x + Math.cos(da) * DR * 0.18,
+        groundY + DH * dyFrac,
+        z + Math.sin(da) * DR * 0.18,
+      );
+      dent.scale.set(range(wear, 0.5, 0.85), range(wear, 0.6, 1.0), range(wear, 0.5, 0.85));
+      group.add(dent);
+    }
+
+    // Spilled/dribble grime streak running down from a bung on a few drums
+    if (wear() < 0.4) {
+      const sa = wear() * Math.PI * 2;
+      const streak = mesh(
+        new THREE.BoxGeometry(DR * 0.10, DH * range(wear, 0.3, 0.55), 0.004),
+        new THREE.MeshLambertMaterial({ color: 0x241008 }),
+        x + Math.cos(sa) * (DR + 0.002),
+        groundY + DH * 0.52,
+        z + Math.sin(sa) * (DR + 0.002),
+      );
+      streak.rotation.y = -sa;
+      group.add(streak);
+    }
+
     colliders.push({
       type: 'capsule',
       a: threeToPhys(x, groundY + DR * 0.15, z),
@@ -126,6 +162,9 @@ export function createPallets(seed = 1, { count = 4 } = {}) {
   const matRun  = MAT.bark;
   const matNail = MAT.metalDark;
   const matSap  = new THREE.MeshLambertMaterial({ color: 0x7a6040 }); // sapwood band
+  // Weathered greyed-out boards and a dirty scuff tone for worn pallets
+  const matGrey = new THREE.MeshLambertMaterial({ color: 0x8c8275 });
+  const matScuff = new THREE.MeshLambertMaterial({ color: 0x4a3a22 });
 
   const nailGeo  = new THREE.CylinderGeometry(0.006, 0.006, BOARD_T * 1.4, 5);
   const stackH   = count * PH;
@@ -146,11 +185,20 @@ export function createPallets(seed = 1, { count = 4 } = {}) {
     const topBoardW = (PW - 0.01 * 4) / topBoards;
     for (let b = 0; b < topBoards; b++) {
       const bx = -PW / 2 + topBoardW / 2 + b * (topBoardW + 0.01);
-      const boardMat = rng() < 0.25 ? matSap : matDeck; // occasional sapwood grain
+      // Per-board weathering: greyed, sapwood, or fresh deck colour
+      const wr = rng();
+      const boardMat = wr < 0.22 ? matGrey : wr < 0.45 ? matSap : matDeck;
       palletGrp.add(mesh(
         new THREE.BoxGeometry(topBoardW, BOARD_T, PD),
         boardMat, bx, PH - BOARD_T / 2, 0,
       ));
+      // Scuff/dirt scrape across an occasional board (thin recessed strip)
+      if (rng() < 0.3) {
+        palletGrp.add(mesh(
+          new THREE.BoxGeometry(topBoardW * 0.9, 0.003, PD * range(rng, 0.3, 0.7)),
+          matScuff, bx, PH + 0.001, range(rng, -PD * 0.2, PD * 0.2),
+        ));
+      }
       // Nail heads at intersections with runners (6 nails per board)
       for (let r = 0; r < 3; r++) {
         const nz = -PD * 0.36 + r * PD * 0.36;
@@ -259,6 +307,41 @@ export function createDumpster(seed = 1, _opts = {}) {
     matStripe, 0, bodyH * 0.5, -d / 2,
   ));
 
+  // Dents — shallow pressed-in panels on the side/front walls. Pushed inward
+  // (sit at wall surface, recessed look) so the silhouette never grows.
+  const rustMat = new THREE.MeshLambertMaterial({ color: isGreen ? 0x6a4a22 : 0x6a4128 });
+  const dentN = 2 + Math.floor(rng() * 3); // 2-4 dents
+  for (let dn = 0; dn < dentN; dn++) {
+    const face = Math.floor(rng() * 4);
+    const dw = w * range(rng, 0.12, 0.22);
+    const dh = bodyH * range(rng, 0.12, 0.22);
+    const dy = range(rng, bodyH * 0.25, bodyH * 0.8);
+    if (face < 2) {
+      const sz = face === 0 ? -1 : 1;
+      const dx = range(rng, -w * 0.35, w * 0.35);
+      group.add(mesh(
+        new THREE.BoxGeometry(dw, dh, 0.012),
+        rustMat, dx, dy, sz * (d / 2 - 0.012),
+      ));
+    } else {
+      const sx = face === 2 ? -1 : 1;
+      const dz = range(rng, -d * 0.3, d * 0.3);
+      group.add(mesh(
+        new THREE.BoxGeometry(0.012, dh, dw * 0.6),
+        rustMat, sx * (w / 2 - 0.012), dy, dz,
+      ));
+    }
+  }
+
+  // Rust bleed streaks weeping down from the top rim on a couple of spots
+  for (let s = 0; s < 2 + Math.floor(rng() * 2); s++) {
+    const sx = range(rng, -w * 0.4, w * 0.4);
+    group.add(mesh(
+      new THREE.BoxGeometry(w * 0.025, bodyH * range(rng, 0.25, 0.5), 0.004),
+      rustMat, sx, bodyH * 0.6, -(d / 2 + 0.001),
+    ));
+  }
+
   // Sloped lid — rotated box with slight forward tilt
   const lidGeo = new THREE.BoxGeometry(w - 0.04, lidH, d - 0.04);
   const lid = new THREE.Mesh(lidGeo, MAT.metal);
@@ -358,6 +441,13 @@ export function createBillboard(seed = 1, { width = 6, height = 3 } = {}) {
       matFlange, px, postH + postR * 1.2, -faceThick * 0.5,
     ));
 
+    // Rust weathering band low on the post (stays within postR footprint)
+    group.add(mesh(
+      new THREE.CylinderGeometry(postR + 0.004, postR * 1.15 + 0.004, postH * range(rng, 0.18, 0.32), 6),
+      new THREE.MeshLambertMaterial({ color: 0x6a4128 }),
+      px, postH * range(rng, 0.12, 0.22), 0,
+    ));
+
     colliders.push({
       type: 'capsule',
       a: threeToPhys(px, 0, 0),
@@ -399,6 +489,24 @@ export function createBillboard(seed = 1, { width = 6, height = 3 } = {}) {
     new THREE.BoxGeometry(width * 0.04, height, faceThick + 0.01),
     stripeMat, -width * 0.22, faceY, 0,
   ));
+
+  // Weathering on the ad face: a peeling/faded corner patch + a couple of
+  // grime drip streaks down the front so the panel reads as sun-bleached.
+  const grimeMat = new THREE.MeshLambertMaterial({ color: 0x6a6258 });
+  const fadeMat  = new THREE.MeshLambertMaterial({ color: 0xbfb8a8, transparent: true, opacity: 0.5 });
+  const peelX = (rng() < 0.5 ? -1 : 1) * width * 0.34;
+  const peelY = (rng() < 0.5 ? -1 : 1) * height * 0.3;
+  group.add(mesh(
+    new THREE.BoxGeometry(width * range(rng, 0.1, 0.2), height * range(rng, 0.15, 0.28), faceThick + 0.012),
+    fadeMat, peelX, faceY + peelY, 0,
+  ));
+  for (let s = 0; s < 2 + Math.floor(rng() * 2); s++) {
+    const sx = range(rng, -width * 0.42, width * 0.42);
+    group.add(mesh(
+      new THREE.BoxGeometry(width * 0.012, height * range(rng, 0.3, 0.6), faceThick + 0.013),
+      grimeMat, sx, faceY - height * 0.1, 0,
+    ));
+  }
 
   // Light rig frame: two arms above panel top (visual only)
   const rigGeo  = new THREE.BoxGeometry(width * 0.72, 0.06, 0.06);
@@ -519,6 +627,27 @@ export function createRoadSign(seed = 1, { height = 2.5 } = {}) {
     arrowMat, -panW * 0.08, panY, az,
   ));
 
+  // Weathering: faded rust spots on the panel face + a small dent, plus a
+  // grime streak down the post. Dent sits flush on the face (no footprint gain).
+  const rustSpot = new THREE.MeshLambertMaterial({ color: 0x7a4a2a });
+  for (let s = 0; s < 2 + Math.floor(rng() * 2); s++) {
+    const sx = range(rng, -panW * 0.4, panW * 0.4);
+    const sy = panY + range(rng, -panH * 0.35, panH * 0.35);
+    const sr = range(rng, 0.015, 0.04);
+    group.add(mesh(new THREE.SphereGeometry(sr, 5, 4), rustSpot, sx, sy, -(panD / 2 + 0.002)));
+  }
+  // Dimpled dent on the panel (shallow inset patch)
+  group.add(mesh(
+    new THREE.BoxGeometry(panW * range(rng, 0.1, 0.2), panH * range(rng, 0.1, 0.2), 0.008),
+    new THREE.MeshLambertMaterial({ color: 0x9a8e7a }),
+    range(rng, -panW * 0.25, panW * 0.25), panY + range(rng, -panH * 0.2, panH * 0.2), -(panD / 2 - 0.004),
+  ));
+  // Rust dribble on the post
+  group.add(mesh(
+    new THREE.CylinderGeometry(postR + 0.002, postR + 0.002, height * range(rng, 0.15, 0.3), 10),
+    rustSpot, 0, height * range(rng, 0.25, 0.5), 0,
+  ));
+
   // Reflective retro-dot band along the bottom border strip
   const dotGeo  = new THREE.SphereGeometry(0.012, 5, 4);
   const matRefl = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffcc, emissiveIntensity: 0.3 });
@@ -586,6 +715,21 @@ export function createBush(seed = 1, _opts = {}) {
     group.add(hi);
   }
 
+  // Dry/dead patches — a few brown clumps tucked among the green for a
+  // seasonal, weathered shrub. Kept within the satellite-blob spread.
+  const deadTones = [0x6e5a33, 0x7a6438, 0x5c4a2a];
+  const deadN = Math.floor(rng() * 3); // 0-2 dead clumps
+  for (let i = 0; i < deadN; i++) {
+    const a = rng() * Math.PI * 2;
+    const dd = baseR * range(rng, 0.3, 0.7);
+    const dr = baseR * range(rng, 0.18, 0.34);
+    const matDead = new THREE.MeshLambertMaterial({ color: deadTones[Math.floor(rng() * deadTones.length)] });
+    const dead = mesh(new THREE.IcosahedronGeometry(dr, 1), matDead,
+      Math.cos(a) * dd, baseY * range(rng, 0.85, 1.15), Math.sin(a) * dd);
+    dead.scale.y = range(rng, 0.5, 0.7);
+    group.add(dead);
+  }
+
   // Ground litter — small dark disc at base reads as shadow/leaf litter
   const litterMat = new THREE.MeshLambertMaterial({ color: 0x2a3a1a });
   group.add(mesh(
@@ -616,14 +760,25 @@ export function createPicnicTable(seed = 1, _opts = {}) {
   const matLeg   = MAT.bark;
   const matNail  = MAT.metalDark;
   const matGrain = new THREE.MeshLambertMaterial({ color: 0x7a5e38 }); // darker grain lines
+  const matWeathered = new THREE.MeshLambertMaterial({ color: 0x9a8d76 }); // sun-greyed plank
+  const matCrack = new THREE.MeshLambertMaterial({ color: 0x3a2c18 });    // crack/split line
 
   // Tabletop: five planks side-by-side (more realistic plank count)
   const plankCount = 5;
   const plankW = (tableW - 0.01 * (plankCount - 1)) / plankCount;
   for (let i = 0; i < plankCount; i++) {
     const px = -tableW / 2 + plankW / 2 + i * (plankW + 0.01);
-    const matP = rng() < 0.3 ? matGrain : matDeck;
+    const wr = rng();
+    const matP = wr < 0.25 ? matWeathered : wr < 0.5 ? matGrain : matDeck;
     group.add(mesh(new THREE.BoxGeometry(plankW, topT, tableL), matP, px, topH, 0));
+
+    // Weathering crack running along an occasional plank (thin recessed line)
+    if (rng() < 0.4) {
+      group.add(mesh(
+        new THREE.BoxGeometry(0.006, 0.002, tableL * range(rng, 0.4, 0.8)),
+        matCrack, px + range(rng, -plankW * 0.2, plankW * 0.2), topH + topT / 2 + 0.001, range(rng, -tableL * 0.15, tableL * 0.15),
+      ));
+    }
 
     // Nail heads at each leg crossing (two per plank end)
     const nGeo = new THREE.CylinderGeometry(0.007, 0.007, topT * 1.3, 5);
@@ -693,6 +848,8 @@ export function createPicnicTable(seed = 1, _opts = {}) {
 // poles, or course boundaries. count controls how many are placed.
 export function createTrafficCones(seed = 1, { count = 6 } = {}) {
   const rng = makeRng(seed);
+  // Independent wear stream so scuff marks don't shift cone placement/colliders.
+  const wear = makeRng(seed ^ 0x9e3779b9);
   const group = new THREE.Group();
   const colliders = [];
 
@@ -768,6 +925,24 @@ export function createTrafficCones(seed = 1, { count = 6 } = {}) {
       matOrange, 0, coneH + tipR * 0.3, 0,
     ));
 
+    // Scuff/tyre marks — dark smudge patches on the body where cones get
+    // clipped. Sit just outside the body surface but well within baseR.
+    const matScuff = new THREE.MeshLambertMaterial({ color: 0x3a2a1a });
+    const scuffN = Math.floor(wear() * 3); // 0-2 scuffs
+    for (let s = 0; s < scuffN; s++) {
+      const sa = wear() * Math.PI * 2;
+      const sFrac = range(wear, 0.15, 0.55);
+      const sR = bodyLo + (bodyHi - bodyLo) * sFrac;
+      const sy = baseH + bodyH * sFrac;
+      const scuff = mesh(
+        new THREE.BoxGeometry(sR * range(wear, 0.3, 0.6), bodyH * range(wear, 0.05, 0.12), 0.004),
+        matScuff,
+        Math.cos(sa) * (sR + 0.003), sy, Math.sin(sa) * (sR + 0.003),
+      );
+      scuff.rotation.y = -sa;
+      cone.add(scuff);
+    }
+
     cone.rotation.y = yaw;
     cone.rotation.z = tiltFwd; // slight topple
     cone.position.set(cx, 0, cz);
@@ -790,6 +965,8 @@ export function createTrafficCones(seed = 1, { count = 6 } = {}) {
 // Row runs along +x from the origin. count × spacing gives total run length.
 export function createBollards(seed = 1, { count = 5, spacing = 1.5 } = {}) {
   const rng = makeRng(seed);
+  // Independent wear stream so paint chips don't shift the per-bollard tilt.
+  const wear = makeRng(seed ^ 0x9e3779b9);
   const group = new THREE.Group();
   const colliders = [];
 
@@ -850,6 +1027,29 @@ export function createBollards(seed = 1, { count = 5, spacing = 1.5 } = {}) {
     );
     grooveTorus.rotation.x = Math.PI / 2;
     group.add(grooveTorus);
+
+    // Wear: paint chips/scuff smudges around the shaft + grime at the collar.
+    // Patches hug the r-radius surface so the footprint is unchanged.
+    const scuffMat = new THREE.MeshLambertMaterial({ color: 0x2a2622 });
+    const chipN = 1 + Math.floor(wear() * 3); // 1-3 chips
+    for (let c = 0; c < chipN; c++) {
+      const ca = wear() * Math.PI * 2;
+      const cy = range(wear, h * 0.15, h * 0.7);
+      const chip = mesh(
+        new THREE.BoxGeometry(r * range(wear, 0.18, 0.36), h * range(wear, 0.04, 0.1), 0.004),
+        scuffMat,
+        x + Math.cos(ca) * (r + 0.003), cy, Math.sin(ca) * (r + 0.003),
+      );
+      chip.rotation.x = tiltX;
+      chip.rotation.y = -ca;
+      group.add(chip);
+    }
+    // Rust/grime ring just above the base collar
+    group.add(mesh(
+      new THREE.CylinderGeometry(r * 1.06, r * 1.1, h * 0.06, 12),
+      new THREE.MeshLambertMaterial({ color: 0x4a3a28 }),
+      x, r * 0.85, 0,
+    ));
 
     colliders.push({
       type: 'capsule',
