@@ -42,6 +42,10 @@ function sanitizeEntry(raw) {
     mode: raw.mode,
     timestamp: Number.isFinite(raw.timestamp) ? raw.timestamp : 0,
     ...(Array.isArray(raw.ghost) ? { ghost: raw.ghost } : {}),
+    // Optional spec-class stamp (added by main.js at race finish). Preserved
+    // as-is; older entries that lack it are treated as "all classes" by
+    // filterBySpecClass() in spec-class.js.
+    ...(typeof raw.specClass === 'string' && raw.specClass ? { specClass: raw.specClass } : {}),
   };
 }
 
