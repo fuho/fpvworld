@@ -94,8 +94,20 @@ pub fn create_cinelog35_config() -> DroneConfig {
         total_mass_g: 490.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
-        // Ducted cinewhoop: draggy edge-on; top-down kept at the old scalar.
-        drag_areas_m2: Some([0.003, 0.003, 0.005]),
+        // Per-axis effective drag areas [edge-on x, edge-on y, axial/vertical z], m².
+        // Cd is folded in (model drag_coefficient = 1.0), so these are lumped Cd·A.
+        // z (axial/climb) calibrated from the real craft, NOT the old bare scalar:
+        //   top-down silhouette ≈ 0.0233 m² — MEASURED from a photogrammetry mesh of
+        //   the actual craft (203.55 mm square footprint, four ducts + frame; only 56%
+        //   of the box fills, the rest is the inter-duct gaps) — times an effective
+        //   axial Cd ≈ 2.6 (a climbing ducted quad adds recirculation + momentum drag
+        //   well beyond a simple bluff-body Cd) → ≈ 0.06 m². Full-throttle climb settles at
+        //   ~21.6 m/s, matching the sister-craft GPS envelope (6S 3.5" ducted whoops
+        //   top out well under their ~120-150 km/h horizontal speed; climb is lower
+        //   still). Was 0.005 → an unphysical 43.5 m/s (≈156 km/h) climb. Edge-on x/y
+        //   left untouched so horizontal speed/feel is unchanged; drag ∝ v² so hover
+        //   and punch-out are unaffected (only the high-speed top end is reined in).
+        drag_areas_m2: Some([0.003, 0.003, 0.06]),
         // FC stack + digital VTX.
         avionics_power_w: 6.0,
         // With real DRONES.md motor specs (9.081 N/motor, 0.1567 Ω) the
