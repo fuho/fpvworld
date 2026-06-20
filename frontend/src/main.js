@@ -75,6 +75,8 @@ import {
   RaceMode, CountdownTimer, createModeConfig,
   checkRaceFinish, computeSectors,
 } from './race-modes.js';
+// FEAT-5 pursuit elimination
+import { checkPursuitElimination, derivePace } from './pursuit.js';
 import {
   loadLeaderboard, saveLeaderboard, addLeaderboardEntry,
   getTopEntries, getPersonalBest,
@@ -236,6 +238,7 @@ let raceCourseTiers = null; // tiers from challenge course; null for non-challen
 let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
 let leaderboard = null;     // loaded lazily on first finish
 let racePbSplits = null;    // cumulative gate times from the current PB lap (for live sector deltas)
+let racePursuitPace = null; // FEAT-5: pace split array for ELIMINATION mode; null in other modes
 let playerProfile = null;   // career stats: best times + medals per drill / course
 let skyDome = null;        // procedural sky dome (vis epic)
 // Guard: fire first_flight coachmarks once per session when the drone first
@@ -711,6 +714,12 @@ async function main() {
     racePbSplits = (pbEntry && Array.isArray(pbEntry.splits) && pbEntry.splits.length > 0)
       ? pbEntry.splits.slice()
       : null;
+    // FEAT-5 pursuit elimination: build the pace once at arm time from the PB
+    // (or a synthetic fallback). Reset to null for non-elimination modes so the
+    // per-gate elimination check is a no-op unless the mode is ELIMINATION.
+    racePursuitPace = (modeConfig.mode === RaceMode.ELIMINATION)
+      ? derivePace(pbEntry, gates ? gates.length : 0)
+      : null;
     race.reset();
     raceFinished = false;
     raceGhostBuffer = null;
@@ -766,9 +775,10 @@ async function main() {
     raceCountdown = null;          // superseded by RaceStart's staging→tone→live
     const penaltySuffix = modeConfig.ruleset === RaceRuleset.PLUS_5S ? ' (+5s)' : '';
     const modeLabels = {
-      [RaceMode.TIME_TRIAL]: `Time Trial${penaltySuffix}`,
-      [RaceMode.N_LAPS]: `${modeConfig.laps}-Lap Race${penaltySuffix}`,
-      [RaceMode.GATE_RUSH]: `Gate Rush${penaltySuffix}`,
+      [RaceMode.TIME_TRIAL]:  `Time Trial${penaltySuffix}`,
+      [RaceMode.N_LAPS]:      `${modeConfig.laps}-Lap Race${penaltySuffix}`,
+      [RaceMode.GATE_RUSH]:   `Gate Rush${penaltySuffix}`,
+      [RaceMode.ELIMINATION]: `Elimination${penaltySuffix}`, // FEAT-5
     };
     setRaceModeLabel(modeLabels[modeConfig.mode] || modeConfig.mode);
   }
@@ -1145,6 +1155,43 @@ function _tickRace(activeState, activeConfig, now) {
       _endRaceStart();
     });
     raceFinished = true;
+  }
+
+  // FEAT-5 pursuit elimination: check per-gate pace deficit whenever a lap is
+  // live and the mode is ELIMINATION. The pace was built at arm time in _armRace.
+  // This block fires every frame but is effectively free: checkPursuitElimination
+  // bails early until snap.splits grows (i.e. at least one gate passed). When
+  // the pilot falls behind pace by more than ELIM_MARGIN_MS at any passed gate
+  // the run ends as a DNF mirroring the crash-DNF path above.
+  if (racePursuitPace && race.running && !race.isDnf && !raceFinished) {
+    const elimSnap = race.snapshot(now);
+    const elim = checkPursuitElimination(elimSnap, racePursuitPace);
+    if (elim) {
+      race.dnf();
+      flashBanner('race-dnf', elim.reason);
+      showFinishScreen({
+        lapMs: null,
+        isBest: false,
+        deltaMs: null,
+        mode: raceModeConfig.mode,
+        lapCount: race.lapCount,
+        leaderboard: [],
+        dnf: true,
+        dnfReason: elim.reason,
+        courseCtx: {
+          courseName: raceCourseName,
+          gates: race.gates ? race.gates.slice() : [],
+          modeConfig: { ...raceModeConfig },
+          tiers: raceCourseTiers,
+          theme: raceCourseTheme,
+        },
+      }, () => {
+        race.reset();
+        raceFinished = false;
+        _endRaceStart();
+      });
+      raceFinished = true;
+    }
   }
 
   // --- Race START gating (B1): staging → armed/hold → tone → live ---
