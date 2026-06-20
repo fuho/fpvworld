@@ -241,14 +241,34 @@ const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 /// velocity (not airspeed) to prevent wind turbulence from coupling into
 /// the PID-controlled hover equilibrium.  See Epic 3 decisions.
 ///
-/// First-guess: 2.0e-3 /(m/s) — pins H/T to the Leishman advance-ratio bound
-/// μ/2 ≈ 0.03 at a 15 m/s cruise (see UIUC cross-check below).  At cinelog35
-/// cruise this is a summed pitch-back torque on the order of 1% of the per-axis
-/// differential-thrust authority — a clear, felt nose-up when forward stick is
-/// released, NOT the ~0.003% the earlier 5e-9 absolute placeholder produced
-/// (imperceptible — failed the "measurable on the OSD horizon" accept
-/// criterion).  HELD for owner flight-test: halve toward 1e-3 if the pitch-back
-/// reads grabby, raise toward 3e-3 if it feels weak.
+/// Calibrated value: 2.0e-3 /(m/s) — pins H/T to the Leishman advance-ratio
+/// bound μ/2 ≈ 0.03 at a 15 m/s cruise (see UIUC cross-check below).  At
+/// cinelog35 cruise this is a summed pitch-back torque on the order of 1% of
+/// the per-axis differential-thrust authority — physically faithful, but NOT
+/// something a pilot feels (the rate PID + the 1.5 cm hub moment arm absorb it).
+/// This is the right value for realism; it is deliberately NOT a "feel" feature.
+///
+/// Closed-loop sweep (2026-06-20, native harness scratch/ch-sweep, nazgul5 +
+/// cinelog35, Angle mode, treatment-vs-C_H=0 twin over 8 pitch × 8 throttle).
+/// The hub force has three fates — only the first two survive the FC, and both
+/// are sub-perceptual at the calibrated value:
+///
+///   C_H     ×def   Δtop-speed   Δlean(ss)   Δrelease   note
+///   2e-3      1x      1.1 m/s       1.3°       0.6°     calibrated — imperceptible
+///   6e-3      3x      2.2 m/s       2.3°       1.7°     still below threshold
+///   2e-2     10x      5.2 m/s       5.5°       2.7°     threshold of "felt"
+///   6e-2     30x       11 m/s      12.5°       3.4°     clearly felt (mostly drag)
+///   2e-1    100x       17 m/s        14°       3.4°     heavy-handed
+///   6e-1+   300x+        —         45–160°    tumbles   UNSTABLE
+///
+/// Takeaways: (1) the dominant felt effect is forward DRAG (lower top end), not
+/// attitude — the release transient never exceeds ~3.4° before the craft goes
+/// unstable.  (2) To make pitch-back a deliberate game-feel cue you would run
+/// C_H ≈ 2e-2…6e-2 (10–30× past physical realism) and/or lengthen
+/// HUB_HEIGHT_ABOVE_COG_M to trade drag for pitch torque.  (3) The thrust-scaled
+/// form is fleet-consistent: nazgul5 and cinelog35 track within ~15%.  We keep
+/// the realistic 2e-3; raise only if a future blackbox pin or a game-feel
+/// decision calls for it.
 ///
 /// UIUC cross-check (2026-06-16, sprint/physics-calib):
 ///   Fit C_T(J) = 0.169 − 0.255·J + 0.079·J² (91 files, 1186 pts, Re ~5×10⁴).
