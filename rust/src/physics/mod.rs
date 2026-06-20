@@ -1,3 +1,4 @@
+pub mod aero;
 pub mod realistic;
 
 use std::rc::Rc;

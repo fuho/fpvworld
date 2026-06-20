@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use glam::{DQuat, DVec3};
 
+use super::aero::{self, AeroParams};
 use super::PhysicsEngine;
 use crate::battery::BatteryModel;
 use crate::blackbox::{BbFrame, Blackbox};
@@ -62,6 +63,10 @@ pub struct RealisticPhysics {
     /// yaw authority: steady state equals the prop drag torque, spin-up
     /// transients add the rotor-acceleration kick, braking goes negative.
     motor_reaction_nm: [f64; 4],
+    /// Tunable aerodynamic coefficients (hub force, translational lift,
+    /// propwash, VRS). Defaults reproduce the calibrated constants; held as a
+    /// struct so the whole surface is fittable by the headless tuner.
+    aero_params: AeroParams,
     /// Propwash noise source. Deliberately not the Imu's rng: gyro noise
     /// must stay reproducible for identical control history (same RPM sequence
     /// → same structured noise).  Since Epic 1 the Imu's structured noise IS
@@ -215,213 +220,9 @@ const EDGE_ON_AREA_FRACTION: f64 = 0.35;
 /// frame classes.
 const FRAME_HALF_HEIGHT_M: f64 = 0.02;
 
-// ── Translational-lift / hub-force constants (Epic 3) ──────────────────────
-//
-// Epic 6 (VRS) owns the axial-inflow / propwash section above (~202-220).
-// These constants govern only the in-plane hub force and translational-lift
-// boost; they do NOT overlap with VRS / propwash coefficients.
-//
-// All defaults are PLACEHOLDERS pending blackbox calibration with real
-// forward-flight pitch-trim and throttle-vs-speed data.
-
-/// Rotor in-plane hub-force coefficient — drag-per-thrust per unit in-plane
-/// speed (1 / (m/s)).
-///
-/// Physics: a translating rotor disc develops an in-plane H-force opposing
-/// its advance.  Lumped model per motor, scaled on the motor's own thrust so
-/// it is fleet-correct (see the application site for why an absolute Ω·v
-/// constant cannot be):
-///   H = -(C_H · thrust_i) · v_inplane_body
-/// so H/T ≈ C_H · v matches the Leishman advance-ratio bound (μ/2 ≈ 0.03 at a
-/// 15 m/s cruise → C_H ≈ 2e-3 /(m/s)).  Applied at the hub position
-/// (arm + height offset) so the moment arm produces the speed-dependent
-/// nose-up pitch-back torque naturally via the rigid-body solver.
-///
-/// Implementation note: `v_inplane_body` is derived from the craft's GROUND
-/// velocity (not airspeed) to prevent wind turbulence from coupling into
-/// the PID-controlled hover equilibrium.  See Epic 3 decisions.
-///
-/// Calibrated value: 2.0e-3 /(m/s) — pins H/T to the Leishman advance-ratio
-/// bound μ/2 ≈ 0.03 at a 15 m/s cruise (see UIUC cross-check below).  At
-/// cinelog35 cruise this is a summed pitch-back torque on the order of 1% of
-/// the per-axis differential-thrust authority — physically faithful, but NOT
-/// something a pilot feels (the rate PID + the 1.5 cm hub moment arm absorb it).
-/// This is the right value for realism; it is deliberately NOT a "feel" feature.
-///
-/// Closed-loop sweep (2026-06-20, native harness scratch/ch-sweep, nazgul5 +
-/// cinelog35, Angle mode, treatment-vs-C_H=0 twin over 8 pitch × 8 throttle).
-/// The hub force has three fates — only the first two survive the FC, and both
-/// are sub-perceptual at the calibrated value:
-///
-///   C_H     ×def   Δtop-speed   Δlean(ss)   Δrelease   note
-///   2e-3      1x      1.1 m/s       1.3°       0.6°     calibrated — imperceptible
-///   6e-3      3x      2.2 m/s       2.3°       1.7°     still below threshold
-///   2e-2     10x      5.2 m/s       5.5°       2.7°     threshold of "felt"
-///   6e-2     30x       11 m/s      12.5°       3.4°     clearly felt (mostly drag)
-///   2e-1    100x       17 m/s        14°       3.4°     heavy-handed
-///   6e-1+   300x+        —         45–160°    tumbles   UNSTABLE
-///
-/// Takeaways: (1) the dominant felt effect is forward DRAG (lower top end), not
-/// attitude — the release transient never exceeds ~3.4° before the craft goes
-/// unstable.  (2) To make pitch-back a deliberate game-feel cue you would run
-/// C_H ≈ 2e-2…6e-2 (10–30× past physical realism) and/or lengthen
-/// HUB_HEIGHT_ABOVE_COG_M to trade drag for pitch torque.  (3) The thrust-scaled
-/// form is fleet-consistent: nazgul5 and cinelog35 track within ~15%.  We keep
-/// the realistic 2e-3; raise only if a future blackbox pin or a game-feel
-/// decision calls for it.
-///
-/// UIUC cross-check (2026-06-16, sprint/physics-calib):
-///   Fit C_T(J) = 0.169 − 0.255·J + 0.079·J² (91 files, 1186 pts, Re ~5×10⁴).
-///   Leishman blade-element bound: H/T ≈ μ/2 ≈ 0.03 at J=0.19 (10 m/s cruise),
-///   i.e. C_H ≈ 0.03 / 15 ≈ 2e-3 /(m/s) at the cruise reference speed.
-///   Absolute value still wants forward-flight pitch-trim blackbox logs for a
-///   final pin; UIUC data validates the functional form only (Re mismatch:
-///   ~5×10⁴ vs ~2×10⁵).
-const C_H: f64 = 2.0e-3;
-
-/// Effective-translational-lift boost FRACTION coefficient (1 / (m/s)²).
-///
-/// A spinning disc translating horizontally sees undisturbed air instead of
-/// its own contracted wake, reducing induced-power penalty and giving a
-/// slight thrust increase ∝ v_h² (Glauert advance-ratio factor).
-///
-/// The boost is a fraction of EACH motor's own thrust (frac = K_TL · v_h²,
-/// capped at TL_MAX_FRAC), not an absolute force — see the application site.
-/// This keeps it fleet-correct: an absolute N/(m/s)² term sized for a 9 N
-/// cinelog35 motor would dwarf a 0.15 N whoop motor's thrust entirely.
-///
-/// TL is gated on omega_i ≥ TL_OMEGA_MIN so stopped motors on a
-/// crashed/sliding craft don't get a spurious lift boost.
-///
-/// First-guess: 7.0e-5 /(m/s)².  At 15 m/s the per-motor boost fraction is
-/// 7e-5 × 225 ≈ 1.6% of that motor's thrust — enough that an altitude-hold /
-/// throttle-trimmed pilot must ease the throttle as horizontal speed builds
-/// (the "throttle drops with speed" accept criterion), yet small.  The earlier
-/// 2e-5 absolute placeholder gave ~0.1% on a cinelog (imperceptible).  Zero at
-/// hover by construction.  HELD for owner flight-test alongside C_H.
-///
-/// UIUC cross-check (2026-06-16, sprint/physics-calib):
-///   C_T(J) shows expected monotonic decrease with J (shape validated).
-///   K_TL ∝ dC_T/dJ² — functional form validated by UIUC shape, but absolute
-///   scaling still wants matched-Re (Re ~2×10⁵) thrust-stand data for a final pin.
-const K_TL: f64 = 7.0e-5;
-
-/// Hard cap on the translational-lift boost fraction per motor. A spinning
-/// disc's induced-efficiency gain saturates; this also guarantees TL can never
-/// invert the throttle map or run away at extreme speeds.
-const TL_MAX_FRAC: f64 = 0.06;
-
-/// Motor speed threshold (rad/s) below which TL is suppressed.
-/// Below ~10 RPM (1 rad/s) the disc is stopped; no inflow efficiency gain.
-const TL_OMEGA_MIN: f64 = 1.0;
-
-/// Height of rotor hub above the CoG plane (m), used as the moment arm
-/// Z-offset for hub-force pitch-back torque.
-///
-/// Motor positions in our configs are in the XY plane through the CoG
-/// (arm.z = 0).  The actual disc sits HUB_HEIGHT_ABOVE_COG_M above that.
-/// Without this offset, `arm × h_body` collapses to a pure yaw torque
-/// (zero pitch/roll component) when h_body is in the XY plane.
-///
-/// Cross product with offset:
-///   (ax, ay, hz) × (hx, hy, 0) = (-hz·hy, hz·hx, ax·hy - ay·hx)
-/// The ±hz·h terms give the pitch-back (x) and roll components.
-///
-/// 0.015 m ≈ half the prop radius for a 1S whoop (40 mm diameter).
-/// A conservative placeholder; taller frames have a larger effective offset.
-const HUB_HEIGHT_ABOVE_COG_M: f64 = 0.015;
-
-// Propwash / vortex-ring-state: descending into the props' own wake makes
-// the disc inflow turbulent, felt as roll/pitch torque noise and thrust
-// flutter. Intensity ramps in over the onset..full descent-speed band when
-// the horizontal speed is too low to fly out of the wake.
-/// Descent speed (m/s along the thrust axis) where propwash starts. Above
-/// the onset of a normal landing approach: only proper drops wash out.
-const PROPWASH_ONSET_M_S: f64 = 3.0;
-/// Descent speed where propwash reaches full intensity.
-const PROPWASH_FULL_M_S: f64 = 8.0;
-/// Roll/pitch torque noise amplitude: intensity * weight * arm * this.
-/// Flight-tested down from 0.3: torque/inertia scales as 1/arm, so the
-/// original value tumbled small craft (whoop 157 deg/s, cinewhoop 113) on
-/// every descent; 0.12 keeps the burble felt without fighting the sticks.
-const PROPWASH_TORQUE_SCALE: f64 = 0.12;
-/// Peak per-motor thrust flutter fraction at full intensity.
-const PROPWASH_FLUTTER: f64 = 0.10;
-/// PT1 cutoff shaping the noise into a low-frequency burble.
-const PROPWASH_CUTOFF_HZ: f64 = 15.0;
-/// 5-inch freestyle reference disc loading, N/m^2 (650 g AUW on 4 5" discs):
-/// higher-loaded discs sit deeper in their own wake.
-const PROPWASH_REF_DISC_LOADING: f64 = 126.0;
-/// Per-engine noise seed; tests stay reproducible.
-const PROPWASH_SEED: u64 = 0x50524F50_57415348; // "PROPWASH"
 /// Per-engine wind/turbulence seed; independent of the gyro/propwash streams so
 /// turbulence is reproducible regardless of flight path.
 const WIND_SEED: u64 = 0x57494E44_47555354; // "WINDGUST"
-
-// ── Epic 6: Wayne Johnson VRS momentum-theory mean correction ───────────────
-//
-// In a steep axial descent the rotor recirculates its own wake (Vortex Ring
-// State). Actuator-disk / momentum theory breaks down in the descent range
-// 0 < |v_z| / v_h < 2, where v_h = sqrt(T / (2ρA)) is the hover induced
-// velocity.  Wayne Johnson (1980, "Helicopter Theory", §4-3) gives a cubic
-// polynomial fit to the mean THRUST coefficient ratio T_vrs/T_hover vs.
-// normalised descent speed λ = v_z/v_h.
-//
-// Polynomial form (λ < 0 = descent, λ = 0 = hover):
-//
-//   T_vrs / T_hover = C0 + C1·λ + C2·λ² + C3·λ³    for VRS_DEEP_LAMBDA < λ < 0
-//
-// At hover (λ = 0): ratio = C0 = 1.0 → no correction.
-// In VRS (λ ≈ -1): ratio < 1 → THRUST LOSS (the disc recirculates its own
-//   wake, unable to sustain a clean momentum jet; net thrust is reduced for
-//   the same motor RPM and power).
-//
-// Coefficient derivation: fit to Washizu (1966) / Wolkovitch (1972)
-// experimental data for the VRS descent region (see also Johnson 1994,
-// Figure 11.17). The polynomial must satisfy:
-//   (1) ratio(0) = 1.0           → C0 = 1.0
-//   (2) ratio'(0) = 0.0          → C1 = 0.0 (smooth tangent at hover)
-//   (3) peak loss ≈ 15% at λ=-1  → ratio(-1) ≈ 0.85
-//   (4) ratio(-2) ≈ 1.0          → recovery at windmill-brake boundary
-//
-// Solving (3) and (4) with C1=0, C0=1:
-//   0.85 = 1 + C2·1 + C3·(-1) = 1 + C2 - C3  → C2 - C3 = -0.15
-//   1.0  = 1 + C2·4 + C3·(-8)                → 4·C2 - 8·C3 = 0
-//   From 2nd: C2 = 2·C3.  Substitute: 2·C3 - C3 = C3 = -0.15.
-//   → C2 = -0.30, C3 = -0.15.
-//
-// This gives a maximum loss of ~15% at λ=-1 with smooth boundaries at 0
-// and -2.  All coefficients are PLACEHOLDERS pending calibration against
-// real flight-log data (FPV altitude drops with throttle hold, or
-// autopilot autorotation entries).
-
-/// Johnson polynomial constant term.  T_vrs/T_hover = 1.0 at λ=0 (hover).
-/// PLACEHOLDER: derived from two-point fit to VRS experimental data.
-const VRS_JW_C0: f64 = 1.0;
-/// Johnson polynomial first-order coefficient.
-/// Zero so the polynomial has a smooth tangent (no step) at λ=0 (hover).
-/// PLACEHOLDER.
-const VRS_JW_C1: f64 = 0.0;
-/// Johnson polynomial second-order coefficient.
-/// Controls the depth and width of the VRS thrust-loss trough.
-/// PLACEHOLDER: -0.30 gives ~15% peak loss at λ=-1 with recovery at λ=-2.
-const VRS_JW_C2: f64 = -0.30;
-/// Johnson polynomial third-order coefficient.
-/// Shapes the asymmetry of the VRS trough (skews toward deeper descent).
-/// PLACEHOLDER: -0.15 ensures ratio(-2)≈1.0 (windmill-brake boundary recovery).
-const VRS_JW_C3: f64 = -0.15;
-/// Normalised descent speed (v_z / v_h) at which the VRS window begins.
-/// Momentum theory starts to over-predict thrust below this threshold.
-/// Set to -0.15 so light climbs and near-hover descents are not affected.
-const VRS_ONSET_LAMBDA: f64 = -0.15;
-/// Normalised descent speed at the deep-VRS / autorotation boundary.
-/// Johnson's polynomial is valid in the range [VRS_DEEP_LAMBDA, 0].
-/// Below (more negative) the disc is in the windmill-brake state and
-/// momentum theory applies again; we blend back to 1.0 there.
-const VRS_DEEP_LAMBDA: f64 = -2.0;
-/// Cosine blend half-width in λ units at each edge of the VRS window.
-/// Prevents a step discontinuity where the Johnson correction activates.
-const VRS_BLEND_MARGIN: f64 = 0.15;
 
 impl RealisticPhysics {
     pub fn new(config: DroneConfig) -> Self {
@@ -486,9 +287,10 @@ impl RealisticPhysics {
             bb_looptime_us: 1000,
             thrust_sign: [1.0; 4],
             motor_reaction_nm: [0.0; 4],
-            propwash_rng: Rng::new(PROPWASH_SEED),
-            propwash_torque_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 2],
-            propwash_flutter_lp: [Pt1Filter::new(PROPWASH_CUTOFF_HZ); 4],
+            aero_params: AeroParams::default(),
+            propwash_rng: Rng::new(aero::PROPWASH_SEED),
+            propwash_torque_lp: [Pt1Filter::new(aero::PROPWASH_CUTOFF_HZ); 2],
+            propwash_flutter_lp: [Pt1Filter::new(aero::PROPWASH_CUTOFF_HZ); 4],
             propwash_torque: DVec3::ZERO,
             propwash_flutter: [1.0; 4],
             vrs_mean_factor: 1.0,
@@ -534,6 +336,7 @@ impl RealisticPhysics {
             bb_looptime_us: self.bb_looptime_us,
             thrust_sign: self.thrust_sign,
             motor_reaction_nm: self.motor_reaction_nm,
+            aero_params: self.aero_params,
             propwash_rng: self.propwash_rng.clone(),
             propwash_torque_lp: self.propwash_torque_lp,
             propwash_flutter_lp: self.propwash_flutter_lp,
@@ -1014,22 +817,23 @@ impl RealisticPhysics {
     /// makes steep descents feel "mushy"; the burble gives the asymmetric
     /// oscillation pilots have to fight with the sticks.
     fn update_propwash(&mut self, dt: f64) {
+        let p = self.aero_params;
         let up = self.state.orientation * DVec3::Z;
         let v = self.state.linear_velocity;
         let axial = v.dot(up); // negative = descending through the disc
         let horizontal = (v.x * v.x + v.y * v.y).sqrt();
 
         let mut intensity = 0.0;
-        if axial < -PROPWASH_ONSET_M_S && horizontal < 1.5 * axial.abs() {
-            intensity = ((-axial - PROPWASH_ONSET_M_S)
-                / (PROPWASH_FULL_M_S - PROPWASH_ONSET_M_S))
+        if axial < -p.propwash_onset_m_s && horizontal < 1.5 * axial.abs() {
+            intensity = ((-axial - p.propwash_onset_m_s)
+                / (p.propwash_full_m_s - p.propwash_onset_m_s))
                 .clamp(0.0, 1.0);
             // Higher disc loading sits deeper in its own wake.
             let weight = config::GRAVITY * self.config.total_mass_kg();
             let r = self.config.props.diameter_m * 0.5;
             let disc_area = self.config.motors.len() as f64 * std::f64::consts::PI * r * r;
             if disc_area > 1e-9 {
-                intensity *= (weight / disc_area / PROPWASH_REF_DISC_LOADING).min(2.0);
+                intensity *= (weight / disc_area / p.propwash_ref_disc_loading).min(2.0);
             }
         }
 
@@ -1039,7 +843,7 @@ impl RealisticPhysics {
             * config::GRAVITY
             * self.config.total_mass_kg()
             * self.config.frame.arm_length_m
-            * PROPWASH_TORQUE_SCALE;
+            * p.propwash_torque_scale;
         let nx = self.propwash_rng.next_symmetric();
         let ny = self.propwash_rng.next_symmetric();
         self.propwash_torque = DVec3::new(
@@ -1050,7 +854,7 @@ impl RealisticPhysics {
         for i in 0..4 {
             let n = self.propwash_rng.next_symmetric();
             self.propwash_flutter[i] =
-                1.0 + PROPWASH_FLUTTER * intensity * self.propwash_flutter_lp[i].apply(n, dt);
+                1.0 + p.propwash_flutter * intensity * self.propwash_flutter_lp[i].apply(n, dt);
         }
 
         // ── Epic 6: Wayne Johnson VRS mean thrust correction ─────────────────
@@ -1086,6 +890,7 @@ impl RealisticPhysics {
     /// (negative = descending through the disc).
     /// `horizontal` is the horizontal speed magnitude.
     fn compute_vrs_mean_factor(&self, axial_descent: f64, horizontal: f64) -> f64 {
+        let p = self.aero_params;
         // Only apply when descending and slow enough sideways to stay in own wake.
         if axial_descent >= 0.0 || horizontal >= 1.5 * axial_descent.abs() {
             return 1.0;
@@ -1106,7 +911,7 @@ impl RealisticPhysics {
         let lambda = axial_descent / v_h; // negative
 
         // Only apply in the VRS window.
-        if lambda >= VRS_ONSET_LAMBDA || lambda <= VRS_DEEP_LAMBDA {
+        if lambda >= p.vrs_onset_lambda || lambda <= p.vrs_deep_lambda {
             return 1.0;
         }
 
@@ -1116,10 +921,10 @@ impl RealisticPhysics {
         // At λ ≈ -1: ratio ≈ 0.85 (deep VRS, ~15% thrust loss).
         // At λ ≈ -2: ratio → 1.0 (windmill-brake state, momentum theory
         //             applicable again with the opposite sign convention).
-        let ratio = VRS_JW_C0
-            + VRS_JW_C1 * lambda
-            + VRS_JW_C2 * lambda * lambda
-            + VRS_JW_C3 * lambda * lambda * lambda;
+        let ratio = p.vrs_jw_c0
+            + p.vrs_jw_c1 * lambda
+            + p.vrs_jw_c2 * lambda * lambda
+            + p.vrs_jw_c3 * lambda * lambda * lambda;
 
         // The polynomial directly gives the thrust ratio T_vrs/T_hover.
         // Clamp to [0, 1]: we model thrust LOSS only, never gain, via this
@@ -1128,19 +933,19 @@ impl RealisticPhysics {
 
         // Smooth blend at the onset edge (λ → VRS_ONSET_LAMBDA from below)
         // and at the deep edge (λ → VRS_DEEP_LAMBDA from above).
-        // Uses a cosine ramp over VRS_BLEND_MARGIN in λ so there is no
+        // Uses a cosine ramp over p.vrs_blend_margin in λ so there is no
         // discontinuity in thrust as the craft enters or exits VRS.
-        let onset_blend = if lambda > VRS_ONSET_LAMBDA - VRS_BLEND_MARGIN {
+        let onset_blend = if lambda > p.vrs_onset_lambda - p.vrs_blend_margin {
             // λ is within blend margin of the onset edge.
-            let t = (VRS_ONSET_LAMBDA - lambda) / VRS_BLEND_MARGIN; // 0→1 as λ moves into VRS
+            let t = (p.vrs_onset_lambda - lambda) / p.vrs_blend_margin; // 0→1 as λ moves into VRS
             let t = t.clamp(0.0, 1.0);
             0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-in
         } else {
             1.0
         };
-        let deep_blend = if lambda < VRS_DEEP_LAMBDA + VRS_BLEND_MARGIN {
+        let deep_blend = if lambda < p.vrs_deep_lambda + p.vrs_blend_margin {
             // λ is within blend margin of the deep edge.
-            let t = (lambda - VRS_DEEP_LAMBDA) / VRS_BLEND_MARGIN; // 0→1 as λ moves toward onset
+            let t = (lambda - p.vrs_deep_lambda) / p.vrs_blend_margin; // 0→1 as λ moves toward onset
             let t = t.clamp(0.0, 1.0);
             0.5 * (1.0 - (std::f64::consts::PI * t).cos()) // cosine fade-out from deep side
         } else {
@@ -1256,6 +1061,7 @@ impl RealisticPhysics {
         //
         // NOTE for Epic 6 merger: this block reads linear_velocity and per-
         // motor RPM.  VRS / axial-inflow edits remain in update_propwash.
+        let p = self.aero_params;
         let v_ground_body = self.state.orientation.inverse() * self.state.linear_velocity;
         // In-plane (disc) components: x=right, y=forward; axial (z) excluded
         // to avoid double-counting with existing axial-inflow unloading.
@@ -1281,7 +1087,7 @@ impl RealisticPhysics {
             // Zero at hover (v_inplane = 0); finite everywhere (no division).
             // thrust_sign NOT applied: a reversed rotor still develops hub
             // force in the same sense (H-force ≠ thrust direction).
-            let h_body = -C_H * motor.thrust * v_inplane_body;
+            let h_body = -p.c_h * motor.thrust * v_inplane_body;
 
             // Accumulate hub force in world frame for the linear equation.
             hub_force_world += self.state.orientation * h_body;
@@ -1295,7 +1101,7 @@ impl RealisticPhysics {
             let arm = DVec3::new(
                 motor_config.position.x,
                 motor_config.position.y,
-                HUB_HEIGHT_ABOVE_COG_M,
+                p.hub_height_above_cog_m,
             );
             torque += arm.cross(h_body);
 
@@ -1308,8 +1114,8 @@ impl RealisticPhysics {
             // motor both gain the same ~1.5% at cruise rather than the whoop
             // being swamped by an absolute term sized for the bigger craft.
             // Capped at TL_MAX_FRAC so it can never invert the throttle map.
-            if omega_i >= TL_OMEGA_MIN {
-                let frac = (K_TL * v_h_sq).min(TL_MAX_FRAC);
+            if omega_i >= p.tl_omega_min {
+                let frac = (p.k_tl * v_h_sq).min(p.tl_max_frac);
                 tl_thrust += frac * motor.thrust * sign;
             }
         }
@@ -1592,7 +1398,7 @@ impl PhysicsEngine for RealisticPhysics {
         }
         self.motor_reaction_nm = [0.0; 4];
         // Re-seed so a reset flight replays the same propwash.
-        self.propwash_rng = Rng::new(PROPWASH_SEED);
+        self.propwash_rng = Rng::new(aero::PROPWASH_SEED);
         for f in &mut self.propwash_torque_lp {
             f.reset();
         }
