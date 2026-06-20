@@ -9,7 +9,7 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 export const LAKE_MAT = new THREE.MeshLambertMaterial({
   color: 0x2e6f9e,
   transparent: true,
-  opacity: 0.82,
+  opacity: 0.85,
   polygonOffset: true,
   polygonOffsetFactor: -1,
   polygonOffsetUnits: -1,
@@ -25,8 +25,8 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
   const trunkR = h * range(rng, 0.028, 0.038);
   const group = new THREE.Group();
 
-  // Trunk: 5 tapered segments with a slight random lean to fake a curved trunk.
-  const segs = 5;
+  // Trunk: 7 tapered segments with a slight random lean to fake a curved trunk.
+  const segs = 7;
   const leanX = range(rng, -0.18, 0.18); // total lean at crown (m per m of height)
   const leanZ = range(rng, -0.12, 0.12);
   let pY = 0;
@@ -34,13 +34,16 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
     const f0 = i / segs;
     const f1 = (i + 1) / segs;
     const segH = h * (f1 - f0);
-    const r0 = trunkR * (1 - f0 * 0.4);
-    const r1 = trunkR * (1 - f1 * 0.4);
+    const r0 = trunkR * (1 - f0 * 0.42);
+    const r1 = trunkR * (1 - f1 * 0.42);
     const cxBot = h * f0 * leanX;
     const czBot = h * f0 * leanZ;
     const cxTop = h * f1 * leanX;
     const czTop = h * f1 * leanZ;
-    const seg = mesh(new THREE.CylinderGeometry(r1, r0, segH, 7), MAT.bark,
+    // Alternate slightly between two bark tones for ring-scar detail
+    const barkColor = i % 2 === 0 ? 0x6b4a2f : 0x7a5535;
+    const barkMat = new THREE.MeshLambertMaterial({ color: barkColor });
+    const seg = mesh(new THREE.CylinderGeometry(r1, r0, segH, 8), barkMat,
       (cxBot + cxTop) / 2, pY + segH / 2, (czBot + czTop) / 2);
     // Tilt each segment to align with the lean direction.
     seg.rotation.x = Math.atan2((czTop - czBot), segH);
@@ -55,15 +58,18 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
   const crownZ = h * leanZ;
 
   // Frond fan: flat elongated cones drooping outward from the crown.
-  const frondCount = 7 + Math.floor(rng() * 5); // 7–11
-  const frondLen = h * range(rng, 0.45, 0.6);
-  const frondR = frondLen * 0.065;
+  // More fronds, plus a midrib detail strip on each.
+  const frondCount = 9 + Math.floor(rng() * 5); // 9–13
+  const frondLen = h * range(rng, 0.48, 0.62);
+  const frondR = frondLen * 0.070;
+  const midribMat = new THREE.MeshLambertMaterial({ color: 0x2a5a1e });
   for (let i = 0; i < frondCount; i++) {
     const angle = (i / frondCount) * Math.PI * 2 + rng() * 0.4;
-    const droop = range(rng, 0.28, 0.52); // downward tilt as fraction of horizontal
+    const droop = range(rng, 0.28, 0.55); // downward tilt
+    const frondMat = rng() < 0.65 ? MAT.leaf : MAT.leafDark;
     const frond = mesh(
-      new THREE.ConeGeometry(frondR, frondLen, 5, 1),
-      rng() < 0.7 ? MAT.leaf : MAT.leafDark,
+      new THREE.ConeGeometry(frondR, frondLen, 6, 2),
+      frondMat,
       crownX + Math.cos(angle) * frondLen * 0.5,
       crownY - droop * frondLen * 0.5,
       crownZ + Math.sin(angle) * frondLen * 0.5,
@@ -72,6 +78,34 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
     frond.rotation.z = -(Math.PI / 2 - Math.atan(droop));
     frond.rotation.y = -angle;
     group.add(frond);
+
+    // Midrib — thin dark strip along the frond centreline
+    const midrib = mesh(
+      new THREE.CylinderGeometry(frondR * 0.08, frondR * 0.08, frondLen * 0.90, 4),
+      midribMat,
+      crownX + Math.cos(angle) * frondLen * 0.5,
+      crownY - droop * frondLen * 0.5,
+      crownZ + Math.sin(angle) * frondLen * 0.5,
+    );
+    midrib.rotation.z = -(Math.PI / 2 - Math.atan(droop));
+    midrib.rotation.y = -angle;
+    group.add(midrib);
+  }
+
+  // Coconut cluster at the crown base — 2–4 spheres nestled among frond bases
+  const coconutCount = 2 + Math.floor(rng() * 3);
+  const coconutMat = new THREE.MeshLambertMaterial({ color: 0x4a3018 });
+  for (let c = 0; c < coconutCount; c++) {
+    const ca = rng() * Math.PI * 2;
+    const cd = trunkR * range(rng, 0.8, 1.4);
+    const coconut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 6), coconutMat);
+    coconut.position.set(
+      crownX + Math.cos(ca) * cd,
+      crownY - 0.12,
+      crownZ + Math.sin(ca) * cd,
+    );
+    coconut.castShadow = true;
+    group.add(coconut);
   }
 
   // Trunk capsule only — fronds fly-through by design.
@@ -101,12 +135,19 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
   const pileBottom = -2.0; // reach into the water/seabed
   const pileH  = pileTop - pileBottom;
 
-  // Deck planks — one wide slab tinted weathered wood.
+  // Deck planks — individual plank geometry for visible seams
   const deckMat = new THREE.MeshLambertMaterial({ color: 0x7a5c3a });
-  group.add(mesh(
-    new THREE.BoxGeometry(width, deckT, length),
-    deckMat, 0, deckY - deckT / 2, 0,
-  ));
+  const plankDarkMat = new THREE.MeshLambertMaterial({ color: 0x62492d });
+  const plankCount = Math.round(length / 0.28);
+  const plankW = length / plankCount;
+  for (let p = 0; p < plankCount; p++) {
+    const pz = -length / 2 + (p + 0.5) * plankW;
+    const pm = p % 3 === 0 ? plankDarkMat : deckMat;
+    group.add(mesh(
+      new THREE.BoxGeometry(width - 0.04, deckT, plankW - 0.025),
+      pm, 0, deckY - deckT / 2, pz,
+    ));
+  }
 
   // Longitudinal stringers underneath the deck.
   for (const xs of [-1, 1]) {
@@ -116,20 +157,74 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
     ));
   }
 
+  // Deck edge cap boards — long thin strips along the sides for a finished look
+  for (const xs of [-1, 1]) {
+    group.add(mesh(
+      new THREE.BoxGeometry(0.07, deckT + 0.04, length),
+      plankDarkMat, xs * width / 2, deckY - deckT / 2, 0,
+    ));
+  }
+
   // Stilts: pairs at each end + one pair mid-span.
   const pileZs = [-length / 2 + 0.4, 0, length / 2 - 0.4];
   for (const pz of pileZs) {
     for (const px of [-width / 2 + 0.15, width / 2 - 0.15]) {
       // Slight random lean for character.
-      const lean = range(rng, -0.04, 0.04);
+      const lean = range(rng, -0.05, 0.05);
       const p = mesh(
-        new THREE.CylinderGeometry(pileR * 0.8, pileR, pileH, 8),
+        new THREE.CylinderGeometry(pileR * 0.75, pileR, pileH, 8),
         MAT.bark, px, pileBottom + pileH / 2, pz,
       );
       p.rotation.z = lean;
       group.add(p);
     }
+    // Cross-brace between each pile pair
+    const braceLen = width - 0.3;
+    group.add(mesh(
+      new THREE.BoxGeometry(braceLen, 0.08, 0.07),
+      MAT.wood, 0, -0.8, pz,
+    ));
   }
+
+  // Deck cleats — small stubby bollards near the end and sides
+  const cleatMat = new THREE.MeshLambertMaterial({ color: 0x4a4040 });
+  const cleatPositions = [
+    [-width / 2 + 0.25, length / 2 - 0.5],
+    [ width / 2 - 0.25, length / 2 - 0.5],
+    [-width / 2 + 0.25, -length / 2 + 0.5],
+    [ width / 2 - 0.25, -length / 2 + 0.5],
+  ];
+  for (const [cx, cz] of cleatPositions) {
+    group.add(mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.18, 6), cleatMat,
+      cx, deckY + 0.09, cz));
+    // T-bar cap on each cleat
+    group.add(mesh(new THREE.BoxGeometry(0.20, 0.055, 0.06), cleatMat,
+      cx, deckY + 0.20, cz));
+  }
+
+  // Fender tyres — dark rubber discs hanging off the side edge
+  const tyreMat = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+  for (let f = 0; f < 3; f++) {
+    const fz = -length / 2 + (f + 0.5) * (length / 3);
+    const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.06, 6, 10), tyreMat);
+    tyre.rotation.y = Math.PI / 2;
+    tyre.position.set(-width / 2 - 0.10, deckY - 0.30, fz);
+    tyre.castShadow = true;
+    group.add(tyre);
+  }
+
+  // Mooring buoy floating alongside
+  const buoyMat = new THREE.MeshLambertMaterial({ color: 0xdd3322 });
+  const buoyWhite = new THREE.MeshLambertMaterial({ color: 0xeeeeee });
+  const buoy = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 7), buoyMat);
+  buoy.position.set(width / 2 + 0.6, 0.08, -length * 0.3);
+  buoy.castShadow = true;
+  group.add(buoy);
+  // White stripe on the buoy
+  const buoyBand = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 6, 10), buoyWhite);
+  buoyBand.position.copy(buoy.position);
+  buoyBand.rotation.x = Math.PI / 2;
+  group.add(buoyBand);
 
   // Deck collider (solid walking/landing surface).
   colliders.push({
@@ -176,40 +271,88 @@ export function createSmallBoat(seed = 1, _opts = {}) {
   const hullMat = new THREE.MeshLambertMaterial({
     color: hullColors[(seed ^ (seed >>> 2)) % hullColors.length],
   });
+  const bootTopColors = [0x3a6090, 0x884422, 0x336644, 0x554422];
+  const bootMat = new THREE.MeshLambertMaterial({
+    color: bootTopColors[(seed ^ (seed >>> 3)) % bootTopColors.length],
+  });
 
   // Bottom slab — narrower than max beam, simulates rounded bilge
   const botW = bm * 0.55;
   group.add(mesh(new THREE.BoxGeometry(botW, hullH * 0.45, len * 0.82), hullMat,
     0, hullH * 0.22, 0));
 
+  // Boot-top stripe — a contrasting colour band at the waterline
+  group.add(mesh(new THREE.BoxGeometry(bm + 0.01, hullH * 0.12, len * 0.86), bootMat,
+    0, hullH * 0.50, 0));
+
   // Mid hull strake widens to full beam
   group.add(mesh(new THREE.BoxGeometry(bm, hullH * 0.5, len * 0.90), hullMat,
     0, hullH * 0.62, 0));
 
-  // Gunwale cap — thin flat rim proud of the top
-  const gunwaleMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f }); // dark wood trim
-  group.add(mesh(new THREE.BoxGeometry(bm + 0.06, 0.06, len * 0.92), gunwaleMat,
-    0, hullH + 0.03, 0));
+  // Gunwale cap — thin flat rim proud of the top, teak-toned wood
+  const gunwaleMat = new THREE.MeshLambertMaterial({ color: 0x7a5030 }); // varnished teak
+  group.add(mesh(new THREE.BoxGeometry(bm + 0.06, 0.07, len * 0.92), gunwaleMat,
+    0, hullH + 0.035, 0));
 
   // Interior floor (visible if viewed from above)
   const floorMat = MAT.wood;
   group.add(mesh(new THREE.BoxGeometry(botW - 0.1, 0.04, len * 0.78), floorMat,
     0, 0.06, 0));
 
+  // Floorboards — individual plank detail visible from above
+  const plankCount2 = 5;
+  const plankMat2 = new THREE.MeshLambertMaterial({ color: 0x6a4828 });
+  for (let p = 0; p < plankCount2; p++) {
+    const px = (p / plankCount2 - 0.4) * (botW - 0.15);
+    group.add(mesh(
+      new THREE.BoxGeometry((botW - 0.18) / plankCount2 * 0.88, 0.06, len * 0.72),
+      plankMat2, px, 0.07, 0,
+    ));
+  }
+
   // Thwarts (2–3 rowing seats spanning the beam)
   const thwartCount = 2 + Math.floor(rng() * 2);
   const thwartSpan = len * 0.55;
   for (let i = 0; i < thwartCount; i++) {
     const tz = -thwartSpan / 2 + (i + 0.5) * (thwartSpan / thwartCount);
-    group.add(mesh(new THREE.BoxGeometry(bm * 0.82, 0.05, 0.18), floorMat,
+    group.add(mesh(new THREE.BoxGeometry(bm * 0.82, 0.06, 0.20), floorMat,
       0, hullH * 0.72, tz));
+    // Thwart support knees — small vertical brackets at the gunwale
+    for (const xs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.06, hullH * 0.22, 0.06), gunwaleMat,
+        xs * bm * 0.38, hullH * 0.60, tz));
+    }
   }
 
-  // Bow post and stern post (small upright stubs)
-  for (const zs of [-1, 1]) {
-    group.add(mesh(new THREE.CylinderGeometry(0.04, 0.06, hullH * 0.35, 6), gunwaleMat,
-      0, hullH + 0.04, zs * (len * 0.46)));
+  // Bow stem post and stern transom — more pronounced uprights
+  const stemH = hullH * 0.45;
+  for (const [zs, sx] of [[-1, 0], [1, 0]]) {
+    group.add(mesh(new THREE.CylinderGeometry(0.045, 0.065, stemH, 6), gunwaleMat,
+      sx, hullH + stemH / 2 - 0.02, zs * (len * 0.46)));
   }
+
+  // Bow eye — small metal ring at the front stem
+  const bowEyeMat = new THREE.MeshLambertMaterial({ color: 0x888888 });
+  const bowEye = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 5, 8), bowEyeMat);
+  bowEye.rotation.y = Math.PI / 2;
+  bowEye.position.set(0, hullH * 0.55, -(len * 0.47));
+  bowEye.castShadow = true;
+  group.add(bowEye);
+
+  // Mooring rope coiled at bow — torus-of-torus visual
+  const ropeMat = new THREE.MeshLambertMaterial({ color: 0xc8b880 });
+  const rope = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.025, 6, 10), ropeMat);
+  rope.position.set(bm * 0.3, hullH * 0.74, -(len * 0.30));
+  rope.castShadow = true;
+  group.add(rope);
+
+  // Oar (single, resting in the boat)
+  const oarMat = new THREE.MeshLambertMaterial({ color: 0x8a6a42 });
+  group.add(mesh(new THREE.CylinderGeometry(0.025, 0.020, len * 0.90, 5), oarMat,
+    bm * 0.20, hullH * 0.73, 0));
+  // Oar blade at one end
+  group.add(mesh(new THREE.BoxGeometry(0.10, 0.04, 0.28), oarMat,
+    bm * 0.20, hullH * 0.73, len * 0.43));
 
   // Single box collider for the solid hull mass
   const physCenter = threeToPhys(0, hullH / 2, 0);
@@ -234,7 +377,13 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
   const bands  = 5;                     // number of colour bands
   const bandH  = (height * 0.82) / bands;
 
-  // Alternating red/white bands up the shaft.
+  // Concrete footing — wide base that the tower sits on
+  group.add(mesh(
+    new THREE.CylinderGeometry(baseR + 0.5, baseR + 0.7, 0.6, 20),
+    MAT.rock, 0, 0.3, 0,
+  ));
+
+  // Alternating red/white bands up the shaft, more radial segments.
   const matRed   = new THREE.MeshLambertMaterial({ color: 0xcc2222 });
   const matWhite = new THREE.MeshLambertMaterial({ color: 0xf0ede6 });
   for (let i = 0; i < bands; i++) {
@@ -242,36 +391,117 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
     const r0 = baseR - (baseR - topR) * (y0 / (height * 0.82));
     const r1 = baseR - (baseR - topR) * ((y0 + bandH) / (height * 0.82));
     const bandMat = i % 2 === 0 ? matWhite : matRed;
-    group.add(mesh(new THREE.CylinderGeometry(r1, r0, bandH, 16), bandMat, 0, y0 + bandH / 2, 0));
+    group.add(mesh(new THREE.CylinderGeometry(r1, r0, bandH, 20), bandMat, 0, y0 + bandH / 2, 0));
+
+    // Mortar / paint seam ring between bands
+    if (i < bands - 1) {
+      const seamY = y0 + bandH;
+      const seamR = baseR - (baseR - topR) * (seamY / (height * 0.82));
+      const seamRing = mesh(
+        new THREE.TorusGeometry(seamR + 0.01, 0.025, 5, 20),
+        MAT.metalDark, 0, seamY, 0,
+      );
+      seamRing.rotation.x = Math.PI / 2;
+      group.add(seamRing);
+    }
   }
 
-  // Small door cutout visual (a dark inset, no real hole needed at this scale).
+  // Arched door surround at base — decorative frame
   const doorH = height * 0.1, doorW = baseR * 0.55;
+  const doorSurroundMat = new THREE.MeshLambertMaterial({ color: 0xd0c8b8 });
+  group.add(mesh(new THREE.BoxGeometry(doorW + 0.14, doorH + 0.16, 0.14),
+    doorSurroundMat, 0, doorH / 2 + 0.02, -baseR - 0.02));
+  // Door fill
   group.add(mesh(new THREE.BoxGeometry(doorW, doorH, 0.12), MAT.metalDark, 0, doorH / 2 + 0.02, -baseR - 0.01));
+  // Door knocker / handle nub
+  group.add(mesh(new THREE.SphereGeometry(0.04, 5, 4), MAT.metalDark,
+    doorW * 0.3, doorH * 0.55, -baseR - 0.07));
 
-  // Gallery deck (flat ring ledge).
+  // Windows at regular intervals up the shaft
+  const windowMat = new THREE.MeshLambertMaterial({ color: 0xd4c880, transparent: true, opacity: 0.85 });
+  const windowSegs = 3;
+  for (let w = 0; w < windowSegs; w++) {
+    const wFrac = 0.28 + w * 0.20;
+    const wy = wFrac * height * 0.82;
+    const wr = baseR - (baseR - topR) * wFrac;
+    // Window recess (dark inner)
+    group.add(mesh(new THREE.BoxGeometry(baseR * 0.19, height * 0.068, 0.08),
+      MAT.glassDark, 0, wy, -(wr + 0.01)));
+    // Window frame (white)
+    group.add(mesh(new THREE.BoxGeometry(baseR * 0.24, height * 0.080, 0.07),
+      matWhite, 0, wy, -(wr)));
+    // Lit window glow (warm amber — emissive patch)
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffe060 });
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(baseR * 0.16, height * 0.055, 0.02), glowMat);
+    glow.position.set(0, wy, -(wr + 0.03));
+    group.add(glow);
+  }
+
+  // Gallery deck (flat ring ledge) — slightly wider overhang.
   const galleryY = height * 0.82;
-  const galleryR = topR + 0.45;
-  group.add(mesh(new THREE.CylinderGeometry(galleryR, galleryR, 0.14, 20), MAT.metalDark, 0, galleryY + 0.07, 0));
+  const galleryR = topR + 0.50;
+  group.add(mesh(new THREE.CylinderGeometry(galleryR, galleryR, 0.16, 24), MAT.metalDark, 0, galleryY + 0.08, 0));
 
-  // Gallery railing — a thin torus ring standing on edge.
+  // Gallery railing — posts + top rail torus
+  const railPost = new THREE.BoxGeometry(0.05, 0.52, 0.05);
+  const postCount = 14;
+  for (let p = 0; p < postCount; p++) {
+    const pa = (p / postCount) * Math.PI * 2;
+    group.add(mesh(railPost, MAT.metal,
+      Math.cos(pa) * galleryR, galleryY + 0.34, Math.sin(pa) * galleryR));
+  }
   const rail = new THREE.Mesh(
-    new THREE.TorusGeometry(galleryR, 0.035, 6, 24),
+    new THREE.TorusGeometry(galleryR, 0.040, 6, 28),
     MAT.metal,
   );
   rail.rotation.x = Math.PI / 2;
-  rail.position.set(0, galleryY + 0.55, 0);
+  rail.position.set(0, galleryY + 0.60, 0);
   rail.castShadow = true;
   group.add(rail);
+  // Mid-rail
+  const midRail = new THREE.Mesh(
+    new THREE.TorusGeometry(galleryR, 0.025, 5, 24),
+    MAT.metal,
+  );
+  midRail.rotation.x = Math.PI / 2;
+  midRail.position.set(0, galleryY + 0.32, 0);
+  group.add(midRail);
 
-  // Lantern room: glazed cylinder + dark cone roof.
+  // Lantern room: glazed cylinder + dark cone roof, emissive lantern.
   const lanternH  = height * 0.12;
   const lanternR  = topR * 0.9;
   const lanternY  = galleryY + 0.14;
-  group.add(mesh(new THREE.CylinderGeometry(lanternR, lanternR, lanternH, 16), MAT.glassDark, 0, lanternY + lanternH / 2, 0));
-  group.add(mesh(new THREE.CylinderGeometry(0.04, lanternR + 0.08, lanternH * 0.6, 16), MAT.metalDark, 0, lanternY + lanternH + lanternH * 0.3, 0));
+
+  // Glazing panels — slightly warm tint to hint at the light source
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x3a4050, transparent: true, opacity: 0.70 });
+  group.add(mesh(new THREE.CylinderGeometry(lanternR, lanternR, lanternH, 20), glassMat, 0, lanternY + lanternH / 2, 0));
+
+  // Lantern glow source — emissive warm sphere inside the glass
+  const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffe880 });
+  const lanternGlow = new THREE.Mesh(new THREE.SphereGeometry(lanternR * 0.45, 8, 6), lanternGlowMat);
+  lanternGlow.position.set(0, lanternY + lanternH / 2, 0);
+  group.add(lanternGlow);
+
+  // Lantern glazing frame — vertical mullion strips
+  const mullionMat = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });
+  const mullionCount = 8;
+  for (let m = 0; m < mullionCount; m++) {
+    const ma = (m / mullionCount) * Math.PI * 2;
+    const mx = Math.cos(ma) * (lanternR + 0.01);
+    const mz = Math.sin(ma) * (lanternR + 0.01);
+    group.add(mesh(new THREE.BoxGeometry(0.04, lanternH, 0.04),
+      mullionMat, mx, lanternY + lanternH / 2, mz));
+  }
+
+  // Dark metal roof cone.
+  group.add(mesh(new THREE.CylinderGeometry(0.04, lanternR + 0.10, lanternH * 0.65, 20),
+    MAT.metalDark, 0, lanternY + lanternH + lanternH * 0.32, 0));
   // Tip finial.
-  group.add(mesh(new THREE.CylinderGeometry(0.02, 0.06, 0.3, 8), MAT.metal, 0, lanternY + lanternH + lanternH * 0.62, 0));
+  group.add(mesh(new THREE.CylinderGeometry(0.02, 0.07, 0.32, 8), MAT.metal,
+    0, lanternY + lanternH + lanternH * 0.65, 0));
+  // Finial ball
+  group.add(mesh(new THREE.SphereGeometry(0.05, 6, 5), MAT.metal,
+    0, lanternY + lanternH + lanternH * 0.70 + 0.20, 0));
 
   return {
     group,
@@ -297,11 +527,12 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
 //   surfaceZ   — water surface elevation, metres (above the basin floor)
 //   radius     — visual radius of the disk, metres; typically slightly larger
 //                than the physics LakeRegion radius for a natural shoreline
-//   segments   — triangle segments around the circle (default 64)
+//   segments   — triangle segments around the circle (default 80)
 //
 // The returned group is in three.js frame: origin at the lake centre projected
 // to the water surface (y = surfaceZ).  Caller positions it accordingly.
-export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16, segments = 64 } = {}) {
+export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16, segments = 80 } = {}) {
+  // Use more segments for a rounder, smoother shore silhouette.
   const geo = new THREE.CircleGeometry(radius, segments);
   // CircleGeometry is in the x-z plane by default; rotate to be horizontal (y up).
   geo.rotateX(-Math.PI / 2);
@@ -310,8 +541,26 @@ export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16
   // three (cx, surfaceZ, -cy).  The caller places the group via position.set,
   // so keep the local origin at (0, 0, 0) and let world-layout position it.
   m.receiveShadow = true;
+
+  // Shoreline ring — a slightly larger, slightly opaque ring around the lake edge
+  // to simulate the shallow/lighter water at the bank without a hard geometric clip.
+  const shoreGeo = new THREE.RingGeometry(radius * 0.90, radius * 1.04, segments);
+  shoreGeo.rotateX(-Math.PI / 2);
+  const shoreMat = new THREE.MeshLambertMaterial({
+    color: 0x4a9ac4,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const shore = new THREE.Mesh(shoreGeo, shoreMat);
+  shore.receiveShadow = true;
+
   const group = new THREE.Group();
   group.add(m);
+  group.add(shore);
   return {
     group,
     // No colliders — crash/splash is handled by LakeRegion in the Rust physics.
