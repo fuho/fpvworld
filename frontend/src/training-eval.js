@@ -78,10 +78,15 @@ export const DRILL_STAGES = [
   {
     id: 'gate_pass_1',
     title: 'Gate Sprint',
-    brief: 'Fly through 5 gates within 30 seconds.',
+    brief: 'Fly through 8 gates within 45 seconds.',
     evalType: EvalType.GATE_PASS,
-    params: { requiredGates: 5, timeLimitMs: 30000 },
-    tiers: { gold: 10000, silver: 18000, bronze: 28000 },
+    // requiredGates must stay <= the 14 gates the default_track() bakes into
+    // the Rust world (world.rs WAYPOINTS array). The drill tracker seeds from
+    // race.gates at runtime; setting this higher than the actual gate count
+    // makes the drill uncompletable. 8/14 gives meaningful progression room
+    // while staying well within the available gate set.
+    params: { requiredGates: 8, timeLimitMs: 45000 },
+    tiers: { gold: 20000, silver: 32000, bronze: 42000 },
     tips: [
       'Aim for the center of each gate — clipping an edge counts as a miss.',
       'Maintain momentum between gates rather than stopping to re-aim.',
