@@ -236,7 +236,7 @@ writable root), and decode with Python.
 
 ### Blackbox compatibility checks
 
-See `BLACKBOX.md` for the format contract. To re-verify in the official viewer:
+See `blackbox-format.md` for the format contract. To re-verify in the official viewer:
 record a flight, export, then load the file at
 <https://blackbox.betaflight.com> via the `input.file-open` element
 (`document.querySelector('input.file-open').click()` then
@@ -248,7 +248,7 @@ Micro Whoop 65mm : Betaflight 4.3.0 (FPVSIM) SIM | 1S (4.20V) | 1000µS (1kHz/1k
 ```
 
 A black canvas with an empty legend means the analyser/grapher died — check the
-browser console for `getStats`/`resize` errors and read `BLACKBOX.md` before
+browser console for `getStats`/`resize` errors and read `blackbox-format.md` before
 touching the encoder. The Rust test `blackbox::tests::test_export_decodes_back_exactly`
 decodes the full I/P stream with a viewer-equivalent parser and asserts exact
 equality — extend it whenever a field is added.
