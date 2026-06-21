@@ -29,10 +29,37 @@ Reserved for the next autonomous feature loop (CEO/CTO autopilot — see
   blackbox log openable in Blackbox Explorer — the last gap in the headless
   harness now that the codec is wired to the CLI. `--all-profiles` writes
   `PATH.<profile>.bbl`.
+- **Documentation tree overhaul** (`docs/`): audience-split structure —
+  `docs/guide/` (player guides), `docs/dev/` + `docs/dev/reference/` (13 new
+  code-reference docs for previously under-documented subsystems: FC loop/mixer/
+  ESC, IMU/filter/noise chain, aerodynamics/contact, WASM↔JS bridge, renderer/
+  camera, race/gate, map editor, autotune, audio, FPV video-link, replay/spectral,
+  drone builder, input mapping), `docs/research/` (spec + audio dossiers), each
+  with its own index, plus a new `CONTRIBUTING.md`.
 
 ### Changed
 
+- **Docs reorganized + verified**: relocated all prose docs into the new tree and
+  **archived 62 superseded specs, run-logs and retros** into `docs/history/` cold
+  storage (pure `git mv` — no content lost). Adversarially fact-checked all 34
+  docs against the source and corrected stale/invented claims (recomputed every
+  drone TWR from JSON, real Rust/WASM signatures, swapped module tables, off-by-one
+  line refs, missing index entries).
+
 ### Fixed
+
+- **README staleness**: `Y` is a predicted-trajectory toggle (not a "cycle
+  horizon" control); only nine of eleven drones spawn at startup (`MAX_DRONES = 9`,
+  the boot loop skips the rest); added the missing `C` (fix-drone) hotkey;
+  corrected the camera list to four modes; repointed all documentation links.
+
+### Removed
+
+- **Root duplicate docs consolidated into `docs/`**: deleted `DRONES.md`,
+  `AUDIO_REFERENCES.md`, `BETAFLIGHT_ALIGNMENT.md` (→ `docs/research/` + `docs/dev/`),
+  `BLACKBOX.md` (→ `docs/dev/blackbox-format.md`, a strict superset), and `TESTING.md`
+  (→ `docs/dev/dev-loop-and-testing.md`). All live code/doc references repointed;
+  the repo root now holds only `README`, `CHANGELOG`, `ROADMAP`, `CONTRIBUTING`.
 
 ## [0.10.0] - 2026-06-19 14:47
 
