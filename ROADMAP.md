@@ -7,7 +7,7 @@ committed state.
 Cross-references:
 - Physics internals: `docs/dev/physics-internals.md` — internals orientation
   doc; see also `rust/src/physics/realistic.rs`, `aero.rs`, `contact.rs`.
-- Betaflight alignment detail: `BETAFLIGHT_ALIGNMENT.md` (see also
+- Betaflight alignment detail: `docs/dev/betaflight-alignment.md` (see also
   `docs/dev/betaflight-alignment.md`).
 
 ---
@@ -194,7 +194,7 @@ rebuild WASM (`wasm-pack build --target web` in `rust/`) per push of
 frontend-visible changes.
 
 See `docs/dev/physics-internals.md` for internals orientation and
-`BETAFLIGHT_ALIGNMENT.md` for alignment rules.
+`docs/dev/betaflight-alignment.md` for alignment rules.
 
 ### Track A — Physics realism (sequential; steps A1–A5 shipped, C3 shipped)
 
@@ -240,7 +240,7 @@ flight-test validation pass.
 ### Track B — Real drones as data (shipped)
 
 - [x] **B1. `tools/fit_motor_bench.py`** — stdlib-only fitter; input: rows
-      (throttle %, grams, amps) + kv + cells from `DRONES.md`; fits
+      (throttle %, grams, amps) + kv + cells from `docs/research/drones.md`; fits
       `max_thrust`, winding resistance `R`, `idle_current_a`; prints modeled-vs-
       bench table. Deviations: fitter uses torque-balance form
       `I = 0.15·V·d²/R + I0·d(1−d²)`; big motors' idle clamps to 0; Air65

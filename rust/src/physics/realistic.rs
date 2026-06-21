@@ -566,7 +566,7 @@ impl RealisticPhysics {
         // Applied here to collective throttle before the mixer, NOT per-motor.
         // Divergence from BF: BF's thr_mid/thr_expo is an FC-side feature
         // adjusting rcCommand[THROTTLE]; our throttle_curve is an ESC-parameter
-        // applied downstream of the FC (see BETAFLIGHT_ALIGNMENT.md C3 note).
+        // applied downstream of the FC (see docs/dev/betaflight-alignment.md C3 note).
         let esc_cfg = &self.config.esc;
         let throttle = if (esc_cfg.throttle_curve - 1.0).abs() > 1e-6 {
             // Expo map: f(x) = x^curve normalized so f(1)=1.

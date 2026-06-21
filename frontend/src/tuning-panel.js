@@ -255,7 +255,7 @@ function render(getConfig, applyConfig) {
 
   // ESC section: throttle_curve and braking. Lives on config.esc.
   // throttle_curve: collective expo map applied before the mixer
-  //   (ESC-side; see BETAFLIGHT_ALIGNMENT.md C3 note — differs from BF thr_mid/thr_expo).
+  //   (ESC-side; see docs/dev/betaflight-alignment.md C3 note — differs from BF thr_mid/thr_expo).
   // braking: 0 = coast, 1 = hard brake on throttle chop.
   const esc = config.esc || {};
   html += '<div class="panel-section"><div class="panel-section-title">ESC</div>';

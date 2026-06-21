@@ -107,7 +107,7 @@ Project documentation index: [`docs/README.md`](docs/README.md).
 |-------|----------|
 | Dev loop & testing | `docs/dev/dev-loop-and-testing.md` |
 | Physics internals | `docs/dev/physics-internals.md` |
-| Drone specs | `DRONES.md` |
+| Drone specs | `docs/research/drones.md` |
 | Roadmap | `ROADMAP.md` |
 | Changelog | `CHANGELOG.md` |
 | Auto-loop run records | `docs/auto-loop/` |
