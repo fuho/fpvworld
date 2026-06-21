@@ -11,7 +11,7 @@ Rust/WASM and Three.js.
   rc-smoothing
 - Flight modes: Acro, Angle, Horizon (3-pos aux switch or keyboard)
 - Blackbox recorder with Betaflight `.bbl` export — logs load in
-  [Blackbox Explorer](https://blackbox.betaflight.com) (see BLACKBOX.md)
+  [Blackbox Explorer](https://blackbox.betaflight.com)
 - Motor electrical model (back-EMF, winding resistance, rotor inertia)
   driven by a sagging LiPo pack; flight ends when the pack is empty
 - Procedural motor audio synthesized from per-motor RPM and load
@@ -20,24 +20,26 @@ Rust/WASM and Three.js.
   collision shapes live in the physics, hit by a real contact hull
   (body box + prop rims, with prop damage)
 - Sun driven by real solar geometry over São Miguel, Azores: pick date
-  and time (K), scrub ±12 h, fly at night; shadows follow the drone
+  and time (Sun & time panel), scrub ±12 h, fly at night; shadows follow
+  the drone
 - Propwash (descent into own wake), ground effect, prop unloading,
   orientation-dependent drag
 - Predicted-trajectory ribbon (Y): forward-sims the engine under held
   sticks — attitude band, chevrons, impact marks
-- Eight drones as JSON configs (`frontend/drones/*.json`) — whoops to a
+- Eleven drones as JSON configs (`frontend/drones/*.json`) — whoops to a
   7.5" long-range — fitted from factory thrust tables where published;
-  all spawn at startup on slots 1–8, and every parameter is
-  live-editable (tuning panel + configurator with auto-apply, per-field
-  reset to spawn config, JSON import/export)
-- Tune profiles: save named PID+rates snapshots per drone and swap between
-  them in flight (J to cycle, a TX switch, or the tuning panel); persisted
-  per drone and bundled into the config JSON export
-- Autotune (O): step-response analysis of the recorder's raw buffer —
-  measures rise/overshoot/settling/ringing per axis and suggests PIDF gains
-  (analyze → suggest, never a closed loop). Runs on normal flying ("Analyze
-  last flight") or on a scripted active test maneuver; the suggestion can be
-  applied or saved as a tune. A fit-quality readout flags low-confidence runs
+  all spawn at startup and are selectable on keys 1–9, and every
+  parameter is live-editable (tuning panel + configurator with
+  auto-apply, per-field reset to spawn config, JSON import/export)
+- Tune profiles: save named PID+rates snapshots per drone and swap
+  between them in flight (J to cycle, a TX switch, or the tuning panel);
+  persisted per drone and bundled into the config JSON export
+- Autotune (menu bar): step-response analysis of the recorder's raw buffer —
+  measures rise/overshoot/settling/ringing per axis and suggests PIDF
+  gains (analyze → suggest, never a closed loop). Runs on normal flying
+  ("Analyze last flight") or on a scripted active test maneuver; the
+  suggestion can be applied or saved as a tune. A fit-quality readout
+  flags low-confidence runs
 - FPV video-link filters (X): digital (720p, sharpening halos, banding,
   macroblock bursts) and analog (480-line CVBS — chroma bleed, snow,
   scanlines, tear bands); rendered at the link's native resolution
@@ -45,9 +47,10 @@ Rust/WASM and Three.js.
 - Multiple drones at once (drone manager), turtle mode, god mode, pause
 - Audio lab at `/audiolab`: tune the motor-sound synth against blackbox
   replays and reference recordings, MIDI controller support
-- Asset library at `/library` (also `/assets`): an orbitable 3D browser for
-  every procedural world-asset generator — scale grid + axis triad, live
-  size/collider readout, collider-wireframe overlay, and a seed re-roll
+- Asset library at `/library` (also `/assets`): an orbitable 3D browser
+  for every procedural world-asset generator — scale grid + axis triad,
+  live size/collider readout, collider-wireframe overlay, and a seed
+  re-roll
 - Gamepad support with per-axis mapping UI (tested with a Radiomaster
   Pocket over USB); every discrete action is mappable to axes/switches
   or buttons (arm, pause, camera, HUD, filters, panels, drone select...);
@@ -64,7 +67,8 @@ Rust/WASM and Three.js.
 | Arrow keys (right hand) | Pitch (↑/↓) + roll (←/→) — keyboard |
 | Space | Arm / disarm |
 | R | Reset drone |
-| V | Camera (FPV / chase / global orbit) |
+| C | Fix drone (recharge LiPo + fit fresh props, stay put) |
+| V | Camera (FPV / chase / global orbit / cinematic — cycles all four) |
 | F | Toggle fullscreen |
 | 1–9 | Select drone |
 | N / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
@@ -73,33 +77,32 @@ Rust/WASM and Three.js.
 | Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
 | - | Toggle race-course guide (gate numbers, next-gate highlight, path arrow) |
 | = | Toggle optimal racing-line overlay (best line + brake/accel coloring through the race gates) |
+| K | Keymap / rebind keys panel |
 | U | Turtle mode (flip over after crash) |
 | G | God mode (no crashes, battery frozen) |
 | H | Hide HUD (clean feed — camera view + hint line only) |
 | X | FPV video-link filter (none / digital / analog) |
-| M | Motor sound on/off |
+| M | Master audio mute/unmute |
 | L | Download blackbox log (.bbl) |
-| Top menu bar | All panels — Tuning, Configurator, Autotune, Drone manager, Sun & weather, Blackbox viewer, Settings, Gate editor (each also TX-mappable) |
+| Top menu bar | All panels — Tuning, Configurator, Autotune, Drone manager, Sun & time, Blackbox viewer, Settings, Gate editor (each also TX-mappable) |
 
 ## Documentation
 
-- [ROADMAP.md](ROADMAP.md) — agreed sequencing, what's done and next
-- [CHANGELOG.md](CHANGELOG.md) — per-release notes
-- [BETAFLIGHT_ALIGNMENT.md](BETAFLIGHT_ALIGNMENT.md) — what matches real
-  BF exactly (formulas, scales, conventions), what's simplified, what's
-  planned
-- [BLACKBOX.md](BLACKBOX.md) — log contents, .bbl format contract,
-  viewer-compatibility findings
-- [PHYSICS_IMPROVEMENTS.md](PHYSICS_IMPROVEMENTS.md) — FC-loop design
-  notes and the original improvement plan
-- [DRONES.md](DRONES.md) — sourced spec dossiers + factory thrust tables
-  behind the real-drone JSON library
-- [AUDIO_REFERENCES.md](AUDIO_REFERENCES.md) — vetted reference
-  recordings/datasets for motor-sound tuning
-- [TESTING.md](TESTING.md) — test loop, Playwright verification recipes
-  and gotchas
+Full documentation index: [docs/README.md](docs/README.md)
 
-## Development
+| Topic | Location |
+|-------|----------|
+| Roadmap — agreed sequencing, what's done and next | [ROADMAP.md](ROADMAP.md) |
+| Changelog — per-release notes | [CHANGELOG.md](CHANGELOG.md) |
+| Dev loop & testing | [docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) |
+| Physics internals — FC-loop design + improvement plan | [docs/dev/physics-internals.md](docs/dev/physics-internals.md) |
+| Betaflight alignment — formulas, scales, conventions | [docs/dev/betaflight-alignment.md](docs/dev/betaflight-alignment.md) |
+| Blackbox — log contents, .bbl format, viewer compatibility | [docs/guide/blackbox-and-filters.md](docs/guide/blackbox-and-filters.md) |
+| Drone specs — sourced spec dossiers + factory thrust tables | [docs/research/drones.md](docs/research/drones.md) |
+| Audio references — vetted recordings/datasets for motor-sound tuning | [docs/research/audio-references.md](docs/research/audio-references.md) |
+| Research archive | [docs/research/](docs/research/) |
+
+## Quick start / setup
 
 ### Prerequisites
 
@@ -123,7 +126,7 @@ npm run dev
 cd .. && scripts/install-hooks.sh
 ```
 
-### Dev loop
+## Dev loop
 
 ```bash
 scripts/watch.sh     # while coding: scoped Rust + vitest re-run on save
@@ -133,7 +136,8 @@ scripts/gate.sh      # before commit: the full green-gate (vitest + build + e2e,
 
 `scripts/gate.sh` is the one-command green-gate; `scripts/install-hooks.sh` adds a
 pre-commit guard that blocks committing Rust code without a rebuilt `rust/pkg/`.
-See [scripts/README.md](scripts/README.md) and [TESTING.md](TESTING.md) for the
+See [scripts/README.md](scripts/README.md) and
+[docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) for the
 full contract.
 
 ### Headless physics harness
@@ -150,10 +154,13 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
 `--bbl PATH` writes a Betaflight `.bbl` of the tuned flight, openable in
 [Blackbox Explorer](https://blackbox.betaflight.com). See `--help` for all flags.
 
-### Project structure
+## Project structure
 
 - `rust/` — physics core (WASM)
-  - `physics/realistic.rs` — the engine: FC loop, modes, forces, ground
+  - `physics/realistic.rs` — the integrator: FC loop, modes, forces
+  - `physics/aero.rs` — aerodynamic parameters and force logic (propwash,
+    VRS, ground effect)
+  - `physics/contact.rs` — ground/crash/prop-strike contact logic
   - `pid.rs`, `rates.rs`, `mixer.rs`, `imu.rs`, `filters.rs` — FC pieces
   - `motor.rs`, `battery.rs` — power train
   - `blackbox.rs` — recorder + .bbl encoder
@@ -163,21 +170,25 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
   - `presets/` — test-fixture drone configs (the flyable library is
     `frontend/drones/*.json`; the audio lab also spawns these)
 - `frontend/` — JS + Three.js
-  - `main.js` — game loop (1 kHz accumulator), input push, UI orchestration
-  - `input.js`, `controller-mapping.js` — keyboard/gamepad, mapping UI
-  - `renderer.js`, `fpv-filter.js`, `ui.js`, `telemetry-chart.js`,
-    `motor-audio.js`
-  - `world-layout.js`, `world-assets.js` — procedural settlement + colliders
-    (`world-assets.js` is a barrel over the category modules in `src/assets/`)
-  - `sun-position.js`, `sun-panel.js` — solar geometry, K panel
-  - `tuning-panel.js`, `configurator-panel.js`, `drone-manager-panel.js`,
-    `drone-library.js`
+  - `src/main.js` — game loop (1 kHz accumulator), input push, UI orchestration
+  - `src/input.js`, `src/controller-mapping.js` — keyboard/gamepad, mapping UI
+  - `src/renderer.js`, `src/fpv-filter.js`, `src/ui.js`,
+    `src/telemetry-chart.js`, `src/motor-audio.js`
+  - `src/world-layout.js`, `src/world-assets.js` — procedural settlement +
+    colliders (`world-assets.js` is a barrel over the category modules in
+    `src/assets/`)
+  - `src/sun-position.js`, `src/sun-panel.js` — solar geometry, Sun & time
+    panel
+  - `src/tuning-panel.js`, `src/configurator-panel.js`,
+    `src/drone-manager-panel.js`, `src/drone-library.js`
   - `drones/*.json` — the drone library (all drones, incl. the former
     wasm presets), fitted from factory thrust data where published
   - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
   - `src/asset-gallery.js` — the `/library` asset-browser entry (assets.html)
+- `docs/` — project documentation ([index](docs/README.md))
 - `scripts/` — dev-loop helpers: `gate.sh` (green-gate), `watch.sh`,
-  the WASM-staleness pre-commit guard, `install-hooks.sh` ([scripts/README.md](scripts/README.md))
+  the WASM-staleness pre-commit guard, `install-hooks.sh`
+  ([scripts/README.md](scripts/README.md))
 
 ## License
 

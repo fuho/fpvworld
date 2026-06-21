@@ -165,7 +165,7 @@ Source of truth: `rust/src/physics/realistic.rs`, `motor.rs`, `battery.rs`, `pid
   restitution 0.25, μ=0.7 powered / 1.6 tumbling, prop damage on >2 m/s strike, world colliders
   (box/capsule/torus gates).
 - **Wind (`wind.rs`):** steady + 3× Ornstein-Uhlenbeck turbulence + MIL-F-8785C gusts, deterministic.
-  **Built but NOT yet wired into the drag model** (see `WIND_INTEGRATION.md`).
+  **Built but NOT yet wired into the drag model** (see `docs/history/wind-integration-patch-guide.md`).
 - **Gravity:** 9.81 m/s² (`config.rs`).
 
 **Known gaps in our model:** no translational lift, no angle-of-attack/blade stall, no blade-element
