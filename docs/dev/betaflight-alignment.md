@@ -296,7 +296,7 @@ index 0 = roll (right +) = `+y`; 1 = pitch (nose-up +) = `+x`; 2 = yaw
 
 Audit conducted 2026-06-17 against Betaflight source, UIUC propeller DB, and
 MiniQuadTestBench motor pages. Full record:
-`docs/audit/control-loop-mah-audit-2026-06-17.md`.
+`docs/history/audit/control-loop-mah-audit-2026-06-17.md`.
 
 **Verdict: clean.** Zero unit errors, zero sign errors, zero constants wrong
 enough to be a bug. No code was changed by the audit.

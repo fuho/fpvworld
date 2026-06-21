@@ -186,7 +186,7 @@ Cross-references:
 
 ## Active physics-realism roadmap
 
-Sourced from `PLAN_PHYSICS_DATA.md` (2026-06-11/13), merged here as the
+Sourced from `docs/history/plan-physics-data.md` (2026-06-11/13), merged here as the
 single forward-looking plan. Track A is sequential (steps interact in the
 forces pipeline). Track B is independent. Track C are VelociDrone catch-up
 wins. Commit per step; run `cd rust && cargo test` after every physics step;

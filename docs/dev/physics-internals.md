@@ -368,15 +368,16 @@ Full root-cause analysis: `docs/research/cinewhoop-vibration.md`.
 
 ---
 
-## Appendix: WIND_INTEGRATION.md patch steps (historical)
+## Appendix: wind-integration patch steps (historical)
 
-`WIND_INTEGRATION.md` at the repo root was written as a *proposed unapplied
-patch* guide when wind.rs was first committed (base `sprint/wind`,
-commit `5591762`). **The patch is now fully applied** — `WindField` is wired
-into `RealisticPhysics` and all three setters are live. The document's
-implementation steps describe exactly what was applied; the step-by-step
-instructions are no longer needed for applying the patch, but are preserved in
-`WIND_INTEGRATION.md` for historical reference.
+`docs/history/wind-integration-patch-guide.md` (originally `WIND_INTEGRATION.md`
+at the repo root) was written as a *proposed unapplied patch* guide when wind.rs
+was first committed (base `sprint/wind`, commit `5591762`). **The patch is now
+fully applied** — `WindField` is wired into `RealisticPhysics` and all three
+setters are live. The document's implementation steps describe exactly what was
+applied; the step-by-step instructions are no longer needed for applying the
+patch, but are preserved in `docs/history/wind-integration-patch-guide.md` for
+historical reference.
 
 Discrepancies from the original patch guide that were resolved in the final
 implementation:

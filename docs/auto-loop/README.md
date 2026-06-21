@@ -62,8 +62,8 @@ Concluded run-logs, retros, and sprint ledgers are in **[docs/history/](../histo
 index there (`docs/history/README.md`) maps every file. Closed auto-loop `RUN-*.md` snapshots
 migrate there once they are no longer needed for operational continuity.
 
-Analysis and retros from the 2026-06-19 post-run review live in
-[docs/auto-loop/analysis/](analysis/) (PROCESS-RETRO.md and sub-retros).
+Analysis and retros from the 2026-06-19 post-run review are archived in
+[docs/history/retros/](../history/retros/) (PROCESS-RETRO.md and sub-retros).
 
 ---
 
@@ -78,11 +78,11 @@ Analysis and retros from the 2026-06-19 post-run review live in
 | [PRODUCT-AGENT.md](PRODUCT-AGENT.md) | Standing prompt for the Product Agent. |
 | [RUST-CANDIDATES.md](RUST-CANDIDATES.md) | Ranked JS→Rust migration candidates. Research-only; every port is an explicit owner decision. |
 
-**Closed run snapshots** (still in `docs/auto-loop/` for operational continuity):
+**Closed run snapshots** (archived to `docs/history/runs/`):
 
 | File | Summary |
 |------|---------|
-| [RUN-2026-06-20-overnight-feature-asset-waves.md](RUN-2026-06-20-overnight-feature-asset-waves.md) | 8 features + 4 bug fixes + asset polish; 59 commits; 4 relayed CEO instances. |
-| [RUN-2026-06-19-feature-waves-b.md](RUN-2026-06-19-feature-waves-b.md) | 7 features shipped to `dev`. |
-| [RUN-2026-06-19-race-overhaul.md](RUN-2026-06-19-race-overhaul.md) | Race demo playtest P0/P1 fixes. |
-| [RUN-2026-06-18-wide-sprint.md](RUN-2026-06-18-wide-sprint.md) | v0.9.0 code-health run (30 units). |
+| [RUN-2026-06-20-overnight-feature-asset-waves.md](../history/runs/RUN-2026-06-20-overnight-feature-asset-waves.md) | 8 features + 4 bug fixes + asset polish; 59 commits; 4 relayed CEO instances. |
+| [RUN-2026-06-19-feature-waves-b.md](../history/runs/RUN-2026-06-19-feature-waves-b.md) | 7 features shipped to `dev`. |
+| [RUN-2026-06-19-race-overhaul.md](../history/runs/RUN-2026-06-19-race-overhaul.md) | Race demo playtest P0/P1 fixes. |
+| [RUN-2026-06-18-wide-sprint.md](../history/runs/RUN-2026-06-18-wide-sprint.md) | v0.9.0 code-health run (30 units). |

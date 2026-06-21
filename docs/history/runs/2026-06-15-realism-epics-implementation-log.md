@@ -2,7 +2,7 @@
 
 > The coordinator updates this after **every** state change. It is the source of truth for
 > resuming after a context clear: a fresh coordinator reads
-> [11-execution-plan.md](11-execution-plan.md) + this file and continues from the first
+> [11-execution-plan.md](../../research/realism-gap/11-execution-plan.md) + this file and continues from the first
 > non-terminal epic. Status values: `PENDING` → `IMPLEMENTING` → `IN-REVIEW` → `MERGED`, or
 > `BLOCKED` / `NEEDS-USER`.
 
