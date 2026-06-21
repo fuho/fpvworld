@@ -1,7 +1,7 @@
 # Architecture Overview
 
 > Audience: developer onboarding or returning contributor.
-> For the green-gate contract see [`scripts/README.md`](../../scripts/README.md) and [`TESTING.md`](../../TESTING.md).
+> For the green-gate contract see [`scripts/README.md`](../../scripts/README.md) and [`dev-loop-and-testing.md`](dev-loop-and-testing.md).
 
 ---
 
@@ -518,4 +518,4 @@ scripts/gate.sh
 scripts/install-hooks.sh
 ```
 
-See [`scripts/README.md`](../../scripts/README.md) and [`TESTING.md`](../../TESTING.md) for the full contract.
+See [`scripts/README.md`](../../scripts/README.md) and [`dev-loop-and-testing.md`](dev-loop-and-testing.md) for the full contract.

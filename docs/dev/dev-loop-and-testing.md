@@ -262,6 +262,15 @@ disturb the `:3000` dev server.
 
 ---
 
+## In-app perf: the debug bar
+
+The on-screen debug bar shows render FPS, sim steps/s, sim load % (≈0.1 % at
+1 kHz × 3 drones — lots of headroom), and `RC upd` (measured gamepad update
+rate; idles at the browser poll rate, shows the true HID rate while a stick
+moves).
+
+---
+
 ## Filtersheet contact-sheet tool
 
 `tools/filtersheet/sheet.mjs` bakes an N×N grid of the `/filterlab` feed,
