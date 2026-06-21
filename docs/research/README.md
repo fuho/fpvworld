@@ -41,9 +41,10 @@ For the full documentation index see [`docs/README.md`](../README.md).
 Physics fidelity deep-research: what the sim is missing vs. real quads, ranked
 by realism-gain per unit of compute cost inside a 1 kHz WASM tick.
 
-**Origin:** 97-agent deep-research run, ~2.3 M tokens, 2026-06-14. Full workflow
-at `realism-gap/workflow-script.js` (switch `agent()` calls to `model:'haiku'`
-before any re-run — 80–90 % cheaper with no quality loss on mechanical steps).
+**Origin:** 97-agent deep-research run, ~2.3 M tokens, 2026-06-14. The workflow
+script is not archived here (compare: `velocidrone-physics/workflow-script.js`
+for the format). To re-run, switch `agent()` calls to `model:'haiku'` —
+80–90 % cheaper with no quality loss on mechanical steps.
 
 | File | Contents |
 |---|---|
@@ -60,12 +61,6 @@ before any re-run — 80–90 % cheaper with no quality loss on mechanical steps
 | `10-plan-epic1-gyro-noise.md` | Epic 1 spec: RPM-keyed gyro noise + frame resonance |
 | `11-execution-plan.md` | Execution plan across all 8 epics |
 | `IMPLEMENTATION-LOG.md` | Running log of shipped epics |
-| `all-extracted-claims.md` | All 64 claims with verbatim source quotes |
-| `all-search-hits.json` | 30 raw search results across 5 research angles |
-| `all-verification-verdicts.json` | 75 adversarial verification verdicts |
-| `raw-synthesis.json` | Full structured workflow output |
-| `workflow-script.js` | Exact script that ran (see cost note above) |
-| `raw-agent-transcripts/` | All 97 agent `.jsonl` transcripts, verbatim |
 | `datasets/` | Reference calibration datasets (see `datasets/DATASETS.md`) |
 
 `datasets/` contains `mqtb/` (MiniQuadTestBench motor snapshots) and

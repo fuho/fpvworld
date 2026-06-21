@@ -73,7 +73,9 @@ line count (barrel distortion, edge chroma, rolling shutter, AGC, bloom,
 vignette), then a LINK stage that adds transmission artifacts and upscales to
 the screen. The undersampling at 480/720 lines is genuine, not a blur
 approximation. Artifacts scale with a per-frame signal-quality scalar
-(derived from drone motion and speed).
+(derived from range to the ground station, antenna null angle, and world
+occlusion); drone velocity and angular rate are fed separately to drive
+rolling-shutter shear and macroblock smear.
 
 All filter parameters are tunable. Access the tuning interface at
 **/filterlab** (top menu → Filter lab).

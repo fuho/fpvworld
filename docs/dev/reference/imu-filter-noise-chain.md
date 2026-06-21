@@ -40,7 +40,7 @@ The `Imu` struct (`imu.rs`) is owned by `RealisticPhysics` (`physics/realistic.r
 
 ## imu.rs — noise model
 
-### Key constants (`imu.rs:20–49`)
+### Key constants (`imu.rs:20–51`)
 
 | Constant | Value | Meaning |
 |---|---|---|
@@ -102,7 +102,7 @@ Three per-axis `Pt1Filter::new(150.0)` instances, updated with the current `dt` 
 
 The output of the PT1 filter is pushed into a `VecDeque`; the front element (oldest) is returned after the buffer reaches `delay_samples + 1` entries.
 
-`delay_samples = 1` (was 2). The change is documented at `imu.rs:229–237`: the extra millisecond of delay (1 sample at 1 kHz) caused 25–40° of phase lag at the 30–100 Hz where small, low-inertia cinewhoops close their rate loop. That lag pushed them past their stability margin into a sustained limit cycle (motors railing 0↔1, ~40–75 A hover current, mushy throttle). Larger craft (nazgul5_v3 etc.) are unaffected at either delay value. See `docs/research/cinewhoop-vibration.md` for the analysis.
+`delay_samples = 1` (was 2). The change is documented at `imu.rs:227–237`: the extra millisecond of delay (1 sample at 1 kHz) caused 25–40° of phase lag at the 30–100 Hz where small, low-inertia cinewhoops close their rate loop. That lag pushed them past their stability margin into a sustained limit cycle (motors railing 0↔1, ~40–75 A hover current, mushy throttle). Larger craft (nazgul5_v3 etc.) are unaffected at either delay value. See `docs/research/cinewhoop-vibration.md` for the analysis.
 
 ### `Imu::reset()` (`imu.rs:355–370`)
 
@@ -203,7 +203,7 @@ The specific force that a real MEMS accelerometer reads:
 f = a_total + g_up_world       (g_up_world = (0, 0, +9.81))
 ```
 
-In body frame: `g_body = R^T × (a_total + g_up_world)` where `R^T = q_est.inverse()`.
+In body frame: `g_body = R^T × (a_total + g_up_world)` where `R^T = true_orientation.inverse()` (the caller-supplied true physics orientation, not the estimated `q_est`). Using the true orientation here means the synthetic accelerometer reads the real body-frame gravity, giving the Mahony filter a ground-truth specific-force to correct against regardless of any drift in `q_est`.
 
 This was corrected from an earlier (wrong) form `g_up − a_total` — the regression test `test_realistic_2g_punch_exits_trust_window` guards this (`attitude.rs:379–430`).
 
@@ -292,7 +292,7 @@ Hashes a 2D integer lattice point `(ix, iy)` plus a `seed` into a value in `[−
 h = ix.wrapping_mul(0x9E3779B1)
   ^ iy.wrapping_mul(0x85EBCA77)
   ^ seed.wrapping_mul(0xC2B2AE3D)
-// three rounds of: h ^= h >> N; h = h.wrapping_mul(K)
+// two rounds of (h ^= h >> N; h = h.wrapping_mul(K)), then a final h ^= h >> 16
 result = (h as f64 / u32::MAX as f64) * 2.0 - 1.0
 ```
 

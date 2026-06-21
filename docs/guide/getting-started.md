@@ -14,7 +14,7 @@ npm install
 npm run dev
 ```
 
-Then open `http://localhost:3000` in a modern browser. The sim loads directly to the island world; all eight drones spawn at startup on slots 1–8.
+Then open `http://localhost:3000` in a modern browser. The sim loads directly to the island world; all nine drones spawn at startup on slots 1–9.
 
 For development prerequisites and the full build pipeline see the repo [README](../../README.md).
 
@@ -82,7 +82,7 @@ The full in-app reference is available at any time by pressing **?** (or mapping
 | U | Turtle mode (flip over after crash) |
 | G | God mode (no crashes, battery frozen) |
 | V | Switch camera (FPV → chase → global orbit → cinematic, cycles) |
-| Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
+| Y | Toggle predicted-trajectory ribbon (on / off) |
 | H | Hide HUD (clean-feed mode — camera view + hint line only) |
 | X | FPV video-link filter (none / digital / analog) |
 | M | Mute / unmute all audio |
@@ -137,7 +137,7 @@ The camera tilt angle can be adjusted via mapped TX axis roles `cameraAnglePrese
 | I | Corner minimap / radar |
 | - | Race-course guide (gate numbers, next-gate highlight, direction arrow) |
 | = | Optimal racing-line overlay through the race gates |
-| Y | Predicted-trajectory ribbon (forward-sims the drone under held sticks; cycles off / 1–20 s horizon) |
+| Y | Predicted-trajectory ribbon (forward-sims the drone under held sticks; toggles on / off) |
 
 All of these toggles are also TX-mappable from the Controller panel.
 

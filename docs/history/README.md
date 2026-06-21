@@ -58,6 +58,25 @@ All docs live under `docs/`. Links are relative from this file (`docs/history/`)
 | `../dev/headless-harness.md` | Headless Physics & Tuning Harness |
 | `../dev/world-assets-and-editors.md` | World Assets & Editors |
 
+**Code-reference subsystem docs** (`docs/dev/reference/`):
+
+| Doc | Description |
+|-----|-------------|
+| `../dev/reference/README.md` | Reference docs index |
+| `../dev/reference/fc-loop-mixer-esc.md` | Flight-Controller Loop: PID → Mixer → ESC → Motor |
+| `../dev/reference/imu-filter-noise-chain.md` | Sensor & Filter Chain: IMU, Gyro Noise, LPFs, Attitude Estimator |
+| `../dev/reference/aerodynamics-and-contact.md` | Aerodynamics and Ground Contact Resolution |
+| `../dev/reference/wasm-js-bridge.md` | The WASM ↔ JS Boundary |
+| `../dev/reference/input-and-controller-mapping.md` | Input Pipeline: Gamepad/Keyboard, Role Mapping, and Actions |
+| `../dev/reference/renderer-and-camera.md` | Renderer, Cameras, Shadows, and Post-FX |
+| `../dev/reference/fpv-video-link.md` | FPV Video-Link Simulation: Signal, Filters, and Glitch VFX |
+| `../dev/reference/race-and-gate-system.md` | Race, Gates, Splits, Countdown, and Ghosts |
+| `../dev/reference/map-editor-mapdoc.md` | Map Editor and the MapDoc Format |
+| `../dev/reference/audio-engine.md` | Audio Engines: Motor Synth, Wind, Doppler, and the Master Gate |
+| `../dev/reference/drone-builder.md` | Drone Builder: Parts, Assembly, and Compile-to-Config |
+| `../dev/reference/autotune-and-tuner.md` | Tuning Tools: JS Autotune Analyzer and the Rust Headless Tuner |
+| `../dev/reference/replay-blackbox-spectral.md` | Flight Recording: Replay, Blackbox Export, and Spectral Analysis |
+
 ### Research
 
 | Doc | Description |

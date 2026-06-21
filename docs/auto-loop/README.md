@@ -13,31 +13,49 @@ For the full project documentation index see [docs/README.md](../README.md).
 ### Players
 | Doc | Title |
 |-----|-------|
-| [../../docs/guide/getting-started.md](../guide/getting-started.md) | Getting Started & Controls |
-| [../../docs/guide/flight-modes-and-tuning.md](../guide/flight-modes-and-tuning.md) | Flight Modes, Drones & Tuning |
-| [../../docs/guide/blackbox-and-filters.md](../guide/blackbox-and-filters.md) | Blackbox & FPV Video Filters |
-| [../../docs/guide/world-and-maps.md](../guide/world-and-maps.md) | World, Maps & Editors |
+| [getting-started](../guide/getting-started.md) | Getting Started & Controls |
+| [flight-modes-and-tuning](../guide/flight-modes-and-tuning.md) | Flight Modes, Drones & Tuning |
+| [blackbox-and-filters](../guide/blackbox-and-filters.md) | Blackbox & FPV Video Filters |
+| [world-and-maps](../guide/world-and-maps.md) | World, Maps & Editors |
 
 ### Developers
 | Doc | Title |
 |-----|-------|
-| [../../README.md](../../README.md) | FPV Drone Simulator (project root) |
-| [../../CONTRIBUTING.md](../../CONTRIBUTING.md) | Contributing |
-| [../../ROADMAP.md](../../ROADMAP.md) | Roadmap |
-| [../../docs/dev/architecture.md](../dev/architecture.md) | Architecture Overview |
-| [../../docs/dev/dev-loop-and-testing.md](../dev/dev-loop-and-testing.md) | Dev Loop, Testing & Tooling |
-| [../../docs/dev/physics-internals.md](../dev/physics-internals.md) | Physics Internals |
-| [../../docs/dev/betaflight-alignment.md](../dev/betaflight-alignment.md) | Betaflight Alignment |
-| [../../docs/dev/blackbox-format.md](../dev/blackbox-format.md) | Blackbox Format & Recorder |
-| [../../docs/dev/headless-harness.md](../dev/headless-harness.md) | Headless Physics & Tuning Harness |
-| [../../docs/dev/world-assets-and-editors.md](../dev/world-assets-and-editors.md) | World Assets & Editors (Dev) |
+| [README.md](../../README.md) | FPV Drone Simulator (project root) |
+| [CONTRIBUTING.md](../../CONTRIBUTING.md) | Contributing |
+| [ROADMAP.md](../../ROADMAP.md) | Roadmap |
+| [architecture.md](../dev/architecture.md) | Architecture Overview |
+| [dev-loop-and-testing.md](../dev/dev-loop-and-testing.md) | Dev Loop, Testing & Tooling |
+| [physics-internals.md](../dev/physics-internals.md) | Physics Internals |
+| [betaflight-alignment.md](../dev/betaflight-alignment.md) | Betaflight Alignment |
+| [blackbox-format.md](../dev/blackbox-format.md) | Blackbox Format & Recorder |
+| [headless-harness.md](../dev/headless-harness.md) | Headless Physics & Tuning Harness |
+| [world-assets-and-editors.md](../dev/world-assets-and-editors.md) | World Assets & Editors (Dev) |
+
+#### Code-Reference docs (`docs/dev/reference/`)
+| Doc | Title |
+|-----|-------|
+| [reference/README.md](../dev/reference/README.md) | Reference Index |
+| [reference/fc-loop-mixer-esc.md](../dev/reference/fc-loop-mixer-esc.md) | FC Loop, Mixer & ESC |
+| [reference/imu-filter-noise-chain.md](../dev/reference/imu-filter-noise-chain.md) | IMU, Filter & Noise Chain |
+| [reference/aerodynamics-and-contact.md](../dev/reference/aerodynamics-and-contact.md) | Aerodynamics & Contact |
+| [reference/wasm-js-bridge.md](../dev/reference/wasm-js-bridge.md) | WASM–JS Bridge |
+| [reference/input-and-controller-mapping.md](../dev/reference/input-and-controller-mapping.md) | Input & Controller Mapping |
+| [reference/renderer-and-camera.md](../dev/reference/renderer-and-camera.md) | Renderer & Camera |
+| [reference/race-and-gate-system.md](../dev/reference/race-and-gate-system.md) | Race & Gate System |
+| [reference/map-editor-mapdoc.md](../dev/reference/map-editor-mapdoc.md) | Map Editor & MapDoc |
+| [reference/autotune-and-tuner.md](../dev/reference/autotune-and-tuner.md) | Autotune & Tuner |
+| [reference/audio-engine.md](../dev/reference/audio-engine.md) | Audio Engine |
+| [reference/fpv-video-link.md](../dev/reference/fpv-video-link.md) | FPV Video Link |
+| [reference/replay-blackbox-spectral.md](../dev/reference/replay-blackbox-spectral.md) | Replay, Blackbox & Spectral |
+| [reference/drone-builder.md](../dev/reference/drone-builder.md) | Drone Builder |
 
 ### Research
 | Doc | Title |
 |-----|-------|
-| [../../docs/research/README.md](../research/README.md) | Research Index |
-| [../../docs/research/drones.md](../research/drones.md) | Real-Drone Reference Dossiers |
-| [../../docs/research/audio-references.md](../research/audio-references.md) | Audio Reference Datasets |
+| [research/README.md](../research/README.md) | Research Index |
+| [research/drones.md](../research/drones.md) | Real-Drone Reference Dossiers |
+| [research/audio-references.md](../research/audio-references.md) | Audio Reference Datasets |
 
 ### History (cold storage — do not resume)
 Concluded run-logs, retros, and sprint ledgers are in **[docs/history/](../history/)**. The

@@ -1,7 +1,9 @@
 # Audio Engines: Motor Synth, Wind, Doppler, and the Master Gate
 
 Procedural audio for the FPV sim is split across five independent source modules.
-Each owns its AudioContext, gain graph, and `localStorage` persistence.
+Four own a persistent AudioContext, gain graph, and `localStorage` persistence.
+`battery-callout.js` is the fifth module — it creates ephemeral short-lived contexts
+per beep rather than a persistent one.
 No audio graph is shared between engines.
 
 ---
@@ -313,7 +315,7 @@ shelf at 2 kHz which sounded like a hi-hat; that is gone (line 118).
 
 **Envelope**: exponential decay from peak to `max(peak * 0.001, 0.0001)` over 0.38 s.
 Peak = 0 when master-muted (checked at trigger time, not graph-node, because the
-context may have been resumed mid-burst to play the sound at all — line 81–82).
+context may have been resumed mid-burst to play the sound at all — line 92–93).
 
 `triggerImpact()` resumes a suspended context before scheduling nodes so a
 master-mute cycle followed by an impact still fires.

@@ -21,15 +21,15 @@ analysis paths. Key properties:
 - **Arbitrary drones from JSON** — `Simulation::add_drone` accepts a
   `DroneConfig` parsed from any `frontend/drones/*.json` preset. No hardcoded
   drone list.
-- **Hot-swappable PIDs** — `set_drone_config` replaces the FC parameters
-  mid-optimization without respawning the drone.
+- **Hot-swappable PIDs** — `Drone::set_config` (via `sim.get_drone_mut(id).unwrap().set_config(config)`) replaces the FC parameters
+  mid-flight without respawning the drone.
 - **Blackbox recorder** — `blackbox.rs` records setpoint + gyro per axis at
   every FC step; `export_blackbox()` returns a valid Betaflight `.bbl` byte
   stream openable in Blackbox Explorer.
 
 The native example `rust/examples/control_test.rs` demonstrates a minimal
 headless flight loop. The working units throughout are genuine Betaflight
-configurator units (P, I, D, FF in the BF scale); see `pid.rs:5-36` for the
+configurator units (P, I, D, FF in the BF scale); see `pid.rs:30-36` for the
 scale factors.
 
 ---

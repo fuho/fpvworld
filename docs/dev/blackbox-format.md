@@ -265,7 +265,7 @@ or WASM involved, and no quantization difference from the in-browser export.
 
 - **Key**: `L` triggers `downloadBlackbox()` in `frontend/src/flight-actions.js`.
 - **WASM API**: `window.fpvSim.export_blackbox(droneId)` (returns `Uint8Array`).
-  Exposed from `rust/src/lib.rs` → `export_blackbox(drone_id) -> Vec<u8>`.
+  Exposed from `rust/src/lib.rs` → `export_blackbox(drone_id) -> Result<Vec<u8>, JsError>`.
 - **File name**: `fpvsim_<drone>_<timestamp>.bbl`.
 - Only the **latest** session is kept in the buffer; re-arming wipes it.
 - Cap: 360,000 frames (~6 minutes at 1 kHz / ~2.4 MB/min). When the cap hits,
@@ -283,7 +283,7 @@ or decoding is needed, and no quantization loss is introduced.
 |------|------|
 | `rust/src/blackbox.rs` | `BbFrame`, `Blackbox`, `quantize()`, `write_header/iframe/pframe/sframe`, `flight_mode_flags()`, `decode_replay()`, unit tests |
 | `rust/src/bin/autotune.rs` | `--bbl` CLI flag; calls `tuner::fly_for_blackbox` |
-| `rust/src/physics/realistic.rs` | `record_blackbox_frame()` at end of `step()`; BF-order staging in `run_flight_controller()`; session lifecycle in `arm()`/`disarm()` |
+| `rust/src/physics/realistic.rs` | `record_blackbox_frame()` called in `step()` after `update_power_train` (before physics integration); BF-order staging in `run_flight_controller()`; session lifecycle in `arm()`/`disarm()` |
 | `rust/src/pid.rs` | `PidTerms` / `last_terms()` expose P/I/D/FF per axis |
-| `rust/src/lib.rs` | `export_blackbox(drone_id) -> Vec<u8>` (WASM binding) |
+| `rust/src/lib.rs` | `export_blackbox(drone_id) -> Result<Vec<u8>, JsError>` (WASM binding) |
 | `frontend/src/flight-actions.js` | `downloadBlackbox()` on L key |

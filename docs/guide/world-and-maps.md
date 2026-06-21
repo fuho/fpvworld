@@ -75,7 +75,7 @@ with a two-pass friction-circle speed profile.
 
 ## Map Editor
 
-Open the Map Editor at `/maps/editor` (or via **World → Map Editor** in the menu
+Open the Map Editor at `/maps/editor` (or via **Help → Map editor** in the menu
 bar).
 
 ### File operations
@@ -176,7 +176,7 @@ Press Escape or use the sim controls to return to the editor.
 ## Object/drone builder
 
 The **3D Object Builder** lives at `/builder` (accessible from the menu bar under
-**World → 3D builder**). It lets you assemble drone frames from a parametric part
+**Help → 3D builder**). It lets you assemble drone frames from a parametric part
 library and compile them to a drone JSON file. The builder is a separate page from
 the map editor and is outside the scope of this guide; its architecture is
 described in [docs/dev/world-assets-and-editors.md](../dev/world-assets-and-editors.md).
@@ -186,7 +186,7 @@ described in [docs/dev/world-assets-and-editors.md](../dev/world-assets-and-edit
 ## Asset library (/library)
 
 Browse every procedural generator at `/library` (also reachable as `/assets` or
-via **World → Asset library** in the menu bar). The page shows each asset in a
+via **Help → Asset library** in the menu bar). The page shows each asset in a
 single orbitable 3D viewport with a 1 m axis triad and a 1 m grid for scale, a
 live bounding-box readout, a seed re-roll button, and a collider wireframe overlay.
 

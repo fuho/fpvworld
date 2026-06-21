@@ -182,7 +182,7 @@ occupied on either end of any existing binding.
 
 ### Symmetry validation
 
-`validate()` checks two things (`assembly.js:172-214`):
+`validate()` checks two things (`assembly.js:172-215`):
 
 1. Exactly 1 part of type `frame` and exactly 4 parts of type `arm`.
 2. The vector sum of all four arm `entry.position` values must have magnitude
@@ -286,8 +286,9 @@ selection changes.  The toolbar buttons (`[data-mode]`) switch between
 `translate`, `rotate`, and `scale` modes by calling `gizmo.setMode(mode)`.
 
 Snap-to-grid: `snapToGrid(selectedObject.position, snapStep)` is called every
-frame in `_animate` while an object is selected.  `snapStep` defaults to 0.1
-and is configurable via a `<select id="snap-select">` (`main.js:392`).
+frame in `_animate` while an object is selected (`main.js:392`).  `snapStep`
+defaults to 0.1 and is configurable via a `<select id="snap-select">`
+(`main.js:300`).
 
 ### Drag-snap sync and `_snapCooldown` throttle
 
@@ -304,12 +305,13 @@ is selected (`main.js:407-437`).  The logic:
    `binding.snappedPos`, syncs the assembly entry and `_lastPos`, then sets
    `_snapCooldown = 10` (skips 10 frames of snap attempts after the event
    fires, preventing position-oscillation flicker).
-6. Calls `_updateValidationStatus()` on every frame where position changed.
+6. Calls `_updateValidationStatus()` on every drag frame where position changed **and** `_snapCooldown == 0`; the snap-cooldown early return (step 3) skips validation on the frames immediately after a snap fires.
 
 ### Real-time validate-on-drag vs button-validate
 
-`_updateValidationStatus()` is called on every frame where the dragged part
-moved.  It displays a one-line summary using the first error only:
+`_updateValidationStatus()` is called on every drag frame where the part
+moved and `_snapCooldown == 0` (it is skipped on frames where the snap-cooldown
+early return fires).  It displays a one-line summary using the first error only:
 `"<frames> frame / <arms> of 4 arms — <error[0]>"`.  The `#validate-result`
 element gets class `ok` or `err`.
 

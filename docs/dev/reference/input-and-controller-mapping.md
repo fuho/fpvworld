@@ -102,14 +102,16 @@ sees `Math.abs(val) > AXIS_LIVE_EPS` (`AXIS_LIVE_EPS = 1e-4`,
 
 #### `aux1`/`aux2` hold-default-until-primed
 
-`getMappedInput` (`controller-mapping.js:295–312`) treats unmoved aux axes
+`getMappedInput` (`controller-mapping.js:262–315`) treats unmoved aux axes
 specially:
 
 ```js
 case 'aux1':
   input.aux1 = this.axisLive[i] ? val : 1.0;   // hold Acro until known
+  break;
 case 'aux2':
   input.aux2 = this.axisLive[i] ? val : 1.0;   // hold airmode-on until known
+  break;
 ```
 
 `aux1 = 1.0` maps to Acro (the unmapped default). `aux2 = 1.0` keeps airmode

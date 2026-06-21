@@ -172,7 +172,7 @@ blackbox capture. Structure matches BF; numerical calibration is open.
 | `> 0.5` | Acro |
 
 Unmapped controllers default to **+1 = Acro** (set in
-`ControllerInput::default()` and keyboard fallback). Keyboard: **F** cycles
+`ControllerInput::default()` and keyboard fallback). Keyboard: **N** cycles
 modes.
 
 **Angle**: sticks command lean angle up to `angle_limit_deg` (60°). A P
@@ -307,7 +307,7 @@ enough to be a bug. No code was changed by the audit.
 | PID | `pid.rs:32-194` | P/I/D/FF scales, D-on-gyro, I-relax (15 Hz / 40 dps), FF on raw stick | matches BF `pid.c` |
 | Mixer + airmode | `mixer.rs:8-46` | geometry mix + shift/clamp saturation | == BF `applyMixerAdjustment` |
 | Motor / ESC | `motor.rs:110-143` | `I=(duty·V − ω/kv)/R`, `T∝ω²`, `I_batt=duty·I`, `ω≤kv_rad·V` | SI identity; buck power balance; UIUC DB; MQTB |
-| Coulomb counting | `realistic.rs:945-947` | `drained_mah = I·dt·1000/3600` | exact mAh; 50 A → 1300 mAh in 93.6 s |
+| Coulomb counting | `realistic.rs:758-760` | `drained_mah = I·dt·1000/3600` | exact mAh; 50 A → 1300 mAh in 93.6 s |
 | Sag / OCV / refill | `battery.rs` + `realistic.rs` | `V = OCV − IR·I`; LiPo OCV curve; arm-refill freeze | 0.9 V/cell at rated C by construction |
 
 ### Four calibration placeholders (pilot-review, not bugs)
@@ -334,7 +334,7 @@ blackbox capture to validate.
 
 ### Simplified (deliberate)
 
-- **IMU**: white Gaussian noise + 150 Hz PT1 + 2-sample delay (`imu.rs`). No
+- **IMU**: white Gaussian noise + 150 Hz PT1 + 1-sample delay (`imu.rs`). No
   structured gyro noise (RPM harmonics, frame resonance) by default, so BF's
   filter stack would have nothing to filter. (Structured noise is a future track
   tied to the BF filter pipeline.)

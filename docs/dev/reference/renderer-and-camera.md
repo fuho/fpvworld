@@ -16,7 +16,7 @@ Three.js render pipeline for the FPV simulator. Source files: `frontend/src/rend
 new Renderer(canvas)
 ```
 
-`canvas` is the `<canvas>` element below the menu bar. The renderer sizes itself to the canvas's CSS box (`clientWidth` / `clientHeight - 26`), not the full window, so the 3D view fills the space below the menu bar. `_vw()` / `_vh()` are the single source of truth for every camera aspect ratio and `setSize` call.
+`canvas` is the `<canvas>` element below the menu bar. The renderer sizes itself to the canvas's CSS box (`clientWidth` / `clientHeight`), not the full window, so the 3D view fills the space below the menu bar. `_vw()` / `_vh()` are the single source of truth for every camera aspect ratio and `setSize` call. `_vh()` falls back to `window.innerHeight - 26` only when `canvas.clientHeight` is zero (before layout runs).
 
 The WebGL renderer is created with `antialias: true` and `logarithmicDepthBuffer: true`. Log depth is required because the FPV near plane is 3 mm (so the drone's own props render at the lens) and the far plane is 1200 m; a linear depth buffer would quantise distant surfaces to metres and cause water-bobbing jitter under gyro noise.
 
@@ -129,7 +129,7 @@ The sub-pixel-view camera follows the active drone from yaw-behind. All scratch 
 Algorithm each frame (`updateSpvCamera` → delegated from `renderer.js updateDrone`):
 
 1. **`computeSpvDroneSize(wheelbase_m, renderScale)`** — chase distance = `max(wheelbase_m * renderScale * 4, 0.6)` m
-2. **`updateSpvForward(spvForward, orientation)`** — take physics +Y (forward) through the orientation quaternion, zero the z component (project to horizontal plane), normalise. If the result is shorter than 1e-4 (drone near-vertical), leave the stored vector unchanged so the camera doesn't snap during flips.
+2. **`updateSpvForward(spvForward, orientation)`** — take physics +Y (forward) through the orientation quaternion, zero the z component (project to horizontal plane), normalise. If the squared length of the projected vector is ≤ 1e-4 (i.e. actual length ≤ 0.01 — drone near-vertical), leave the stored vector unchanged so the camera doesn't snap during flips.
 3. **`computeSpvCameraPosition(position, forward, droneSize)`** — `2 * droneSize` behind along the yaw axis, `1 * droneSize` above in physics +Z:
    ```
    camPhys = { x: pos.x - fwd.x * size * 2,
@@ -301,7 +301,7 @@ Each effect is independently toggled via `setOptions({ dof, motionBlur, bloom, t
    - Gamma 2.2 encode: `pow(ldr, 1/2.2)`
    - If tone map is off, a plain blit of `current` goes to screen
 
-The `setRenderQuality()` call in `Renderer` enables `toneMap` whenever any of DoF, blur, or bloom is on: `toneMap: !!(dof || blur || bloom)`.
+The `setRenderQuality()` call in `Renderer` enables `toneMap` whenever any of DoF, blur, or bloom is on: `toneMap: !!(opts.cineDoF || opts.cineBlur || opts.cineBloom)`. The opts keys are prefixed `cine*` to distinguish the cine-mode effects from non-cine quality settings (shadows, pixel ratio, exposure).
 
 ### _pass helper
 

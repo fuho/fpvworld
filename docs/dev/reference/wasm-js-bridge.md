@@ -74,7 +74,7 @@ After insertion, `Simulation::add_drone` (simulation.rs:134) immediately calls:
 2. `drone.engine.set_static_colliders(self.world.colliders.clone())` — same for world colliders.
 3. `drone.engine.set_wind(self.wind_steady)` and, if set, `set_wind_turbulence` — so a drone spawned after a `set_wind` call inherits the weather immediately.
 
-Both `remove_drone` and `remove_controller` clean up the `bindings` Vec automatically (`simulation.rs:217, 241`).
+Both `remove_drone` and `remove_controller` clean up the `bindings` Vec automatically (`simulation.rs:216, 240`).
 
 ### Controllers and bindings
 

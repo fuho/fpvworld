@@ -34,7 +34,7 @@ Rust/WASM and Three.js.
 - Tune profiles: save named PID+rates snapshots per drone and swap
   between them in flight (J to cycle, a TX switch, or the tuning panel);
   persisted per drone and bundled into the config JSON export
-- Autotune (O): step-response analysis of the recorder's raw buffer —
+- Autotune (menu bar): step-response analysis of the recorder's raw buffer —
   measures rise/overshoot/settling/ringing per axis and suggests PIDF
   gains (analyze → suggest, never a closed loop). Runs on normal flying
   ("Analyze last flight") or on a scripted active test maneuver; the
@@ -67,7 +67,8 @@ Rust/WASM and Three.js.
 | Arrow keys (right hand) | Pitch (↑/↓) + roll (←/→) — keyboard |
 | Space | Arm / disarm |
 | R | Reset drone |
-| V | Camera (FPV / chase / global orbit) |
+| C | Fix drone (recharge LiPo + fit fresh props, stay put) |
+| V | Camera (FPV / chase / global orbit / cinematic — cycles all four) |
 | F | Toggle fullscreen |
 | 1–9 | Select drone |
 | N / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
@@ -95,10 +96,10 @@ Full documentation index: [docs/README.md](docs/README.md)
 | Changelog — per-release notes | [CHANGELOG.md](CHANGELOG.md) |
 | Dev loop & testing | [docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) |
 | Physics internals — FC-loop design + improvement plan | [docs/dev/physics-internals.md](docs/dev/physics-internals.md) |
-| Betaflight alignment — formulas, scales, conventions | [docs/guide/betaflight-alignment.md](docs/guide/betaflight-alignment.md) |
-| Blackbox — log contents, .bbl format, viewer compatibility | [docs/guide/blackbox.md](docs/guide/blackbox.md) |
-| Drone specs — sourced spec dossiers + factory thrust tables | [docs/guide/drones.md](docs/guide/drones.md) |
-| Audio references — vetted recordings/datasets for motor-sound tuning | [docs/guide/audio-references.md](docs/guide/audio-references.md) |
+| Betaflight alignment — formulas, scales, conventions | [docs/dev/betaflight-alignment.md](docs/dev/betaflight-alignment.md) |
+| Blackbox — log contents, .bbl format, viewer compatibility | [docs/guide/blackbox-and-filters.md](docs/guide/blackbox-and-filters.md) |
+| Drone specs — sourced spec dossiers + factory thrust tables | [docs/research/drones.md](docs/research/drones.md) |
+| Audio references — vetted recordings/datasets for motor-sound tuning | [docs/research/audio-references.md](docs/research/audio-references.md) |
 | Research archive | [docs/research/](docs/research/) |
 
 ## Quick start / setup

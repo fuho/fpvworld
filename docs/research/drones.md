@@ -56,7 +56,7 @@ Walksnail** (Avatar V2 + Micro Cam V2). All are 6S.
 | Props | HQProp DT90MMX3 ("Duct-T90"), 90 mm (3.5"), pitch 3", 3-blade, 2.35 g, PC | geprc.com / hqprop.com |
 | FC/ESC | GEP-F722-45A AIO V2 (STM32F722RET6, ICM-42688-P, AT7456E OSD), 8-bit 45A 4-in-1 | geprc.com |
 | Betaflight | Target `GEPRC_F722_AIO` (STM32F7X2), BF 4.4.2, DSHOT300 bidir, motor_poles 14 | GEPRC CLI dump |
-| Battery | 6S LiPo 1050–1300 mAh, XT60. Tattu R-Line V3 120C 1300=208 g, V6 160C=203 g | geprc.com / genstattu.com |
+| Battery | 6S LiPo 1050–1300 mAh, XT60. Tattu R-Line 6S 1300: 95C=226 g, V3 120C=208 g, V6 160C=203 g | geprc.com / genstattu.com |
 | Flight time | 5:00–8:30 claimed; ~6 min with GoPro Hero 11 + 6S 1300 measured | geprc.com / oscarliang.com |
 | Camera (Analog) | Caddx Ratel 2: 1/1.8" Starlight CMOS, 2.1 mm lens, FOV 165° (axis unspecified), 1200TVL, 5.9 g | caddxfpv.com / GetFPV |
 | Camera/VTX (O3) | DJI O3 Air Unit: 1/1.7" sensor, FOV 155° diagonal, f/2.8, 2.34 mm focal, 36.4 g | dji.com specs |

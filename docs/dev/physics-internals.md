@@ -122,7 +122,8 @@ hover equilibrium.
 ### VRS (vortex ring state)
 
 The Wayne-Johnson cubic VRS mean-thrust correction is layered on top of
-propwash flutter. It uses the normalised descent rate λ = v_z / v_h (where
+propwash flutter. It uses the normalised descent rate λ = v_axial / v_h (where
+v_axial = v · body_up is the velocity component along the body thrust axis, and
 v_h is the hover-induced velocity). Inside the VRS window
 (`vrs_onset_lambda` to `vrs_deep_lambda`, default −0.15 to −2.0) a cubic
 polynomial shapes the mean-thrust factor:
@@ -232,7 +233,7 @@ physically-motivated defaults.
 | `vrs_onset_lambda`, `vrs_deep_lambda` | `AeroParams` | `-0.15, -2.0` | VRS window bounds. |
 | `propwash_torque_scale` | `AeroParams` | `0.12` | Torque noise amplitude. |
 | `ANG_DAMP_K0`, `ANG_DAMP_K1` | `realistic.rs` consts | `0.458, 4.566e-4` | RPM-scaled angular damping; two-point fit at hover/full-throttle RPM. |
-| Gyro structured noise harmonics | `imu.rs` (`HARMONIC_C1..C3`) | `0.0, 0.0, 0.0` | Placeholder zero; needs motor-RPM dyno data. |
+| Gyro structured noise harmonics | `imu.rs` (`C1`, `C2`, `C3`) | `0.006, 0.0018, 0.0048` | Conservative placeholder (~1200× below spec); needs calibration against a strapped-down Blackbox throttle sweep. |
 
 The full fittable surface is `AeroParams`; `Default::default()` reproduces
 the pre-refactor constants. The headless CMA-ES tuner targets this struct.
@@ -274,14 +275,18 @@ Use the `/physics-fingerprint` skill to walk through this process.
 
 ### metrics tests (`validation_metrics.rs`)
 
-23 tests across 7–8 drone configs, checking 4 metrics each (TWR, hover%, climb
-rate, flight time) against spec bounds from `DRONES.md`.
+23 tests across 9 drone configs (micro\_whoop.json, micro\_whoop preset,
+cinelog35 preset, cinelog35\_v2.json, mini\_freestyle.json, nazgul5\_v3.json,
+ft5\_mkii.json, evoque\_f6.json, helion10.json) — not every drone has all four
+metrics; the split is: TWR (all 9), hover% (8), flight time (4), climb rate (3).
 
 **Tolerance rationale:**
 
-- **TWR** — ±30% relative. Static thrust formula is well-understood; tolerance
-  absorbs rounding in `max_thrust` JSON values.
-- **Hover throttle** — ±5 pp absolute. Computed analytically
+- **TWR** — ±15% relative for most drones (±30% for micro\_whoop which uses a
+  wider spec due to uncertainty in the 1S bench data). Static thrust formula is
+  well-understood; tolerance absorbs rounding in `max_thrust` JSON values.
+- **Hover throttle** — per-drone absolute range of ≈ ±0.15 around the
+  analytical value. Computed analytically
   (`sqrt(hover_thrust / max_thrust)`) to avoid PID-airmode instability in
   simulation.
 - **Climb rate** — ±50% relative + absolute floor. Measured over 5 s of full

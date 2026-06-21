@@ -29,7 +29,8 @@ passes it to the same rate PID. Yaw remains a rate command in all modes.
 
 **Horizon** blends: at zero stick it behaves like Angle (levels to flat); at full
 stick deflection the leveling authority fades to zero (full Acro flips). The
-crossover is controlled by `fc.horizon_transition` in each drone's JSON.
+crossover is controlled by `fc.horizon_transition` (default 0.75; a serde-defaulted
+field in `FcConfig` — not explicitly set in the shipped drone JSONs).
 
 **Autotune always runs in Acro + Air Mode.** In Angle or Horizon the level loop
 shapes the response and saturates the rate command off-level, so you'd measure the
@@ -40,22 +41,22 @@ wrong controller. The active test forces both automatically.
 ## The drone library
 
 Eleven drones ship as JSON files under `frontend/drones/`. The loader uses a
-Vite glob (`import.meta.glob('../drones/*.json', { eager: true })`) — adding a new
+Vite glob (`import.meta.glob('../drones/*.json', { eager: true, import: 'default' })`) — adding a new
 file is all that's needed to register it.
 
 | Drone | Class | Mass | TWR |
 |---|---|---|---|
-| BetaFPV Air65 | 65 mm whoop | 26 g | 5.3 |
-| Micro Whoop 65 | 65 mm whoop | 28 g | 4.9 |
+| BetaFPV Air65 | 65 mm whoop | 25.6 g | 5.5 |
+| Micro Whoop 65 | 65 mm whoop | 28 g | 5.0 |
 | Toothpick 3" | 3" freestyle | 190 g | 10.1 |
-| Mini Freestyle 5" | 5" freestyle | 650 g | 4.8 |
-| CineLog35 | 3.5" cinewhoop | 490 g | 7.4 |
-| CineLog35 V2 HD | 3.5" cinewhoop | 512 g | 7.1 |
-| T-Motor FT5 MKII | 5" cine/LR | 720 g | 8.1 |
-| Nazgul5 V3 | 5" race/freestyle | 652 g | 9.7 |
-| Evoque F6 | 6" hybrid | 760 g | 7.0 |
-| Chimera7 Pro | 7" long-range | 1621 g | 5.1 |
-| Helion 10 | 10" heavy | 1912 g | 3.2 |
+| Mini Freestyle 5" | 5" freestyle | 650 g | 4.9 |
+| CineLog35 | 3.5" cinewhoop | 490 g | 7.6 |
+| CineLog35 V2 HD | 3.5" cinewhoop | 512 g | 7.2 |
+| T-Motor FT5 MKII | 5" cine/LR | 720 g | 8.3 |
+| Nazgul5 V3 | 5" race/freestyle | 652 g | 9.8 |
+| Evoque F6 | 6" hybrid | 760 g | 7.1 |
+| Chimera7 Pro | 7" long-range | 1621 g | 5.2 |
+| Helion 10 | 10" heavy | 1912 g | 3.1 |
 
 Each JSON carries: frame geometry, four motor specs (KV, position, direction,
 thrust, inertia), prop dimensions, battery, ESC (deadband, throttle curve, braking),
@@ -113,10 +114,10 @@ session. The buffer clears on every arm and records at ~1 kHz while armed (up to
 ~6 min / 360 k frames). If you flew smoothly the analyzer finds no clean step
 transitions and asks for sharper flicks.
 
-**Run active test** scripts a ~7.8 s stick program (level/punch → yaw → roll →
-pitch steps), flies it, then analyzes the result. The sim forces **god mode on**,
-**Acro**, and **Air Mode** before the test starts. It takes effect whether or not
-you're already airborne.
+**Run active test** scripts a ~10.2 s stick program (level → punch/cut/punch →
+yaw steps → level/punch/level → roll steps → pitch steps), flies it, then
+analyzes the result. The sim forces **god mode on**, **Acro**, and **Air Mode**
+before the test starts. It takes effect whether or not you're already airborne.
 
 ### What autotune tunes (and what it doesn't)
 

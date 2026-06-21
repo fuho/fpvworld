@@ -5,9 +5,9 @@ Agreed sequencing (origin 2026-06-10; physics-realism tracks added
 committed state.
 
 Cross-references:
-- Physics internals: `docs/dev/physics-internals.md` (planned) — for now
-  read `rust/src/physics/realistic.rs`, `aero.rs`, `contact.rs`.
-- Betaflight alignment detail: `BETAFLIGHT_ALIGNMENT.md` (see also planned
+- Physics internals: `docs/dev/physics-internals.md` — internals orientation
+  doc; see also `rust/src/physics/realistic.rs`, `aero.rs`, `contact.rs`.
+- Betaflight alignment detail: `BETAFLIGHT_ALIGNMENT.md` (see also
   `docs/dev/betaflight-alignment.md`).
 
 ---
@@ -72,7 +72,7 @@ Cross-references:
 
 - [x] Terrain: heightfield hills/valleys in the physics world, rendered from the
       same grid; slope-aware ground contact. (2026-06-11)
-- [x] Procedural asset library (now 46 generators in category modules under
+- [x] Procedural asset library (now 57 generators in category modules under
       `src/assets/`, barrelled through `world-assets.js`); superseded the
       original Kenney Nature Kit scatter plan.
 
@@ -106,7 +106,7 @@ Cross-references:
 
 - [x] Island map: fBm terrain, rim mountains, sea with visible water past the
       heightfield, concrete launch pad flush with the physics plateau.
-- [x] Procedural asset library (15 generators at Track 6 ship → 46 now) +
+- [x] Procedural asset library (15 generators at Track 6 ship → 57 now) +
       terrain-aware layout v2: footprint placement with plinths, valley-traced
       river with auto-bridges, lane hamlets, connected roads/wires/fences/trees.
 - [x] World colliders live in the physics: layout's ~3300 shapes cross into the
@@ -119,9 +119,9 @@ Cross-references:
 - [x] Static scenery batched into ~25 draw calls (was ~5000 meshes ≈ 22 ms of
       draw-call overhead per frame).
 - [x] Rust gap tests: multi-drone add/remove lifecycle + terrain edge cases
-      (17 tests).
-- [x] Shadow coverage beyond 70 m of the drone (two-light cascade, 600 m /
-      2048 px wide at 50% intensity).
+      (14 tests).
+- [x] Shadow coverage beyond 70 m of the drone (two-light cascade, 1200 m /
+      2048 px wide at intensity 0 — shadow map only, no extra diffuse).
 - [x] Prop-damage visuals/HUD; thrust derating already existed.
 
 ---
@@ -209,7 +209,7 @@ flight-test validation pass.
       1% on all presets. (commits 7cd6e22, 281a273)
 - [x] **A2. Airspeed-dependent thrust (prop unloading)** — axial inflow per
       motor computed in `update_power_train`; per-motor inflow factor
-      `clamp(1 − v_local / pitch_speed, 0.0, 1.15)`; applied before the thrust
+      `clamp(1 − local_inflow / pitch_speed, 0.0, 1.15)`; applied before the thrust
       sign flip; pitch rate produces a per-motor inflow asymmetry. Climb-settles
       test included. (commit 700baff)
 - [x] **A4. Orientation-dependent drag** — body-frame per-axis drag with

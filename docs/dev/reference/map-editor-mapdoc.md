@@ -177,7 +177,7 @@ MapDoc) and a `mode` variable (`'2d'` | `'3d'`).
 ### Startup sequence
 
 1. **Scene setup** — `THREE.Scene` with fog `(0x050709, 800, 2000)`, ambient
-   + directional light, and a `GridHelper (512 cells, 64 divisions)` with
+   + directional light, and a `GridHelper (size 512, 64 divisions)` with
    `depthTest:false` / `renderOrder:999` so it floats above terrain. Grid
    visibility is persisted in `localStorage` at key `fpvsim.editor.grid`.
 
@@ -269,7 +269,7 @@ Three.js as follows:
 | `z` (altitude) | `position.y` |
 
 Placing an object: `docObj.x = pt.x`, `docObj.y = -pt.z`, `docObj.z = pt.y`
-(objects-3d.js:244). Loading back: `pos = new THREE.Vector3(o.x, o.z, -o.y)`
+(objects-3d.js:241–243). Loading back: `pos = new THREE.Vector3(o.x, o.z, -o.y)`
 (objects-3d.js:340). Focusing in 2D camera: `wx = obj.x, wz = -obj.y`
 (main.js:348).
 

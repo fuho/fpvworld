@@ -346,8 +346,8 @@ to surface god-functions:
 'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true }],
 ```
 
-Then `npm run lint`. Known hotspots: `renderer.js` (~1 243 lines) and
-`main.js` (~1 181 lines).
+Then `npm run lint`. Known hotspots: `renderer.js` (~1 532 lines) and
+`main.js` (~1 929 lines).
 
 For a one-off HTML report before a big refactor:
 
@@ -384,7 +384,7 @@ npx depcruise --include-only "^src" --output-type dot src | dot -T svg > reports
 npx depcruise --include-only "^src" --output-type err src   # CI: exits non-zero on cycles
 ```
 
-With 260+ JS files and multiple Vite entry points (main, audiolab, filterlab,
+With 320+ JS files and multiple Vite entry points (main, audiolab, filterlab,
 mapsEditor, builder), cycle detection is worth running before large refactors.
 The cruiser understands ES modules, dynamic imports, and Vite aliases.
 

@@ -332,11 +332,11 @@ the damped seed or the stock tune has the lower objective becomes the base
 vertex; this cannot make the result worse than the shipped tune.
 
 **Initial simplex construction.** N+1 vertices.  Each non-base vertex perturbs
-one parameter by a class-scaled step:
-- P: ±12
-- I: ±20
-- D: ±24 (deliberately large — the damped basin is far from under-damped starts)
-- FF: ±120
+one parameter upward by a class-scaled step:
+- P: +12
+- I: +20
+- D: +24 (deliberately large — the damped basin is far from under-damped starts)
+- FF: +120
 
 The D step of 24 is the key design choice: a small first D excursion strands the
 simplex in the ringing local minimum and barely moves D.  A large first D

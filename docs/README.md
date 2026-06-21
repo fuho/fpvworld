@@ -31,6 +31,27 @@ Claude Code skills (`.claude/skills/`): `gate-check` · `merge-agent-branch` · 
 | [dev/headless-harness.md](dev/headless-harness.md) | Native Rust headless harness: deterministic runs, autotune, validation goldens |
 | [dev/world-assets-and-editors.md](dev/world-assets-and-editors.md) | Procedural world-asset generators, collider pipeline, map-editor internals |
 
+### Code Reference — `docs/dev/reference/`
+
+Adversarially-verified, code-derived reference docs for every major subsystem.
+
+| Doc | What it covers |
+|-----|----------------|
+| [dev/reference/README.md](dev/reference/README.md) | Index of all reference docs |
+| [dev/reference/fc-loop-mixer-esc.md](dev/reference/fc-loop-mixer-esc.md) | Flight-controller loop, mixer, ESC/motor model |
+| [dev/reference/imu-filter-noise-chain.md](dev/reference/imu-filter-noise-chain.md) | IMU, gyro-noise model, PT1/biquad filter chain |
+| [dev/reference/aerodynamics-and-contact.md](dev/reference/aerodynamics-and-contact.md) | Aero forces: propwash, VRS, ground effect, contact/crash |
+| [dev/reference/wasm-js-bridge.md](dev/reference/wasm-js-bridge.md) | Rust→WASM→JS boundary: bindings, shared state, call conventions |
+| [dev/reference/input-and-controller-mapping.md](dev/reference/input-and-controller-mapping.md) | Gamepad/keyboard input pipeline, stick mapping, arm/disarm |
+| [dev/reference/renderer-and-camera.md](dev/reference/renderer-and-camera.md) | Three.js renderer, camera modes, FPV/SPV/global/cine cycle |
+| [dev/reference/race-and-gate-system.md](dev/reference/race-and-gate-system.md) | Race tracker, gate detection, lap timing, leaderboard |
+| [dev/reference/map-editor-mapdoc.md](dev/reference/map-editor-mapdoc.md) | Map editor UI, MapDoc format, save/load/export |
+| [dev/reference/autotune-and-tuner.md](dev/reference/autotune-and-tuner.md) | Autotune optimizer, headless tuner CLI, PID analyzer |
+| [dev/reference/audio-engine.md](dev/reference/audio-engine.md) | Web Audio motor/prop sound synthesis, RPM-keyed filters |
+| [dev/reference/fpv-video-link.md](dev/reference/fpv-video-link.md) | FPV video-link simulation: latency, noise, DVR artifacts |
+| [dev/reference/replay-blackbox-spectral.md](dev/reference/replay-blackbox-spectral.md) | Blackbox replay, spectral analysis, Goertzel filter diagnostics |
+| [dev/reference/drone-builder.md](dev/reference/drone-builder.md) | Drone builder: frame/motor/prop config, profile management |
+
 ---
 
 ## Research — `docs/research/`

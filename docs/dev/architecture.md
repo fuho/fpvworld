@@ -45,14 +45,14 @@ Key crossing-point functions (all on `WasmSimulation`):
 |---|---|
 | `new WasmSimulation()` | create world + empty sim |
 | `add_drone_from_json(json)` | spawn a drone from a `DroneConfig` JSON |
-| `set_controller_input(id, input)` | push RC frame from gamepad/keyboard |
+| `set_controller_input(id, throttle, yaw, pitch, roll, armed, aux1, aux2)` | push RC frame from gamepad/keyboard |
 | `step(dt)` | advance physics one sub-step (1 ms) |
 | `get_drone_state(id)` | read back position, attitude, battery, etc. |
 | `set_world_colliders(json)` | load procedural asset collision shapes |
 | `set_terrain_from_json(json)` | load heightfield from `TerrainSpec` |
 | `set_gates(json)` | update race gate positions/orientations |
 | `export_blackbox(id)` | get `.bbl` bytes for download |
-| `predict_trajectory(id, horizon)` | forward-sim N seconds, return ribbon points |
+| `predict_trajectory(id, horizon_s, dt, stride)` | forward-sim N seconds, return ribbon points |
 
 ---
 
@@ -66,7 +66,7 @@ Root: `rust/src/`
 |---|---|
 | `physics/mod.rs` | `PhysicsEngine` trait; sub-module declarations (`aero`, `contact`, `realistic`) |
 | `physics/realistic.rs` | Main engine: FC loop (1 kHz BF-style), flight modes (Acro/Angle/Horizon), force accumulation, integrator; owns the remaining 10 FC/damping/wind consts |
-| `physics/aero.rs` | `AeroParams` struct (17 hub-force/TL/propwash/VRS/GE calibration params); propwash PT1, `update_propwash`, `compute_vrs_mean_factor`, `ground_effect_boost`; 10 aero unit tests |
+| `physics/aero.rs` | `AeroParams` struct (18 hub-force/TL/propwash/VRS calibration params); propwash PT1 cutoff + seed consts, `update_propwash`, `compute_vrs_mean_factor`, `ground_effect_boost`; 10 aero unit tests |
 | `physics/contact.rs` | 12 ground/crash/prop-strike constants + `apply_ground_contact` logic |
 | `physics/test_support.rs` | Shared `airborne()` / `input_with()` test helpers (cfg(test) only) |
 
@@ -137,7 +137,7 @@ Root: `frontend/src/`
 
 | File | Content |
 |---|---|
-| `renderer.js` | Three.js scene, cameras (FPV / chase / orbit), shadow setup |
+| `renderer.js` | Three.js scene, cameras (`fpv` / `spv` / `global` / `cine`), shadow setup |
 | `fpv-filter.js` | FPV video-link filter pipeline (digital 720p + analog CVBS, rendered at link-native resolution) |
 | `post-fx.js` | Post-processing pass chain |
 | `sky.js` | Sky / atmosphere |
@@ -178,10 +178,9 @@ Root: `frontend/src/`
 | File | Content |
 |---|---|
 | `race.js`, `race-modes.js` | Race session, start/finish, penalties |
-| `race-hud.js` | Race HUD (sector splits, delta, gate count) |
+| `race-hud.js` | Race HUD (sector splits, delta, gate count); `computeGhostDeltaMs` ghost-delta ticker |
 | `racing-line.js` | Optimal racing-line overlay |
-| `ghost.js` | Ghost drone replay |
-| `ghost-controller.js`, `ghost-delta.js` | Rival ghost battles, delta ticker |
+| `ghost.js` | Ghost replay, `GhostController` (game-loop shell), `RivalGhostController` (rival ghost battles) |
 | `leaderboard.js`, `spec-class.js` | Leaderboard, spec-class filtering |
 | `course-store.js`, `course-picker.js` | Saved course management |
 | `campaign.js`, `campaign-screen.js` | Campaign mode |
@@ -483,8 +482,9 @@ All URL rewrites are registered in `frontend/vite.config.js` (spine-owned, froze
 
 ## Drone library
 
-Eight drones ship as JSON configs in `frontend/drones/*.json`, fitted from factory
-thrust tables where published. All spawn at startup on slots 1–8. Every parameter is
+Eleven drones ship as JSON configs in `frontend/drones/*.json`, fitted from factory
+thrust tables where published. All spawn at startup in order (classic trio first, then
+alphabetically). Every parameter is
 live-editable via the tuning panel and configurator. The `DroneConfig` schema is
 validated at load time; the Rust `config.rs` is the source of truth for field names
 and units.

@@ -146,7 +146,7 @@ Drives every artifact off `weak = 1 − signal`:
 
 #### Digital LINK stage (DIGITAL_FRAGMENT, fpv-filter.js:300-359)
 
-`q = smoothstep(cliff − cliffWidth, cliff, signal)` — stays near 1.0, then falls off a cliff. Default `cliff = 0.35`, `cliffWidth = 0.12`, so the transition is centered around signal ≈ 0.35. (fpv-filter.js:323)
+`q = smoothstep(cliff − cliffWidth, cliff, signal)` — stays near 1.0, then falls off a cliff. Default `cliff = 0.35`, `cliffWidth = 0.12`, so the transition runs from signal ≈ 0.23 (q = 0) to signal = 0.35 (q = 1, cliff top). (fpv-filter.js:323)
 
 | Artifact | Mechanism |
 |---|---|
@@ -193,7 +193,7 @@ This is the analog of a real digital link "freezing the last good frame" before 
 
 ### sky.js — SkyDome shader and fog density
 
-`SkyDome.update(weatherState, dt)` runs every frame. It reads `weatherState.haze` (0..1) and directly writes the scene's `THREE.FogExp2` / `THREE.Fog` distances:
+`SkyDome.update(weatherState, dt)` runs every frame. It reads `weatherState.haze` (0..1) and directly writes the scene's `THREE.Fog` distances:
 
 ```js
 scene.fog.near = THREE.MathUtils.lerp(200, 30, haze);

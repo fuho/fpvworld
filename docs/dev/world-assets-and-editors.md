@@ -18,13 +18,13 @@ material palette, mesh factory, and the `placeColliders` transform.
 | `bando.js` | `createConcreteColumn`, `createMetalGirder`, `createWarehouseShell` |
 | `dressing.js` | `createBarrels`, `createPallets`, `createDumpster`, `createBillboard`, `createRoadSign` |
 | `freestyle.js` | `createBandoWall`, `createDiveTube` |
-| `infrastructure.js` | `createChimney`, `createSmokestack`, `createAntennaTower`, `createCrane`, `createPowerPole`, `createWireSpan` |
+| `infrastructure.js` | `createPowerPole`, `createWireSpan`, `createFence`, `createWaterTower`, `createBridge`, `createPipeTunnel`, `createStreetlight` |
 | `island.js` | `createPalmTree`, `createDock`, `createSmallBoat`, `createLighthouse` |
 | `nature.js` | `createTree`, `createRocks`, `createGrassField`, `createHayBales` |
 | `props.js` | `createCrate`, `createFencePanel`, `createLampPost`, `createTyreStack` |
 | `race.js` | `createSquareGate`, `createFlagPylon`, `createHoopGate`, `createLadderGate`, `createLimboGate` |
 | `structures.js` | `createBuilding`, `createContainer`, `createCar` |
-| `verticality.js` | `createPowerPole`, `createWireSpan` (tall-structure variants) |
+| `verticality.js` | `createChimney`, `createSmokestack`, `createAntennaTower`, `createCrane`, `createWindTurbine`, `createDutchWindmill` |
 
 ### Generator contract
 
@@ -96,7 +96,7 @@ backward scimitar sweep via `SWEEP_DEG`/`SWEEP_EXP`, `TIP_CHORD_FRAC`):
 | Status | File | Notes |
 |--------|------|-------|
 | Done | `prop_2blade.glb` | No current preset uses it; kept for racing |
-| Done | `prop_3blade.glb` | Every current preset (Air65, CineLog35, FT5 MKII, Nazgul5, Chimera7 Pro) |
+| Done | `prop_3blade.glb` | Most presets (Air65, CineLog35, FT5 MKII, Nazgul5, Chimera7 Pro, Evoque F6, etc.) — 3 blades is the default; micro_whoop uses 4 |
 | Done | `prop_4blade.glb` | Bullnose whoop type: blunt tip, mild sweep |
 | Open | Whoop tri-blade variant | 31 mm blunt — Air65 |
 | Open | Blur disc | Motion-blur swap for high-RPM rendering |
@@ -262,7 +262,7 @@ For the full `MapDoc` shape, `ZONE` enum, `TerrainSpec` JSON contract, and Rust
 
 | Rank | Slug | Location | Status |
 |------|------|----------|--------|
-| 1 | `groundH-sampler` | `frontend/src/world-layout.js:61–69` | **SHIPPED** — `WasmSimulation::sample_height(x,y) -> f32` (`rust/src/lib.rs:432`); JS delegates to it when a sim ref is available, JS bilinear fallback retained for filterlab/standalone |
+| 1 | `groundH-sampler` | `frontend/src/world-layout.js:60–66` | **SHIPPED** — `WasmSimulation::sample_height(x,y) -> f32` (`rust/src/lib.rs:432`); JS delegates to it when a sim ref is available, JS bilinear fallback retained for filterlab/standalone |
 | 2 | `resample` | `frontend/src/world-layout-helpers.js` | Deferred — low urgency |
 | 3 | `footprintOf` | `frontend/src/world-layout-helpers.js` | Deferred — bundle with collider pipeline if that ships |
 | 4 | `placeColliders` | `frontend/src/assets/_kit.js:97` | Deferred — destabilising mid-loop |
