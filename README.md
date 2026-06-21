@@ -28,9 +28,10 @@ Rust/WASM and Three.js.
   sticks — attitude band, chevrons, impact marks
 - Eleven drones as JSON configs (`frontend/drones/*.json`) — whoops to a
   7.5" long-range — fitted from factory thrust tables where published;
-  all spawn at startup and are selectable on keys 1–9, and every
-  parameter is live-editable (tuning panel + configurator with
-  auto-apply, per-field reset to spawn config, JSON import/export)
+  nine spawn at startup on keys 1–9 (max nine live at once — swap the
+  rest in via the drone manager), and every parameter is live-editable
+  (tuning panel + configurator with auto-apply, per-field reset to spawn
+  config, JSON import/export)
 - Tune profiles: save named PID+rates snapshots per drone and swap
   between them in flight (J to cycle, a TX switch, or the tuning panel);
   persisted per drone and bundled into the config JSON export
@@ -74,7 +75,7 @@ Rust/WASM and Three.js.
 | N / B | Cycle flight mode / toggle Air Mode (when aux unmapped) |
 | J | Cycle saved tunes (named PID+rates profiles, also TX-mappable) |
 | P | Pause (also mappable to a TX switch in the controller panel) |
-| Y | Cycle predicted-trajectory horizon (off / 1–20 s) |
+| Y | Toggle predicted-trajectory ribbon (on / off) |
 | - | Toggle race-course guide (gate numbers, next-gate highlight, path arrow) |
 | = | Toggle optimal racing-line overlay (best line + brake/accel coloring through the race gates) |
 | K | Keymap / rebind keys panel |
@@ -97,7 +98,7 @@ Full documentation index: [docs/README.md](docs/README.md)
 | Dev loop & testing | [docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) |
 | Physics internals — FC-loop design + improvement plan | [docs/dev/physics-internals.md](docs/dev/physics-internals.md) |
 | Betaflight alignment — formulas, scales, conventions | [docs/dev/betaflight-alignment.md](docs/dev/betaflight-alignment.md) |
-| Blackbox — log contents, .bbl format, viewer compatibility | [docs/guide/blackbox-and-filters.md](docs/guide/blackbox-and-filters.md) |
+| Blackbox — log contents, .bbl format, viewer compatibility | [docs/dev/blackbox-format.md](docs/dev/blackbox-format.md) |
 | Drone specs — sourced spec dossiers + factory thrust tables | [docs/research/drones.md](docs/research/drones.md) |
 | Audio references — vetted recordings/datasets for motor-sound tuning | [docs/research/audio-references.md](docs/research/audio-references.md) |
 | Research archive | [docs/research/](docs/research/) |

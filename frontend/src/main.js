@@ -435,9 +435,10 @@ async function main() {
     }
   }
 
-  // Every drone is a frontend/drones/*.json config; the whole library spawns
-  // at startup, filling the number-row slots in order. The classic trio keeps
-  // slots 1-3 (muscle memory), the rest follow alphabetically.
+  // Every drone is a frontend/drones/*.json config; the library spawns into
+  // the number-row slots in order until MAX_DRONES (9) is reached (any extras
+  // are added on demand via the drone manager). The classic trio keeps slots
+  // 1-3 (muscle memory), the rest follow alphabetically.
   const classics = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
   const spawnOrder = [
     ...classics.filter((k) => listJsonDrones().includes(k)),
