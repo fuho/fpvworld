@@ -7,7 +7,7 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 
 // Trunk capsule collider only; canopy is intentionally non-colliding so
 // brushing leaves stays free and fun.
-export function createTree(seed = 1, { height = null } = {}) {
+export function createTree(seed = 1, { height = null, pine = false } = {}) {
   const rng = makeRng(seed);
   const h = height ?? range(rng, 5, 11);
   const trunkH = h * range(rng, 0.35, 0.5);
@@ -49,6 +49,30 @@ export function createTree(seed = 1, { height = null } = {}) {
     root.rotation.y = a;
     root.rotation.x = 0.18;
     group.add(root);
+  }
+
+  if (pine) {
+    // Layer overlapping whorls on the same trunk. Distort by direction so
+    // duplicated vertices on the cone seam and cap stay welded.
+    const greens = [0x213f36, 0x285044, 0x355d49, 0x426b4c, 0x507754];
+    for (let i = 0; i < greens.length; i++) {
+      const r = h * (0.21 - 0.027 * i);
+      const geo = new THREE.ConeGeometry(r, h * 0.34, 20);
+      const v = geo.getAttribute('position');
+      for (let j = 0; j < v.count; j++) {
+        const x = v.getX(j), z = v.getZ(j);
+        if (x * x + z * z < 1e-8) continue;
+        const a = Math.atan2(z, x);
+        const bough = 1 + 0.16 * Math.cos(10 * a) + 0.12 * Math.sin(3 * a + seed + i);
+        v.setXYZ(j, x * bough, v.getY(j) - r * (bough - 1), z * bough);
+      }
+      geo.computeVertexNormals();
+      const crown = mesh(geo, new THREE.MeshLambertMaterial({ color: greens[i] }),
+        0, h * (0.35 + i * 0.12), 0);
+      crown.rotation.y = rng() * Math.PI;
+      group.add(crown);
+    }
+    return { group, colliders: [{ type: 'capsule', a: [0, 0, 0], b: [0, 0, crownY], radius: trunkR * 1.1 }] };
   }
 
   // --- Branches: 2-4 real branches growing from upper trunk ------------------
@@ -99,11 +123,24 @@ export function createTree(seed = 1, { height = null } = {}) {
   const r0 = (h - trunkH) * range(rng, 0.38, 0.52);
   const leafColors = [0x3f7a2e, 0x2e5c22, 0x4a8a36, 0x355e25, 0x3a7030, 0x276020, 0x518a38];
 
+  function foliage(radius, detail) {
+    const geo = new THREE.IcosahedronGeometry(radius, detail);
+    const v = geo.getAttribute('position');
+    for (let i = 0; i < v.count; i++) {
+      const x = v.getX(i), y = v.getY(i), z = v.getZ(i);
+      const scale = 1 + 0.14 * Math.sin((x + 2 * z) * 3 / radius + seed)
+        + 0.1 * Math.cos((y - z) * 8 / radius);
+      v.setXYZ(i, x * scale, y * scale, z * scale);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   // Helper: add a canopy cluster (1 core + 1-2 satellites) around a point
   const addCluster = (cx, cy, cz, baseR) => {
     const detail = baseR > 1.2 ? 2 : 1;
     const core = mesh(
-      new THREE.IcosahedronGeometry(baseR, detail),
+      foliage(baseR, detail),
       MAT.leaf,
       cx, cy, cz,
     );
@@ -125,7 +162,7 @@ export function createTree(seed = 1, { height = null } = {}) {
       const sz = cz + Math.sin(sa) * sdist * Math.cos(sElev);
       const sDetail = sr > 0.8 ? 1 : 0;
       const sat = mesh(
-        new THREE.IcosahedronGeometry(sr, sDetail),
+        foliage(sr, sDetail),
         MAT.leaf,
         sx, sy, sz,
       );
@@ -174,16 +211,19 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
     const detail = r > maxR * 0.6 ? 1 : 0;
     const geo = new THREE.IcosahedronGeometry(r, detail);
 
-    // Jitter vertices per-axis for craggy look — more aggressive on larger rocks
+    // Non-indexed faces share positions. Give all copies of a corner
+    // the same distortion so the rock stays watertight.
     const pos = geo.attributes.position;
     const jitter = r > maxR * 0.5 ? 0.18 : 0.12;
+    const corners = new Map();
     for (let v = 0; v < pos.count; v++) {
-      pos.setXYZ(
-        v,
-        pos.getX(v) * range(rng, 1 - jitter, 1 + jitter),
-        pos.getY(v) * range(rng, 0.65, 1.0),  // flatten slightly
-        pos.getZ(v) * range(rng, 1 - jitter, 1 + jitter),
-      );
+      const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
+      const key = x + ',' + y + ',' + z;
+      // Keep the seed sequence for subsequent boulders and their colliders.
+      const offset = [x * range(rng, 1 - jitter, 1 + jitter),
+        y * range(rng, 0.65, 1), z * range(rng, 1 - jitter, 1 + jitter)];
+      if (!corners.has(key)) corners.set(key, offset);
+      pos.setXYZ(v, ...corners.get(key));
     }
     geo.computeVertexNormals();
 
@@ -258,157 +298,52 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
 
 // --- 9. grass tufts (instanced, no colliders) -----------------------------------
 
-// Pure speed-perception dressing: `count` crossed-quad tufts scattered in a
-// radius around the origin. Returns a single InstancedMesh. `groundAt`
-// (physics local frame -> height above the asset origin) drops every tuft
-// onto the terrain so none of them hover on slopes.
-export function createGrassField(seed = 1, { count = 800, radius = 40, groundAt = null } = {}) {
+// A single instanced draw per patch. Tapered blades share a dark root
+// and bend away from the centre of the clump toward their sunlit tips.
+export function createGrassField(seed = 1, {
+  count = 800, radius = 40, groundAt = () => 0, accept = () => true,
+} = {}) {
   const rng = makeRng(seed);
-  const gAt = groundAt ?? (() => 0);
-
-  // THREE colour variants for visual richness — pale, mid, deep green
-  const grassColors = [
-    new THREE.Color(0x4d8a36),
-    new THREE.Color(0x3d7028),
-    new THREE.Color(0x62a040),
-    new THREE.Color(0x587a30),
-    new THREE.Color(0x8db054),
-  ];
-
-  // Build a set of instanced meshes — one per color variant
-  // Each variant handles count/5 blades so total stays the same.
-  const variantCount = grassColors.length;
-  const perVariant = Math.ceil(count / variantCount);
-
-  // Tuft = three quads at 60° intervals (more coverage than 90°) forming a
-  // star cross-section. Shift geometry down by half height so local origin sits
-  // at the base of the tuft — tuft bottom is at y=0, top at y=height.
-  // This guarantees tufts SIT ON THE GROUND when placed at gAt() with no offset.
-  const buildTuftGeo = (tuftH = 0.45, tuftW = 0.35) => {
-    // Three planes at 0°, 60°, 120° for denser star silhouette
-    const planes = [0, Math.PI / 3, 2 * Math.PI / 3].map((angle) => {
-      const p = new THREE.PlaneGeometry(tuftW, tuftH);
-      // Shift so bottom edge sits at y=0 (local origin = ground level)
-      p.translate(0, tuftH / 2, 0);
-      p.rotateY(angle);
-      return p;
-    });
-
-    const totalVerts = planes.reduce((s, p) => s + p.getAttribute('position').count, 0);
-    const merged = new Float32Array(totalVerts * 3);
-    let offset = 0;
-    const idxArrays = [];
-    let idxBase = 0;
-    for (const p of planes) {
-      const posAttr = p.getAttribute('position');
-      merged.set(posAttr.array, offset * 3);
-      const rawIdx = p.getIndex().array;
-      idxArrays.push(...Array.from(rawIdx).map((i) => i + idxBase));
-      idxBase += posAttr.count;
-      offset += posAttr.count;
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(merged, 3));
-    geo.setIndex(idxArrays);
-    geo.computeVertexNormals();
-    return geo;
-  };
-
-  const bladeGeo = buildTuftGeo(0.45, 0.35);
-  const tallBladeGeo = buildTuftGeo(0.63, 0.30);
-
-  const result = new THREE.Group();
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
+  const pos = [], colors = [], indices = [];
+  for (let i = 0; i < 10; i++) {
+    const a = i * 2.4, x = Math.cos(a), z = Math.sin(a);
+    const h = range(rng, 0.16, 0.36), r = range(rng, 0, 0.13);
+    const blade = (d, y, w, light) => {
+      pos.push(x * d - z * w, y, z * d + x * w);
+      colors.push(light, light, light * 0.8);
+    };
+    for (const sign of [-1, 1]) blade(r, -0.035, sign * 0.023, 0.24);
+    for (const sign of [-1, 1]) blade(r + 0.03, h * 0.64, sign * 0.013, 0.77);
+    blade(r + 0.14, h, 0, 1.4);
+    const j = i * 5;
+    indices.push(j, j + 1, j + 2, j + 2, j + 1, j + 3, j + 2, j + 3, j + 4);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const grass = new THREE.InstancedMesh(geo,
+    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), count);
+  const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-
-  // Pre-generate all positions so each variant visits different spots
-  const positions = [];
+  const palette = [0x6d8935, 0x7d9940, 0x486c35, 0x99a556, 0x718936].map(c => new THREE.Color(c));
+  let placed = 0;
   for (let i = 0; i < count; i++) {
-    const a = rng() * Math.PI * 2;
-    const r = Math.sqrt(rng()) * radius;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    const s = range(rng, 0.55, 1.6);
-    const isTall = rng() > 0.75; // ~25% taller tufts for silhouette variety
-    positions.push({ x, z, s, isTall });
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * radius;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (!accept(x, -z)) continue;
+    rotation.setFromAxisAngle(up, rng() * Math.PI * 2);
+    const scale = range(rng, 0.6, 1.5);
+    matrix.compose(new THREE.Vector3(x, groundAt(x, -z), z), rotation, new THREE.Vector3(scale, scale, scale));
+    grass.setMatrixAt(placed, matrix);
+    grass.setColorAt(placed++, palette[Math.floor(rng() * palette.length)]);
   }
-
-  for (let v = 0; v < variantCount; v++) {
-    const matV = new THREE.MeshLambertMaterial({
-      color: grassColors[v],
-      side: THREE.DoubleSide,
-    });
-    const startIdx = v * perVariant;
-    const endIdx = Math.min(startIdx + perVariant, count);
-    const batchSize = endIdx - startIdx;
-    if (batchSize <= 0) continue;
-
-    // Roughly 25% of each variant uses tall blades
-    const tallCount = Math.floor(batchSize * 0.25);
-    const shortCount = batchSize - tallCount;
-
-    if (shortCount > 0) {
-      const instShort = new THREE.InstancedMesh(bladeGeo, matV, shortCount);
-      instShort.castShadow = false;
-      instShort.receiveShadow = true;
-      let ci = 0;
-      for (let i = startIdx; i < endIdx && ci < shortCount; i++) {
-        if (positions[i].isTall) continue;
-        const { x, z, s } = positions[i];
-        q.setFromAxisAngle(up, rng() * Math.PI);
-        // Place at gAt() exactly — tuft origin IS the base, so no vertical offset
-        m.compose(
-          new THREE.Vector3(x, gAt(x, -z), z),
-          q,
-          new THREE.Vector3(s, s, s),
-        );
-        instShort.setMatrixAt(ci++, m);
-      }
-      // Fill any remaining slots
-      while (ci < shortCount) {
-        const idx = startIdx + ci;
-        const { x, z, s } = positions[Math.min(idx, count - 1)];
-        q.setFromAxisAngle(up, rng() * Math.PI);
-        m.compose(new THREE.Vector3(x, gAt(x, -z), z), q, new THREE.Vector3(s, s, s));
-        instShort.setMatrixAt(ci++, m);
-      }
-      instShort.instanceMatrix.needsUpdate = true;
-      result.add(instShort);
-    }
-
-    if (tallCount > 0) {
-      // Tall blades slightly deeper green — offset via a parallel darker palette
-      const tallGrassColors = [0x3a7028, 0x2d6020, 0x518a30, 0x466a25, 0x729040];
-      const tallMat = new THREE.MeshLambertMaterial({
-        color: tallGrassColors[v % tallGrassColors.length],
-        side: THREE.DoubleSide,
-      });
-      const instTall = new THREE.InstancedMesh(tallBladeGeo, tallMat, tallCount);
-      instTall.castShadow = false;
-      instTall.receiveShadow = true;
-      let ci = 0;
-      for (let i = startIdx; i < endIdx && ci < tallCount; i++) {
-        if (!positions[i].isTall) continue;
-        const { x, z, s } = positions[i];
-        q.setFromAxisAngle(up, rng() * Math.PI);
-        m.compose(
-          new THREE.Vector3(x, gAt(x, -z), z),
-          q,
-          new THREE.Vector3(s * 0.85, s, s * 0.85),
-        );
-        instTall.setMatrixAt(ci++, m);
-      }
-      while (ci < tallCount) {
-        instTall.setMatrixAt(ci++, m);
-      }
-      instTall.instanceMatrix.needsUpdate = true;
-      result.add(instTall);
-    }
-  }
-
-  return { group: result, colliders: [] };
+  grass.count = placed;
+  grass.receiveShadow = true;
+  const group = new THREE.Group();
+  group.add(grass);
+  return { group, colliders: [] };
 }
 
 // --- 14. hay bales -------------------------------------------------------------------

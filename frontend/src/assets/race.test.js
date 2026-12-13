@@ -156,10 +156,10 @@ describe('createHoopGate', () => {
     expect(centerHeight).toBeGreaterThan(0);
   });
 
-  it('has ring capsule colliders (N=8) plus 2 leg capsules', () => {
+  it('has ring capsule colliders (N=32) plus 2 leg capsules', () => {
     const { colliders } = createHoopGate(1);
     const caps = colliders.filter(c => c.type === 'capsule');
-    expect(caps.length).toBe(10); // 8 ring segments + 2 legs
+    expect(caps.length).toBe(34); // 32 ring segments + 2 legs
   });
 
   it('is deterministic for same seed', () => {

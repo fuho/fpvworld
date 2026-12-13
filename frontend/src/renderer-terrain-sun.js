@@ -16,6 +16,8 @@
  */
 
 import * as THREE from 'three';
+import { makeRng } from './assets/_kit.js';
+import { ROAD_MAT, LANE_MAT } from './world-materials.js';
 import { sunPosition } from './sun-position.js';
 
 // ---------------------------------------------------------------------------
@@ -124,7 +126,8 @@ export function createTerrainSun({
   // Near-white grass-noise tile with mowing-stripe and speckle variation.
   // It multiplies the height/slope vertex colors, so it only needs luminance
   // detail: high-frequency texture is the main speed cue when flying low.
-  function _createGroundTexture() {
+  function _createGroundTexture(asphalt = false) {
+    const rng = makeRng(asphalt ? 341 : 219);
     const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
@@ -133,7 +136,7 @@ export function createTerrainSun({
     // Per-pixel value noise: fine grain plus a smoother low-frequency layer.
     const coarse = 8; // low-freq lattice cells per tile edge
     const lattice = [];
-    for (let i = 0; i < (coarse + 1) * (coarse + 1); i++) lattice.push(Math.random());
+    for (let i = 0; i < coarse * coarse; i++) lattice.push(rng());
     const img = ctx.createImageData(size, size);
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
@@ -141,20 +144,13 @@ export function createTerrainSun({
         const fx = (x / size) * coarse, fy = (y / size) * coarse;
         const x0 = Math.floor(fx), y0 = Math.floor(fy);
         const tx = fx - x0, ty = fy - y0;
-        const l = (ix, iy) => lattice[iy * (coarse + 1) + ix];
+        const l = (ix, iy) => lattice[(iy % coarse) * coarse + (ix % coarse)];
         const low = l(x0, y0) * (1 - tx) * (1 - ty) + l(x0 + 1, y0) * tx * (1 - ty)
                   + l(x0, y0 + 1) * (1 - tx) * ty + l(x0 + 1, y0 + 1) * tx * ty;
-        const grain = Math.random();
-        let v = 205 + low * 28 + grain * 24; // ~0.8..1.0 luminance
-        // Subtle 2x2 checker per tile (~2 m squares in-world): field stripes.
-        const checker = ((x >> 7) + (y >> 7)) & 1;
-        if (checker) v -= 10;
-        v = Math.max(0, Math.min(255, v));
+        const grain = rng();
+        const v = asphalt ? 143 + low * 42 + grain * 70 : 172 + low * 54 + grain * 38;
         const i = (y * size + x) * 4;
-        // Slight green bias so the multiply keeps grass saturated.
-        img.data[i]     = v * 0.94;
-        img.data[i + 1] = v;
-        img.data[i + 2] = v * 0.88;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
         img.data[i + 3] = 255;
       }
     }
@@ -162,10 +158,10 @@ export function createTerrainSun({
 
     // Sparse darker speckles (clumps, dirt) for extra parallax detail.
     for (let i = 0; i < 220; i++) {
-      const r = 1 + Math.random() * 3;
-      ctx.fillStyle = `rgba(30, 45, 20, ${0.05 + Math.random() * 0.1})`;
+      const r = 1 + rng() * 3;
+      ctx.fillStyle = `rgba(30, 45, 20, ${0.05 + rng() * 0.1})`;
       ctx.beginPath();
-      ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+      ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -209,8 +205,8 @@ export function createTerrainSun({
     // and wide cascades so both cast real shadows.  Within 70 m both shadow
     // maps apply → full-depth shadows; beyond 70 m only the wide map applies
     // → half-depth shadows (fine at distance).  Total diffuse contribution
-    // equals the original single-light value (0.08 + 1.3 * dayness).
-    const totalSunIntensity = 0.08 + 1.3 * dayness;
+    // equals the original single-light value (0.08 + 2.65 * dayness).
+    const totalSunIntensity = 0.08 + 2.65 * dayness;
     if (dayness > 0.02) {
       sunLight.color.copy(sunColor);
       wideSunLight.color.copy(sunColor);
@@ -221,8 +217,8 @@ export function createTerrainSun({
     sunLight.intensity      = totalSunIntensity * 0.5;
     wideSunLight.intensity  = totalSunIntensity * 0.5;
 
-    hemiLight.intensity    = 0.1 + 0.4 * dayness;
-    ambientLight.intensity = 0.08 + 0.18 * dayness;
+    hemiLight.intensity    = 0.1 + 0.86 * dayness;
+    ambientLight.intensity = 0.08 + 0.36 * dayness;
 
     // Sky: night -> sunset ember -> daylight blue.
     // Reset scratch fields to their fixed palette values before lerping
@@ -266,10 +262,11 @@ export function createTerrainSun({
     const wl        = terrain.water_level_m ?? -1.0;
     const wetColor  = new THREE.Color(0x57533e);  // flooded ground, under water
     const sandColor = new THREE.Color(0xc4b287);  // beaches and lake shores
-    const baseColor = new THREE.Color(0x4d9445);  // meadows: grass green
-    const highColor = new THREE.Color(0x96915a);  // hilltops: dry grass
-    const rockColor = new THREE.Color(0x7d7a72);  // rim mountains: bare rock
-    const slopeColor = new THREE.Color(0x8a7351); // steep faces: dirt/rock
+    const canyon = terrain.sceneId === 'canyon';
+    const baseColor = new THREE.Color(canyon ? 0xb9a376 : 0x779c50);  // meadows: grass green
+    const highColor = new THREE.Color(canyon ? 0xa57956 : 0x96915a);  // hilltops: dry grass
+    const rockColor = new THREE.Color(canyon ? 0xba8964 : 0x7d7a72);  // rim mountains: bare rock
+    const slopeColor = new THREE.Color(canyon ? 0x955d44 : 0x8a7351); // steep faces: dirt/rock
 
     const positions = new Float32Array(n * n * 3);
     const colors    = new Float32Array(n * n * 3);
@@ -354,16 +351,36 @@ export function createTerrainSun({
     const normals = geo.getAttribute('normal');
     for (let i = 0; i < n * n; i++) {
       const steep = Math.min(1, Math.max(0, (1 - normals.getY(i)) * 7));
-      if (steep > 0) {
-        color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
-        color.lerp(slopeColor, steep * 0.7);
-        colors[i * 3]     = color.r;
-        colors[i * 3 + 1] = color.g;
-        colors[i * 3 + 2] = color.b;
+      color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
+      color.lerp(slopeColor, steep * 0.7);
+      const x = positions[i * 3], h = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      if (canyon) {
+        const layer = h + Math.sin(z * 0.08) + 0.5 * Math.sin(x * 0.23);
+        color.multiplyScalar(1 + 0.16 * Math.sin(layer * 1.8) + 0.1 * Math.cos(layer * 0.68));
+      } else if (terrain.sceneId === 'bando' && Math.abs(x) <= 56 && Math.abs(z) <= 46) {
+        color.set(0xa6a39d);
+      } else {
+        color.multiplyScalar(1 + 0.09 * Math.sin(x * 0.47 + z * 0.23) + 0.08 * Math.cos(z * 0.73));
       }
+      colors[i * 3]     = color.r;
+      colors[i * 3 + 1] = color.g;
+      colors[i * 3 + 2] = color.b;
     }
     geo.getAttribute('color').needsUpdate = true;
 
+    if (terrain.sceneId === 'bando') {
+      // Two pools of light beneath the inner rows of strip fixtures.
+      for (const side of [-1, 1]) {
+        const light = new THREE.PointLight(side > 0 ? 0xffdb9c : 0xdaf3ff, 95, 17, 2);
+        light.position.set(side * 5, 8.2, side * 7);
+        scene.add(light);
+      }
+    }
+    if (terrain.sceneId === 'island' && !ROAD_MAT.map) {
+      ROAD_MAT.map = LANE_MAT.map = _createGroundTexture(true);
+      ROAD_MAT.color.set(0x68676a);
+      LANE_MAT.color.set(0x867c6c);
+    }
     const groundTex = _createGroundTexture();
     // One repeat per ~4 m regardless of map size: sub-cm grain at the mip top.
     const repeats = Math.max(1, Math.round(size / 4));

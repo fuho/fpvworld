@@ -96,9 +96,9 @@ export function createMap(opts = {}) {
 /**
  * Convert (col, row) to a flat array index for heights / zones.
  *
- * Convention: row 0 = north edge (positive Z in world space),
+ * Convention: row 0 = north edge (negative Three.js Z),
  *             col 0 = west edge (negative X in world space).
- * Matches the Rust Terrain heightfield grid layout.
+ * Rust stores the southern edge first. Convert at the physics boundary.
  *
  * @param {MapDoc} doc
  * @param {number} col  0 … cols-1
@@ -391,13 +391,20 @@ export function fromFile(file) {
  * @returns {Object}
  */
 export function toTerrainSpec(doc) {
+  // PlaneGeometry enumerates vertices north to south, while physics
+  // indexes rows by increasing northing. Preserve east-west order.
+  const heights = new Array(doc.heights.length);
+  for (let row = 0; row < doc.rows; row++) {
+    const src = (doc.rows - 1 - row) * doc.cols;
+    for (let col = 0; col < doc.cols; col++) heights[row * doc.cols + col] = doc.heights[src + col];
+  }
   return {
     width_m:       doc.width_m,
     height_m:      doc.height_m,
     spacing_m:     doc.spacing_m,
     cols:          doc.cols,
     rows:          doc.rows,
-    heights:       Array.from(doc.heights),
+    heights,
     water_level_m: doc.water_level_m,
     origin:        { ...doc.origin },
     lakes:         [],

@@ -18,58 +18,17 @@
 //     entry covers the whole gate. Caller sets position / rotation.y / castShadow.
 //   • the resolved accent colour is stashed on `mesh.userData.accentColor` so the
 //     editor can restore the LED glow after de-selecting a gate.
-//   • the object is oriented like the original torus path: the renderer adds the
-//     gate straight to the scene with only position + rotation.y (NO X-basis
-//     rotation), relying on THREE.TorusGeometry's default — a ring in the local
-//     X-Y plane whose normal is local +Z. So we build everything in that frame:
-//     a fly-through opening lies in the local X-Y plane, and local +Y is world
-//     up (used by the flag pole). The caller then applies position + rotation.y.
-
 import * as THREE from 'three';
-import { gateShape } from './gate-types.js';
+import { gateShape, gateBasis, POLYGON_SIDES } from './gate-types.js';
 
-/// Orient a built gate mesh from its FULL physics-frame orientation — yaw, and
-/// (P6) the banked/tilted roll + pitch — keeping the mesh's local +Z opening
-/// normal aligned with race.js's gateNormal so what you SEE matches what SCORES.
-///
-/// We build the gate's local basis in the physics frame (the same intrinsic
-/// yaw→pitch→roll as gateNormal): local +X = the gate's "right" (east) axis,
-/// local +Y = its "up", local +Z = its forward/opening normal. Then we map each
-/// physics vector into Three space (physics (x,y,z) → three (x, z, −y), matching
-/// renderer.addGates's position map) and set the mesh quaternion from that basis.
-/// A flat (yaw-only) gate reduces to the old rotation.y = yaw, so existing
-/// courses render byte-identically.
+// The local XY plane spans the opening. Use a right-handed basis:
+// mapping travel forward to local +Z would reflect the frame.
 export function applyGateOrientation(mesh, gate) {
-  const yaw = Number.isFinite(gate.yaw_rad) ? gate.yaw_rad : 0;
-  const pitch = Number.isFinite(gate.pitch_rad) ? gate.pitch_rad : 0;
-  const roll = Number.isFinite(gate.roll_rad) ? gate.roll_rad : 0;
-
-  const sy = Math.sin(yaw), cy = Math.cos(yaw);
-  // After yaw: forward f=(sy,cy,0), right r=(cy,-sy,0), up u=(0,0,1).
-  let fx = sy, fy = cy, fz = 0;
-  let rx = cy, ry = -sy, rz = 0;
-  let ux = 0, uy = 0, uz = 1;
-
-  // Pitch about the local right axis r: f' = f·cosθ + u·sinθ, u' = -f·sinθ + u·cosθ.
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  let nfx = fx * cp + ux * sp, nfy = fy * cp + uy * sp, nfz = fz * cp + uz * sp;
-  let nux = -fx * sp + ux * cp, nuy = -fy * sp + uy * cp, nuz = -fz * sp + uz * cp;
-  fx = nfx; fy = nfy; fz = nfz; ux = nux; uy = nuy; uz = nuz;
-
-  // Roll about the (now tilted) forward axis f: r'' = r·cosφ + u·sinφ,
-  // u'' = -r·sinφ + u·cosφ. The normal f is unchanged (matches gateNormal).
-  const cr = Math.cos(roll), sr = Math.sin(roll);
-  let nrx = rx * cr + ux * sr, nry = ry * cr + uy * sr, nrz = rz * cr + uz * sr;
-  let nux2 = -rx * sr + ux * cr, nuy2 = -ry * sr + uy * cr, nuz2 = -rz * sr + uz * cr;
-  rx = nrx; ry = nry; rz = nrz; ux = nux2; uy = nuy2; uz = nuz2;
-
-  // Map a physics-frame vector to Three space: (x, y, z) → (x, z, −y).
-  const toThree = (vx, vy, vz) => new THREE.Vector3(vx, vz, -vy);
-  const xAxis = toThree(rx, ry, rz);   // mesh local +X
-  const yAxis = toThree(ux, uy, uz);   // mesh local +Y
-  const zAxis = toThree(fx, fy, fz);   // mesh local +Z (opening normal)
-  const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
-  mesh.quaternion.setFromRotationMatrix(m);
+  const { right, up } = gateBasis(gate);
+  const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+  const x = toThree(right), y = toThree(up);
+  const z = new THREE.Vector3().crossVectors(x, y);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
 // Default fly-through accent (a bright LED cyan) for any gate/course that names
@@ -149,19 +108,14 @@ function ngonTorus(radius, tube, sides) {
   return new THREE.TorusGeometry(radius, tube, 6, Math.max(3, sides));
 }
 
-/// Build a square-frame fly-through gate: four box bars around the opening, all
-/// children of a small central hub mesh that sits at the gate center (origin).
-/// The hub + all bars share ONE material, so gate-editor's `.material` tint
-/// recolours the whole frame uniformly. Bars lie in the local X-Y plane so the
-/// opening normal is local +Z, matching the old torus path.
+// A material-bearing group keeps the editor tintable without putting
+// any geometry in the opening.
 function squareFrame(radius, tube, mat) {
   const half = radius;
-  const thick = Math.max(tube, 0.04) * 2; // bar cross-section
-  const len = half * 2 + thick;           // overlap at the corners
-
-  // Hub: a tiny box at the center so the returned object's own geometry is at
-  // the gate origin; the four bars hang off it as children sharing `mat`.
-  const hub = new THREE.Mesh(new THREE.BoxGeometry(thick, thick, thick), mat);
+  const thick = tube * 2;
+  const len = half * 2 + thick;
+  const hub = new THREE.Group();
+  hub.material = mat;
   const mkBar = (w, h, x, y) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, thick), mat);
     m.position.set(x, y, 0);
@@ -285,7 +239,7 @@ export function createGateMesh(gate, opts = {}) {
     case 'tri':
     case 'penta':
     case 'hexa': {
-      const sides = shape === 'tri' ? 3 : shape === 'penta' ? 5 : 6;
+      const sides = POLYGON_SIDES[shape];
       mesh = new THREE.Mesh(ngonTorus(gate.radius_m, gate.tube_radius_m, sides), ledMaterial(accent));
       break;
     }

@@ -22,7 +22,7 @@
 
 import * as THREE from 'three';
 import { createTextSprite } from './debug-view.js';
-import { isTurnMarker } from './gate-types.js';
+import { isTurnMarker, gateShape, POLYGON_SIDES } from './gate-types.js';
 import { applyGateOrientation } from './gate-mesh-factory.js';
 
 // --- Pure helpers (no THREE / DOM) — unit-tested directly ------------------
@@ -109,7 +109,12 @@ export class RaceCourseViz {
       // hole. Kept 1:1 with the gate list so the next-gate highlight indexes
       // cleanly. Geometry/orientation differ; the highlight logic is shared.
       const ringRadius = marker ? Math.max(g.radius_m * 0.5, 0.4) : g.radius_m * 1.06;
-      const ringGeo = new THREE.TorusGeometry(ringRadius, (g.tube_radius_m || 0.1) * 0.6, 6, 24);
+      const shape = gateShape(g);
+      const square = shape === 'square';
+      const ringGeo = new THREE.TorusGeometry(
+        square ? ringRadius * Math.SQRT2 : ringRadius,
+        (g.tube_radius_m || 0.1) * 0.6, 6, square ? 4 : (POLYGON_SIDES[shape] ?? 32));
+      if (square) ringGeo.rotateZ(Math.PI / 4);
       const ringMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.85 });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       if (marker) {

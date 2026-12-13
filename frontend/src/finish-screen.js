@@ -441,7 +441,7 @@ function _buildOverlay(result, onDismiss) {
     const nextBtn = _makeBtn('Next course…');
     nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      _cleanup(null);
+      onDismiss();
       // Open picker — this is always available as a global; avoids circular import.
       if (typeof window !== 'undefined' && typeof window.fpvOpenCoursePicker === 'function') {
         window.fpvOpenCoursePicker();

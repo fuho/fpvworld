@@ -156,6 +156,25 @@ export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6,
     }
   };
 
+  // Shallow framed windows sit outside the wall's outer face. They
+  // remain solid, so a dark pane reads differently from an open doorway.
+  const glass = new THREE.MeshLambertMaterial({ color: 0x29414e });
+  const trim = new THREE.MeshLambertMaterial({ color: 0xf3e7d4 });
+  function windowAt(x, z, angle) {
+    const frame = new THREE.Group();
+    frame.position.set(x, wallH * 0.46, z);
+    frame.rotation.y = angle;
+    frame.add(mesh(new THREE.BoxGeometry(1.02, 0.92, 0.046), glass, 0, 0.46, 0.02));
+    for (const dx of [-0.51, 0, 0.51]) {
+      frame.add(mesh(new THREE.BoxGeometry(0.06, 0.96, 0.09), trim, dx, 0.46, 0.05));
+    }
+    for (const dy of [0.55, 0.93]) {
+      frame.add(mesh(new THREE.BoxGeometry(1.08, 0.055, 0.09), trim, 0, dy, 0.05));
+    }
+    frame.add(mesh(new THREE.BoxGeometry(1.2, 0.09, 0.2), trim, 0, 0, 0.1));
+    group.add(frame);
+  }
+
   doorWall(-d / 2);
   if (through) {
     doorWall(d / 2);
@@ -165,23 +184,7 @@ export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6,
     group.add(mesh(new THREE.BoxGeometry(w, wallH, t * 0.7), matWall, 0, wallH / 2, d / 2 - t * 0.65));
     colliders.push(cap(0, wallH / 2, d / 2, w / 2, wallH / 2, t / 2));
 
-    // Windows in the back wall — two narrow openings with sills
-    const winW = 0.7, winH = 0.9;
-    const winSill = wallH * 0.45;
-    const winMat = new THREE.MeshLambertMaterial({ color: 0x1a2530, transparent: true, opacity: 0.55 });
-    for (const xs of [-1, 1]) {
-      const wx = xs * w * 0.25;
-      // glass pane
-      group.add(mesh(new THREE.BoxGeometry(winW, winH, 0.05), winMat, wx, winSill + winH / 2, d / 2 - 0.01));
-      // window sill ledge (proud of wall — extra wide for drainage drip)
-      group.add(mesh(new THREE.BoxGeometry(winW + 0.10, 0.07, 0.14), MAT.wood, wx, winSill, d / 2 + 0.06));
-      // window head (lintel strip above glass)
-      group.add(mesh(new THREE.BoxGeometry(winW + 0.06, 0.06, 0.10), matWall,
-        wx, winSill + winH + 0.03, d / 2 + 0.04));
-      // inner sill reveal (depth strip inside jamb)
-      group.add(mesh(new THREE.BoxGeometry(winW, 0.05, t * 0.8), MAT.wood,
-        wx, winSill, d / 2 - t * 0.4));
-    }
+    for (const xs of [-1, 1]) windowAt(xs * w * 0.25, (d + t) / 2, 0);
   }
 
   // Side walls with REAL THICKNESS: outer face at ±w/2, inner face ±(w/2 - t).
@@ -199,27 +202,9 @@ export function createBuilding(seed = 1, { w = 6, d = 8, wallH = 3, roofH = 1.6,
     cap(w / 2, wallH / 2, 0, t / 2, wallH / 2, d / 2),
   );
 
-  // Side-wall windows — 1–2 per side with concrete sills
-  const sideWinCount = w > 6 ? 2 : 1;
-  const sideWinMat = new THREE.MeshLambertMaterial({ color: 0x1a2530, transparent: true, opacity: 0.55 });
-  const sideWinW = 0.9, sideWinH = 0.85;
-  const sideWinSill = wallH * 0.42;
   for (const xs of [-1, 1]) {
-    const wallX = xs * w / 2;
-    for (let sw = 0; sw < sideWinCount; sw++) {
-      const offset = sideWinCount === 1 ? 0 : ((sw - 0.5) * d * 0.38);
-      // glass
-      group.add(mesh(new THREE.BoxGeometry(0.05, sideWinH, sideWinW), sideWinMat,
-        wallX - xs * 0.01, sideWinSill + sideWinH / 2, offset));
-      // sill ledge (slightly proud for drip edge)
-      group.add(mesh(new THREE.BoxGeometry(0.16, 0.07, sideWinW + 0.12), MAT.wood,
-        wallX + xs * 0.07, sideWinSill, offset));
-      // concrete lintel above window
-      group.add(mesh(new THREE.BoxGeometry(0.12, 0.08, sideWinW + 0.16), matWall,
-        wallX + xs * 0.05, sideWinSill + sideWinH + 0.04, offset));
-      // inner sill (depth strip on inside face)
-      group.add(mesh(new THREE.BoxGeometry(0.06, 0.05, sideWinW), MAT.wood,
-        wallX - xs * (t * 0.5 + 0.02), sideWinSill, offset));
+    for (const offset of d > 5 ? [-0.22, 0.22] : [0]) {
+      windowAt(xs * (w + t) / 2, offset * d, xs * Math.PI / 2);
     }
   }
 

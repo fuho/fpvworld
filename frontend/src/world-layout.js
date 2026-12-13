@@ -161,8 +161,8 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   }
   const putFence = (seed, opts, px, py, yaw = 0) =>
     putDraped((groundAt) => createFence(seed, { ...opts, groundAt }), px, py, yaw);
-  const putGrass = (seed, opts, px, py) =>
-    putDraped((groundAt) => createGrassField(seed, { ...opts, groundAt }), px, py, 0);
+  const patches = [], roadSamples = [];
+  const putGrass = (seed, opts, px, py) => patches.push({ seed, ...opts, px, py });
   const putRocks = (seed, opts, px, py) =>
     putDraped((groundAt) => createRocks(seed, { ...opts, groundAt }), px, py, 0);
   const putBales = (seed, opts, px, py, yaw = 0) =>
@@ -380,13 +380,16 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // ~3 m, vertex heights sampled per-point so the strip hugs the ground.
   function ribbonAlong(pts, width, mat, lift = 0.07) {
     if (pts.length < 2) return;
-    const pos = [], idx = [];
+    const pos = [], idx = [], uv = [];
+    const asphalt = mat === ROAD_MAT || mat === LANE_MAT;
     for (let i = 0; i < pts.length; i++) {
       const [px, py] = pts[i];
+      if (asphalt) roadSamples.push({ px, py, clearance: (width / 2 + 0.8) ** 2 });
       const [tx, ty] = riverTangent(pts, i); // centered-difference tangent
       const nx = -ty, ny = tx;
       for (const sShift of [-width / 2, width / 2]) {
         const vx = px + nx * sShift, vy = py + ny * sShift;
+        if (asphalt) uv.push(vx / 4, vy / 4);
         pos.push(vx, groundH(vx, vy) + lift, -vy);
       }
       if (i > 0) {
@@ -396,6 +399,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (asphalt) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat);
@@ -542,7 +546,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     if (run.length > 1) runs.push(run);
     for (const r of runs) {
       ribbonAlong(r, width, ROAD_MAT);
-      roadMarkings(r, width);
+      // Leave space for cross traffic at the junction.
+      const paint = r.filter(([x, y]) => Math.hypot(x - junction[0], y - junction[1]) > 5);
+      roadMarkings(paint, width);
     }
   }
 
@@ -810,10 +816,10 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   put(createWaterTower(9), S[0] - 16, S[1] + 20, 0, 1, 'pad');
   put(createCar(5), S[0] - 3, S[1] + 12, 0.2, 1, 'tilt');
   put(createCar(21), S[0] + 6, S[1] + 2, -1.4, 1, 'tilt');
-  putFence(6, { length: 18 }, S[0] - 18, S[1] - 2, 0);
+  putFence(6, { length: 15 }, S[0] - 18, S[1] - 2, 0);
   putFence(16, { length: 14 }, S[0] - 18, S[1] - 2, Math.PI / 2);
   putFence(17, { length: 12 }, S[0] + 8, S[1] + 14, Math.PI / 2);
-  for (let i = 0; i < 3; i++) put(createStreetlight(40 + i), S[0] - 6 + i * 7, S[1] - 3, Math.PI);
+  for (let i = 0; i < 3; i++) put(createStreetlight(40 + i), S[0] - 11 + i * 7, S[1] - 3, Math.PI);
   for (let i = 0; i < 5; i++) {
     const u = (i * 0.618) % 1;
     put(createTree(100 + i), S[0] - 24 + u * 10, S[1] + 26 + u * 8, u * 6, 0.9 + u * 0.4);
@@ -840,11 +846,14 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const H3140 = hamlet(3140, -170, -60, 0.3);
 
   // --- road network: connected polylines, bridges appear at river crossings -
-  road([[S[0], S[1] - 4], [30, 10], [60, -10], A]);                       // main east road
-  road([[S[0] - 4, S[1] - 6], [-40, -10], B]);                            // south-west road
-  road([[S[0] - 4, S[1] + 6], [-40, 100], H800]);                         // to NW hamlet
+  // Junction south of the yard. The east road follows the dry side
+  // of the cove before turning towards the depot.
+  const junction = [S[0], S[1] - 9];
+  road([junction, [20, 10], [28, -6], [54, -16], [72, -35], A]);
+  road([junction, [-40, -10], B]);                            // south-west road
+  road([junction, [S[0], S[1] + 8], [-40, 100], H800]);                         // to NW hamlet
   road([[-40, 100], H820]);                                               // spur north
-  road([[S[0], S[1] - 4], [24, -60], H840]);                              // south road
+  road([junction, [24, -60], H840]);                              // south road
   road([A, [120, 40], [130, 72]]);                                        // east riverside road
   road([B, [-140, -120], H880]);                                          // far SW
   road([[24, -60], [70, -90], [130, -100], H920]);                        // long south crossing
@@ -856,13 +865,13 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   road([[36, 168], [82, 114], [130, 80]]);                                // north river crossing
 
   // Power lines follow the main east road and the south road.
-  powerRun([[8, 32], [26, 14], [44, 0], [62, -8]]);
-  powerRun([[6, 20], [12, -20], [18, -55], [24, -85]]);
+  powerRun([[12, 32], [23, 12], [31, -3], [55, -12]]);
+  powerRun([[2, 20], [10, -20], [18, -55], [24, -85]]);
   powerRun([[-36, 160], [0, 164], [34, 164], [64, 140], [78, 116]]);
 
   // --- race furniture --------------------------------------------------------
-  put(createSquareGate(8), 30, 10, 0.6);
-  for (let i = 0; i < 4; i++) put(createFlagPylon(50 + i), 8 + i * 12, 26 - i * 6);
+  put(createSquareGate(8), 25, 0, 0.6);
+  for (let i = 0; i < 4; i++) put(createFlagPylon(50 + i), 12 + i * 6, 25 - i * 9);
   for (let i = 0; i < 6; i++) put(createFlagPylon(1900 + i), 14 + i * 2, -64 - i * 8);
   put(createSquareGate(1950, { inner: 3 }), 50, -85, Math.PI / 2);
   const gateSpots = [[-40, 100, 1.2], [24, -60, 0.2], [120, 40, -0.8], [-6, -164, 0], [-90, 162, 2.0], [82, 114, 1.57]];
@@ -936,6 +945,18 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   for (let i = 0; i < 6; i++) {
     const u = (i * 0.618) % 1;
     putGrass(5100 + i, { count: 600, radius: 28 }, -140 + u * 280, -120 + i * 48);
+  }
+
+  // Delay instancing until all the roads and lanes are known.
+  for (const { seed, count, radius, px, py } of patches) {
+    const roads = roadSamples.filter(r => Math.hypot(px - r.px, py - r.py) < radius + 6);
+    function accept(dx, dy) {
+      const x = px + dx, y = py + dy;
+      if (Math.max(Math.abs(x), Math.abs(y)) < 6 || groundH(x, y) < waterLevel + 0.15) return false;
+      if (terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2) ** 2)) return false;
+      return !roads.some(r => (x - r.px) ** 2 + (y - r.py) ** 2 < r.clearance);
+    }
+    putDraped(groundAt => createGrassField(seed, { count: count * 2, radius, groundAt, accept }), px, py);
   }
 
   // ==== inland lake (phase 1: one mountain lake) ================================

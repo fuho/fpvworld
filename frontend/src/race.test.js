@@ -389,9 +389,17 @@ describe('RaceTracker gateAxis and planeSignedDistance', () => {
     expect(_internal.planeSignedDistance(gate, axis, [0, 0, 0])).toBeCloseTo(0, 6);
   });
 
-  it('RING_SLACK is exported for tests', () => {
-    expect(typeof _internal.RING_SLACK).toBe('number');
-    expect(_internal.RING_SLACK).toBeGreaterThan(0);
+  it('scores clear square corners and rejects frame strikes and polygon shortcuts', () => {
+    const gate = { center: [0, 10, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1 };
+    const axis = _internal.gateAxis(gate);
+    const passes = (type, x, z, roll_rad = 0) => _internal.segmentCrossesGate(
+      { ...gate, type, roll_rad }, axis, [x, 9, z], [x, 11, z]);
+    expect(passes('square', 1.65, 1.65)).toBe(true);
+    expect(passes('square', 1.65, 1.65, Math.PI / 4)).toBe(false);
+    expect(passes('round', 1.65, 1.65)).toBe(false);
+    expect(passes('square', 1.95, 0)).toBe(false);
+    expect(passes('tri', -1.2, 0)).toBe(false);
+    expect(passes('tri', 1.2, 0)).toBe(true);
   });
 });
 

@@ -151,6 +151,7 @@ fn test_no_gates_never_collides() {
 #[test]
 fn test_far_from_gate_is_untouched() {
     let world = world_with_gate(Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -170,6 +171,7 @@ fn test_pushed_out_to_contact_shell() {
     // Penetrating the top of the ring tube: resolver pushes the drone to
     // exactly the contact shell (tube_radius + drone_radius from the ring).
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0, // ring in x-z plane, top of ring at z = 3 + radius
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -194,6 +196,7 @@ fn test_pushed_out_to_contact_shell() {
 #[test]
 fn test_slow_normal_hit_bounces_no_crash() {
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -214,6 +217,7 @@ fn test_slow_normal_hit_bounces_no_crash() {
 #[test]
 fn test_fast_normal_hit_crashes_and_loses_energy() {
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -235,6 +239,7 @@ fn test_fast_normal_hit_crashes_and_loses_energy() {
 #[test]
 fn test_god_mode_suppresses_crash_but_still_bounces() {
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -258,6 +263,7 @@ fn test_tangential_scrape_keeps_most_speed() {
     // never crash. Approach the top of the ring moving sideways (+x) while
     // gently pressing in (-z) so we contact but the dominant motion is lateral.
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -282,6 +288,7 @@ fn test_yawed_gate_resolves_in_world_frame() {
     // penetration at the world-frame top of the rotated ring still pushes to
     // the contact shell.
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(5.0, 5.0, 3.0),
         yaw_rad: std::f64::consts::FRAC_PI_2,
         pitch_rad: 0.0, roll_rad: 0.0,
@@ -303,6 +310,7 @@ fn test_outbound_velocity_not_reflected() {
     // tube gets position-corrected but its velocity is left alone — we only
     // damp velocity heading INTO the gate.
     let gate = Gate {
+        shape: fpv_physics::world::GateShape::Round,
         center: DVec3::new(0.0, 0.0, 3.0),
         yaw_rad: 0.0,
         pitch_rad: 0.0, roll_rad: 0.0,

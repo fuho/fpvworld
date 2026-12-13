@@ -1,3 +1,5 @@
+import { isTurnMarker, leftVector } from './gate-types.js';
+
 // Optimal racing-line analyzer (toggleable overlay, B4).
 //
 // Given the ordered race gates and the active drone's performance limits, this
@@ -71,23 +73,31 @@ function dist2(a, b) {
  * centripetal Catmull-Rom spline. Returns an array of [x,y,z] points (physics
  * frame). `samplesPerSegment` controls smoothness vs. cost.
  */
-export function buildSplinePath(gateCenters, samplesPerSegment = 16) {
+export function buildSplinePath(gateCenters, samplesPerSegment = 16, closed = true) {
   const n = gateCenters.length;
   if (n < 2) return gateCenters.map((p) => p.slice());
   const pts = [];
   const out = [0, 0, 0];
-  for (let i = 0; i < n; i++) {
+  const at = i => {
+    if (closed) return gateCenters[(i + n) % n];
+    // Reflect the adjacent point at each end for a straight entry and exit.
+    if (i < 0) return gateCenters[0].map((x, k) => 2 * x - gateCenters[1][k]);
+    if (i >= n) return gateCenters[n - 1].map((x, k) => 2 * x - gateCenters[n - 2][k]);
+    return gateCenters[i];
+  };
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
     // Wrap indices so the loop closes smoothly (last gate -> first gate).
-    const p0 = gateCenters[(i - 1 + n) % n];
+    const p0 = at(i - 1);
     const p1 = gateCenters[i];
-    const p2 = gateCenters[(i + 1) % n];
-    const p3 = gateCenters[(i + 2) % n];
+    const p2 = at(i + 1);
+    const p3 = at(i + 2);
     for (let s = 0; s < samplesPerSegment; s++) {
       const t = s / samplesPerSegment;
       catmullRom(p0, p1, p2, p3, t, out);
       pts.push([out[0], out[1], out[2]]);
     }
   }
+  if (!closed) pts.push(gateCenters[n - 1].slice());
   return pts;
 }
 
@@ -181,12 +191,14 @@ export function droneLimits(config) {
  * Returns { speed: Float64Array, segLen: Float64Array } where segLen[i] is the
  * distance from point i to i+1.
  */
-export function speedProfile(pts, kappa, limits) {
+export function speedProfile(pts, kappa, limits, closed = true) {
   const n = pts.length;
   const speed = new Float64Array(n);
   const segLen = new Float64Array(n);
   if (n === 0) return { speed, segLen };
   for (let i = 0; i < n; i++) segLen[i] = dist(pts[i], pts[(i + 1) % n]);
+
+  if (!closed) segLen[n - 1] = 0;
 
   // 1. Cornering cap.
   for (let i = 0; i < n; i++) {
@@ -203,6 +215,7 @@ export function speedProfile(pts, kappa, limits) {
     for (let step = 0; step < n; step++) {
       const i = (n - 1 - step + n) % n;
       const j = (i + 1) % n;
+      if (!closed && j === 0) continue;
       const ds = segLen[i];
       const vMax = Math.sqrt(speed[j] * speed[j] + 2 * limits.aBrake * ds);
       if (speed[i] > vMax) speed[i] = vMax;
@@ -212,6 +225,7 @@ export function speedProfile(pts, kappa, limits) {
     for (let step = 0; step < n; step++) {
       const i = step % n;
       const j = (i + 1) % n;
+      if (!closed && j === 0) continue;
       const ds = segLen[i];
       const vMax = Math.sqrt(speed[i] * speed[i] + 2 * limits.aAccel * ds);
       if (speed[j] > vMax) speed[j] = vMax;
@@ -301,14 +315,21 @@ function setBlueRed(colors, i, t) {
  */
 export function computeRacingLine(gates, config, opts = {}) {
   if (!Array.isArray(gates) || gates.length < 2) return null;
-  const centers = gates.map((g) => g.center);
+  const closed = opts.closed ?? true;
+  const centers = gates.map(g => {
+    if (!isTurnMarker(g)) return g.center;
+    const side = g.side === 'left' ? -1 : 1;
+    const left = leftVector(g.yaw_rad);
+    return g.center.map((v, k) => v + side * left[k] * 2);
+  });
   const samplesPerSegment = opts.samplesPerSegment ?? 16;
   const colorMode = opts.colorMode ?? 'accel';
 
-  const pts = buildSplinePath(centers, samplesPerSegment);
+  const pts = buildSplinePath(centers, samplesPerSegment, closed);
   const kappa = curvatureProfile(pts);
+  if (!closed) kappa[0] = kappa[pts.length - 1] = 0;
   const limits = droneLimits(config);
-  const { speed, segLen } = speedProfile(pts, kappa, limits);
+  const { speed, segLen } = speedProfile(pts, kappa, limits, closed);
   const colors = colorProfile(speed, segLen, limits, colorMode);
 
   const n = pts.length;

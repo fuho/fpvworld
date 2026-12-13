@@ -32,7 +32,10 @@ export function mergeStaticMeshes(root) {
     // Bucket by visual properties, not material identity: several
     // generators construct an identical material per call (hay, flags,
     // lamps) and those should still land in one draw call.
-    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading].join('|');
+    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading,
+      m.map?.uuid, m.vertexColors, m.emissive?.getHexString?.(), m.emissiveIntensity,
+      m.roughness, m.metalness, m.alphaTest, m.depthWrite, m.polygonOffset,
+      m.polygonOffsetFactor, m.polygonOffsetUnits].join('|');
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { material: m, geos: [] };
@@ -42,10 +45,11 @@ export function mergeStaticMeshes(root) {
     // work on a copy; non-indexed everywhere makes the merge uniform.
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
     g.applyMatrix4(o.matrixWorld);
-    // Only position + normal survive: no layout material uses uv, and the
-    // attribute sets must match across a bucket for mergeGeometries.
+    // Keep the attributes used by the material when baking transforms.
     for (const name of Object.keys(g.attributes)) {
-      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+      if (name === 'position' || name === 'normal') continue;
+      if ((name === 'uv' && m.map) || (name === 'color' && m.vertexColors)) continue;
+      g.deleteAttribute(name);
     }
     bucket.geos.push(g);
   });

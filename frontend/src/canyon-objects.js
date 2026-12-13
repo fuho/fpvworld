@@ -1,0 +1,86 @@
+import { canyonAxis } from './venue.js';
+import { makeGroundHSampler } from './world-layout-math.js';
+
+// The editor and the flying scene share the same placements and seeds.
+export function canyonObjects(terrain) {
+  const ground = terrain ? makeGroundHSampler(terrain) : () => 0;
+  const objects = [];
+  function put(generator, seed, params, x, y, yaw = 0, scale = 1) {
+    objects.push({ generator, seed, params, x, y, z: ground(x, y), yaw, scale });
+  }
+
+  // Flag pylons marking corridor edges
+  const leftEdge = [];
+  const rightEdge = [];
+  for (let i = 0; i < 12; i++) {
+    const py = -90 + i * 15;
+    leftEdge.push({ px: canyonAxis(py) - 8, py, seed: 10 + i });
+    rightEdge.push({ px: canyonAxis(py) + 8, py, seed: 26 + i });
+  }
+  leftEdge.forEach((f) => put('flag_pylon', f.seed, { scenery: true }, f.px, f.py));
+  rightEdge.forEach((f) => put('flag_pylon', f.seed, { scenery: true }, f.px, f.py));
+
+  // Tree groves (golden-ratio scatter)
+  const groves = [
+    { cx: -30, cy: -60, count: 20, radius: 25, seedBase: 100, scale: 0.8 },
+    { cx: 30, cy: -40, count: 20, radius: 22, seedBase: 200, scale: 1.0 },
+    { cx: -25, cy: 20, count: 15, radius: 18, seedBase: 300, scale: 0.95 },
+    { cx: 25, cy: 50, count: 15, radius: 20, seedBase: 400, scale: 1.0 },
+    { cx: 0, cy: 90, count: 18, radius: 22, seedBase: 500, scale: 0.9 },
+    { cx: 0, cy: -100, count: 18, radius: 20, seedBase: 600, scale: 0.95 },
+    { cx: -60, cy: 10, count: 12, radius: 16, seedBase: 700, scale: 0.85 },
+    { cx: 60, cy: -30, count: 12, radius: 14, seedBase: 800, scale: 0.9 },
+  ];
+
+  groves.forEach((grove) => {
+    for (let i = 0; i < grove.count; i++) {
+      const a = i * 2.39996;
+      const r = Math.sqrt((i + 0.5) / grove.count) * grove.radius;
+      const px = grove.cx + Math.cos(a) * r;
+      const py = grove.cy + Math.sin(a) * r;
+      if (Math.abs(px - canyonAxis(py)) < 9) continue;
+      const scale = grove.scale + (i % 3) * 0.15;
+      put('tree', grove.seedBase + i, { pine: true }, px, py, a * 0.3, scale);
+    }
+  });
+
+  // Rock formations along corridor
+  const rocks = [
+    { px: -15, py: -70, seed: 1000, count: 5, maxR: 2.5 },
+    { px: 20, py: -55, seed: 1001, count: 4, maxR: 2.0 },
+    { px: -20, py: -10, seed: 1002, count: 6, maxR: 3.0 },
+    { px: 15, py: 25, seed: 1003, count: 5, maxR: 2.2 },
+    { px: -18, py: 60, seed: 1004, count: 4, maxR: 1.8 },
+    { px: 22, py: 75, seed: 1005, count: 5, maxR: 2.5 },
+    { px: -40, py: 50, seed: 1010, count: 4, maxR: 2.3 },
+    { px: 40, py: 50, seed: 1011, count: 4, maxR: 2.3 },
+    { px: -40, py: -50, seed: 1012, count: 4, maxR: 2.1 },
+    { px: 40, py: -50, seed: 1013, count: 4, maxR: 2.1 },
+  ];
+  for (const { px, py, seed, count, maxR } of rocks) {
+    const x = canyonAxis(py) + Math.sign(px) * 13;
+    put('rocks', seed, { count, maxR }, x, py);
+  }
+
+  // A second line of firs marks the cliff rims and silhouettes the bends.
+  for (let i = 0; i < 90; i++) {
+    const y = -118 + i * 2.65;
+    const x = canyonAxis(y) + (i % 2 ? -1 : 1) * (26 + 9 * Math.sin(i * 2.4));
+    put('tree', 4000 + i, { pine: true, height: 9 + 3 * Math.cos(i * 7) }, x, y);
+  }
+
+  // Optional dive beside the main line.
+  put('dive_tube', 50, {}, canyonAxis(-35) + 6, -35, Math.PI / 2);
+
+  // Concrete columns (ruined structure)
+  put('concrete_column', 2000, { height: 6 }, -5, -5);
+  put('concrete_column', 2001, { height: 6 }, 5, -5);
+  put('concrete_column', 2002, { height: 6 }, -5, 5);
+  put('concrete_column', 2003, { height: 6 }, 5, 5);
+
+  // Debris scatter
+  put('debris_pile', 3000, {}, -8, 8);
+  put('debris_pile', 3001, {}, 8, -8);
+
+  return objects;
+}

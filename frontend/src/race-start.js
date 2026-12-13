@@ -313,6 +313,25 @@ export function computeStartStagePose(gate0) {
   };
 }
 
+// A drone placed at pad altitude far from the pad can fall and crash
+// during the hold. Start just above grade. For a gate over a cove,
+// extend the approach on the same heading until it reaches dry ground.
+export function terrainStagePose(gate, sim, terrain) {
+  const pose = computeStartStagePose(gate);
+  if (!pose) return null;
+  const { yaw_rad } = pose;
+  for (let back = 0; back <= 40; back++) {
+    const x = pose.x - Math.sin(yaw_rad) * back;
+    const y = pose.y - Math.cos(yaw_rad) * back;
+    if (Math.abs(x) > terrain.width_m / 2 || Math.abs(y) > terrain.height_m / 2) continue;
+    const h = sim.sample_height(x, y);
+    if (!Number.isFinite(h) || h < terrain.water_level_m + 0.25) continue;
+    if (terrain.lakes?.some(l => Math.hypot(x - l.cx, y - l.cy) < l.radius_m + 0.25)) continue;
+    return { x, y, z: h + 0.05, yaw_rad };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Singleton accessor — lets flight-actions.js (canArm) and main.js's input poll
 // (throttleCap) query the active RaceStart without a circular import or threading

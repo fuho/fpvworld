@@ -5,11 +5,20 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 
 // --- 8. race gate (square) ------------------------------------------------------
 
-export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
+// Map objects are based at their feet. Race gates are based at their opening.
+export function squareDimensions({ inner = 2.5, bar = 0.08 } = {}) {
+  const radius = (inner + bar) / 2;
+  return { inner, bar, radius, legH: 0.8, centerHeight: 0.8 + radius };
+}
+
+export function hoopDimensions(seed = 1, { radius = 2, tube = 0.12 } = {}) {
+  const legH = range(makeRng(seed), 0.3, 0.6);
+  return { radius, tube, legH, centerHeight: legH + radius };
+}
+
+export function createSquareGate(seed = 1, params = {}) {
   const group = new THREE.Group();
-  const o = inner / 2 + bar / 2;
-  const legH = 0.8; // gate bottom sits this far above ground
-  const yC = legH + o; // center height of the opening
+  const { inner, bar, radius: o, legH, centerHeight: yC } = squareDimensions(params);
 
   // Materials — frame orange + accent white + emissive accent lights
   const matFrame = MAT.gate;
@@ -50,16 +59,15 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
     group.add(mesh(gGeo, matCap, gx, gy, 0));
   }
 
-  // Number plate on the gate face — a flat contrasting plate at eye level
-  // centred in the opening, inset from the front face so it reads as a decal
+  // Mount the number plate above the top rail, clear of the flight path.
   const plateW = inner * 0.25, plateH = inner * 0.18;
-  const plate = mesh(new THREE.BoxGeometry(plateW, plateH, bar * 0.3), matAlt, 0, yC, barDepth * 0.6);
+  const plate = mesh(new THREE.BoxGeometry(plateW, plateH, bar * 0.3), matAlt, 0, topBarY + plateH / 2, barDepth * 0.6);
   group.add(plate);
   // Dark numeral block on plate
   const numW = plateW * 0.55, numH = plateH * 0.7;
-  group.add(mesh(new THREE.BoxGeometry(numW, numH, bar * 0.15), matNum, 0, yC, barDepth * 0.76));
+  group.add(mesh(new THREE.BoxGeometry(numW, numH, bar * 0.15), matNum, 0, topBarY + plateH / 2, barDepth * 0.76));
   // Vertical bar of the numeral (stylised "1" shape)
-  group.add(mesh(new THREE.BoxGeometry(numW * 0.22, numH * 0.75, bar * 0.12), matAlt, 0, yC, barDepth * 0.82));
+  group.add(mesh(new THREE.BoxGeometry(numW * 0.22, numH * 0.75, bar * 0.12), matAlt, 0, topBarY + plateH / 2, barDepth * 0.82));
 
   // LED strip along the INSIDE FACE of all four frame members (16 emissive dots)
   const dotGeo  = new THREE.SphereGeometry(bar * 0.2, 6, 4);
@@ -126,9 +134,9 @@ export function createSquareGate(seed = 1, { inner = 2.5, bar = 0.08 } = {}) {
     group,
     colliders: [
       seg(-o, legH, o, legH),
-      seg(-o, legH + inner, o, legH + inner),
-      seg(-o, legH, -o, legH + inner),
-      seg(o, legH, o, legH + inner),
+      seg(-o, topBarY, o, topBarY),
+      seg(-o, legH, -o, topBarY),
+      seg(o, legH, o, topBarY),
       seg(-o, 0, -o, legH),
       seg(o, 0, o, legH),
     ],
@@ -246,13 +254,9 @@ export function createFlagPylon(seed = 1, { height = 4 } = {}) {
 // open so pilots can fly through without invisible walls. `radius` is the
 // ring centre-line radius, `tube` is the cross-section radius (same meaning
 // as THREE.TorusGeometry). Two short legs plant the ring above ground.
-export function createHoopGate(seed = 1, { radius = 2, tube = 0.12 } = {}) {
-  const rng = makeRng(seed);
+export function createHoopGate(seed = 1, params = {}) {
   const group = new THREE.Group();
-
-  // Centre height: ring sits with its bottom tangent at legH above ground.
-  const legH = range(rng, 0.3, 0.6);
-  const cy = legH + radius; // three.js y of ring centre
+  const { radius, tube, legH, centerHeight: cy } = hoopDimensions(seed, params);
 
   // Accent colour cycling — orange or vivid cyan per seed
   const accentColor = seed % 3 === 0 ? 0x00d4ff : seed % 3 === 1 ? 0xff6a00 : 0xe6007e;
@@ -264,9 +268,8 @@ export function createHoopGate(seed = 1, { radius = 2, tube = 0.12 } = {}) {
   const matLeg     = MAT.gateAlt;
 
   // Outer torus ring — 16 radial segments for smooth silhouette; real tube depth
-  const torusGeo = new THREE.TorusGeometry(radius, tube * 1.25, 14, 28);
+  const torusGeo = new THREE.TorusGeometry(radius, tube, 14, 32);
   const ring = mesh(torusGeo, matRing, 0, cy, 0);
-  ring.rotation.y = range(rng, -0.15, 0.15);
   group.add(ring);
 
   // Inner emissive glow ring (thinner, rides behind the main ring)
@@ -352,12 +355,12 @@ export function createHoopGate(seed = 1, { radius = 2, tube = 0.12 } = {}) {
   const matStripe = new THREE.MeshLambertMaterial({ color: 0xffffff });
   for (let q = 0; q < 4; q++) {
     const stripeRing = mesh(stripeGeo, matStripe, 0, cy, 0);
-    stripeRing.rotation.y = ring.rotation.y + (q * Math.PI / 2) + Math.PI / 8;
+    stripeRing.rotation.z = (q * Math.PI / 2) + Math.PI / 8;
     group.add(stripeRing);
   }
 
   // Colliders: N capsules arranged around the torus centre-line.
-  const N = 8;
+  const N = 32;
   const colliders = [];
   for (let i = 0; i < N; i++) {
     const a0 = (i / N) * Math.PI * 2;

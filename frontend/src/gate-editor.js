@@ -2,10 +2,9 @@
 // `gateEditor` role). Add, move, delete and reorder race gates, then save the
 // arrangement as a named course in localStorage or export/import it as JSON.
 //
-// Gates are read-only in the wasm world (get_gates() serves the baked default
-// track and there is no setter), so the editor owns its own course data and
-// drives the scene through renderer.setGates(). A "course" is just an ordered
-// list of gates in the physics frame:
+// Keep a snapshot of the venue for Reset. Edits replace both the visual
+// course and its physics gates through the onEdit callback. Gate data uses
+// the physics frame.
 //   { center: [x, y, z], yaw_rad, radius_m, tube_radius_m }
 // — the exact shape get_gates() returns and renderer.addGates() consumes, so a
 // loaded default track round-trips through the editor untouched.
@@ -270,8 +269,8 @@ const NUDGE_M = 1; // arrow-button translate step
 const YAW_STEP_RAD = Math.PI / 12; // 15° per rotate click
 const TILT_STEP_RAD = Math.PI / 12; // 15° per roll/pitch (bank/dive) click
 
-export function initGateEditor(sim, renderer) {
-  ctx = { sim, renderer };
+export function initGateEditor(sim, renderer, onEdit) {
+  ctx = { sim, renderer, onEdit };
   // Seed the working course from whatever the world shipped with so the editor
   // opens on the real track; the renderer already drew it at boot.
   try {
@@ -279,12 +278,14 @@ export function initGateEditor(sim, renderer) {
   } catch {
     gates = [];
   }
+  ctx.originalGates = cloneGates(gates);
 }
 
 // Push the working course to the scene (single source of truth → render).
 function syncScene() {
   if (!ctx) return;
-  ctx.renderer.setGates(gates);
+  if (ctx.onEdit) ctx.onEdit(gates);
+  else ctx.renderer.setGates(gates);
   highlightSelection();
 }
 
@@ -570,7 +571,7 @@ function wireEvents() {
 
   $('#ge-yaws').addEventListener('click', () => { gates = recomputeYaws(gates); applyAndRender(); });
   $('#ge-reset').addEventListener('click', () => {
-    try { gates = cloneGates(ctx.sim.get_gates()); } catch { gates = []; }
+    gates = cloneGates(ctx.originalGates);
     selected = -1;
     applyAndRender();
   });

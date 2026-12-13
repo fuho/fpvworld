@@ -137,6 +137,39 @@ export function gateNormal(gate) {
   ];
 }
 
+// Coordinates in the physical opening, shared by renderer and scorer.
+// In Three.js the local travel direction is -Z (right × up = -forward).
+export function gateBasis(gate) {
+  const yaw = gate.yaw_rad || 0, pitch = gate.pitch_rad || 0, roll = gate.roll_rad || 0;
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const sp = Math.sin(pitch), cp = Math.cos(pitch);
+  const sr = Math.sin(roll), cr = Math.cos(roll);
+  return {
+    right: [cy * cr - sy * sp * sr, -sy * cr - cy * sp * sr, cp * sr],
+    up: [-cy * sr - sy * sp * cr, sy * sr - cy * sp * cr, cp * cr],
+  };
+}
+
+export const POLYGON_SIDES = { tri: 3, penta: 5, hexa: 6 };
+
+export function insideOpening(gate, offset) {
+  const { right, up } = gateBasis(gate);
+  const project = axis => axis[0] * offset[0] + axis[1] * offset[1] + axis[2] * offset[2];
+  const x = project(right), y = project(up);
+  const r = gate.radius_m, tube = gate.tube_radius_m ?? 0;
+  const shape = gateShape(gate);
+  if (shape === 'square') return Math.max(Math.abs(x), Math.abs(y)) <= r - tube;
+  if (shape === 'round') return Math.hypot(x, y) <= r - tube;
+  const sides = POLYGON_SIDES[shape];
+  if (!sides) return false;
+  const limit = r * Math.cos(Math.PI / sides) - tube;
+  for (let i = 0; i < sides; i++) {
+    const a = (2 * i + 1) * Math.PI / sides;
+    if (x * Math.cos(a) + y * Math.sin(a) > limit) return false;
+  }
+  return true;
+}
+
 /// Resolve a partial gate into a fully-typed gate object, filling `type`
 /// (default square) and — for turn markers — a normalized `side`. Fly-through
 /// gates carry no `side`. Pure; returns a NEW object, preserves center/yaw/radii

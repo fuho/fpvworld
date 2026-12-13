@@ -309,7 +309,7 @@ describe('action buttons (courseCtx gating)', () => {
     expect(document.body.childNodes.length).toBe(0);
   });
 
-  it('Next button calls window.fpvOpenCoursePicker and does NOT call onDismiss', () => {
+  it('Next button ends the previous race before opening the picker', () => {
     const onDismiss = vi.fn();
     const openPicker = vi.fn();
     window.fpvOpenCoursePicker = openPicker;
@@ -318,7 +318,8 @@ describe('action buttons (courseCtx gating)', () => {
     const nextBtn = findButtons(document.body.childNodes[0]).find((b) => b.textContent === 'Next course…');
     nextBtn._fire('click', { stopPropagation() {} });
     expect(openPicker).toHaveBeenCalledTimes(1);
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onDismiss.mock.invocationCallOrder[0]).toBeLessThan(openPicker.mock.invocationCallOrder[0]);
   });
 });
 

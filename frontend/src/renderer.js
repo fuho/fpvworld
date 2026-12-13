@@ -319,7 +319,7 @@ export class Renderer {
       rendererCapabilities: this.renderer.capabilities,
     });
 
-    this._addWorldAxes();
+    if (new URLSearchParams(globalThis.location?.search).has('axes')) this._addWorldAxes();
   }
 
   // ---------------------------------------------------------------------------
@@ -820,10 +820,11 @@ export class Renderer {
       const o = k * 3;
       // Physics (x,y,z) -> three (x, z, -y); +0.02 lift avoids z-fighting.
       cur.set(positions[o], positions[o + 2] + 0.02, -positions[o + 1]);
-      // Tangent from this point to the next (wrap on the closed loop).
-      const o2 = ((k + 1) % count) * 3;
+      // Keep the finish aligned with the final segment on point-to-point routes.
+      const o2 = (k === n - 1 ? k - 1 : k + 1) * 3;
       nxt.set(positions[o2], positions[o2 + 2] + 0.02, -positions[o2 + 1]);
       right.subVectors(nxt, cur);
+      if (k === n - 1) right.negate();
       const segLen = right.length();
       if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
       // Band lies flat: width axis = tangent x up (horizontal, perpendicular).

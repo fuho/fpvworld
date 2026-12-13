@@ -864,6 +864,7 @@ mod tests {
         // confirm it landed on the world; clearing leaves none.
         let mut sim = Simulation::new();
         sim.set_gates(vec![crate::world::Gate {
+            shape: Default::default(),
             center: glam::DVec3::new(0.0, 0.0, 5.0),
             yaw_rad: 0.0,
             pitch_rad: 0.0,

@@ -212,12 +212,20 @@ export function init(opts = {}) {
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     },
     onHelp: () => toggleHelpPanel(),
-    onLoadBuiltIn: (worldId) => {
-      // Get the sim if WASM is already initialised (needed for Island World heights).
-      // Import is lazy so the editor page doesn't hard-depend on WASM being ready.
-      let sim = null;
-      try { sim = window.__fpvSim ?? null; } catch (_) { /* not available */ }
-      const doc = loadBuiltInWorld(worldId, sim);
+    onLoadBuiltIn: async (worldId) => {
+      // Test Fly replaces its own terrain. Use a fresh world for island
+      // imports even if a different venue was just flown.
+      let doc;
+      if (worldId === 'world') {
+        const { initWasm } = await import('../wasm-bridge.js');
+        await initWasm();
+        const { WasmSimulation } = await import('@wasm/fpv_physics.js');
+        const sim = new WasmSimulation();
+        try { doc = loadBuiltInWorld(worldId, sim); }
+        finally { sim.free(); }
+      } else {
+        doc = loadBuiltInWorld(worldId);
+      }
       activeDoc = doc;
       resetMemory();
       rebuild(activeDoc, scene);
@@ -574,14 +582,19 @@ function _wireToolbar(container) {
   // Test Fly
   document.getElementById('btn-test-fly')?.addEventListener('click', () => {
     _setEditUIVisible(false);
+    _onResize(container);
     // Pause the editor render loop so test-fly can own the canvas
     if (raf !== null) {
       cancelAnimationFrame(raf);
       raf = null;
     }
+    const gridVisible = _grid.visible;
+    _grid.visible = false;
     startTestFly(activeDoc, scene, container, () => {
+      _grid.visible = gridVisible;
       // Restore edit UI after test-fly ends
       _setEditUIVisible(true);
+      _onResize(container);
       // Restart the editor render loop
       _animate();
     }, renderer);

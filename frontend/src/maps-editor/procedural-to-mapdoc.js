@@ -1,49 +1,44 @@
-/**
- * procedural-to-mapdoc.js — Convert the 3 built-in procedural worlds to MapDoc.
- *
- * Architecture decision (settled 2026-06-17):
- *   The WASM bridge exposes sim.get_terrain() which serialises the full Rust
- *   Terrain struct (heights, cols, rows, spacing_m, width_m, water_level_m …)
- *   to a plain JS object via serde_wasm_bindgen.  All three layout builders
- *   accept the terrain object as their first argument; heights are NOT re-
- *   generated in JS (the Rust noise is not replicated on the JS side).
- *
- *   Strategy:
- *     - Island world: call sim.get_terrain() to read back the live heightfield.
- *     - Bando / Canyon: flat terrain (all zeros, known dimensions).
- *     - Objects: encoded as static MapDoc object records matching the layout's
- *       hardcoded generator calls.  The seed values are preserved verbatim so
- *       the scene is reproducible.
- *
- *   The converter is pure JS (no THREE, no WASM).  The sim handle is accepted
- *   as an optional parameter so tests can call converters without WASM.
- *
- * Public surface:
- *   convertWorld(sim)   → MapDoc   (uses sim.get_terrain())
- *   convertBando()      → MapDoc   (no sim needed — flat terrain)
- *   convertCanyon()     → MapDoc   (no sim needed — flat terrain)
- *
- * WORLD-EDITORS-INTERFACE: MapDoc schema is LOCKED (see map-doc.js).
- */
-
+// Editor terrain comes from the live island heightfield or the same venue
+// generator as the flying scene. Keep the MapDoc schema unchanged.
+import { BUNDLED_CHALLENGES } from '../bundled-challenges/index.js';
+import { venueTerrain } from '../venue.js';
+import { makeGroundHSampler } from '../world-layout-math.js';
+import { canyonObjects } from '../canyon-objects.js';
 import { createMap, addObject, ZONE } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Produce a MapDoc for a flat terrain world (bando, canyon).
- *
- * @param {string} name
- * @param {number} width_m
- * @param {number} height_m
- * @param {number} [spacing_m=2]
- * @param {number} [water_level_m=0]
- * @returns {import('./map-doc.js').MapDoc}
- */
-function makeFlatDoc(name, width_m, height_m, spacing_m = 2, water_level_m = 0) {
-  return createMap({ name, width_m, height_m, spacing_m, water_level_m });
+// Build in the simulator frame, then hand the editor north-first rows.
+function editorRows(doc) {
+  for (const data of [doc.heights, doc.zones]) {
+    const row = data.slice(0, doc.cols);
+    for (let y = 0; y < Math.floor(doc.rows / 2); y++) {
+      const a = y * doc.cols, b = (doc.rows - 1 - y) * doc.cols;
+      row.set(data.subarray(a, a + doc.cols));
+      data.copyWithin(a, b, b + doc.cols);
+      data.set(row, b);
+    }
+  }
+  return doc;
+}
+
+function venueDoc(scene, name) {
+  const terrain = venueTerrain(scene);
+  const doc = createMap({ ...terrain, name });
+  applySimTerrain(doc, terrain);
+  for (let i = 0; i < doc.heights.length; i++) {
+    const x = (i % doc.cols) * doc.spacing_m - doc.width_m / 2;
+    const y = Math.floor(i / doc.cols) * doc.spacing_m - doc.height_m / 2;
+    if (scene === 'canyon') doc.zones[i] = doc.heights[i] > 4 ? ZONE.ROCKS : ZONE.SAND;
+    else if (Math.abs(x) <= 56 && Math.abs(y) <= 46) doc.zones[i] = ZONE.GRAVEL;
+  }
+  const { course } = BUNDLED_CHALLENGES.find(c => c.scene === scene);
+  course.gates.forEach(({ center, yaw_rad, ...params }, i) => {
+    _addObj(doc, 'race_frame', i, { ...params, theme: course.theme }, ...center, -yaw_rad, 1);
+  });
+  return doc;
 }
 
 /**
@@ -180,12 +175,8 @@ export function convertWorld(sim = null) {
   }
 
   // --- Objects (from world-layout.js hard-coded layout) ---
-  // We encode every deterministic placement in the layout as a MapDoc object.
+  // The island editor template includes a subset of the full scenery.
   // seed, generator, params, x, y, z, yaw, scale mirror what buildWorldLayout puts.
-  // Note: world-layout does terrain-adaptive placement (groundH() offsets), so z
-  // values here are *nominal* — the editor re-drapes them on load.  They are
-  // stored as 0 unless the layout uses a fixed lift (e.g. stacked containers).
-
   // Main settlement buildings around (0, 40)
   _addObj(doc, 'building', 7,  {}, -12, 48,  0, Math.PI / 2, 1);
   _addObj(doc, 'building', 12, { w: 5, d: 6 }, 12, 50, 0, -Math.PI / 2, 1);
@@ -197,9 +188,9 @@ export function convertWorld(sim = null) {
   _addObj(doc, 'car', 21, {}, 6, 42, 0, -1.4, 1);
 
   // Race furniture (gates + flag pylons)
-  _addObj(doc, 'square_gate', 8, {}, 30, 10, 0, 0.6, 1);
+  _addObj(doc, 'square_gate', 8, {}, 25, 0, 0, 0.6, 1);
   for (let i = 0; i < 4; i++) {
-    _addObj(doc, 'flag_pylon', 50 + i, {}, 8 + i * 12, 26 - i * 6, 0, 0, 1);
+    _addObj(doc, 'flag_pylon', 50 + i, {}, 12 + i * 6, 25 - i * 9, 0, 0, 1);
   }
   for (let i = 0; i < 6; i++) {
     _addObj(doc, 'flag_pylon', 1900 + i, {}, 14 + i * 2, -64 - i * 8, 0, 0, 1);
@@ -225,7 +216,15 @@ export function convertWorld(sim = null) {
   _addObj(doc, 'pipe_tunnel', 45,   { radius: 1.7, length: 9 }, -96, -58, 0, 1.0, 1);
   _addObj(doc, 'pipe_tunnel', 4410, { radius: 1.5, length: 8 }, 68, 94, 0, 1.2, 1);
 
-  return doc;
+  const ground = makeGroundHSampler(doc);
+  for (const o of doc.objects) o.z += ground(o.x, o.y);
+  if (sim?.get_gates) {
+    for (const o of doc.objects) o.params.scenery = true;
+    sim.get_gates().forEach(({ center, yaw_rad, ...params }, i) => {
+      _addObj(doc, 'race_frame', i, params, ...center, -yaw_rad, 1);
+    });
+  }
+  return editorRows(doc);
 }
 
 // ---------------------------------------------------------------------------
@@ -234,15 +233,15 @@ export function convertWorld(sim = null) {
 
 /**
  * Convert the Bando (abandoned warehouse) procedural map to a MapDoc.
- * No sim needed — bando is entirely flat (z = 0 everywhere).
+ * The warehouse sits inside the flat section of the yard.
  *
  * @returns {import('./map-doc.js').MapDoc}
  */
 export function convertBando() {
-  const doc = makeFlatDoc('Bando', 400, 400, 2, 0);
+  const doc = venueDoc('bando', 'Bando');
 
   // Main warehouse shell (large box — represented as a building with bando params)
-  _addObj(doc, 'warehouse_shell', 1, { w: 40, d: 60, wallH: 9 }, 0, 0, 0, 0, 1);
+  _addObj(doc, 'warehouse_shell', 1, { w: 40, d: 60, wallH: 9, roofH: 0 }, 0, 0, 0, 0, 1);
 
   // Concrete columns (2 rows of 4 inside warehouse)
   const colPYs = [-20, -7, 7, 20];
@@ -251,10 +250,9 @@ export function convertBando() {
     _addObj(doc, 'concrete_column', 14 + i, { height: 8.5, radius: 0.35 },  10, colPYs[i], 0, 0, 1);
   }
 
-  // Race obstacles (hoop & square gates, bando walls)
-  _addObj(doc, 'hoop_gate',   20, { radius: 2 }, 0, -15, 4, 0, 1);
-  _addObj(doc, 'hoop_gate',   21, { radius: 2 }, 0,  15, 4, 0, 1);
-  _addObj(doc, 'square_gate', 30, {},             0,   0, 0, 0, 1);
+  colPYs.forEach((y, i) => _addObj(doc, 'metal_girder', i + 100,
+    { length: 40, height: 0.5, width: 0.46 }, 0, y, 8.5, Math.PI / 2, 1));
+
   _addObj(doc, 'bando_wall',  40, {}, -8, -8, 0,  0.3, 1);
   _addObj(doc, 'bando_wall',  41, {},  8,  8, 0, -0.3, 1);
   _addObj(doc, 'bando_wall',  42, {}, -12,  5, 0,  1.0, 1);
@@ -266,10 +264,10 @@ export function convertBando() {
   _addObj(doc, 'metal_girder', 52, { length: 8,  height: 0.4, width: 0.3 },  0,   0, 4,   0, 1);
 
   // Perimeter fences
-  _addObj(doc, 'fence', 1, { length: 100, height: 2.2 }, -50,  40, 0, 0,           1);
-  _addObj(doc, 'fence', 2, { length: 100, height: 2.2 }, -50, -40, 0, 0,           1);
-  _addObj(doc, 'fence', 3, { length: 80,  height: 2.2 },  50, -40, 0, Math.PI / 2, 1);
-  _addObj(doc, 'fence', 4, { length: 80,  height: 2.2 }, -50, -40, 0, Math.PI / 2, 1);
+  _addObj(doc, 'perimeter_fence', 1, { length: 100, height: 2.2 }, -50,  40, 0, 0,           1);
+  _addObj(doc, 'perimeter_fence', 2, { length: 100, height: 2.2 }, -50, -40, 0, 0,           1);
+  _addObj(doc, 'perimeter_fence', 3, { length: 80,  height: 2.2 },  50, -40, 0, Math.PI / 2, 1);
+  _addObj(doc, 'perimeter_fence', 4, { length: 80,  height: 2.2 }, -50, -40, 0, Math.PI / 2, 1);
 
   // Containers (incl. stacked at z=2.59)
   _addObj(doc, 'container', 5, {},  35, -10, 0,    0, 1);
@@ -307,100 +305,18 @@ export function convertBando() {
   _addObj(doc, 'rusted_pipe', 113, { length: 7, radius: 0.09 }, -15, -30, 0, -0.8, 1);
 
   // Flag pylons (corners)
-  _addObj(doc, 'flag_pylon', 100, { height: 5 }, -45,  35, 0, 0, 1);
-  _addObj(doc, 'flag_pylon', 101, { height: 5 },  45,  35, 0, 0, 1);
-  _addObj(doc, 'flag_pylon', 102, { height: 5 }, -45, -35, 0, 0, 1);
-  _addObj(doc, 'flag_pylon', 103, { height: 5 },  45, -35, 0, 0, 1);
+  _addObj(doc, 'flag_pylon', 100, { height: 5, scenery: true }, -45,  35, 0, 0, 1);
+  _addObj(doc, 'flag_pylon', 101, { height: 5, scenery: true },  45,  35, 0, 0, 1);
+  _addObj(doc, 'flag_pylon', 102, { height: 5, scenery: true }, -45, -35, 0, 0, 1);
+  _addObj(doc, 'flag_pylon', 103, { height: 5, scenery: true },  45, -35, 0, 0, 1);
 
-  return doc;
+  return editorRows(doc);
 }
 
-// ---------------------------------------------------------------------------
-// Canyon converter
-// ---------------------------------------------------------------------------
-
-/**
- * Convert the Canyon corridor procedural map to a MapDoc.
- * No sim needed — canyon sits at z = 0.
- *
- * @returns {import('./map-doc.js').MapDoc}
- */
 export function convertCanyon() {
-  const doc = makeFlatDoc('Canyon', 300, 300, 2, 0);
-
-  // Gates (winding S-shape)
-  const gates = [
-    { px: 0,   py: -80, yaw: 0,    type: 'hoop_gate',   seed: 1 },
-    { px: 15,  py: -50, yaw: 0.4,  type: 'square_gate', seed: 2 },
-    { px: -10, py: -20, yaw: -0.3, type: 'hoop_gate',   seed: 3 },
-    { px: 5,   py: 10,  yaw: 0.2,  type: 'square_gate', seed: 4 },
-    { px: -15, py: 40,  yaw: -0.4, type: 'hoop_gate',   seed: 5 },
-    { px: 0,   py: 70,  yaw: 0,    type: 'square_gate', seed: 6 },
-  ];
-  gates.forEach((g) => {
-    _addObj(doc, g.type, g.seed, {}, g.px, g.py, 3, g.yaw, 1);
-  });
-
-  // Flag pylons (corridor edges)
-  for (let i = 0; i < 12; i++) {
-    const py = -90 + i * 15;
-    _addObj(doc, 'flag_pylon', 10 + i, {}, -8, py, 0, 0, 1);
-    _addObj(doc, 'flag_pylon', 26 + i, {},  8, py, 0, 0, 1);
-  }
-
-  // Tree groves
-  const groves = [
-    { cx: -30, cy: -60, count: 20, radius: 25, seedBase: 100, scale: 0.8 },
-    { cx:  30, cy: -40, count: 20, radius: 22, seedBase: 200, scale: 1.0 },
-    { cx: -25, cy:  20, count: 15, radius: 18, seedBase: 300, scale: 0.95 },
-    { cx:  25, cy:  50, count: 15, radius: 20, seedBase: 400, scale: 1.0 },
-    { cx:   0, cy:  90, count: 18, radius: 22, seedBase: 500, scale: 0.9 },
-    { cx:   0, cy: -100, count: 18, radius: 20, seedBase: 600, scale: 0.95 },
-    { cx: -60, cy:  10, count: 12, radius: 16, seedBase: 700, scale: 0.85 },
-    { cx:  60, cy: -30, count: 12, radius: 14, seedBase: 800, scale: 0.9 },
-  ];
-  groves.forEach((grove) => {
-    for (let i = 0; i < grove.count; i++) {
-      const a = i * 2.39996;
-      const r = Math.sqrt((i + 0.5) / grove.count) * grove.radius;
-      const px = grove.cx + Math.cos(a) * r;
-      const py = grove.cy + Math.sin(a) * r;
-      const scale = grove.scale + (i % 3) * 0.15;
-      _addObj(doc, 'tree', grove.seedBase + i, {}, px, py, 0, a * 0.3, scale);
-    }
-  });
-
-  // Rock formations
-  const rocks = [
-    { px: -15, py: -70, seed: 1000, count: 5, maxR: 2.5 },
-    { px:  20, py: -55, seed: 1001, count: 4, maxR: 2.0 },
-    { px: -20, py: -10, seed: 1002, count: 6, maxR: 3.0 },
-    { px:  15, py:  25, seed: 1003, count: 5, maxR: 2.2 },
-    { px: -18, py:  60, seed: 1004, count: 4, maxR: 1.8 },
-    { px:  22, py:  75, seed: 1005, count: 5, maxR: 2.5 },
-    { px: -40, py:  50, seed: 1010, count: 4, maxR: 2.3 },
-    { px:  40, py:  50, seed: 1011, count: 4, maxR: 2.3 },
-    { px: -40, py: -50, seed: 1012, count: 4, maxR: 2.1 },
-    { px:  40, py: -50, seed: 1013, count: 4, maxR: 2.1 },
-  ];
-  rocks.forEach((r) => {
-    _addObj(doc, 'rocks', r.seed, { count: r.count, maxR: r.maxR }, r.px, r.py, 0, 0, 1);
-  });
-
-  // Dive tube at centre
-  _addObj(doc, 'dive_tube', 50, {}, 0, 0, 0, Math.PI / 2, 1);
-
-  // Concrete columns (ruined structure)
-  _addObj(doc, 'concrete_column', 2000, {}, -5, -5, 0, 0, 6);
-  _addObj(doc, 'concrete_column', 2001, {},  5, -5, 0, 0, 6);
-  _addObj(doc, 'concrete_column', 2002, {}, -5,  5, 0, 0, 6);
-  _addObj(doc, 'concrete_column', 2003, {},  5,  5, 0, 0, 6);
-
-  // Debris
-  _addObj(doc, 'debris_pile', 3000, {}, -8,  8, 0, 0, 1);
-  _addObj(doc, 'debris_pile', 3001, {},  8, -8, 0, 0, 1);
-
-  return doc;
+  const doc = venueDoc('canyon', 'Canyon');
+  for (const obj of canyonObjects(doc)) addObject(doc, obj);
+  return editorRows(doc);
 }
 
 // ---------------------------------------------------------------------------

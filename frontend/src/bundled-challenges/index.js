@@ -6,12 +6,11 @@
  * (would create circular deps in tests). gate-editor.js SCHEMA_VERSION = 1.
  *
  * Coordinate frame: x = east, y = north, z = up (meters).
- * Island center ≈ [0,0,0]. Island radius ≈ 80 m. Shoreline ≈ 60 m from center.
- * z = 0 is sea level; terrain runs 0–15 m altitude on the island.
+ * Check all layouts against terrain and scenery in venue.test.js.
  *
- * Gate yaw_rad = atan2(dx, dy) from each gate toward the next.
- * Last gate copies yaw from the second-to-last.
+ * Gate headings follow the bisector of the inbound and outbound legs.
  */
+import { canyonAxis } from '../venue.js';
 
 // Tiny-whoop course scaling (pure data math, no DOM) — safe to import here:
 // course-scale.js has no dependency on gate-editor.js, so no circular dep.
@@ -88,17 +87,21 @@ function stdGate(center) {
   return typedGate(center, 'square', STD_GATE_RADIUS_M, 0.08);
 }
 
-/**
- * Given an array of gates (with centers already set), fill in yaw_rad so
- * each gate faces the next. Last gate copies the second-to-last.
- */
+// Keep both approaches on the correct side, even at a tight hairpin.
+// At vertical stacks use the horizontal leg on the other side of the gate.
 function withYaw(gates) {
-  const out = gates.map(g => ({ ...g }));
-  for (let i = 0; i < out.length - 1; i++) {
-    out[i].yaw_rad = yawTo(out[i].center, out[i + 1].center);
-  }
-  out[out.length - 1].yaw_rad = out[out.length - 2].yaw_rad;
-  return out;
+  return gates.map((g, i) => {
+    const a = gates[i - 1]?.center ?? g.center;
+    const b = gates[i + 1]?.center ?? g.center;
+    const direction = (from, to) => {
+      const dx = to[0] - from[0], dy = to[1] - from[1];
+      const length = Math.hypot(dx, dy) || 1;
+      return [dx / length, dy / length];
+    };
+    const [ix, iy] = direction(a, g.center);
+    const [ox, oy] = direction(g.center, b);
+    return { ...g, yaw_rad: Math.atan2(ix + ox, iy + oy) };
+  });
 }
 
 /** Signed heading change at gate i: how much the racing line turns AT this
@@ -145,132 +148,62 @@ export const CHALLENGE_CATEGORIES = ['beginner', 'intermediate', 'advanced', 'te
 // Course definitions
 // ---------------------------------------------------------------------------
 
-/**
- * 1. Shoreline Sprint (beginner)
- *
- * 5 large gates stretched along the south-east shoreline (~60 m from center),
- * gently sweeping westward. Generous 20–30 m spacing. 3-lap race.
- *
- * Gate layout (x=east, y=north):
- *   G1 [ 55,  15] z=4  → G2 [40, -10] z=4  → G3 [15, -35] z=5
- *   → G4 [-20, -50] z=5 → G5 [-48, -30] z=4
- * Total path ≈ 145 m per lap.
- */
-// Heights tuned to the live procedural island (Terrain::generate(600,2),
-// water_level −1 m). Ground samples: G1 −1.8 (over water), G2 +0.1, G3 +2.0,
-// G4 +5.9, G5 +3.2. A large gate (r 2.5) needs center ≥ floor + 2.5 + 0.8
-// clearance, so G3/G4/G5 were buried at their old z=4–5 and are raised here.
+// Five wide gates around the cove and the rising south shore.
 const shorelineSprint = withYaw([
-  gate([ 55,  15, 4], 'large'),   // floats over the lagoon, 2.5 m above water
-  gate([ 40, -10, 4], 'large'),
-  gate([ 15, -35, 6], 'large'),   // was z=5, ground +2.0 → raised clear
-  gate([-20, -50, 9], 'large'),   // was z=5, ground +5.9 → was buried, raised
-  gate([-48, -30, 7], 'large'),   // was z=4, ground +3.2 → was buried, raised
+  gate([ 55,  15, 6], 'large'),
+  gate([ 40, -10, 6], 'large'),
+  gate([ 15, -35, 6], 'large'),
+  gate([-20, -50, 11], 'large'),
+  gate([-48, -30, 7], 'large'),
 ]);
 
-/**
- * 2. Power Loop Pier (intermediate)
- *
- * 6 medium gates. Gates 3 and 4 are stacked vertically above the same XY
- * spot to force a power-loop: fly through G3 at z=3, climb, then dive back
- * through G4 at z=8 (or vice-versa depending on lap direction). Surrounding
- * gates form a short oval. Spacing 10–15 m. 3-lap race.
- *
- * Layout:
- *   G1 [ 20, 30, 5] → G2 [0, 20, 4] → G3 [-15, 5, 3] (bottom loop)
- *   → G4 [-15,  5, 8] (top loop, same XY) → G5 [5, -10, 5] → G6 [25, 10, 5]
- */
+// Climb through the stacked pair, then pitch back toward the pad.
 const powerLoopPier = withYaw([
   gate([ 20,  30, 5], 'medium'),
   gate([  0,  20, 4], 'medium'),
-  gate([-15,   5, 3], 'medium'),
-  gate([-15,   5, 8], 'medium'),   // directly above G3 — the power loop
+  { ...gate([-15,   5, 3], 'medium'), pitch_rad: Math.PI / 4 },
+  { ...gate([-15,   5, 8], 'medium'), pitch_rad: Math.PI / 4 },   // directly above G3 — the power loop
   gate([  5, -10, 5], 'medium'),
   gate([ 25,  10, 5], 'medium'),
 ]);
 
-/**
- * 3. Technical Slalom (technical)
- *
- * 8 small gates in a tight zigzag corridor running roughly north–south
- * through the island interior. Spacing ≈ 10 m. Alternating left/right
- * offsets of ±18 m create an aggressive chicane. 1-lap race.
- *
- * Layout (alternating east offsets):
- *   G1 [ 18, 60, 6] → G2 [-18, 50, 7] → G3 [18, 40, 6] → G4 [-18, 30, 7]
- *   → G5 [18, 20, 6] → G6 [-18, 10, 7] → G7 [18, 0, 6] → G8 [-18, -10, 7]
- */
-const technicalSlalom = withYaw([
-  gate([ 18,  60, 6], 'small'),
-  gate([-18,  50, 7], 'small'),
-  gate([ 18,  40, 6], 'small'),
-  gate([-18,  30, 7], 'small'),
-  gate([ 18,  20, 6], 'small'),
-  gate([-18,  10, 7], 'small'),
-  gate([ 18,   0, 6], 'small'),
-  gate([-18, -10, 7], 'small'),
-]);
+// Keep the slalom west of the settlement. A short lateral offset leaves
+// room to turn a 5-inch quad while still lining up with the following gate.
+const technicalSlalom = withBank(withYaw([
+  gate([-38, 63, 10], 'small'), gate([-52, 52, 9], 'small'),
+  gate([-38, 41, 8], 'small'), gate([-48, 30, 7], 'small'),
+  gate([-38, 19, 6], 'small'), gate([-48, 8, 6], 'small'),
+  gate([-38, -3, 5], 'small'), gate([-48, -14, 6], 'small'),
+]));
 
-/**
- * 4. Island Circuit (advanced)
- *
- * 10 gates making a complete 120 m circuit that orbits the island center.
- * Alternates medium and large gates. Spacing ≈ 12–15 m per gate. 5-lap race.
- *
- * Gates placed at equal angular intervals (~36° each) around a 55 m radius
- * ellipse (slightly flattened north–south). Heights vary 4–12 m for drama.
- *
- * Approximate positions:
- *   G1  [ 55,   0, 6]   → G2  [ 34,  43, 8]   → G3  [ 0,  55, 10]
- *   → G4 [-34,  43, 8]  → G5  [-55,   0, 6]   → G6  [-34, -43, 8]
- *   → G7  [ 0, -55, 10] → G8  [ 34, -43, 8]   → G9  [ 45, -20, 7]
- *   → G10 [ 55,  20, 6]
- */
-// Heights tuned to the live island. The procedural landmass is shifted W/S, so
-// the east arc (G1, G9, G10) sits over open sea (ground < −1): those gates
-// float cleanly ≥ 3.5 m above the water surface (lagoon "buoy" gates) — they
-// were NOT submerged, but the over-water look on the east arc wants a visual
-// sign-off. G8 (ground +6.2, medium r 1.5) was BURIED at z=8 and is raised.
+// Clear the town and the power line across the eastern cove.
 const islandCircuit = withYaw([
-  gate([ 55,   0,  6], 'large'),   // over lagoon, bottom z=3.5 (4.5 m above water)
+  gate([ 55,   0,  6], 'large'),
   gate([ 34,  43,  8], 'medium'),
   gate([  0,  55, 10], 'large'),
   gate([-34,  43,  8], 'medium'),
   gate([-55,   0,  6], 'large'),
   gate([-34, -43,  8], 'medium'),
   gate([  0, -55, 10], 'large'),
-  gate([ 34, -43,  9], 'medium'),  // was z=8, ground +6.2 → was buried, raised
-  gate([ 45, -20,  7], 'medium'),
-  gate([ 55,  20,  6], 'large'),   // over lagoon, bottom z=3.5
+  gate([ 34, -43,  9], 'medium'),
+  gate([ 45, -20,  9], 'medium'),
+  gate([ 55,  20,  8], 'large'),
 ]);
 
-/**
- * 5. Cliff Dive (advanced)
- *
- * 7 medium gates. Starts at z=25 on the east ridge, dives aggressively to
- * z=3 near the shoreline, pulls back up to z=18 on the north headland, then
- * drops again to the finish at z=5. Spacing ≈ 12–18 m. 1-lap race.
- *
- * Layout:
- *   G1 [40, 20, 25] → G2 [50, 5, 18] → G3 [58, -15, 10]
- *   → G4 [50, -35, 3] → G5 [25, -45, 5] → G6 [0, 30, 18]
- *   → G7 [20, 40, 5]
- */
+// Dive to the shoreline, pull up over the settlement and descend to finish.
 const cliffDive = withYaw([
   gate([ 40,  20, 25], 'medium'),
   gate([ 50,   5, 18], 'medium'),
   // Dive gate: pitch the opening DOWN ~30° so it faces the dive line as the
   // course plunges from the ridge to the shore (P6 banked/tilted orientation).
   { ...gate([ 58, -15, 10], 'medium'), pitch_rad: -Math.PI / 6 },
-  // Was z=3 but the shoreline here is +5.3 m — the gate was buried. Raised to
-  // clear (bottom z=6.5, ~1.2 m above grade) while keeping the low dive feel.
-  gate([ 50, -35,  8], 'medium'),
+  gate([ 50, -35, 10], 'medium'),
   // Banked corner gate: lean ~45° into the hard left turn back toward the
   // headland, the way real MultiGP/DRL venues cant a gate into a corner.
   // Was z=5 but ground is +5.8 m here — raised to z=9 to clear the rise.
   { ...gate([ 25, -45,  9], 'medium'), roll_rad: Math.PI / 4 },
   gate([  0,  30, 18], 'medium'),
-  gate([ 20,  40,  5], 'medium'),
+  gate([ 27,  36,  8], 'medium'),
 ]);
 
 /**
@@ -341,7 +274,7 @@ const flagChicane = withYaw([
   flag([ -10, 20, 3], 'left'),
   gate([ -22, 38, 5], 'medium'),
   flag([ -30, 56, 6], 'right'),
-  gate([ -24, 74, 7], 'medium'),
+  gate([ -24, 74, 9], 'medium'),
 ]);
 
 // ===========================================================================
@@ -381,16 +314,16 @@ const flagChicane = withYaw([
  * ~20 s expert target.
  */
 const multigpUTT = withYaw([
-  stdGate([   0,  -40, 3]),          // G1 start/finish
-  flag(  [  16,  -22, 3], 'right'),  // F1
+  stdGate([   0,  -40, 6]),          // G1 start/finish
+  flag(  [  16,  -22, 5], 'right'),  // F1
   stdGate([  18,    0, 3]),          // G2
   flag(  [  10,   20, 3], 'left'),   // F2
   stdGate([ -12,   34, 3]),          // G3 far end
   flag(  [ -18,   16, 3], 'right'),  // F3 hairpin
   stdGate([ -16,   -4, 3]),          // G4 return
   flag(  [  -8,  -20, 3], 'left'),   // F4
-  stdGate([   4,  -30, 3]),          // G5
-  flag(  [  12,  -38, 3], 'right'),  // F5 final marker
+  stdGate([   4,  -30, 6]),          // G5
+  flag(  [  12,  -38, 7], 'right'),  // F5 final marker
 ]);
 
 /**
@@ -409,20 +342,20 @@ const multigpUTT = withYaw([
  *   G2  square,   pitch level — flat-out straight
  *   G3  tri,      starts the climb toward the south stand
  *   G4  penta,    up in the lower tier
- *   G5  hexa,     up in the roof structure (high point, ~16 m)
+ *   G5  hexa,     up in the roof structure (high point, ~21 m)
  *   G6  square (tower height) — banked turn high in the opposite stand
  *   G7  tri,      diving back down toward the pitch
  *   G8  finish — hero LED gate (3.66 m) back on the pitch
  */
 const allianzStadium = withYaw([
-  typedGate([ -50, -55,  3], 'square', STD_GATE_RADIUS_M),
-  typedGate([ -50,   0,  3], 'square', STD_GATE_RADIUS_M),
-  typedGate([ -40,  45,  6], 'tri',    CHAMP_GATE_RADIUS_M),
+  typedGate([ -50, -55, 15], 'square', STD_GATE_RADIUS_M),
+  typedGate([ -50,   0,  8], 'square', STD_GATE_RADIUS_M),
+  typedGate([ -40,  45,  9], 'tri',    CHAMP_GATE_RADIUS_M),
   typedGate([ -10,  55, 11], 'penta',  CHAMP_GATE_RADIUS_M),
-  typedGate([  25,  50, 16], 'hexa',   CHAMP_GATE_RADIUS_M),
+  typedGate([  25,  50, 21], 'hexa',   CHAMP_GATE_RADIUS_M),
   typedGate([  48,  10, 12], 'square', CHAMP_GATE_RADIUS_M), // banked, high in stand
-  typedGate([  40, -40,  6], 'tri',    CHAMP_GATE_RADIUS_M),
-  typedGate([   0, -55,  3], 'finish', FINISH_GATE_RADIUS_M),
+  typedGate([  40, -40,  9], 'tri',    CHAMP_GATE_RADIUS_M),
+  typedGate([   0, -55, 10], 'finish', FINISH_GATE_RADIUS_M),
 ]);
 
 /**
@@ -468,11 +401,11 @@ const bmwWelt = withYaw([
  *   G1  round,  low launch (z=2)   — punch up
  *   G2  round,  climbing (z=8)
  *   G3  round,  higher  (z=15)
- *   G4  hexa,   crest   (z=22)     — top of the gauntlet
+ *   G4  hexa,   crest   (z=24)     — top of the gauntlet
  *   G5  round,  diving  (z=15)     — over a bit, start the descent
  *   G6  round,  diving  (z=8)
  *   G7  round,  low     (z=3)
- *   G8  finish, ground  (z=2)      — hero LED finish at the bottom
+ *   G8  finish, ground  (z=3)      — hero LED finish at the bottom
  */
 const gatesOfHell = withYaw([
   typedGate([ -6,   6,  2], 'round', STD_GATE_RADIUS_M),
@@ -482,12 +415,26 @@ const gatesOfHell = withYaw([
   typedGate([  4,   0, 15], 'round', STD_GATE_RADIUS_M),
   typedGate([  3,  -3,  8], 'round', STD_GATE_RADIUS_M),
   typedGate([  0,  -5,  3], 'round', STD_GATE_RADIUS_M),
-  typedGate([ -4,  -7,  2], 'finish', FINISH_GATE_RADIUS_M),
+  typedGate([ -4,  -7,  3], 'finish', FINISH_GATE_RADIUS_M),
 ]);
 
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
+
+// The active course is the sole source of physical and rendered frames.
+const millRun = withYaw([
+  hoop([-3, -17, 3]), gate([-3, -4, 2]), gate([3, 9, 3]),
+  hoop([-2, 21, 4]), gate([-3, 33, 4]), gate([-16, 36, 4]),
+  hoop([-30, 23, 5]), gate([-32, 0, 3]), gate([-33, -22, 4]),
+  hoop([-20, -35, 4]), typedGate([0, -31, 4], 'finish', 1.6),
+]);
+
+const ravine = withBank(withYaw(
+  [-100, -78, -55, -34, -17, 0, 19, 39, 59, 80, 103].map((y, i) =>
+    typedGate([canyonAxis(y), y, 5.4 + 1.45 * Math.sin(y / 13)],
+      i === 10 ? 'finish' : i % 2 ? 'round' : 'square', 1.95)),
+));
 
 export const BUNDLED_CHALLENGES = [
   {
@@ -500,7 +447,7 @@ export const BUNDLED_CHALLENGES = [
   {
     id: 'power-loop-pier',
     category: 'intermediate',
-    description: 'A short oval featuring a stacked power-loop gate pair above the pier.',
+    description: 'Climb through two stacked gates and turn back toward the launch pad.',
     tiers: { gold: 30000, silver: 42000, bronze: 58000 },
     course: { schema: 1, name: 'Power Loop Pier', gates: powerLoopPier },
   },
@@ -514,7 +461,7 @@ export const BUNDLED_CHALLENGES = [
   {
     id: 'island-circuit',
     category: 'advanced',
-    description: 'Ten gates orbiting the full island perimeter — the definitive endurance lap.',
+    description: 'Ten gates around the settlement, with a fast finish over the lagoon.',
     tiers: { gold: 120000, silver: 150000, bronze: 190000 },
     course: { schema: 1, name: 'Island Circuit', gates: islandCircuit },
   },
@@ -528,7 +475,7 @@ export const BUNDLED_CHALLENGES = [
   {
     id: 'whoop-bowl',
     category: 'beginner',
-    description: 'Tiny-whoop indoor track — a tight 1:4-scale figure-8 sized for sub-100 mm micros. Pick a whoop (micro_whoop / air65 / cinelog35).',
+    description: 'A tight 1:4-scale figure-8 sized for sub-100 mm micros. Pick a whoop (micro_whoop / air65 / cinelog35).',
     tiers: { gold: 10000, silver: 14000, bronze: 18000 },
     course: { schema: 1, name: 'Whoop Bowl', gates: whoopBowl },
   },
@@ -573,6 +520,18 @@ export const BUNDLED_CHALLENGES = [
     tiers: { gold: 16000, silver: 21000, bronze: 28000 },
     // LED accent theme: an infernal red-orange for the vertical gauntlet.
     course: { schema: 1, name: 'Gates of Hell', gates: gatesOfHell, theme: 0xff4422 },
+  },
+  {
+    id: 'mill-run', scene: 'bando', category: 'intermediate',
+    description: 'Weave through the columns, clear the loading bay and sweep around the west yard.',
+    tiers: { gold: 16000, silver: 24000, bronze: 36000 },
+    course: { schema: 1, name: 'Mill Run', gates: millRun, theme: 0xff9635 },
+  },
+  {
+    id: 'ravine', scene: 'canyon', category: 'intermediate',
+    description: 'Follow the riverbed north between steep rock shelves and stands of pine.',
+    tiers: { gold: 16000, silver: 23000, bronze: 34000 },
+    course: { schema: 1, name: 'Ravine Sprint', gates: ravine, theme: 0x36dbff },
   },
 ];
 

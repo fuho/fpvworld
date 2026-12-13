@@ -4,7 +4,7 @@ import { registerWindow } from './window-chrome.js';
 // Wrap #controller-panel in window chrome once it exists (idempotent).
 function chromeControllerPanel(panel) {
   registerWindow(panel, {
-    id: 'controller-panel', title: 'Controller', persistOpen: true,
+    id: 'controller-panel', title: 'Controller', persistOpen: true, startOpen: false,
     defaultPos: { left: 10, bottom: 10 }, defaultSize: { width: 320, height: 420 },
   });
 }

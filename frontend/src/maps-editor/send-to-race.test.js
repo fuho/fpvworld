@@ -11,6 +11,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { createMap, addObject } from './map-doc.js';
+import { createHoopGate } from '../assets/race.js';
 import { deserializeCourse } from '../gate-editor.js';
 import {
   validateMapForRace,
@@ -160,12 +161,12 @@ describe('mapDocToGates', () => {
     }
   });
 
-  it('preserves MapDoc physics-frame position (x=east, y=north, z=up)', () => {
+  it('converts the base position and rotation to an opening and heading', () => {
     const doc = createMap({ name: 'Pos Test', width_m: 100, height_m: 100, spacing_m: 2 });
     addObject(doc, { generator: 'square_gate', seed: 1, params: {}, x: 7, y: 13, z: 4.5, yaw: 0.5, scale: 1 });
     const [g] = mapDocToGates(doc);
-    expect(g.center).toEqual([7, 13, 4.5]);
-    expect(g.yaw_rad).toBeCloseTo(0.5);
+    expect(g.center).toEqual([7, 13, 6.59]);
+    expect(g.yaw_rad).toBeCloseTo(-0.5);
   });
 
   it('skips non-gate objects', () => {
@@ -175,7 +176,7 @@ describe('mapDocToGates', () => {
     addObject(doc, { generator: 'building', seed: 3, params: {}, x: 10, y: 10, z: 0, yaw: 0, scale: 1 });
     const gates = mapDocToGates(doc);
     expect(gates).toHaveLength(1);
-    expect(gates[0].center).toEqual([5, 5, 3]);
+    expect(gates[0].center).toEqual([5, 5, 5.09]);
   });
 
   it('flag_pylon produces a turn marker gate with a side field', () => {
@@ -232,11 +233,15 @@ describe('buildRaceCourse', () => {
   it('gate positions survive the round-trip (center must match)', () => {
     const doc = createMap({ name: 'Roundtrip', width_m: 100, height_m: 100, spacing_m: 2 });
     addObject(doc, { generator: 'square_gate', seed: 1, params: {}, x: 12.5, y: -4.0, z: 3.2, yaw: 1.1, scale: 1 });
-    addObject(doc, { generator: 'hoop_gate',   seed: 2, params: {}, x: 25.0, y:  8.0, z: 2.0, yaw: 0.0, scale: 1 });
+    addObject(doc, { generator: 'hoop_gate',   seed: 2, params: { radius: 1, tube: 0.1 }, x: 25.0, y:  8.0, z: 2.0, yaw: 0.0, scale: 1.5 });
     const envelope = buildRaceCourse(doc);
     const { gates } = deserializeCourse(envelope);
-    expect(gates[0].center).toEqual([12.5, -4.0, 3.2]);
-    expect(gates[1].center).toEqual([25.0,  8.0, 2.0]);
+    expect(gates[0].center).toEqual([12.5, -4.0, 3.2 + 2.09]);
+    const { centerHeight } = createHoopGate(2, { radius: 1, tube: 0.1 });
+    expect(gates[1].center).toEqual([25, 8, 2 + 1.5 * centerHeight]);
+    expect(gates[1].type).toBe('round');
+    expect(gates[1].radius_m).toBe(1.5);
+    expect(gates[1].tube_radius_m).toBeCloseTo(0.15);
   });
 });
 

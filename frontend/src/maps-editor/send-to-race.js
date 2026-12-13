@@ -12,7 +12,7 @@
  */
 
 import { serializeCourse, STORAGE_KEY } from '../gate-editor.js';
-import { isTurnMarker } from '../gate-types.js';
+import { squareDimensions, hoopDimensions } from '../assets/race.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -21,15 +21,8 @@ import { isTurnMarker } from '../gate-types.js';
 /** Minimum number of fly-through gates required for a valid race course. */
 export const MIN_GATE_COUNT = 2;
 
-// Gate-type identifiers from map-doc object generators that map to gate
-// shapes the race engine understands. Each generator name maps to default
-// radii (metres) matching GATE_SIZES.medium from gate-editor.js so that map
-// objects produce correctly-sized course gates.
-const GATE_GENERATOR_MAP = {
-  square_gate: { radius_m: 1.5, tube_radius_m: 0.08 },
-  hoop_gate:   { radius_m: 1.5, tube_radius_m: 0.08 },
-  flag_pylon:  { radius_m: 0.3, tube_radius_m: 0.05, turnMarker: true },
-};
+const GATE_GENERATORS = new Set(['square_gate', 'hoop_gate', 'race_frame', 'flag_pylon']);
+const isGate = obj => obj && GATE_GENERATORS.has(obj.generator) && !obj.params?.scenery;
 
 // ---------------------------------------------------------------------------
 // Pure: validation
@@ -57,7 +50,7 @@ export function validateMapForRace(doc) {
 
   // Collect gate-generator objects only.
   const gateObjects = doc.objects.filter(
-    (obj) => obj && GATE_GENERATOR_MAP[obj.generator],
+    isGate,
   );
 
   if (gateObjects.length === 0) {
@@ -79,7 +72,7 @@ export function validateMapForRace(doc) {
 
   // Count fly-through gates only (turn markers don't count toward the minimum).
   const flyThroughCount = gateObjects.filter(
-    (obj) => !GATE_GENERATOR_MAP[obj.generator].turnMarker,
+    (obj) => obj.generator !== 'flag_pylon',
   ).length;
 
   if (flyThroughCount < MIN_GATE_COUNT) {
@@ -118,23 +111,26 @@ export function mapDocToGates(doc) {
 
   const gates = [];
   for (const obj of doc.objects) {
-    const spec = GATE_GENERATOR_MAP[obj.generator];
-    if (!spec) continue;
-
-    // MapDoc physics frame: x=east, y=north, z=up — exactly the same as the
-    // race gate center frame, so no coordinate transform needed.
+    if (!isGate(obj)) continue;
+    const { generator, params = {}, seed, scale = 1 } = obj;
+    const hoop = generator === 'hoop_gate';
+    const marker = generator === 'flag_pylon';
+    const frame = generator === 'race_frame';
+    const dims = frame ? { radius: params.radius_m, tube: params.tube_radius_m, centerHeight: 0 }
+      : marker ? { radius: (params.height ?? 4) / 2, tube: 0.05, centerHeight: 0 }
+      : hoop ? hoopDimensions(seed, params) : squareDimensions(params);
+    // Three.js placement rotates around +Y, whereas course heading is
+    // clockwise from north. The two yaw angles have opposite signs.
     const gate = {
-      center: [obj.x, obj.y, obj.z],
-      yaw_rad: Number.isFinite(obj.yaw) ? obj.yaw : 0,
-      radius_m: spec.radius_m,
-      tube_radius_m: spec.tube_radius_m,
-      type: spec.turnMarker ? 'flag' : 'square',
+      center: [obj.x, obj.y, obj.z + dims.centerHeight * scale],
+      yaw_rad: obj.yaw ? -obj.yaw : 0,
+      radius_m: dims.radius * scale,
+      tube_radius_m: (dims.tube ?? dims.bar / 2) * scale,
+      type: frame ? params.type : marker ? 'flag' : hoop ? 'round' : 'square',
     };
-
-    // Turn markers need a side; default to 'right' (pilot may adjust later in
-    // gate-editor after loading the course).
-    if (spec.turnMarker) gate.side = 'right';
-
+    if (marker) gate.side = params.side ?? 'right';
+    if (frame && params.roll_rad) gate.roll_rad = params.roll_rad;
+    if (frame && params.pitch_rad) gate.pitch_rad = params.pitch_rad;
     gates.push(gate);
   }
   return gates;

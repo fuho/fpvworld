@@ -18,16 +18,26 @@
 
 import * as THREE from 'three';
 import { getSim, initWasm } from '../wasm-bridge.js';
+import { computeStartStagePose } from '../race-start.js';
+import { mapDocToGates } from './send-to-race.js';
+import { placeColliders } from '../assets/_kit.js';
 import { toTerrainSpec } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
 // Module state
 // ---------------------------------------------------------------------------
 
+const chaseHeading = new THREE.Vector3();
 const STEP = 1 / 1000;   // fixed physics step: 1 ms
 
 let _rafId = null;
 let _droneId = null;
+let _controllerId = null;
+let _verticalSpeed = 0;
+const held = new Set();
+const flightKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const releaseKeys = () => held.clear();
+const keyUp = event => held.delete(event.code);
 let _overlay = null;
 let _container = null;
 let _onStop = null;
@@ -129,7 +139,9 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
   }
 
   // Always install ESC handler so the user can ALWAYS exit.
-  window.addEventListener('keydown', _onKeyDown, { capture: true });
+  window.addEventListener('keydown', _onKeyDown, true);
+  window.addEventListener('keyup', keyUp, true);
+  window.addEventListener('blur', releaseKeys);
 
   // ESC overlay — shown immediately so user always knows how to exit.
   _overlay = document.createElement('div');
@@ -147,7 +159,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
     pointerEvents: 'none',
     zIndex: '9999',
   });
-  _overlay.textContent = 'ESC — EXIT TEST FLY';
+  _overlay.textContent = 'W/S climb · A/D yaw · Arrows pitch/roll · Esc exit';
   document.body.appendChild(_overlay);
 
   if (!_sim) {
@@ -157,42 +169,51 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
     return;
   }
 
-  // 1. Push terrain
-  try {
-    _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(doc)));
-  } catch (e) {
-    console.warn('[test-fly] set_terrain_from_json failed:', e);
-  }
-
-  // 2. Push world colliders (best-effort; no generators produce collider JSON yet)
-  try {
-    _sim.set_world_colliders(JSON.stringify([]));
-  } catch (e) {
-    console.warn('[test-fly] set_world_colliders failed (non-fatal):', e);
-  }
-
-  // 3. Spawn drone — cinelog35 is a forgiving cinewoop; easy to hover.
+  // Reuse the exact local shapes used for the rendered objects. Placement
+  // is read at launch so it includes all transforms from the editor gizmo.
+  let spawnZ = 2, spawnX = 0, spawnY = 0;
   let spawnOk = false;
   try {
+    _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(doc)));
+    const shapes = [];
+    scene.traverse(o => {
+      if (!o.userData.localColliders?.length) return;
+      const { x, y, z } = o.position;
+      shapes.push(...placeColliders(o.userData.localColliders, [x, -z, y], o.rotation.y, o.scale.x));
+    });
+    _sim.set_world_colliders(JSON.stringify(shapes));
+    const frames = doc.objects.filter(o => o.generator === 'race_frame');
+    const gates = mapDocToGates({ objects: frames });
+    _sim.set_gates(JSON.stringify(gates));
+    const stage = computeStartStagePose(gates[0]);
+    if (stage) {
+      spawnX = stage.x;
+      spawnY = stage.y;
+    }
     _droneId = _sim.add_drone('cinelog35');
-    _sim.set_drone_position(_droneId, 0, 0, 10);   // 10 m above origin
+    _controllerId = _sim.add_controller();
+    if (!_sim.bind_controller(_controllerId, _droneId)) throw new Error('Failed to bind Test Fly controls');
+    spawnZ = Math.max(_sim.sample_height(spawnX, spawnY), doc.water_level_m) + 2;
+    _sim.set_drone_position(_droneId, spawnX, spawnY, spawnZ);
+    if (stage) _sim.set_drone_yaw(_droneId, stage.yaw_rad);
+    _verticalSpeed = 0;
     _sim.arm_drone(_droneId);
     spawnOk = true;
   } catch (e) {
-    console.error('[test-fly] failed to spawn drone:', e);
+    _overlay.textContent = 'Could not load flight physics · Esc exit';
+    console.error('[test-fly] failed to start:', e);
   }
 
   // 3b. Drone visual proxy in scene
   if (_scene) {
     _droneMesh = _buildDroneMesh();
-    _droneMesh.position.set(0, 10, 0);  // Three.js y = physics z (up)
+    _droneMesh.position.set(spawnX, spawnZ, -spawnY);  // Three.js y = physics z (up)
     _scene.add(_droneMesh);
   }
 
   // 4. Chase camera — positioned 5 m behind and 2 m above the drone
   _flyCamera = new THREE.PerspectiveCamera(70, _aspectFromContainer(container), 0.1, 5000);
-  _flyCamera.position.set(0, 12, 5);
-  _flyCamera.lookAt(0, 10, 0);
+  _updateFlyCamera({ x: spawnX, y: spawnY, z: spawnZ });
 
   if (!spawnOk) {
     _startFallbackLoop();
@@ -216,18 +237,22 @@ function _aspectFromContainer(container) {
 /** Called each frame when fly camera tracks the drone. */
 function _updateFlyCamera(dronePos) {
   if (!_flyCamera || !dronePos) return;
-  // Chase camera: 5 m behind (Z+) and 2 m above the drone.
-  // "Behind" in world space — simple chase, no yaw tracking.
+  // Follow the heading without banking the chase camera.
+  const forward = chaseHeading.set(0, 0, -1).applyQuaternion(_droneMesh.quaternion);
+  forward.y = 0;
+  forward.normalize();
   const tx = dronePos.x;
   const ty = dronePos.z;    // physics z → Three.js y
   const tz = -dronePos.y;   // physics y (north) → Three.js -z
-  _flyCamera.position.set(tx, ty + 3.5, tz + 6);
-  _flyCamera.lookAt(tx, ty, tz);
+  _flyCamera.position.set(tx, ty + 1.6, tz).addScaledVector(forward, -4);
+  _flyCamera.lookAt(tx + forward.x * 2, ty + 0.4, tz + forward.z * 2);
 }
 
 function _startPhysicsLoop() {
   let prev = performance.now();
   let acc = 0;
+  let lastReadout = 0;
+  const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
 
   function loop() {
     _rafId = requestAnimationFrame(loop);
@@ -236,30 +261,28 @@ function _startPhysicsLoop() {
     prev = now;
     acc += delta;
 
+    // Angle-mode preview with a spring-centred climb command. Release
+    // both keys to damp vertical motion around the preset's hover point.
+    const climb = axis('KeyW', 'KeyS') * 3;
+    const throttle = Math.min(1, Math.max(0, 0.44 + (climb - _verticalSpeed) * 0.05));
+    _sim.set_controller_input(_controllerId, throttle, axis('KeyD', 'KeyA') * 0.4,
+      axis('ArrowUp', 'ArrowDown') * 0.6, axis('ArrowRight', 'ArrowLeft') * 0.6, true, -1, 1);
     while (acc >= STEP) {
-      try { _sim.step(STEP); } catch { /* sim may be mid-reset */ }
+      _sim.step(STEP);
       acc -= STEP;
     }
 
-    // Drone state readback
-    let dronePos = null;
-    if (_droneId !== null && _droneMesh) {
-      try {
-        const state = _sim.get_drone_state(_droneId);
-        if (state && state.position) {
-          const p = state.position;
-          dronePos = p;
-          // Physics: x east, y north, z up → Three.js: x, y=z, z=-y
-          _droneMesh.position.set(p.x, p.z, -p.y);
-        }
-        if (state && state.attitude_euler) {
-          const a = state.attitude_euler;
-          _droneMesh.rotation.set(a.x, a.z, a.y, 'YXZ');
-        }
-      } catch { /* sim mid-reset */ }
+    const state = _sim.get_drone_state(_droneId);
+    const p = state.position, q = state.orientation;
+    _verticalSpeed = state.linear_velocity.z;
+    _droneMesh.position.set(p.x, p.z, -p.y);
+    _droneMesh.quaternion.set(q.x, q.z, -q.y, q.w);
+    if (now - lastReadout > 100) {
+      lastReadout = now;
+      _overlay.textContent = state.crashed ? 'Crashed · Esc exit'
+        : p.z.toFixed(1) + ' m · W/S climb · A/D yaw · Arrows pitch/roll · Esc exit';
     }
-
-    _updateFlyCamera(dronePos);
+    _updateFlyCamera(p);
     _renderFly();
   }
 
@@ -282,7 +305,7 @@ function _renderFly() {
   // The editor's main.js owns the renderer; we grab it from the canvas element.
   const canvas = _container.querySelector('canvas');
   if (!canvas) return;
-  const rdr = canvas._threeRenderer ?? _findRenderer(canvas);
+  const rdr = _renderer ?? canvas._threeRenderer ?? _findRenderer(canvas);
   if (!rdr) return;
   rdr.render(_scene, _flyCamera);
 }
@@ -314,7 +337,14 @@ export function stopTestFly() {
     _rafId = null;
   }
 
-  window.removeEventListener('keydown', _onKeyDown, { capture: true });
+  window.removeEventListener('keydown', _onKeyDown, true);
+  window.removeEventListener('keyup', keyUp, true);
+  window.removeEventListener('blur', releaseKeys);
+  releaseKeys();
+  if (_controllerId !== null) {
+    _sim.remove_controller(_controllerId);
+    _controllerId = null;
+  }
 
   if (_droneId !== null && _sim) {
     try { _sim.remove_drone?.(_droneId); } catch { /* ignore */ }
@@ -324,6 +354,11 @@ export function stopTestFly() {
   // Remove drone visual proxy
   if (_droneMesh && _scene) {
     _scene.remove(_droneMesh);
+    _droneMesh.traverse(child => {
+      if (!child.isMesh) return;
+      child.geometry.dispose();
+      child.material.dispose();
+    });
     _droneMesh = null;
   }
   _scene = null;
@@ -348,6 +383,11 @@ export function stopTestFly() {
 // ---------------------------------------------------------------------------
 
 function _onKeyDown(event) {
+  if (flightKeys.has(event.code) || event.key === 'Escape') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  if (flightKeys.has(event.code)) held.add(event.code);
   if (event.key === 'Escape') {
     event.preventDefault();
     stopTestFly();

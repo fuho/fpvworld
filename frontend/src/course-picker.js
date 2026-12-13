@@ -12,6 +12,7 @@
 // tiers (optional): { gold: ms, silver: ms, bronze: ms }
 
 import { loadCourses, deserializeCourse } from './gate-editor.js';
+import { sceneFromQuery } from './venue.js';
 import { RaceMode } from './race-modes.js';
 import { RaceRuleset } from './race-start.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
@@ -310,7 +311,8 @@ function _renderChallenges(onStart, tabBarHTML) {
   // Soft suggestion: when a whoop-class drone is active, badge the tiny course.
   const suggestTiny = _activeDroneIsTiny();
 
-  const challengeItems = BUNDLED_CHALLENGES.map((c) => {
+  const scene = sceneFromQuery(window.location?.search);
+  const challengeItems = BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map((c) => {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
@@ -347,9 +349,13 @@ function _renderChallenges(onStart, tabBarHTML) {
 
   panelEl.innerHTML = `
     <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
-      SELECT COURSE
+      SELECT COURSE · ${scene.toUpperCase()}
     </div>
     ${tabBarHTML}
+    <div style="display:flex;gap:12px;margin:6px 0 12px">
+      ${['island', 'bando', 'canyon'].filter(id => id !== scene).map(id =>
+        `<a style="color:#8edfff" href="?scene=${id}&amp;courses=1">Switch to ${id}</a>`).join('')}
+    </div>
     ${_rulesetHTML()}
     ${_specClassHTML()}
     <div style="max-height:55vh;overflow-y:auto">

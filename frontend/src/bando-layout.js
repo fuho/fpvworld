@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import {
   createContainer, createFence, createBarrels,
   createPallets, createDumpster, createTrafficCones, createBandoWall,
-  createSquareGate, createHoopGate, createFlagPylon, placeColliders,
+  createFlagPylon, placeColliders,
 } from './world-assets.js';
 import {
   createConcreteColumn, createMetalGirder, createWarehouseShell,
   createRustedPipe, createDebrisPile,
 } from './assets/bando.js';
+import { mesh } from './assets/_kit.js';
 import { mergeStaticMeshes } from './world-merge.js';
 
 // Flat industrial bando scene — abandoned warehouse complex on a dead-flat
@@ -45,28 +46,41 @@ export function buildBandoLayout(_terrain = null) {
   // -------------------------------------------------------------------------
   // Concrete columns inside the warehouse — 2 rows of 4
   // -------------------------------------------------------------------------
-  // Row at px = -10 (west colonnade).
   const colPYs = [-20, -7, 7, 20];
-  for (let i = 0; i < colPYs.length; i++) {
-    const col = createConcreteColumn(10 + i, { height: 8.5, radius: 0.35 });
-    put(col, -10, colPYs[i], 0);
+  const yellow = new THREE.MeshLambertMaterial({ color: 0xffb521 });
+  const black = new THREE.MeshLambertMaterial({ color: 0x24262a });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff5dc });
+  const seam = new THREE.MeshLambertMaterial({ color: 0x686663 });
+  // Saw cuts in the concrete and a safety lane through the loading doors.
+  for (let x = -18; x <= 18; x += 6) {
+    root.add(mesh(new THREE.BoxGeometry(0.028, 0.006, 60), seam, x, 0.004, 0));
   }
-  // Row at px = +10 (east colonnade).
-  for (let i = 0; i < colPYs.length; i++) {
-    const col = createConcreteColumn(14 + i, { height: 8.5, radius: 0.35 });
-    put(col, 10, colPYs[i], 0);
+  for (let y = -30; y <= 30; y += 6) {
+    root.add(mesh(new THREE.BoxGeometry(40, 0.006, 0.028), seam, 0, 0.004, -y));
+  }
+  for (const side of [-1, 1]) {
+    root.add(mesh(new THREE.BoxGeometry(0.16, 0.008, 64), yellow, side * 6.5, 0.011, 0));
+    for (let y = -27; y <= 27; y += 9) {
+      root.add(mesh(new THREE.BoxGeometry(12, 0.008, 0.12), yellow, side * 13.5, 0.011, -y));
+    }
+  }
+  for (const [i, y] of colPYs.entries()) {
+    // The girders sit on the column heads, spanning the full warehouse.
+    put(createMetalGirder(100 + i, { length: 40, height: 0.5, width: 0.46 }), 0, y, 8.5, Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const col = createConcreteColumn(10 + i + (side > 0 ? 4 : 0), { height: 8.5, radius: 0.35 });
+      for (let j = 0; j < 5; j++) {
+        col.group.add(mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.23, 16),
+          j % 2 ? black : yellow, 0, 0.2 + j * 0.23, 0));
+      }
+      put(col, side * 10, y);
+      root.add(mesh(new THREE.BoxGeometry(3.2, 0.075, 0.25), lamp, side * 5, 8.46, -y));
+    }
   }
 
   // -------------------------------------------------------------------------
   // Race obstacles inside the warehouse
   // -------------------------------------------------------------------------
-
-  // Hoop gates — fly through at 4 m altitude.
-  put(createHoopGate(20, { radius: 2 }), 0, -15, 4, 0);
-  put(createHoopGate(21, { radius: 2 }), 0,  15, 4, 0);
-
-  // Low square gate in the dead centre.
-  put(createSquareGate(30), 0, 0, 0, 0);
 
   // Bando walls as in-building slalom obstacles.
   put(createBandoWall(40), -8,  -8, 0,  0.3);
@@ -75,7 +89,7 @@ export function buildBandoLayout(_terrain = null) {
   put(createBandoWall(43),  14, -12, 0,  0.8);
 
   // Metal girders — suspended horizontally as course obstacles.
-  // Girder local origin is at the left end / bottom flange; we lift them via z.
+  // Girder origin is at the centre of its bottom flange.
   // Girder 1: spans east-west (yaw = PI/2 rotates local Z → physics X), length 12.
   const girder1 = createMetalGirder(50, { length: 12, height: 0.4, width: 0.3 });
   girder1.group.position.set(-5, 2.5, 25);   // three.js: px=-5, z=2.5, -py=-25→py=25

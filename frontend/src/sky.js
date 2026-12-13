@@ -30,7 +30,7 @@ uniform float uDayness;     // 0..1 from elevation ramp
 varying vec3 vWorldPos;
 
 void main() {
-  vec3 dir = normalize(vWorldPos);
+  vec3 dir = normalize(vWorldPos - cameraPosition);
 
   // Vertical gradient: zenith at top, horizon color where y approaches 0.
   float up = max(dir.y, 0.0);
@@ -56,8 +56,10 @@ void main() {
   vec3 sunColor = mix(vec3(1.0, 0.85, 0.5), vec3(1.0, 1.0, 0.9), uSunStrength);
   sky += sunColor * (disc * uSunStrength + corona + glow);
 
-  // Clamp and output.
+  // Match the output transform used by fogged terrain and water.
   gl_FragColor = vec4(clamp(sky, 0.0, 1.5), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 

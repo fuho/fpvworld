@@ -43,10 +43,12 @@ import {
 } from './render-quality.js';
 import { initGateEditor } from './gate-editor.js';
 import { RaceTracker } from './race.js';
-import { isTurnMarker } from './gate-types.js';
+import { sceneFromQuery, venueTerrain } from './venue.js';
+import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
+import { gateShape, isTurnMarker } from './gate-types.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
-  RaceRuleset, missedGateCount, computeStartStagePose,
+  RaceRuleset, missedGateCount, terrainStagePose,
 } from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
 import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-line.js';
@@ -185,9 +187,19 @@ let raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL); // active mode
 let raceCourseName = 'default';                             // for leaderboard key
 let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
+let stagingAltitude = null; // absolute height of the current start, including hillside starts
 let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
-let bakedGateColliders = []; // default-track gates snapshot, restored as physics colliders when a race ends (BUG-1)
+let homeCourse;
+function installCourse(gates, theme) {
+  _installGateColliders(gates, 'Course');
+  renderer.setGateTheme(theme);
+  renderer.setGates(gates);
+  race.setGates(gates, { separateStart: !!raceCourseTiers || gates === homeCourse.gates });
+  courseViz?.setGates(gates);
+  minimapGates = gates;
+  _drillRace = null;
+}
 
 // Map a course's gate list to the physics-collider JSON the Rust sim expects:
 // only FLY-THROUGH gates have a collidable ring (turn markers are open poles),
@@ -197,6 +209,7 @@ function _gateCollidersJson(gates) {
     .filter((g) => g && g.center && !isTurnMarker(g))
     .map((g) => ({
       center: g.center,
+      type: gateShape(g),
       yaw_rad: g.yaw_rad || 0,
       pitch_rad: g.pitch_rad || 0,
       roll_rad: g.roll_rad || 0,
@@ -230,9 +243,17 @@ function _endRaceStart() {
     setActiveRaceStart(null);
   }
   _raceStartLastNow = null;
-  // Restore the baked default-track gates as physics colliders so free-fly
-  // after a race collides with the standing course again (a race replaced them).
-  _installGateColliders(bakedGateColliders, 'Default track gates');
+  raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL);
+  raceCourseTiers = null;
+  raceCourseTheme = homeCourse.theme;
+  raceCourseName = homeCourse.name;
+  raceRecordKey = null;
+  ghost?.setCourseName(raceCourseName);
+  setRaceModeLabel('');
+  raceGhostBuffer = null;
+  rivalGhost?.stop();
+  installCourse(homeCourse.gates, homeCourse.theme);
+  courseViz?.setVisible(false);
 }
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
@@ -315,24 +336,31 @@ async function main() {
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
-  // Pad before terrain: addTerrain dips the heightfield under the slab so
-  // its top face (the exact physics plateau) has nothing to z-fight.
+  const query = new URLSearchParams(window.location.search);
+  const sceneId = sceneFromQuery(query);
+  if (sceneId !== 'island') {
+    sim.set_terrain_from_json(JSON.stringify(venueTerrain(sceneId)));
+  }
+  const terrain = sim.get_terrain();
   renderer.addLaunchPad(sim.get_launch_pad());
-  renderer.addTerrain(sim.get_terrain());
-  const gates = sim.get_gates();
+  renderer.addTerrain({ ...terrain, sceneId });
+  homeCourse = BUNDLED_CHALLENGES.find(c => c.scene === sceneId)?.course ??
+    { name: 'Island Ridge', gates: sim.get_gates() };
+  const { gates } = homeCourse;
+  raceCourseName = homeCourse.name;
+  _installGateColliders(gates, 'Venue');
+  renderer.setGateTheme(homeCourse.theme);
   renderer.addGates(gates);
-  // Snapshot the baked default-track gates so we can RESTORE them as physics
-  // colliders when a custom race course ends (a race calls sim.set_gates with
-  // its own frames; without this the baked course would lose collision after
-  // the first race). See _endRaceStart / _armRace (BUG-1 gate-physics path).
-  bakedGateColliders = Array.isArray(gates) ? gates : [];
-  // The gate editor (0 key) seeds its working course from this same track and
-  // drives the scene via renderer.setGates() once edited.
-  initGateEditor(sim, renderer);
+  initGateEditor(sim, renderer, edited => {
+    if (raceStart) _endRaceStart();
+    raceCourseName = 'Editor practice';
+    ghost?.setCourseName(raceCourseName);
+    installCourse(edited);
+  });
   // The gates double as a race course: the loop derives sequential passes from
   // drone position vs gate planes each frame (no gate-pass event on the Rust
   // side). Best lap is seeded per drone once the active drone is known.
-  race = new RaceTracker(gates, null);
+  race = new RaceTracker(gates, null, { separateStart: true });
   // Course visualization overlay (gate numbers, next-gate highlight, direction
   // arrow). Starts hidden; the pilot toggles it (G / menu). Lives on the shared
   // scene but owns its own objects, so it never touches renderer gate meshes.
@@ -340,29 +368,22 @@ async function main() {
   // Corner radar/minimap: cache the immovable gates + pad; init from terrain.
   minimapGates = gates;
   minimapPad = sim.get_launch_pad();
-  const terrain = sim.get_terrain();
-  minimapLakes = [];  // island-only; assigned in the island scene branch below
-                      // (the shared Rust terrain carries the island lakes on every
-                      // scene, so gate the radar display to the island like POIs/river)
+  minimapLakes = [];
   initMinimap(terrain);
-  // The island lives in real time by default; the sun panel (K) changes it.
-  renderer.setSunDate(new Date());
+  const sun = new Date();
+  sun.setUTCHours(15, 30, 0, 0);
+  renderer.setSunDate(sun);
 
-  // Scene selection: ?scene=bando selects the warehouse bando; default is island.
-  // Add more layouts here as new scenes ship (one import + one case, nothing else).
-  // Layouts are loaded via dynamic import() to keep them out of the main chunk
-  // (they embed three.js geometry helpers and all procedural asset generators).
-  const sceneId = new URLSearchParams(window.location.search).get('scene') ?? 'island';
   let layout;
   if (sceneId === 'bando') {
     const { buildBandoLayout } = await import('./bando-layout.js');
-    layout = buildBandoLayout(sim.get_terrain());
+    layout = buildBandoLayout(terrain);
   } else if (sceneId === 'canyon') {
     const { buildCanyonLayout } = await import('./canyon-layout.js');
-    layout = buildCanyonLayout(sim.get_terrain());
+    layout = buildCanyonLayout(terrain);
   } else {
     const { buildWorldLayout, WORLD_POIS } = await import('./world-layout.js');
-    layout = buildWorldLayout(sim.get_terrain(), sim);
+    layout = buildWorldLayout(terrain, sim);
     minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
     minimapLakes = terrain.lakes ?? [];  // island inland lakes on the radar
   }
@@ -504,6 +525,8 @@ async function main() {
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
   });
 
+  ghost.setCourseName(raceCourseName);
+
   // P8 rival ghost: imports a shared run blob and renders the magenta rival
   // ghost alongside the self-ghost. Driven via window.fpvRival (see below).
   rivalGhost = new RivalGhostController({
@@ -586,7 +609,7 @@ async function main() {
         flashBanner('rival-ghost', `No curated ghost for "${courseId}" — fly a course first`);
         return false;
       }
-      return rivalGhost.loadRival(curated.blob, courseId);
+      return rivalGhost.loadRival(curated.blob, curated.courseId);
     },
 
     /** Stop and remove the rival ghost. */
@@ -644,28 +667,11 @@ async function main() {
   initA11y();
 
   // --- Race loop epic wiring ---
-  // Margin (m) the staging spawn is lifted above the surface it stands on, so
-  // the drone rests just clear of the ground/pad/water rather than clipping it.
-  const STAGING_SURFACE_MARGIN_M = 0.05;
-  // Surface height at (x, y) the staging spawn must not sink below: the higher
-  // of the terrain, the water plane, and the launch-pad top, plus a small margin.
-  // Fixes the Island Circuit spawn-in-water crash — gate 0 is staged ~6 m back,
-  // which can land off the pad over a lake where the unclamped pad-top Z is below
-  // the water surface, submerging the craft so it sinks and crashes on arm.
-  function stagingSurfaceZ(x, y) {
-    let surface = spawnZ(); // launch-pad top — never spawn below it
-    // sample_height(): per-point terrain height (clamped to heightfield bounds).
-    // Guard for a stale wasm without the export; degrade to pad-top + water only.
-    if (typeof sim.sample_height === 'function') {
-      const h = sim.sample_height(x, y);
-      if (Number.isFinite(h)) surface = Math.max(surface, h);
-    }
-    // Water plane: terrain below the water_level reads as submerged; the visible/
-    // floatable surface there is the water level, so clamp to it too.
-    const terrain = sim.get_terrain ? sim.get_terrain() : null;
-    const water = terrain && Number.isFinite(terrain.water_level_m) ? terrain.water_level_m : -Infinity;
-    surface = Math.max(surface, water);
-    return surface + STAGING_SURFACE_MARGIN_M;
+  function stageDrone(aid, gate) {
+    const pose = terrainStagePose(gate, sim, terrain);
+    stagingAltitude = pose?.z ?? spawnZ();
+    sim.set_drone_position(aid, pose?.x ?? spawnX(aid), pose?.y ?? 0, stagingAltitude);
+    if (pose) sim.set_drone_yaw(aid, pose.yaw_rad);
   }
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
@@ -684,26 +690,8 @@ async function main() {
       const config = getDroneConfig(getActiveDroneId());
       return classForDrone(config);
     })();
-    race.setGates(gates);
-    // Apply the course's optional LED accent THEME (a 0xRRGGBB int) before
-    // building the gate meshes so the frames glow in the track's colour; passing
-    // undefined falls back to the per-gate hue gradient. Set on the renderer, not
-    // a setGates arg, so the gate editor's setGates() keeps its gradient default.
-    renderer.setGateTheme(theme);
-    // Render the armed course's actual gate meshes (square vs round vs flag/
-    // pylon read distinctly in-flight) so a challenge with a flag turn marker
-    // shows the marker, not the world's baked default gates. Backward-compatible:
-    // a course of plain (typeless) gates renders exactly as before.
-    renderer.setGates(gates);
-    // BUG-1 FIX: register the armed course's gate frames as PHYSICS colliders so
-    // the drone bounces off the ring (the open center stays passable — gates are
-    // tori). Reuses the baked-world gate path: sim.set_gates → World::set_gates →
-    // World::resolve_collisions (read every physics step). Turn markers (flag/
-    // pylon) are open poles with no ring, so _installGateColliders excludes them.
-    _installGateColliders(gates, 'Race gates');
-    courseViz?.setGates(gates); // re-skin numbers/colors/arrow for the new course
-    courseViz?.setVisible(true); // P1: gate guidance ON by default for races (still toggleable via '-' / Race menu)
-    minimapGates = gates;
+    installCourse(gates, theme);
+    courseViz?.setVisible(true);
     // Re-seed the PB for THIS course × the current drone (records are per
     // course, so switching courses must not inherit/overwrite another's best).
     const best = loadBestLap(courseName, raceDroneName);
@@ -730,45 +718,12 @@ async function main() {
     // Tell the ghost controller which course we're on so it loads the right PB.
     ghost.setCourseName(courseName);
 
-    // --- Race START sequence (B1): teleport to the launch pad, lock arming ---
-    // Stage the active drone on the pad just BEHIND gate 0's plane (on the
-    // -axis side, the natural approach), level + disarmed, resting on the pad
-    // top. The pilot must press arm to begin the Armed phase (throttle capped),
-    // then a random hold + tone opens the track. Until then arming is locked
-    // (flight-actions canArm()) and the throttle is capped (input poll).
+    // Stage behind the first gate, disarmed until the pilot starts the hold.
     const aid = getActiveDroneId();
     try {
-      sim.reset_drone(aid);        // zero velocity/orientation, disarm
-      setArmed(false);             // mirror the disarm in JS state
-      const g0 = (gates && gates.length) ? gates[0] : null;
-      if (g0 && g0.center) {
-        // Gate axis = (sin yaw, cos yaw, 0); stage STAGING_BACK_M behind the plane.
-        const yaw = g0.yaw_rad || 0;
-        const ax = Math.sin(yaw), ay = Math.cos(yaw);
-        const STAGING_BACK_M = 6;
-        const sx = g0.center[0] - ax * STAGING_BACK_M;
-        const sy = g0.center[1] - ay * STAGING_BACK_M;
-        // Clamp the staging Z to the surface under (sx, sy). The 6 m back-offset
-        // can land off the pad — over water (Island Circuit) the unclamped pad-top
-        // Z is BELOW the water surface, so the craft spawns submerged, sinks and
-        // crashes the instant it arms. sample_height() returns the terrain height
-        // at the point (clamped to the heightfield bounds); the visible/collidable
-        // surface is max(terrain, water), so clamp the spawn to that + a margin so
-        // the drone always rests just above whatever it's standing on.
-        const sz = stagingSurfaceZ(sx, sy);
-        sim.set_drone_position(aid, sx, sy, sz);
-        // Face the craft down the course at gate 0 (body +Y → (sin yaw, cos yaw)).
-        // reset_drone() above zeroed orientation (facing +Y/north), which on a
-        // turned course points the pilot sideways/backwards off the start. Guard
-        // for a stale wasm without the export (rebuild: cd rust && wasm-pack build
-        // --target web) — degrade to facing north rather than throwing.
-        if (typeof sim.set_drone_yaw === 'function') {
-          sim.set_drone_yaw(aid, yaw);
-        }
-      } else {
-        // No gates: stand on the pad at the usual spawn.
-        sim.set_drone_position(aid, spawnX(aid), 0, spawnZ());
-      }
+      sim.reset_drone(aid);
+      setArmed(false);
+      stageDrone(aid, gates?.[0]);
     } catch (e) {
       console.error('Race staging teleport failed:', e); // don't abort arm setup
     }
@@ -786,9 +741,8 @@ async function main() {
   }
 
   // Expose course picker so menu-bar / keybindings can open it.
-  window.fpvOpenCoursePicker = () => showCoursePicker((courseName, gates, modeConfig, tiers) => {
-    _armRace(courseName, gates, modeConfig, tiers);
-  });
+  window.fpvOpenCoursePicker = () => showCoursePicker(_armRace);
+  if (query.has('courses')) window.fpvOpenCoursePicker();
 
   // Expose arm-race so finish-screen buttons can re-arm without going through
   // the picker modal (used by Retry and Next-course affordances).
@@ -814,7 +768,7 @@ async function main() {
       setArmed(false);
       // Z-clamp: never spawn below terrain/water surface (mirrors _armRace staging).
       const [rx, ry, rz] = target.position;
-      const sz = Math.max(stagingSurfaceZ(rx, ry), rz);
+      const sz = Math.max(rz, Math.max(sim.sample_height(rx, ry), terrain.water_level_m) + 0.05);
       sim.set_drone_position(aid, rx, ry, sz);
       // Face the drone toward the next gate.
       if (typeof sim.set_drone_yaw === 'function') {
@@ -846,20 +800,8 @@ async function main() {
       return; // can't safely continue if reset failed
     }
 
-    // Re-stage at the start line if a race course is loaded.
-    const gates = race && race.gates && race.gates.length ? race.gates : null;
-    const pose = computeStartStagePose(gates ? gates[0] : null);
     try {
-      if (pose) {
-        const sz = stagingSurfaceZ(pose.x, pose.y);
-        sim.set_drone_position(aid, pose.x, pose.y, sz);
-        if (typeof sim.set_drone_yaw === 'function') {
-          sim.set_drone_yaw(aid, pose.yaw_rad);
-        }
-      } else {
-        // Free-fly (no gates): fall back to default spawn.
-        sim.set_drone_position(aid, spawnX(aid), 0, spawnZ());
-      }
+      stageDrone(aid, race?.gates?.[0]);
     } catch (e) {
       console.error('quickRestartRace: teleport failed:', e);
     }
@@ -1082,7 +1024,7 @@ function _updateRacingLine(activeDroneId) {
     _coachOptimalMs = 0;
     return;
   }
-  const line = computeRacingLine(gates, getDroneConfig(activeDroneId));
+  const line = computeRacingLine(gates, getDroneConfig(activeDroneId), { closed: !race.separateStart });
   renderer.setRacingLine(line ? line.positions : null, line ? line.colors : null);
 
   // Coach ghost: spawn/replace the amber ghost and cache the speed profile.
@@ -1228,7 +1170,7 @@ function _tickRace(activeState, activeConfig, now) {
     // enforced in the input poll (the pilot physically cannot exceed it), so
     // lift-off altitude above the pad is the meaningful jump-start signal here.
     if (!racePaused && ss.preTone && activeState.position) {
-      const altAbovePadM = activeState.position.z - spawnZ();
+      const altAbovePadM = activeState.position.z - (stagingAltitude ?? spawnZ());
       const off = raceStart.checkEarlyStart({ altAbovePadM, gateCrossed: false });
       if (off) {
         // takeWarning() below flashes the message once; here just handle DQ side-effects.
@@ -1314,7 +1256,9 @@ function _tickRace(activeState, activeConfig, now) {
       // the new best instead of the prior one. snap.lastSplits is the just-
       // completed lap (available immediately after race.update signals lapCompleted).
       if (event.isBest) racePbSplits = snap.lastSplits.slice();
-      const finish = checkRaceFinish(snap, raceModeConfig);
+      // Bundled time trials have a finish and medal targets. Saved
+      // time trials and free practice remain unlimited.
+      const finish = !!raceCourseTiers || checkRaceFinish(snap, raceModeConfig);
       if (finish) {
         raceFinished = true;
         if (!leaderboard) leaderboard = loadLeaderboard();

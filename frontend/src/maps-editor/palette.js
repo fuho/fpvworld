@@ -10,6 +10,30 @@ import { createBuilding, createContainer } from '../assets/structures.js';
 import { createSquareGate, createHoopGate, createFlagPylon } from '../assets/race.js';
 import { createCrate, createFencePanel, createLampPost, createTyreStack } from '../assets/props.js';
 
+import {
+  createBarrels, createBandoWall, createCar, createConcreteColumn, createDebrisPile,
+  createDiveTube, createDumpster, createFence, createLaunchSignpost, createMetalGirder,
+  createPallets, createPipeTunnel, createRustedPipe, createTrafficCones, createWarehouseShell,
+  createWaterTower,
+} from '../world-assets.js';
+import { applyGateOrientation, createGateMesh } from '../gate-mesh-factory.js';
+
+function raceFrame(seed, params) {
+  const mesh = createGateMesh(params, { index: seed, themeColor: params.theme });
+  // Parent applies the object's placement yaw. Retain the local bank and tilt.
+  applyGateOrientation(mesh, params);
+  return { group: mesh, colliders: [] };
+}
+
+const builtIns = {
+  race_frame: raceFrame, car: createCar, launch_signpost: createLaunchSignpost,
+  water_tower: createWaterTower, pipe_tunnel: createPipeTunnel, dive_tube: createDiveTube,
+  bando_wall: createBandoWall, concrete_column: createConcreteColumn, warehouse_shell: createWarehouseShell,
+  debris_pile: createDebrisPile, metal_girder: createMetalGirder, rusted_pipe: createRustedPipe,
+  barrels: createBarrels, pallets: createPallets, dumpster: createDumpster,
+  traffic_cones: createTrafficCones, perimeter_fence: createFence,
+};
+
 // ---------------------------------------------------------------------------
 // Generator registry
 // ---------------------------------------------------------------------------
@@ -144,7 +168,7 @@ export function generatorLabel(id) {
  */
 export function generatorFn(id) {
   const g = GENERATORS.find(x => x.id === id);
-  return g ? g.fn : null;
+  return g ? g.fn : (builtIns[id] ?? null);
 }
 
 // ---------------------------------------------------------------------------

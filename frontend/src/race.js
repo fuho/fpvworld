@@ -5,27 +5,8 @@
 // persistence (course-store.js) wrap this; the unit tests drive it directly.
 //
 // Frame: physics frame — x east, y north, z up (matches rust/src/world.rs).
-// A gate is a torus; with yaw_rad = 0 its opening faces +y, so the gate's
-// axis (the direction you fly through) is the unit vector
-//   n = (sin(yaw), cos(yaw), 0)
-// and the gate plane is the disk of radius `radius_m` about `center` with
-// normal n. A pass = the segment between last frame's position and this
-// frame's crosses that plane while landing inside the ring.
-//
-// GATE TYPES (see gate-types.js + docs/research/race-design.md §3): a gate is
-// one of two scoring archetypes. FLY-THROUGH gates (square/round/shaped/finish)
-// score by the plane-crossing-inside-the-ring test above. TURN MARKERS (flag /
-// pylon, gate.type 'flag'|'pylon') have NO opening: they score by passing on the
-// CORRECT SIDE — the same forward plane crossing, but instead of an in-ring
-// radial test we check the drone passed on the marker's required `side`
-// (left|right). Wrong side = no credit (the gate isn't advanced).
-
-import { isTurnMarker, normalizeSide, leftVector, gateNormal } from './gate-types.js';
-
-/// How far past the major radius still counts as flying "through" the ring,
-/// as a fraction of radius_m. Real gates have a tube; clipping the edge is a
-/// pass, not a miss.
-const RING_SLACK = 0.15;
+// Test forward crossings of the actual aperture, or the required side of a flag.
+import { isTurnMarker, normalizeSide, leftVector, gateNormal, insideOpening } from './gate-types.js';
 
 /// How close to the marker (in the marker plane, metres) the drone must pass
 /// for a turn-marker crossing to count as "rounding" it. A flag defines a turn,
@@ -51,11 +32,12 @@ function planeSignedDistance(gate, axis, p) {
 /// A segment whose endpoints both sit within this distance (m) of the plane is
 /// treated as gliding along it, not crossing — guards against float dust in the
 /// yaw sin/cos and against a frame that merely grazes the plane.
-const PLANE_EPS = 1e-6;
+// Guide vertices are Float32. Allow rounding at a final vertex on the plane.
+const PLANE_EPS = 1e-5;
 
 /// Did the segment prev->cur cross gate's plane in the FORWARD direction (from
 /// the -axis side to the +axis side, i.e. flying the way the gate opening
-/// faces), and land inside the ring (radius_m * (1 + RING_SLACK))?
+/// faces), and land in the clear opening?
 ///
 /// Forward-only on purpose: on a closed course you fly the loop back to the
 /// start, which re-crosses gate planes from behind — those must NOT count, or a
@@ -66,10 +48,10 @@ function segmentCrossesGate(gate, axis, prev, cur) {
   const dPrev = planeSignedDistance(gate, axis, prev);
   const dCur = planeSignedDistance(gate, axis, cur);
   // Forward crossing: started behind the plane, ended in front of it.
-  if (!(dPrev < -PLANE_EPS && dCur >= 0)) return false;
+  if (!(dPrev < -PLANE_EPS && dCur >= -PLANE_EPS)) return false;
 
   // Parametric crossing point on the segment.
-  const t = dPrev / (dPrev - dCur);
+  const t = Math.min(1, dPrev / (dPrev - dCur));
   if (t < 0 || t > 1) return false;
   const hit = [
     prev[0] + (cur[0] - prev[0]) * t,
@@ -77,16 +59,7 @@ function segmentCrossesGate(gate, axis, prev, cur) {
     prev[2] + (cur[2] - prev[2]) * t,
   ];
 
-  // Radial distance of the hit from the gate center, measured in the plane
-  // (subtract the axial component so it's the in-disk radius).
-  const rx = hit[0] - gate.center[0];
-  const ry = hit[1] - gate.center[1];
-  const rz = hit[2] - gate.center[2];
-  const axial = rx * axis[0] + ry * axis[1] + rz * axis[2];
-  const radialSq =
-    rx * rx + ry * ry + rz * rz - axial * axial;
-  const limit = gate.radius_m * (1 + RING_SLACK);
-  return radialSq <= limit * limit;
+  return insideOpening(gate, hit.map((v, i) => v - gate.center[i]));
 }
 
 /// Turn-marker scoring (flag / pylon). The marker has no opening; the pilot
@@ -108,9 +81,9 @@ function segmentCrossesGate(gate, axis, prev, cur) {
 function segmentRoundsMarker(gate, axis, prev, cur) {
   const dPrev = planeSignedDistance(gate, axis, prev);
   const dCur = planeSignedDistance(gate, axis, cur);
-  if (!(dPrev < -PLANE_EPS && dCur >= 0)) return { crossed: false };
+  if (!(dPrev < -PLANE_EPS && dCur >= -PLANE_EPS)) return { crossed: false };
 
-  const t = dPrev / (dPrev - dCur);
+  const t = Math.min(1, dPrev / (dPrev - dCur));
   if (t < 0 || t > 1) return { crossed: false };
   const hit = [
     prev[0] + (cur[0] - prev[0]) * t,
@@ -144,12 +117,13 @@ function segmentRoundsMarker(gate, axis, prev, cur) {
 export class RaceTracker {
   /// gates: array of { center:[x,y,z], yaw_rad, radius_m, tube_radius_m }.
   /// bestLapMs: previously-persisted best (ms) or null.
-  constructor(gates = [], bestLapMs = null) {
-    this.setGates(gates);
+  constructor(gates = [], bestLapMs = null, options = {}) {
+    this.setGates(gates, options);
     this.bestLapMs = (typeof bestLapMs === 'number' && bestLapMs > 0) ? bestLapMs : null;
   }
 
-  setGates(gates) {
+  setGates(gates, { separateStart = false } = {}) {
+    this.separateStart = separateStart;
     this.gates = Array.isArray(gates) ? gates : [];
     this._axes = this.gates.map(gateAxis);
     this.reset();
@@ -228,7 +202,9 @@ export class RaceTracker {
       if (this.nextGate < lastGate) {
         const finishAxis = this._axes[lastGate];
         const finishGate = this.gates[lastGate];
-        if (segmentCrossesGate(finishGate, finishAxis, prev, pos)) {
+        if (isTurnMarker(finishGate)
+          ? segmentRoundsMarker(finishGate, finishAxis, prev, pos).correct
+          : segmentCrossesGate(finishGate, finishAxis, prev, pos)) {
           event.missedGates = lastGate - this.nextGate;
           this.nextGate = lastGate;
         }
@@ -298,6 +274,13 @@ export class RaceTracker {
           event.isBest = true;
         }
 
+        if (this.separateStart) {
+          // A point-to-point run restarts only on crossing its first gate.
+          this.lapStartMs = null;
+          this.splits = [];
+          this.nextGate = 0;
+          break;
+        }
         // Immediately roll into the next lap: crossing the finish is also
         // crossing the start (gate 0 is implicitly the same line on a closed
         // course). Restart the clock and chase gate 1.
@@ -419,5 +402,5 @@ export function formatLapTime(ms) {
 // Exposed for unit tests; not part of the app-facing surface.
 export const _internal = {
   gateAxis, planeSignedDistance, segmentCrossesGate, segmentRoundsMarker,
-  RING_SLACK, MARKER_PASS_RADIUS_M,
+  MARKER_PASS_RADIUS_M,
 };

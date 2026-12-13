@@ -559,11 +559,11 @@ describe('toTerrainSpec', () => {
     expect(spec.rivers).toEqual([]);
   });
 
-  it('carries through height values', () => {
+  it('converts north-first editor rows to south-first physics rows', () => {
     const doc = createMap({ width_m: 10, height_m: 10, spacing_m: 2 });
     setHeight(doc, 2, 1, 7.0);
     const spec = toTerrainSpec(doc);
-    expect(spec.heights[idx(doc, 2, 1)]).toBeCloseTo(7.0);
+    expect(spec.heights[idx(doc, 2, doc.rows - 2)]).toBeCloseTo(7.0);
   });
 
   it('does not include zone data (zones are map-editor-only)', () => {
