@@ -420,9 +420,6 @@
       z-index: 100;
     }
     #controller-panel {
-      position: fixed;
-      bottom: 10px;
-      left: 10px;
       width: 320px;
       max-height: 50vh;
       overflow-y: auto;
@@ -680,6 +677,70 @@
     .mapping-select:focus {
       outline: none;
       border-color: #00ff88;
+    }
+    .preset-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 5px;
+    }
+    .preset-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 4px;
+    }
+    .preset-btn {
+      background: rgba(34, 34, 62, 0.9);
+      color: #c8f5df;
+      border: 1px solid rgba(0, 255, 136, 0.3);
+      border-radius: 3px;
+      padding: 2px 6px;
+      font-size: 10px;
+      font-family: 'Courier New', monospace;
+      cursor: pointer;
+    }
+    .preset-btn:hover:not(:disabled) {
+      border-color: #00ff88;
+      color: #ffffff;
+    }
+    .preset-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .preset-btn-primary {
+      background: rgba(0, 255, 136, 0.18);
+      color: #00ff88;
+      border-color: #00ff88;
+    }
+    .preset-btn-danger:hover:not(:disabled) {
+      border-color: #ff6655;
+      color: #ff8877;
+    }
+    .preset-editor {
+      display: flex;
+      gap: 4px;
+      margin-top: 5px;
+      margin-bottom: 4px;
+    }
+    .preset-input {
+      flex: 1;
+      min-width: 0;
+      background: rgba(20, 20, 38, 0.95);
+      color: #fff;
+      border: 1px solid rgba(0, 255, 136, 0.5);
+      border-radius: 3px;
+      padding: 2px 6px;
+      font-size: 10px;
+      font-family: 'Courier New', monospace;
+    }
+    .preset-input:focus {
+      outline: none;
+      border-color: #00ff88;
+    }
+    .preset-status {
+      font-size: 10px;
+      min-height: 13px;
+      color: #6af09a;
     }
     .btn-indicator {
       width: 16px;

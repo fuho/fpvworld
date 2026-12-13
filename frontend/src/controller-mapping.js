@@ -1,5 +1,26 @@
 import { flashBanner } from './status-banner.js';
 import { registerWindow } from './window-chrome.js';
+import {
+  BUILTIN_CONTROLLER_PRESETS,
+  defaultPresetForController,
+  listPresets,
+  getPreset,
+  createCustomPreset,
+  updateCustomPreset,
+  renameCustomPreset,
+  deleteCustomPreset,
+} from './controller-presets.js';
+
+export {
+  BUILTIN_CONTROLLER_PRESETS,
+  defaultPresetForController,
+  listPresets,
+  getPreset,
+  createCustomPreset,
+  updateCustomPreset,
+  renameCustomPreset,
+  deleteCustomPreset,
+};
 
 // Wrap #controller-panel in window chrome once it exists (idempotent).
 function chromeControllerPanel(panel) {
@@ -146,43 +167,98 @@ export class ControllerMapping {
     // First getButtonActions poll only records switch positions (see below).
     this.axisButtonsPrimed = false;
     this.cameraAngle = 30;
+    this.activePresetId = null;
     this.load();
+  }
+
+  _applyData(data) {
+    this.axes = Array.from({ length: this.axisCount }, () => ({ role: 'none', inverted: false }));
+    this.buttons = Array.from({ length: this.buttonCount }, () => ({ role: 'none' }));
+    if (data.axes && Array.isArray(data.axes)) {
+      for (let i = 0; i < Math.min(data.axes.length, this.axisCount); i++) {
+        this.axes[i] = {
+          role: AXIS_ROLES.includes(data.axes[i].role) ? data.axes[i].role : 'none',
+          inverted: !!data.axes[i].inverted,
+        };
+      }
+    }
+    if (data.buttons && Array.isArray(data.buttons)) {
+      for (let i = 0; i < Math.min(data.buttons.length, this.buttonCount); i++) {
+        this.buttons[i] = {
+          role: BUTTON_ROLES.includes(data.buttons[i].role) ? data.buttons[i].role : 'none',
+        };
+      }
+    }
+    if (typeof data.cameraAngle === 'number' && Number.isFinite(data.cameraAngle)) {
+      this.cameraAngle = Math.max(-10, Math.min(50, data.cameraAngle));
+    }
+    // Reset liveness / edge priming so switching presets never fires stale
+    // switches or forces Horizon/tilt from unmoved channels.
+    this.axisLive = Array.from({ length: this.axisCount }, () => false);
+    this.previousButtons = Array.from({ length: this.buttonCount }, () => false);
+    this.previousAxisButtons = Array.from({ length: this.axisCount }, () => 0);
+    this.axisButtonsPrimed = false;
   }
 
   load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY_PREFIX + this.controllerId);
-      if (!raw) return;
+      if (!raw) {
+        const def = defaultPresetForController(this.controllerId);
+        if (def) {
+          this._applyData(def);
+          this.activePresetId = def.id;
+        }
+        return;
+      }
       const data = JSON.parse(raw);
-      if (data.axes && Array.isArray(data.axes)) {
-        for (let i = 0; i < Math.min(data.axes.length, this.axisCount); i++) {
-          this.axes[i] = {
-            role: AXIS_ROLES.includes(data.axes[i].role) ? data.axes[i].role : 'none',
-            inverted: !!data.axes[i].inverted,
-          };
-        }
-      }
-      if (data.buttons && Array.isArray(data.buttons)) {
-        for (let i = 0; i < Math.min(data.buttons.length, this.buttonCount); i++) {
-          this.buttons[i] = {
-            role: BUTTON_ROLES.includes(data.buttons[i].role) ? data.buttons[i].role : 'none',
-          };
-        }
-      }
-      if (typeof data.cameraAngle === 'number') {
-        this.cameraAngle = data.cameraAngle;
-      }
+      this._applyData(data);
+      this.activePresetId = typeof data.activePresetId === 'string' ? data.activePresetId : null;
     } catch (e) {
       console.warn('Failed to load controller mapping:', e);
     }
   }
 
+  exportData() {
+    return {
+      axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted })),
+      buttons: this.buttons.map(b => ({ role: b.role })),
+      cameraAngle: this.cameraAngle,
+    };
+  }
+
+  applyPreset(preset) {
+    if (!preset) return false;
+    this._applyData(preset);
+    this.activePresetId = typeof preset.id === 'string' ? preset.id : null;
+    this.save();
+    return true;
+  }
+
+  resetToDefault() {
+    const def = defaultPresetForController(this.controllerId);
+    if (def) {
+      this._applyData(def);
+      this.activePresetId = def.id;
+    } else {
+      this._applyData({ axes: [], buttons: [], cameraAngle: 30 });
+      this.activePresetId = null;
+    }
+    this.save();
+    return def;
+  }
+
+  clearAll() {
+    this._applyData({ axes: [], buttons: [], cameraAngle: this.cameraAngle });
+    this.activePresetId = null;
+    this.save();
+  }
+
   save() {
     try {
       const data = {
-        axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted })),
-        buttons: this.buttons.map(b => ({ role: b.role })),
-        cameraAngle: this.cameraAngle,
+        ...this.exportData(),
+        activePresetId: this.activePresetId,
       };
       localStorage.setItem(STORAGE_KEY_PREFIX + this.controllerId, JSON.stringify(data));
     } catch (e) {
@@ -303,9 +379,11 @@ export class ControllerMapping {
           input.aux2 = this.axisLive[i] ? val : 1.0; // airmode on until known
           break;
         case 'cameraAngle':
-          // Drive the stored angle so getCameraAngle() (renderer + UI) follows
-          // the pot. Not persisted per frame; presets/select still save.
-          this.cameraAngle = Math.round(-10 + ((val + 1) / 2) * 60);
+          // Wait until the dial reports a real reading so an unmixed channel
+          // resting at 0 on a fresh EdgeTX model never overrides the default tilt.
+          if (this.axisLive[i]) {
+            this.cameraAngle = Math.round(-10 + ((val + 1) / 2) * 60);
+          }
           input.cameraAngle = this.cameraAngle;
           break;
       }
@@ -398,6 +476,27 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
 
   let html = `<div class="panel-header">Controller: ${escapeHtml(controllerId)}</div>`;
 
+  // Presets section: built-in defaults + full CRUD for user custom presets.
+  html += '<div class="panel-section" id="ctrl-presets-section">';
+  html += '<div class="panel-section-title">PRESETS</div>';
+  html += '<div class="preset-row">';
+  html += '<select class="mapping-select" id="ctrl-preset-select" aria-label="Controller mapping preset"></select>';
+  html += '</div>';
+  html += '<div class="preset-actions">';
+  html += '<button type="button" class="preset-btn" id="ctrl-preset-new" title="Save current mapping as a new preset">New…</button>';
+  html += '<button type="button" class="preset-btn" id="ctrl-preset-update" title="Overwrite selected custom preset with current mapping">Save</button>';
+  html += '<button type="button" class="preset-btn" id="ctrl-preset-rename" title="Rename selected custom preset">Rename</button>';
+  html += '<button type="button" class="preset-btn preset-btn-danger" id="ctrl-preset-delete" title="Delete selected custom preset">Delete</button>';
+  html += '<button type="button" class="preset-btn" id="ctrl-preset-reset" title="Reset to controller default (or clear)">Reset</button>';
+  html += '</div>';
+  html += '<div class="preset-editor" id="ctrl-preset-editor" style="display:none;">';
+  html += '<input type="text" class="preset-input" id="ctrl-preset-name" maxlength="48" placeholder="Preset name…">';
+  html += '<button type="button" class="preset-btn preset-btn-primary" id="ctrl-preset-confirm">OK</button>';
+  html += '<button type="button" class="preset-btn" id="ctrl-preset-cancel">Cancel</button>';
+  html += '</div>';
+  html += '<div class="preset-status" id="ctrl-preset-status"></div>';
+  html += '</div>';
+
   html += '<div class="panel-section"><div class="panel-section-title">AXES</div>';
   for (let i = 0; i < axisCount; i++) {
     const axis = mapping.axes[i];
@@ -442,6 +541,210 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   html += '<div class="panel-section"><button id="ctrl-calibrate-btn" style="font:12px monospace;background:#22224a;color:#00ff88;border:1px solid rgba(0,255,136,0.4);border-radius:4px;padding:4px 10px;cursor:pointer;">Calibration wizard…</button></div>';
 
   panel.innerHTML = html;
+
+  const roleGuards = { validAxisRoles: AXIS_ROLES, validButtonRoles: BUTTON_ROLES };
+  const presetSelect = panel.querySelector('#ctrl-preset-select');
+  const btnNew = panel.querySelector('#ctrl-preset-new');
+  const btnUpdate = panel.querySelector('#ctrl-preset-update');
+  const btnRename = panel.querySelector('#ctrl-preset-rename');
+  const btnDelete = panel.querySelector('#ctrl-preset-delete');
+  const btnReset = panel.querySelector('#ctrl-preset-reset');
+  const editorRow = panel.querySelector('#ctrl-preset-editor');
+  const nameInput = panel.querySelector('#ctrl-preset-name');
+  const btnConfirm = panel.querySelector('#ctrl-preset-confirm');
+  const btnCancel = panel.querySelector('#ctrl-preset-cancel');
+  const statusEl = panel.querySelector('#ctrl-preset-status');
+
+  let editorMode = null; // 'create' | 'rename' | null
+
+  function setStatus(msg, isError = false) {
+    if (!statusEl) return;
+    statusEl.textContent = msg || '';
+    statusEl.style.color = isError ? '#ff7766' : '#6af09a';
+  }
+
+  function syncMappingControls() {
+    panel.querySelectorAll('.axis-role').forEach((sel) => {
+      const idx = parseInt(sel.dataset.axis);
+      if (mapping.axes[idx]) sel.value = mapping.axes[idx].role;
+    });
+    panel.querySelectorAll('.axis-invert').forEach((cb) => {
+      const idx = parseInt(cb.dataset.axis);
+      if (mapping.axes[idx]) cb.checked = !!mapping.axes[idx].inverted;
+    });
+    panel.querySelectorAll('.btn-role').forEach((sel) => {
+      const idx = parseInt(sel.dataset.button);
+      if (mapping.buttons[idx]) sel.value = mapping.buttons[idx].role;
+    });
+    const camSel = panel.querySelector('#camera-angle-select');
+    if (camSel) camSel.value = String(mapping.cameraAngle);
+  }
+
+  function updatePresetButtons() {
+    const selId = String(presetSelect?.value ?? '');
+    const isCustom = selId.startsWith('custom:');
+    if (btnUpdate) btnUpdate.disabled = !isCustom;
+    if (btnRename) btnRename.disabled = !isCustom;
+    if (btnDelete) btnDelete.disabled = !isCustom;
+  }
+
+  function renderPresetOptions(selectedId = mapping.activePresetId) {
+    if (!presetSelect) return;
+    const all = listPresets(undefined, roleGuards);
+    const builtins = all.filter((p) => p.builtin);
+    const customs = all.filter((p) => !p.builtin);
+    const validSelected = all.some((p) => p.id === selectedId) ? selectedId : '';
+
+    let opts = `<option value="" ${validSelected === '' ? 'selected' : ''}>— Custom / Unsaved —</option>`;
+    if (builtins.length) {
+      opts += '<optgroup label="Built-in">';
+      for (const p of builtins) {
+        opts += `<option value="${escapeHtml(p.id)}" ${p.id === validSelected ? 'selected' : ''}>${escapeHtml(p.name)}</option>`;
+      }
+      opts += '</optgroup>';
+    }
+    if (customs.length) {
+      opts += '<optgroup label="Custom">';
+      for (const p of customs) {
+        opts += `<option value="${escapeHtml(p.id)}" ${p.id === validSelected ? 'selected' : ''}>${escapeHtml(p.name)}</option>`;
+      }
+      opts += '</optgroup>';
+    }
+    presetSelect.innerHTML = opts;
+    presetSelect.value = validSelected;
+    updatePresetButtons();
+  }
+
+  function openEditor(mode, initialName = '') {
+    editorMode = mode;
+    if (editorRow) editorRow.style.display = 'flex';
+    if (nameInput) {
+      nameInput.value = initialName;
+      if (typeof nameInput.focus === 'function') nameInput.focus();
+      if (typeof nameInput.select === 'function') nameInput.select();
+    }
+    setStatus('');
+  }
+
+  function closeEditor() {
+    editorMode = null;
+    if (editorRow) editorRow.style.display = 'none';
+    if (nameInput) nameInput.value = '';
+  }
+
+  function commitEditor() {
+    if (!editorMode || !nameInput) return;
+    const rawName = nameInput.value;
+    if (editorMode === 'create') {
+      const res = createCustomPreset(rawName, mapping.exportData(), undefined, roleGuards);
+      if (!res.ok) {
+        setStatus(res.error, true);
+        return;
+      }
+      mapping.activePresetId = res.preset.id;
+      mapping.save();
+      closeEditor();
+      renderPresetOptions(res.preset.id);
+      setStatus(`Saved preset "${res.preset.name}"`);
+    } else if (editorMode === 'rename') {
+      const selId = String(presetSelect?.value ?? '');
+      const res = renameCustomPreset(selId, rawName, undefined, roleGuards);
+      if (!res.ok) {
+        setStatus(res.error, true);
+        return;
+      }
+      closeEditor();
+      renderPresetOptions(res.preset.id);
+      setStatus(`Renamed to "${res.preset.name}"`);
+    }
+  }
+
+  if (presetSelect) {
+    presetSelect.addEventListener('change', (e) => {
+      closeEditor();
+      const id = e.target.value;
+      if (!id) {
+        mapping.activePresetId = null;
+        mapping.save();
+        updatePresetButtons();
+        setStatus('');
+        return;
+      }
+      const preset = getPreset(id, undefined, roleGuards);
+      if (!preset) return;
+      mapping.applyPreset(preset);
+      syncMappingControls();
+      updatePresetButtons();
+      setStatus(`Applied "${preset.name}"`);
+    });
+  }
+
+  if (btnNew) {
+    btnNew.addEventListener('click', () => openEditor('create', ''));
+  }
+
+  if (btnUpdate) {
+    btnUpdate.addEventListener('click', () => {
+      const selId = String(presetSelect?.value ?? '');
+      const res = updateCustomPreset(selId, mapping.exportData(), undefined, roleGuards);
+      if (!res.ok) {
+        setStatus(res.error, true);
+        return;
+      }
+      mapping.activePresetId = res.preset.id;
+      mapping.save();
+      setStatus(`Updated "${res.preset.name}"`);
+    });
+  }
+
+  if (btnRename) {
+    btnRename.addEventListener('click', () => {
+      const selId = String(presetSelect?.value ?? '');
+      const current = getPreset(selId, undefined, roleGuards);
+      if (!current || current.builtin) return;
+      openEditor('rename', current.name);
+    });
+  }
+
+  if (btnDelete) {
+    btnDelete.addEventListener('click', () => {
+      const selId = String(presetSelect?.value ?? '');
+      const current = getPreset(selId, undefined, roleGuards);
+      const res = deleteCustomPreset(selId, undefined, roleGuards);
+      if (!res.ok) {
+        setStatus(res.error, true);
+        return;
+      }
+      if (mapping.activePresetId === selId) {
+        mapping.activePresetId = null;
+        mapping.save();
+      }
+      closeEditor();
+      renderPresetOptions('');
+      setStatus(current ? `Deleted "${current.name}"` : 'Deleted preset');
+    });
+  }
+
+  if (btnReset) {
+    btnReset.addEventListener('click', () => {
+      closeEditor();
+      const def = mapping.resetToDefault();
+      syncMappingControls();
+      renderPresetOptions(mapping.activePresetId);
+      setStatus(def ? `Reset to "${def.name}"` : 'Cleared all mappings');
+    });
+  }
+
+  if (btnConfirm) btnConfirm.addEventListener('click', commitEditor);
+  if (btnCancel) btnCancel.addEventListener('click', () => { closeEditor(); setStatus(''); });
+  if (nameInput) {
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commitEditor(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeEditor(); setStatus(''); }
+    });
+  }
+
+  renderPresetOptions(mapping.activePresetId);
 
   panel.querySelectorAll('.axis-role').forEach(sel => {
     sel.addEventListener('change', (e) => {

@@ -146,8 +146,20 @@ function bindGamepad(gp) {
 }
 
 export function getActiveGamepad() {
-  if (gamepadIndex < 0 || !navigator.getGamepads) return null;
-  return navigator.getGamepads()[gamepadIndex] || null;
+  if (!navigator.getGamepads) return null;
+  const gpads = navigator.getGamepads();
+  if (gamepadIndex < 0) {
+    // Fallback poll: browsers can expose an already-connected gamepad only
+    // after user interaction/focus without re-firing `gamepadconnected`.
+    for (const gp of gpads) {
+      if (gp && gp.connected !== false) {
+        bindGamepad(gp);
+        return gp;
+      }
+    }
+    return null;
+  }
+  return gpads[gamepadIndex] || null;
 }
 
 // Don't fly the drone while the user is typing in a form field.

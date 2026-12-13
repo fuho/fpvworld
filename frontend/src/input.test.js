@@ -4,6 +4,7 @@ import {
   initInput,
   readInput,
   getStickPositions,
+  getControllerMapping,
 } from './input.js';
 
 // Build a fake `window` that records addEventListener handlers so tests can
@@ -167,5 +168,35 @@ describe('focus-loss clears stale keyboard state', () => {
     const after = readInput();
     expect(after.roll).toBe(0);
     expect(after.pitch).toBe(0);
+  });
+
+  it('auto-binds an already-connected RadioMaster Pocket via getGamepads fallback when gamepadconnected never fired', () => {
+    localStorage.clear();
+    const pocket = {
+      connected: true,
+      index: 0,
+      id: 'Radiomaster Pocket Joystick (Vendor: 1209 Product: 4f54)',
+      axes: [0.5, -0.25, 0.0, 0.0, -1, 1, -1, 0],
+      buttons: Array.from({ length: 12 }, () => ({ pressed: false })),
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { getGamepads: () => [pocket] },
+      configurable: true,
+      writable: true,
+    });
+    const out = readInput();
+    // Pocket AETR default: axis 0=roll (+0.5), axis 1=pitch (-0.25), axis 2=throttle (0 -> 0.5)
+    expect(out.roll).toBeGreaterThan(0.4);
+    expect(out.pitch).toBeLessThan(-0.15);
+    expect(out.throttle).toBeCloseTo(0.5, 2);
+    expect(getControllerMapping()?.activePresetId).toBe('builtin:radiomaster-pocket-aetr');
+    expect(getControllerMapping()?.getCameraAngle()).toBe(30);
+    // Clean up gamepad state so subsequent tests start cleanly
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { getGamepads: () => [] },
+      configurable: true,
+      writable: true,
+    });
+    win.fire('gamepaddisconnected', { gamepad: pocket });
   });
 });
