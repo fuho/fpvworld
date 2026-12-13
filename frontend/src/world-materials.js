@@ -28,6 +28,8 @@ export function drapeOffset(mat, factor = -1, units = -1) {
 // Darker asphalt so roads read clearly from 30-100 m altitude.
 export const ROAD_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x3a3830 }));
 export const LANE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x4a453c }));
+// Weathered gravel/dirt verge flanking asphalt roads so edges blend naturally.
+export const ROAD_SHOULDER_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0x7c725e }), -0.5, -0.5);
 // Centre-line dashes and edge striping: bright enough to see at altitude.
 export const ROAD_MARK_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xf0e060 }), -2, -2);
 export const ROAD_EDGE_MAT = drapeOffset(new THREE.MeshLambertMaterial({ color: 0xe8e8d0 }), -2, -2);

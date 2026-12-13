@@ -41,3 +41,22 @@ it('keeps lit signs, decals and transparent surfaces out of opaque colour batche
   expect(result.children).toHaveLength(4);
   expect(result.children.filter(o => o.material.vertexColors)).toHaveLength(1);
 });
+
+it('preserves userData.noMerge animated subtrees and multi-material meshes', () => {
+  const root = new THREE.Group();
+  const staticMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x888888 }));
+  const pivot = new THREE.Group();
+  pivot.userData.noMerge = true;
+  pivot.position.set(12, 8, -4);
+  pivot.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0xffee88 })));
+  const multi = new THREE.Mesh(new THREE.BoxGeometry(), [
+    new THREE.MeshLambertMaterial({ color: 0xff0000 }),
+    new THREE.MeshLambertMaterial({ color: 0x00ff00 }),
+  ]);
+  root.add(staticMesh, pivot, multi);
+  const result = mergeStaticMeshes(root, { cellSize: 64 });
+  expect(result.children).toContain(pivot);
+  expect(result.children).toContain(multi);
+  expect(pivot.children).toHaveLength(1);
+  expect(pivot.position.x).toBeCloseTo(12);
+});

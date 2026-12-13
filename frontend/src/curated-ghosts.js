@@ -33,7 +33,7 @@ function reference(courseId, seconds) {
 }
 
 export const CURATED_RIVAL_GHOSTS = [
-  reference('shoreline-sprint', 35),
+  reference('shoreline-sprint', 18),
   reference('island-circuit', 42),
   reference('technical-slalom', 12),
 ];

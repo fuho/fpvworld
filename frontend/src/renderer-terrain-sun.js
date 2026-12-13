@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { makeRng } from './assets/_kit.js';
-import { ROAD_MAT, LANE_MAT } from './world-materials.js';
+import { ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, PLINTH_MAT } from './world-materials.js';
 import { sunPosition } from './sun-position.js';
 
 // ---------------------------------------------------------------------------
@@ -123,46 +123,123 @@ export function createTerrainSun({
     wideSunLight.position.copy(wideSnapped).addScaledVector(dir, 700);
   }
 
-  // Near-white grass-noise tile with mowing-stripe and speckle variation.
-  // It multiplies the height/slope vertex colors, so it only needs luminance
-  // detail: high-frequency texture is the main speed cue when flying low.
-  function _createGroundTexture(asphalt = false) {
-    const rng = makeRng(asphalt ? 341 : 219);
-    const size = 256;
+  // Seamless periodic multi-octave tile generator for close-up FPV speed cues.
+  // Modes: 'ground' (turf/soil), 'asphalt' (weathered road), 'shoulder' (gravel verge),
+  // and 'concrete' (weathered slab/masonry with expansion joints & staining).
+  function _createSurfaceTexture(kind = 'ground') {
+    if (typeof document === 'undefined') return null;
+    const seeds = { ground: 219, asphalt: 341, shoulder: 487, concrete: 613 };
+    const rng = makeRng(seeds[kind] ?? 219);
+    const size = kind === 'ground' || kind === 'asphalt' ? 512 : 256;
     const canvas = document.createElement('canvas');
+    if (typeof canvas?.getContext !== 'function') return null;
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
-    // Per-pixel value noise: fine grain plus a smoother low-frequency layer.
-    const coarse = 8; // low-freq lattice cells per tile edge
-    const lattice = [];
-    for (let i = 0; i < coarse * coarse; i++) lattice.push(rng());
+    // Two periodic value-noise octaves (coarse + mid) so tiling edges stay seamless
+    // and visible repetition breaks up at low altitude.
+    const makeLattice = (n) => Array.from({ length: n * n }, () => rng());
+    const c1 = kind === 'concrete' ? 6 : 8;
+    const c2 = kind === 'concrete' ? 18 : 24;
+    const lat1 = makeLattice(c1);
+    const lat2 = makeLattice(c2);
+    const sample = (lat, n, fx, fy) => {
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const l = (ix, iy) => lat[((iy % n + n) % n) * n + ((ix % n + n) % n)];
+      return l(x0, y0) * (1 - sx) * (1 - sy) + l(x0 + 1, y0) * sx * (1 - sy)
+           + l(x0, y0 + 1) * (1 - sx) * sy + l(x0 + 1, y0 + 1) * sx * sy;
+    };
+
     const img = ctx.createImageData(size, size);
     for (let y = 0; y < size; y++) {
+      const ny = y / size;
       for (let x = 0; x < size; x++) {
-        // Bilinear sample of the coarse lattice (patchy turf tones).
-        const fx = (x / size) * coarse, fy = (y / size) * coarse;
-        const x0 = Math.floor(fx), y0 = Math.floor(fy);
-        const tx = fx - x0, ty = fy - y0;
-        const l = (ix, iy) => lattice[(iy % coarse) * coarse + (ix % coarse)];
-        const low = l(x0, y0) * (1 - tx) * (1 - ty) + l(x0 + 1, y0) * tx * (1 - ty)
-                  + l(x0, y0 + 1) * (1 - tx) * ty + l(x0 + 1, y0 + 1) * tx * ty;
+        const nx = x / size;
+        const low = sample(lat1, c1, nx * c1, ny * c1);
+        const mid = sample(lat2, c2, nx * c2, ny * c2);
         const grain = rng();
-        const v = asphalt ? 143 + low * 42 + grain * 70 : 172 + low * 54 + grain * 38;
         const i = (y * size + x) * 4;
-        img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+        if (kind === 'asphalt') {
+          const v = 132 + low * 34 + mid * 28 + grain * 58;
+          img.data[i] = v;
+          img.data[i + 1] = v * 0.99;
+          img.data[i + 2] = v * 0.97;
+        } else if (kind === 'shoulder') {
+          const v = 148 + low * 40 + mid * 34 + grain * 44;
+          img.data[i] = Math.min(255, v * 1.05);
+          img.data[i + 1] = Math.min(255, v * 0.98);
+          img.data[i + 2] = Math.min(255, v * 0.85);
+        } else if (kind === 'concrete') {
+          const stain = low * 38 + mid * 24;
+          const v = 166 + stain + grain * 26;
+          img.data[i] = Math.min(255, v * 1.01);
+          img.data[i + 1] = Math.min(255, v * 1.00);
+          img.data[i + 2] = Math.min(255, v * 0.96);
+        } else {
+          // Ground luminance detail (multiplies terrain vertex colours)
+          const v = 168 + low * 44 + mid * 24 + grain * 28;
+          img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.min(255, v);
+        }
         img.data[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
 
-    // Sparse darker speckles (clumps, dirt) for extra parallax detail.
-    for (let i = 0; i < 220; i++) {
-      const r = 1 + rng() * 3;
-      ctx.fillStyle = `rgba(30, 45, 20, ${0.05 + rng() * 0.1})`;
-      ctx.beginPath();
-      ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
-      ctx.fill();
+    if (kind === 'concrete') {
+      // Subtle concrete slab control joints and weathered blotches
+      ctx.strokeStyle = 'rgba(55, 52, 46, 0.24)';
+      ctx.lineWidth = 2;
+      for (const pos of [size * 0.25, size * 0.75]) {
+        ctx.beginPath(); ctx.moveTo(pos, 0); ctx.lineTo(pos, size); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, pos); ctx.lineTo(size, pos); ctx.stroke();
+      }
+      for (let i = 0; i < 90; i++) {
+        const r = 2 + rng() * 11;
+        ctx.fillStyle = `rgba(60, 56, 48, ${0.03 + rng() * 0.06})`;
+        ctx.beginPath(); ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (kind === 'asphalt') {
+      // Sparse weathered aggregate & hairline tar repairs
+      for (let i = 0; i < 420; i++) {
+        const r = 0.8 + rng() * 2.2;
+        const bright = rng() > 0.45 ? 210 : 50;
+        ctx.fillStyle = `rgba(${bright}, ${bright}, ${bright}, ${0.06 + rng() * 0.1})`;
+        ctx.beginPath(); ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(30, 28, 26, 0.22)';
+      ctx.lineWidth = 1.5;
+      for (let c = 0; c < 6; c++) {
+        let px = rng() * size, py = rng() * size;
+        ctx.beginPath(); ctx.moveTo(px, py);
+        for (let s = 0; s < 5; s++) {
+          px += (rng() - 0.5) * 42;
+          py += (rng() - 0.5) * 42;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    } else if (kind === 'shoulder') {
+      // Coarse gravel stones & dry grass flecks along road verges
+      for (let i = 0; i < 360; i++) {
+        const r = 1 + rng() * 2.6;
+        const c = rng() > 0.5 ? '175, 162, 138' : '72, 64, 50';
+        ctx.fillStyle = `rgba(${c}, ${0.12 + rng() * 0.16})`;
+        ctx.beginPath(); ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      // Organic turf/soil speckles & small meadow clumps for low-altitude parallax
+      for (let i = 0; i < 480; i++) {
+        const r = 1 + rng() * 3.8;
+        ctx.fillStyle = rng() > 0.25
+          ? `rgba(34, 48, 22, ${0.04 + rng() * 0.08})`
+          : `rgba(110, 96, 62, ${0.04 + rng() * 0.07})`;
+        ctx.beginPath();
+        ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -170,6 +247,47 @@ export function createTerrainSun({
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = Math.min(8, rendererCapabilities.getMaxAnisotropy());
     return tex;
+  }
+
+  // Seamless periodic multi-directional capillary ripple heightmap for restrained
+  // water highlights that respond naturally to the time-of-day sun direction.
+  function _createWaterBumpTexture() {
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    if (typeof canvas?.getContext !== 'function') return null;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const img = ctx.createImageData(size, size);
+    const tau = Math.PI * 2;
+    for (let y = 0; y < size; y++) {
+      const v = (y / size) * tau;
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * tau;
+        // Periodic crossed swells + fine wind ripples (tileable across [0, 2π])
+        const h =
+          Math.sin(u * 2 + v * 1) * 0.30 +
+          Math.sin(u * -1 + v * 3 + 0.9) * 0.24 +
+          Math.sin(u * 4 - v * 2 + 1.7) * 0.18 +
+          Math.sin(u * 3 + v * 5 + 2.4) * 0.14 +
+          Math.sin(u * -6 + v * 4 + 0.4) * 0.14;
+        const g = Math.max(0, Math.min(255, Math.round(128 + h * 110)));
+        const idx = (y * size + x) * 4;
+        img.data[idx] = img.data[idx + 1] = img.data[idx + 2] = g;
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(340, 340);
+    tex.anisotropy = Math.min(4, rendererCapabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  function _createGroundTexture(asphalt = false) {
+    return _createSurfaceTexture(asphalt ? 'asphalt' : 'ground');
   }
 
   // ---- Public API ----------------------------------------------------------
@@ -360,7 +478,10 @@ export function createTerrainSun({
       } else if (terrain.sceneId === 'bando' && Math.abs(x) <= 56 && Math.abs(z) <= 46) {
         color.set(0xa6a39d);
       } else {
-        color.multiplyScalar(1 + 0.09 * Math.sin(x * 0.47 + z * 0.23) + 0.08 * Math.cos(z * 0.73));
+        // Non-axis-aligned multi-scale organic breakup to hide ground tile repetition.
+        const macro = 0.08 * Math.sin(x * 0.09 + z * 0.07) + 0.06 * Math.cos(x * 0.05 - z * 0.11);
+        const mid = 0.07 * Math.sin(x * 0.41 + z * 0.29) + 0.06 * Math.cos(x * 0.31 - z * 0.67);
+        color.multiplyScalar(1 + macro + mid);
       }
       colors[i * 3]     = color.r;
       colors[i * 3 + 1] = color.g;
@@ -377,38 +498,52 @@ export function createTerrainSun({
       }
     }
     if (terrain.sceneId === 'island' && !ROAD_MAT.map) {
-      ROAD_MAT.map = LANE_MAT.map = _createGroundTexture(true);
-      ROAD_MAT.color.set(0x68676a);
-      LANE_MAT.color.set(0x867c6c);
+      ROAD_MAT.map = LANE_MAT.map = _createSurfaceTexture('asphalt');
+      ROAD_MAT.color.set(0x646367);
+      LANE_MAT.color.set(0x82786a);
+      ROAD_SHOULDER_MAT.map = _createSurfaceTexture('shoulder');
+      ROAD_SHOULDER_MAT.color.set(0x9a8f78);
+      PLINTH_MAT.map = _createSurfaceTexture('concrete');
+      PLINTH_MAT.color.set(0x9b968c);
     }
     const groundTex = _createGroundTexture();
-    // One repeat per ~4 m regardless of map size: sub-cm grain at the mip top.
-    const repeats = Math.max(1, Math.round(size / 4));
-    groundTex.repeat.set(repeats, repeats);
+    // Wider repeat (1 tile per ~7 m) with 512 px multi-octave grain eliminates visible tiling.
+    const repeats = Math.max(1, Math.round(size / 7));
+    if (groundTex) groundTex.repeat.set(repeats, repeats);
     const mat    = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex });
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // Sea/lake surface: one huge plane at the water line. It extends far
-    // past the heightfield, matching the physics clamp (seafloor forever),
-    // so the world ends in visible water instead of an invisible wall.
+    // Sea/lake surface: one huge plane at the water line with subtle ripple normals
+    // and restrained specular highlights that stay consistent with sunLight & fog.
     const waterGeo = new THREE.PlaneGeometry(6000, 6000);
     waterGeo.rotateX(-Math.PI / 2);
-    const waterMat = new THREE.MeshLambertMaterial({
-      color: 0x2e6f9e,
+    const waterBump = _createWaterBumpTexture();
+    const waterMat = new THREE.MeshPhongMaterial({
+      color: 0x266590,
+      specular: new THREE.Color(0x5d7d96),
+      shininess: 34,
+      bumpMap: waterBump,
+      bumpScale: 0.12,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.84,
       // Bias the surface toward the camera in depth so the shallows (terrain
       // sitting just under the water line) don't z-fight and shimmer when the
-      // drone is high and moving. The GL offset scales with depth resolution,
-      // so it stays effective at distance where precision is worst.
+      // drone is high and moving.
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.position.y = wl;
+    water.receiveShadow = true;
+    if (waterBump) {
+      water.onBeforeRender = () => {
+        const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+        waterBump.offset.set((t * 0.014) % 1, (t * 0.009) % 1);
+      };
+    }
     scene.add(water);
   }
 
@@ -422,7 +557,9 @@ export function createTerrainSun({
     _launchPad = pad;
     const side = pad.half_extent_m * 2;
     const geo  = new THREE.BoxGeometry(side, pad.thickness_m, side);
-    const mat  = new THREE.MeshLambertMaterial({ color: 0x8f8f8f });
+    const concreteTex = _createSurfaceTexture('concrete');
+    if (concreteTex) concreteTex.repeat.set(2, 2);
+    const mat  = new THREE.MeshLambertMaterial({ color: 0xaba69d, map: concreteTex });
     const slab = new THREE.Mesh(geo, mat);
     slab.position.set(0, pad.top_m - pad.thickness_m / 2, 0);
     slab.castShadow    = true;

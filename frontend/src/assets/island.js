@@ -144,25 +144,32 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
 // Deck sits ~1 m above waterline; stilts reach down ~2 m below origin.
 // Only the deck and a few representative piles are collided — no invisible
 // floor under the gaps, so low passes between stilts stay open.
-export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
+export function createDock(seed = 1, {
+  length = 10,
+  width = 2.5,
+  pileDepth = 2.0,
+  groundAt = null,
+  shoreRamp = false,
+  lantern = false,
+} = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const colliders = [];
   const deckT  = 0.12; // plank layer thickness
   const deckY  = 1.0;  // deck top surface height above origin (waterline)
-  const pileR  = 0.10;
+  const pileR  = 0.11;
   const pileTop    = deckY;
-  const pileBottom = -2.0; // reach into the water/seabed
-  const pileH  = pileTop - pileBottom;
+  const defaultBottom = -Math.max(2.0, pileDepth);
 
-  // Deck planks — individual plank geometry for visible seams
-  const deckMat = new THREE.MeshLambertMaterial({ color: 0x7a5c3a });
-  const plankDarkMat = new THREE.MeshLambertMaterial({ color: 0x62492d });
+  // Deck planks — weathered timber tones with visible seams for low-altitude speed cues
+  const deckTones = [0x7c6144, 0x6c5338, 0x866c4f, 0x5f4a34];
+  const deckMats = deckTones.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+  const plankDarkMat = deckMats[1];
   const plankCount = Math.round(length / 0.28);
   const plankW = length / plankCount;
   for (let p = 0; p < plankCount; p++) {
     const pz = -length / 2 + (p + 0.5) * plankW;
-    const pm = p % 3 === 0 ? plankDarkMat : deckMat;
+    const pm = deckMats[(p + Math.floor(rng() * 4)) % deckMats.length];
     group.add(mesh(
       new THREE.BoxGeometry(width - 0.04, deckT, plankW - 0.025),
       pm, 0, deckY - deckT / 2, pz,
@@ -172,38 +179,105 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
   // Longitudinal stringers underneath the deck.
   for (const xs of [-1, 1]) {
     group.add(mesh(
-      new THREE.BoxGeometry(0.12, 0.18, length),
-      MAT.wood, xs * (width / 2 - 0.1), deckY - deckT - 0.09, 0,
+      new THREE.BoxGeometry(0.14, 0.20, length),
+      MAT.wood, xs * (width / 2 - 0.12), deckY - deckT - 0.10, 0,
     ));
   }
 
   // Deck edge cap boards — long thin strips along the sides for a finished look
   for (const xs of [-1, 1]) {
     group.add(mesh(
-      new THREE.BoxGeometry(0.07, deckT + 0.04, length),
+      new THREE.BoxGeometry(0.08, deckT + 0.05, length),
       plankDarkMat, xs * width / 2, deckY - deckT / 2, 0,
     ));
   }
 
-  // Stilts: pairs at each end + one pair mid-span.
-  const pileZs = [-length / 2 + 0.4, 0, length / 2 - 0.4];
+  // Stilts: spaced every ~3.5–4.5 m so long piers stay well supported into seabed.
+  const bayCount = Math.max(2, Math.round(length / 4.2));
+  const pileZs = [];
+  for (let i = 0; i <= bayCount; i++) {
+    pileZs.push(-length / 2 + 0.45 + (i / bayCount) * (length - 0.9));
+  }
+  const wetPileMat = new THREE.MeshLambertMaterial({ color: 0x3f3326 }); // dark tide-stained lower piling
+  const pileBottoms = [];
   for (const pz of pileZs) {
+    let rowBottom = defaultBottom;
     for (const px of [-width / 2 + 0.15, width / 2 - 0.15]) {
-      // Slight random lean for character.
-      const lean = range(rng, -0.05, 0.05);
+      const seabed = groundAt ? groundAt(px, -pz) : null;
+      const pBot = Number.isFinite(seabed) ? Math.min(defaultBottom, seabed - 0.7) : defaultBottom;
+      rowBottom = Math.min(rowBottom, pBot);
+      const pH = pileTop - pBot;
+      const lean = range(rng, -0.04, 0.04);
       const p = mesh(
-        new THREE.CylinderGeometry(pileR * 0.75, pileR, pileH, 8),
-        MAT.bark, px, pileBottom + pileH / 2, pz,
+        new THREE.CylinderGeometry(pileR * 0.78, pileR, pH, 8),
+        MAT.bark, px, pBot + pH / 2, pz,
       );
       p.rotation.z = lean;
       group.add(p);
+      // Tide-line dark moss/water stain sleeve near y=0
+      group.add(mesh(
+        new THREE.CylinderGeometry(pileR * 0.94, pileR * 0.98, 0.55, 8),
+        wetPileMat, px, 0.05, pz,
+      ));
     }
-    // Cross-brace between each pile pair
-    const braceLen = width - 0.3;
+    pileBottoms.push(rowBottom);
+    // Horizontal cross-beam just under deck stringers + lower brace
+    const braceLen = width - 0.24;
+    group.add(mesh(new THREE.BoxGeometry(braceLen, 0.14, 0.12), MAT.wood, 0, deckY - deckT - 0.20, pz));
+    group.add(mesh(new THREE.BoxGeometry(braceLen, 0.09, 0.08), wetPileMat, 0, 0.18, pz));
+  }
+
+  // Optional shore ramp at landward (-Z) end descending smoothly to dry ground
+  if (shoreRamp) {
+    const rampLen = 3.2;
+    const endZ = -length / 2 - rampLen;
+    const endGround = groundAt ? groundAt(0, -endZ) : 0.05;
+    const targetY = Math.max(-0.2, Math.min(deckY - 0.1, endGround + 0.04));
+    const dy = deckY - targetY;
+    const slopeLen = Math.hypot(rampLen, dy);
+    const tilt = Math.atan2(dy, rampLen);
+    const rampGroup = new THREE.Group();
+    rampGroup.position.set(0, (deckY + targetY) / 2, -length / 2 - rampLen / 2);
+    rampGroup.rotation.x = -tilt;
+    const rampPlanks = Math.max(6, Math.round(slopeLen / 0.28));
+    const rpw = slopeLen / rampPlanks;
+    for (let rp = 0; rp < rampPlanks; rp++) {
+      const rz = -slopeLen / 2 + (rp + 0.5) * rpw;
+      rampGroup.add(mesh(
+        new THREE.BoxGeometry(width - 0.12, 0.09, rpw - 0.025),
+        deckMats[rp % deckMats.length], 0, 0, rz,
+      ));
+    }
+    for (const xs of [-1, 1]) {
+      rampGroup.add(mesh(
+        new THREE.BoxGeometry(0.11, 0.16, slopeLen),
+        plankDarkMat, xs * (width / 2 - 0.10), -0.05, 0,
+      ));
+    }
+    group.add(rampGroup);
+    // Concrete/stone shore abutment anchoring the ramp to dry beach
+    const abutMat = new THREE.MeshLambertMaterial({ color: 0x7d776d });
     group.add(mesh(
-      new THREE.BoxGeometry(braceLen, 0.08, 0.07),
-      MAT.wood, 0, -0.8, pz,
+      new THREE.BoxGeometry(width + 0.4, 0.8, 0.9),
+      abutMat, 0, targetY - 0.36, endZ - 0.25,
     ));
+  }
+
+  // Optional harbor lamp post on the seaward end (+Z) — strong visual landmark
+  if (lantern) {
+    const postH = 2.6;
+    const lx = width / 2 - 0.18;
+    const lz = length / 2 - 0.35;
+    group.add(mesh(new THREE.CylinderGeometry(0.055, 0.075, postH, 8), MAT.metalDark, lx, deckY + postH / 2, lz));
+    group.add(mesh(new THREE.BoxGeometry(0.32, 0.07, 0.32), MAT.metalDark, lx, deckY + postH + 0.03, lz));
+    group.add(mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.26, 8), new THREE.MeshBasicMaterial({ color: 0xffdf88 }), lx, deckY + postH + 0.19, lz));
+    group.add(mesh(new THREE.ConeGeometry(0.22, 0.16, 8), MAT.metalDark, lx, deckY + postH + 0.39, lz));
+    colliders.push({
+      type: 'capsule',
+      a: threeToPhys(lx, deckY, lz),
+      b: threeToPhys(lx, deckY + postH + 0.4, lz),
+      radius: 0.12,
+    });
   }
 
   // Safety handrail down one side — posts + a top rail, so the deck reads as a
@@ -259,7 +333,7 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
   group.add(buoy);
   // White stripe on the buoy
   const buoyBand = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.045, 6, 10), buoyWhite);
-  buoyBand.position.copy(buoy.position);
+  buoyBand.position.set(width / 2 + 0.6, 0.08, -length * 0.3);
   buoyBand.rotation.x = Math.PI / 2;
   group.add(buoyBand);
 
@@ -271,21 +345,22 @@ export function createDock(seed = 1, { length = 10, width = 2.5 } = {}) {
     yaw: 0,
   });
 
-  // Collide three pile pairs (one per row) as capsules.
-  for (const pz of pileZs) {
+  // Collide every pile pair as capsules reaching down to its seabed depth.
+  pileZs.forEach((pz, i) => {
+    const pBot = pileBottoms[i];
     colliders.push({
       type: 'capsule',
-      a: threeToPhys(-width / 2 + 0.15, pileBottom, pz),
-      b: threeToPhys(-width / 2 + 0.15, pileTop,    pz),
+      a: threeToPhys(-width / 2 + 0.15, pBot, pz),
+      b: threeToPhys(-width / 2 + 0.15, pileTop, pz),
       radius: pileR,
     });
     colliders.push({
       type: 'capsule',
-      a: threeToPhys(width / 2 - 0.15, pileBottom, pz),
-      b: threeToPhys(width / 2 - 0.15, pileTop,    pz),
+      a: threeToPhys(width / 2 - 0.15, pBot, pz),
+      b: threeToPhys(width / 2 - 0.15, pileTop, pz),
       radius: pileR,
     });
-  }
+  });
 
   return { group, colliders };
 }
@@ -313,37 +388,64 @@ export function createSmallBoat(seed = 1, _opts = {}) {
     color: bootTopColors[(seed ^ (seed >>> 3)) % bootTopColors.length],
   });
 
-  // Bottom slab — narrower than max beam, simulates rounded bilge
-  const botW = bm * 0.55;
-  group.add(mesh(new THREE.BoxGeometry(botW, hullH * 0.45, len * 0.82), hullMat,
-    0, hullH * 0.22, 0));
+  // Tapered hull profile — extruded planform with pointed bow (-Z) and flat transom (+Z)
+  const hullPlan = (halfW, halfL, bowSharp = 0.25, wall = 0) => {
+    const s = new THREE.Shape();
+    s.moveTo(-halfW * 0.82, halfL);
+    s.lineTo(halfW * 0.82, halfL);
+    s.quadraticCurveTo(halfW * 1.06, halfL * 0.15, halfW * 0.86, -halfL * bowSharp);
+    s.quadraticCurveTo(halfW * 0.42, -halfL * 0.82, 0, -halfL);
+    s.quadraticCurveTo(-halfW * 0.42, -halfL * 0.82, -halfW * 0.86, -halfL * bowSharp);
+    s.quadraticCurveTo(-halfW * 1.06, halfL * 0.15, -halfW * 0.82, halfL);
+    s.closePath();
+    if (wall > 0 && halfW > wall * 1.5 && halfL > wall * 2) {
+      const iw = halfW - wall, il = halfL - wall * 1.3;
+      const hole = new THREE.Path();
+      hole.moveTo(-iw * 0.80, il);
+      hole.lineTo(iw * 0.80, il);
+      hole.quadraticCurveTo(iw * 1.02, il * 0.15, iw * 0.82, -il * bowSharp);
+      hole.quadraticCurveTo(iw * 0.40, -il * 0.80, 0, -il);
+      hole.quadraticCurveTo(-iw * 0.40, -il * 0.80, -iw * 0.82, -il * bowSharp);
+      hole.quadraticCurveTo(-iw * 1.02, il * 0.15, -iw * 0.80, il);
+      hole.closePath();
+      s.holes.push(hole);
+    }
+    return s;
+  };
+  const extrudeLayer = (halfW, halfL, h, yBot, mat, wall = 0) => {
+    const geo = new THREE.ExtrudeGeometry(hullPlan(halfW, halfL, 0.25, wall), {
+      depth: h,
+      bevelEnabled: false,
+      curveSegments: 8,
+    });
+    // Extrude is in XY with +Z depth; rotate so XY lies in XZ and depth goes +Y
+    geo.rotateX(Math.PI / 2);
+    const m = mesh(geo, mat, 0, yBot + h, 0);
+    group.add(m);
+  };
 
-  // Boot-top stripe — a contrasting colour band at the waterline
-  group.add(mesh(new THREE.BoxGeometry(bm + 0.01, hullH * 0.12, len * 0.86), bootMat,
-    0, hullH * 0.50, 0));
+  // Bottom bilge (solid), boot-top waterline band, hollow upper hull strakes, and hollow gunwale rim
+  const botW = bm * 0.62;
+  extrudeLayer(botW / 2, len * 0.44, hullH * 0.34, 0, hullMat);
+  extrudeLayer(bm * 0.48, len * 0.47, hullH * 0.16, hullH * 0.32, bootMat);
+  extrudeLayer(bm * 0.50, len * 0.50, hullH * 0.54, hullH * 0.46, hullMat, 0.08);
 
-  // Mid hull strake widens to full beam
-  group.add(mesh(new THREE.BoxGeometry(bm, hullH * 0.5, len * 0.90), hullMat,
-    0, hullH * 0.62, 0));
+  // Gunwale cap — varnished teak rim framing the open cockpit
+  const gunwaleMat = new THREE.MeshLambertMaterial({ color: 0x7a5030 });
+  extrudeLayer(bm * 0.525, len * 0.515, 0.065, hullH, gunwaleMat, 0.10);
 
-  // Gunwale cap — thin flat rim proud of the top, teak-toned wood
-  const gunwaleMat = new THREE.MeshLambertMaterial({ color: 0x7a5030 }); // varnished teak
-  group.add(mesh(new THREE.BoxGeometry(bm + 0.06, 0.07, len * 0.92), gunwaleMat,
-    0, hullH + 0.035, 0));
-
-  // Interior floor (visible if viewed from above)
+  // Interior floor recessed cleanly inside the hollow upper strake
   const floorMat = MAT.wood;
-  group.add(mesh(new THREE.BoxGeometry(botW - 0.1, 0.04, len * 0.78), floorMat,
-    0, 0.06, 0));
+  extrudeLayer(botW * 0.44, len * 0.39, 0.05, hullH * 0.45, floorMat);
 
   // Floorboards — individual plank detail visible from above
   const plankCount2 = 5;
   const plankMat2 = new THREE.MeshLambertMaterial({ color: 0x6a4828 });
   for (let p = 0; p < plankCount2; p++) {
-    const px = (p / plankCount2 - 0.4) * (botW - 0.15);
+    const px = (p / plankCount2 - 0.4) * (botW - 0.18);
     group.add(mesh(
-      new THREE.BoxGeometry((botW - 0.18) / plankCount2 * 0.88, 0.06, len * 0.72),
-      plankMat2, px, 0.07, 0,
+      new THREE.BoxGeometry((botW - 0.20) / plankCount2 * 0.88, 0.05, len * 0.58),
+      plankMat2, px, hullH * 0.50, len * 0.04,
     ));
   }
 
@@ -424,11 +526,21 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
   const bands  = 5;                     // number of colour bands
   const bandH  = (height * 0.82) / bands;
 
-  // Concrete footing — wide base that the tower sits on
+  // Stepped weathered stone/concrete footing extending deep into sloped headland rock
+  const footingMat = new THREE.MeshLambertMaterial({ color: 0x7e7970 });
+  const apronMat = new THREE.MeshLambertMaterial({ color: 0x68635b });
   group.add(mesh(
-    new THREE.CylinderGeometry(baseR + 0.5, baseR + 0.7, 0.6, 20),
-    MAT.rock, 0, 0.3, 0,
+    new THREE.CylinderGeometry(baseR + 0.48, baseR + 0.62, 0.65, 20),
+    footingMat, 0, 0.30, 0,
   ));
+  group.add(mesh(
+    new THREE.CylinderGeometry(baseR + 0.62, baseR + 1.05, 1.5, 20),
+    apronMat, 0, -0.75, 0,
+  ));
+
+  // Stone entry stoop + two steps in front of the base doorway (-Z)
+  group.add(mesh(new THREE.BoxGeometry(baseR * 0.95, 0.38, 0.75), footingMat, 0, 0.16, -(baseR + 0.35)));
+  group.add(mesh(new THREE.BoxGeometry(baseR * 0.85, 0.20, 0.38), apronMat, 0, 0.06, -(baseR + 0.88)));
 
   // Alternating red/white bands up the shaft, more radial segments.
   const matRed   = new THREE.MeshLambertMaterial({ color: 0xcc2222 });
@@ -536,6 +648,7 @@ export function createLighthouse(seed = 1, { height = 12 } = {}) {
   // so no external tick wiring or new imports are needed. Kept entirely inside
   // the lantern room footprint, so the collider/silhouette are unchanged.
   const beaconPivot = new THREE.Group();
+  beaconPivot.userData = { ...(beaconPivot.userData || {}), noMerge: true };
   beaconPivot.position.set(0, lanternY + lanternH / 2, 0);
   // Brass/dark optic drum the beams emit from.
   const optic = mesh(

@@ -157,14 +157,14 @@ const shorelineSprint = withYaw([
   gate([-48, -30, 7], 'large'),
 ]);
 
-// Climb through the stacked pair, then pitch back toward the pad.
+// Approach past the harbour boathouse, power-loop the stacked pair over the cove pier, and exit along the shore.
 const powerLoopPier = withYaw([
-  gate([ 20,  30, 5], 'medium'),
-  gate([  0,  20, 4], 'medium'),
-  { ...gate([-15,   5, 3], 'medium'), pitch_rad: Math.PI / 4 },
-  { ...gate([-15,   5, 8], 'medium'), pitch_rad: Math.PI / 4 },   // directly above G3 — the power loop
-  gate([  5, -10, 5], 'medium'),
-  gate([ 25,  10, 5], 'medium'),
+  gate([ 14,  23, 5.0], 'medium'),
+  gate([ 30,  14.5, 4.5], 'medium'),
+  { ...gate([ 44,  14.5, 3.2], 'medium'), pitch_rad: Math.PI / 4 },
+  { ...gate([ 44,  14.5, 8.2], 'medium'), pitch_rad: Math.PI / 4 }, // directly above G3 — the pier power loop
+  gate([ 30,  -4, 5.2], 'medium'),
+  gate([ 12,   8, 4.8], 'medium'),
 ]);
 
 // Keep the slalom west of the settlement. A short lateral offset leaves
@@ -441,14 +441,16 @@ export const BUNDLED_CHALLENGES = [
     id: 'shoreline-sprint',
     category: 'beginner',
     description: 'Five wide gates sweeping along the south-east shoreline — a smooth intro to gate racing.',
-    tiers: { gold: 45000, silver: 60000, bronze: 80000 },
+    // Calibrated from collision-enabled stick-input laps (fast ~12.2 s, med ~14.4 s, slow ~21.7 s).
+    tiers: { gold: 16000, silver: 22000, bronze: 32000 },
     course: { schema: 1, name: 'Shoreline Sprint', gates: shorelineSprint },
   },
   {
     id: 'power-loop-pier',
     category: 'intermediate',
-    description: 'Climb through two stacked gates and turn back toward the launch pad.',
-    tiers: { gold: 30000, silver: 42000, bronze: 58000 },
+    description: 'Sweep past the boathouse, climb through two stacked gates off the wooden pier, and bank back along the shore.',
+    // Calibrated from collision-enabled stick-input laps around the waterside pier route.
+    tiers: { gold: 18000, silver: 26000, bronze: 38000 },
     course: { schema: 1, name: 'Power Loop Pier', gates: powerLoopPier },
   },
   {

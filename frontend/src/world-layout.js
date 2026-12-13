@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
-  createRocks, createContainer, createCar, createSquareGate, createGrassField,
+  createRocks, createContainer, createCar, createGrassField,
   createWaterTower, createBridge, createPipeTunnel, createStreetlight,
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
+  createDock, createSmallBoat, createLighthouse, createPalmTree,
+  createBarrels, createCrate, createPallets,
 } from './world-assets.js';
 import {
   riverWidthAt, riverTangentAt, buildRiverSegmentsFromTrace,
@@ -12,7 +14,7 @@ import {
 } from './rivers.js';
 import {
   drapeOffset,
-  ROAD_MAT, LANE_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT, RIVER_MAT, PLINTH_MAT,
+  ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT, RIVER_MAT, PLINTH_MAT,
 } from './world-materials.js';
 import { mergeStaticMeshes } from './world-merge.js';
 import { resample, footprintOf } from './world-layout-helpers.js';
@@ -114,22 +116,38 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       } else { // 'pad'
         const top = Math.max(...hs);
         const bottom = Math.min(...hs);
-        z = top - 0.02;
-        if (top - bottom > 0.1) {
-          // Concrete foundation from the slab down past the lowest corner.
-          const depth = top - bottom + 0.4;
+        // Settle the slab cleanly without towering hillside pedestals:
+        // on gentle slopes sit at top; on steeper grades terrace slightly into the hill.
+        const span = top - bottom;
+        z = span > 0.9 ? Math.max(bottom + 0.75, top - Math.min(0.45, (span - 0.9) * 0.45)) : top - 0.02;
+        if (z - bottom > 0.12) {
+          // Weathered stone/concrete foundation filling tightly from the slab down past grade.
+          const depth = z - bottom + 0.45;
+          const bw = 2 * fp.hx * scale + 0.14;
+          const bd = 2 * fp.hy * scale + 0.14;
           const plinth = new THREE.Mesh(
-            new THREE.BoxGeometry(2 * fp.hx * scale + 0.3, depth, 2 * fp.hy * scale + 0.3),
+            new THREE.BoxGeometry(bw, depth, bd),
             PLINTH_MAT,
           );
           plinth.position.set(px, z - depth / 2 + 0.02, -py);
           plinth.rotation.y = yaw;
+          plinth.castShadow = true;
           plinth.receiveShadow = true;
           root.add(plinth);
+          // Subtle darker coping sill at top of foundation to break the slab edge
+          const copingMat = new THREE.MeshLambertMaterial({ color: 0x6f6b64 });
+          const coping = new THREE.Mesh(
+            new THREE.BoxGeometry(bw + 0.10, 0.12, bd + 0.10),
+            copingMat,
+          );
+          coping.position.set(px, z - 0.04, -py);
+          coping.rotation.y = yaw;
+          coping.receiveShadow = true;
+          root.add(coping);
           colliders.push(...placeColliders([{
             type: 'box',
             center: [0, 0, -depth / 2],
-            half: [fp.hx * scale + 0.15, fp.hy * scale + 0.15, depth / 2],
+            half: [fp.hx * scale + 0.08, fp.hy * scale + 0.08, depth / 2],
             yaw: 0,
           }], [px, py, z], yaw, 1));
         }
@@ -142,6 +160,28 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     root.add(asset.group);
     colliders.push(...placeColliders(asset.colliders, [px, py, z], yaw, scale));
     return { asset, px, py, z, yaw, scale };
+  }
+
+  // Place a building with automatic accessible entrance steps wherever a doorway
+  // threshold sits above local grade. Keeps fly-through openings completely clear.
+  function putBuilding(seed, opts, px, py, yaw = 0, scale = 1) {
+    const w = opts?.w ?? 6;
+    const d = opts?.d ?? 8;
+    const through = opts?.backDoor ?? w >= 7;
+    const hs = footprintHeights(px, py, yaw, scale, { hx: w / 2, hy: d / 2 });
+    const top = Math.max(...hs);
+    const bottom = Math.min(...hs);
+    const span = top - bottom;
+    const zPad = span > 0.9 ? Math.max(bottom + 0.75, top - Math.min(0.45, (span - 0.9) * 0.45)) : top - 0.02;
+    // Front door is at local Three -Z, which in physics is (-sin yaw, +cos yaw).
+    const fx = -Math.sin(yaw), fy = Math.cos(yaw);
+    const frontGround = groundH(px + fx * (d / 2 + 0.7) * scale, py + fy * (d / 2 + 0.7) * scale);
+    const backGround = through
+      ? groundH(px - fx * (d / 2 + 0.7) * scale, py - fy * (d / 2 + 0.7) * scale)
+      : zPad;
+    const stoopDrop = Math.max(0, (zPad - frontGround) / scale);
+    const backStoopDrop = through ? Math.max(0, (zPad - backGround) / scale) : 0;
+    return put(createBuilding(seed, { ...opts, stoopDrop, backStoopDrop }), px, py, yaw, scale, 'pad');
   }
 
   // Local-frame ground sampler for assets that drape themselves (fences,
@@ -378,18 +418,83 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // One continuous terrain-draped ribbon along `pts`; cross-sections every
   // ~3 m, vertex heights sampled per-point so the strip hugs the ground.
+  // Asphalt roads sample 3 points across their width (left, center, right) so
+  // convex terrain humps never poke through, and emit weathered gravel shoulders.
   function ribbonAlong(pts, width, mat, lift = 0.07) {
     if (pts.length < 2) return;
-    const pos = [], idx = [], uv = [];
     const asphalt = mat === ROAD_MAT || mat === LANE_MAT;
+    if (asphalt) {
+      const pos = [], idx = [], uv = [];
+      const offsets = [-width / 2, 0, width / 2];
+      for (let i = 0; i < pts.length; i++) {
+        const [px, py] = pts[i];
+        roadSamples.push({ px, py, clearance: (width / 2 + 1.0) ** 2 });
+        const [tx, ty] = riverTangent(pts, i);
+        const nx = -ty, ny = tx;
+        for (const sShift of offsets) {
+          const vx = px + nx * sShift, vy = py + ny * sShift;
+          uv.push(vx / 4, vy / 4);
+          pos.push(vx, groundH(vx, vy) + lift, -vy);
+        }
+        if (i > 0) {
+          const b = i * 3;
+          idx.push(
+            b - 3, b, b - 2, b, b + 1, b - 2,
+            b - 2, b + 1, b - 1, b + 1, b + 2, b - 1,
+          );
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, mat);
+      m.receiveShadow = true;
+      root.add(m);
+
+      // Gravel/packed-earth road shoulders softening the asphalt edge into turf/sand.
+      const shoulderW = mat === ROAD_MAT ? 0.95 : 0.60;
+      for (const side of [-1, 1]) {
+        const sPos = [], sIdx = [], sUv = [];
+        for (let i = 0; i < pts.length; i++) {
+          const [px, py] = pts[i];
+          const [tx, ty] = riverTangent(pts, i);
+          const nx = -ty, ny = tx;
+          const inner = (width / 2 - 0.08) * side;
+          const wobble = 0.18 * Math.sin(px * 0.27 + py * 0.19);
+          const outer = (width / 2 + shoulderW + wobble) * side;
+          const [aOff, bOff] = side > 0 ? [inner, outer] : [outer, inner];
+          const [aLift, bLift] = side > 0 ? [lift - 0.015, 0.02] : [0.02, lift - 0.015];
+          for (const [off, lf] of [[aOff, aLift], [bOff, bLift]]) {
+            const vx = px + nx * off, vy = py + ny * off;
+            sUv.push(vx / 4, vy / 4);
+            sPos.push(vx, groundH(vx, vy) + lf, -vy);
+          }
+          if (i > 0) {
+            const b = i * 2;
+            sIdx.push(b - 2, b, b - 1, b, b + 1, b - 1);
+          }
+        }
+        const sGeo = new THREE.BufferGeometry();
+        sGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+        sGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sUv, 2));
+        sGeo.setIndex(sIdx);
+        sGeo.computeVertexNormals();
+        const sm = new THREE.Mesh(sGeo, ROAD_SHOULDER_MAT);
+        sm.receiveShadow = true;
+        root.add(sm);
+      }
+      return;
+    }
+
+    const pos = [], idx = [];
     for (let i = 0; i < pts.length; i++) {
       const [px, py] = pts[i];
-      if (asphalt) roadSamples.push({ px, py, clearance: (width / 2 + 0.8) ** 2 });
       const [tx, ty] = riverTangent(pts, i); // centered-difference tangent
       const nx = -ty, ny = tx;
       for (const sShift of [-width / 2, width / 2]) {
         const vx = px + nx * sShift, vy = py + ny * sShift;
-        if (asphalt) uv.push(vx / 4, vy / 4);
         pos.push(vx, groundH(vx, vy) + lift, -vy);
       }
       if (i > 0) {
@@ -399,7 +504,6 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    if (asphalt) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat);
@@ -593,11 +697,12 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     // Lane surface — slightly wider than before so two cars can pass.
     ribbonAlong(resample([lanePt(-0.5), lanePt(0.5)], 3), 3.5, LANE_MAT);
 
-    // Streetlights: one pair near the centre, one pair near the ends.
+    // Streetlights: one pair near the centre, one pair near the ends (dry ground only).
     const lightPositions = [-0.35, -0.05, 0.05, 0.35];
     for (let li = 0; li < lightPositions.length; li++) {
       const lSide = li % 2 === 0 ? 1 : -1;
       const [lx2, ly2] = lanePt(lightPositions[li], lSide * 2.5);
+      if (groundH(lx2, ly2) < waterLevel + 0.25) continue;
       put(createStreetlight(seed + 400 + li), lx2, ly2, heading + Math.PI / 2);
     }
 
@@ -617,57 +722,79 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       // Alternate sides; last house may break the alternation for drama.
       const side = (i % 2 === 0 ? 1 : -1) * (rng() < 0.15 ? -1 : 1);
       // Varied setback: closer houses feel denser, farther ones more rural.
-      const setback = 6.0 + rng() * 4.0;
+      const setback = 6.0 + rng() * 3.5;
       const [bx, by] = lanePt(t, side * setback);
       const big = rng() < 0.25;
       // Door faces the lane: heading +π for side>0, heading for side<0.
       const houseYaw = side > 0 ? heading + Math.PI : heading;
-      const bldW = big ? 8 + rng() * 2 : 4.5 + rng() * 3.0;
-      const bldD = big ? 10 + rng() * 3 : 5 + rng() * 4;
-      put(createBuilding(seed + i, { w: bldW, d: bldD,
-        wallH: big ? 3.5 : 2.8 + rng() * 0.6,
-        roofH: big ? 2.0 : 1.4 + rng() * 0.6,
-      }), bx, by, houseYaw, 1, 'pad');
+      const bldW = big ? 7.5 + rng() * 1.8 : 4.5 + rng() * 2.8;
+      const bldD = big ? 9 + rng() * 2.5 : 5 + rng() * 3.5;
+      const wallH = big ? 3.5 : 2.8 + rng() * 0.6;
+      const roofH = big ? 2.0 : 1.4 + rng() * 0.6;
+      const fhs = footprintHeights(bx, by, houseYaw, 1, { hx: bldW / 2, hy: bldD / 2 });
+      const loH = Math.min(...fhs), hiH = Math.max(...fhs);
+      const fenceExtra = rng() * 2;
+      const sideExtra = rng() * 2.5;
+      const treeCnt = 2 + Math.floor(rng() * 2);
+      const treeSpecs = [];
+      for (let k = 0; k < treeCnt; k++) {
+        treeSpecs.push([
+          lanePt(t + range(rng, -0.14, 0.14), side * (setback + bldD / 2 + 3 + rng() * 5)),
+          rng() * 6,
+          0.8 + rng() * 0.5,
+        ]);
+      }
+      // Never place a house in water or perched on a sheer cliff face.
+      if (loH < waterLevel + 0.25 || hiH - loH > 2.0) continue;
+      putBuilding(seed + i, { w: bldW, d: bldD, wallH, roofH }, bx, by, houseYaw, 1);
 
       // Yard fence: front gate posts along the lane side, side fence closing
       // the yard so each property reads as an enclosed plot.
-      const fenceBase = side * (setback - bldD / 2 - 0.4);
+      const fenceBase = side * (setback - bldD / 2 - 0.5);
       const [ffx, ffy] = lanePt(t, fenceBase);
-      // Front fence (parallel to lane).
-      putFence(seed + 30 + i, { length: bldW + 2 + rng() * 3, height: 1.1 },
-        ffx - c * (bldW / 2 + 1), ffy - s * (bldW / 2 + 1), heading);
+      const fx0 = ffx - c * (bldW / 2 + 1), fy0 = ffy - s * (bldW / 2 + 1);
+      if (groundH(fx0, fy0) >= waterLevel + 0.25 && groundH(ffx, ffy) >= waterLevel + 0.25) {
+        putFence(seed + 30 + i, { length: bldW + 2 + fenceExtra, height: 1.1 }, fx0, fy0, heading);
+      }
       // One side fence (perpendicular to lane).
-      const sideLen = setback * 0.7 + rng() * 3;
-      const [sfx, sfy] = lanePt(t - 0.5 * (bldW / laneL + 0.04), side * (setback - bldD / 2));
-      putFence(seed + 60 + i, { length: sideLen, height: 1.1 }, sfx, sfy,
-        heading + Math.PI / 2 * Math.sign(side));
+      const sideLen = setback * 0.65 + sideExtra;
+      const [sfx, sfy] = lanePt(t - 0.5 * (bldW / laneL + 0.05), side * (setback - bldD / 2));
+      if (groundH(sfx, sfy) >= waterLevel + 0.25) {
+        putFence(seed + 60 + i, { length: sideLen, height: 1.1 }, sfx, sfy,
+          heading + Math.PI / 2 * Math.sign(side));
+      }
 
       // Trees behind the building (away from the lane).
-      const treeCnt = 2 + Math.floor(rng() * 2);
-      for (let k = 0; k < treeCnt; k++) {
-        const [tx2, ty2] = lanePt(t + range(rng, -0.14, 0.14), side * (setback + bldD / 2 + 3 + rng() * 5));
-        put(createTree(seed * 7 + i * 3 + k), tx2, ty2, rng() * 6, 0.8 + rng() * 0.5);
+      for (let k = 0; k < treeSpecs.length; k++) {
+        const [[tx2, ty2], tyaw, tscale] = treeSpecs[k];
+        if (groundH(tx2, ty2) < waterLevel + 0.25) continue;
+        put(createTree(seed * 7 + i * 3 + k), tx2, ty2, tyaw, tscale);
       }
     }
 
-    // Parked cars along the lane shoulder (1-2 cars).
+    // Parked cars along the lane shoulder (1-2 cars, dry ground only).
     const carCnt = 1 + (rng() < 0.5 ? 1 : 0);
     for (let ci = 0; ci < carCnt; ci++) {
       const [cx2, cy2] = lanePt(range(rng, -0.3, 0.3), (ci % 2 === 0 ? 1 : -1) * 2.8);
+      if (groundH(cx2, cy2) < waterLevel + 0.25) continue;
       put(createCar(seed + 3 + ci), cx2, cy2, heading + range(rng, -0.2, 0.2), 1, 'tilt');
     }
 
     // Optional bale cluster for a farm flavour.
     if (rng() < 0.45) {
       const [bx2, by2] = lanePt(0.35, -(positions[0] > 0 ? 1 : -1) * (8 + rng() * 4));
-      putBales(seed + 8, { count: 3 + Math.floor(rng() * 3) }, bx2, by2, heading + rng());
+      if (groundH(bx2, by2) >= waterLevel + 0.3) {
+        putBales(seed + 8, { count: 3 + Math.floor(rng() * 3) }, bx2, by2, heading + rng());
+      }
     }
 
     // Optional water tower.
     if (rng() < 0.4) {
       const twSide = rng() < 0.5 ? 1 : -1;
       const [wx, wy] = lanePt(0.45, twSide * (10 + rng() * 4));
-      put(createWaterTower(seed + 4, { height: 10 + rng() * 5, tankR: 2 + rng() }), wx, wy, 0, 1, 'pad');
+      if (groundH(wx, wy) >= waterLevel + 0.35) {
+        put(createWaterTower(seed + 4, { height: 10 + rng() * 5, tankR: 2 + rng() }), wx, wy, 0, 1, 'pad');
+      }
     }
 
     putGrass(seed + 6, { count: 480, radius: 22 }, hx, hy);
@@ -806,25 +933,112 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // ==== the map ==============================================================
 
-  // --- main settlement around (0, 40): a yard ringed by buildings ----------
+  // --- main settlement around (0, 40): a coastal village yard ringed by buildings ---
+  // Each building faces the central street with accessible thresholds/steps,
+  // varied silhouettes & palettes, and clear circulation paths (no cars or poles on asphalt).
   const S = flatSpot(0, 40, 10);
-  put(createBuilding(7), S[0] - 12, S[1] + 8, Math.PI / 2, 1, 'pad');
-  put(createBuilding(12, { w: 5, d: 6 }), S[0] + 12, S[1] + 10, -Math.PI / 2, 1, 'pad');
-  put(createBuilding(15, { w: 8, d: 10, wallH: 3.5 }), S[0], S[1] + 18, Math.PI, 1, 'pad');
-  put(createContainer(3), S[0] + 14, S[1] - 4, 0.1, 1, 'tilt');
-  put(createContainer(4), S[0] + 14, S[1] - 8.5, 0.1, 1, 'tilt');
-  put(createWaterTower(9), S[0] - 16, S[1] + 20, 0, 1, 'pad');
-  put(createCar(5), S[0] - 3, S[1] + 12, 0.2, 1, 'tilt');
-  put(createCar(21), S[0] + 6, S[1] + 2, -1.4, 1, 'tilt');
-  putFence(6, { length: 15 }, S[0] - 18, S[1] - 2, 0);
-  putFence(16, { length: 14 }, S[0] - 18, S[1] - 2, Math.PI / 2);
-  putFence(17, { length: 12 }, S[0] + 8, S[1] + 14, Math.PI / 2);
-  for (let i = 0; i < 3; i++) put(createStreetlight(40 + i), S[0] - 11 + i * 7, S[1] - 3, Math.PI);
+  // West house (whitewash + terracotta): doorway faces EAST toward the village street.
+  putBuilding(8, { w: 6.2, d: 8.0, wallH: 3.1, roofH: 1.7 }, S[0] - 11.5, S[1] + 8.5, -Math.PI / 2);
+  // East workshop/cottage (limestone + dark slate): doorway faces WEST toward the yard.
+  putBuilding(14, { w: 5.4, d: 6.8, wallH: 2.85, roofH: 1.55 }, S[0] + 11.5, S[1] + 7.5, Math.PI / 2);
+  // North fly-through barn (ochre + terracotta): set east of the NW road bend so both doors are clear.
+  putBuilding(15, { w: 8.0, d: 9.2, wallH: 3.5, roofH: 1.9, backDoor: true }, S[0] + 3.5, S[1] + 16.0, Math.PI);
+  put(createContainer(3), S[0] + 14, S[1] - 4.5, 0.12, 1, 'tilt');
+  put(createContainer(4), S[0] + 14, S[1] - 9.0, 0.08, 1, 'tilt');
+  put(createWaterTower(9), S[0] - 16, S[1] + 19, 0, 1, 'pad');
+  // Parked cars cleanly off the road and clear of power poles & building entrances.
+  put(createCar(5), S[0] - 5.5, S[1] + 2.5, 0.04, 1, 'tilt');
+  put(createCar(21), S[0] + 9.2, S[1] - 0.5, -1.5, 1, 'tilt');
+  // Small yard props giving scale & speed cues at pilot height.
+  put(createBarrels(71, { count: 3 }), S[0] + 8.5, S[1] + 12.0, 0.4);
+  put(createPallets(72, { stack: 3 }), S[0] + 11.0, S[1] + 1.5, 0.15);
+  // Yard fences bounding properties without crossing doorways or roads.
+  putFence(6, { length: 11 }, S[0] - 18, S[1] - 2.5, 0);
+  putFence(16, { length: 13 }, S[0] - 18, S[1] - 2.5, Math.PI / 2);
+  putFence(17, { length: 10 }, S[0] + 15.5, S[1] + 12.5, Math.PI / 2);
+  // Settlement streetlights positioned cleanly on dry road verges (never in the roadway).
+  put(createStreetlight(40), S[0] - 4.5, S[1] - 5.5, 0);
+  put(createStreetlight(41), S[0] + 4.8, S[1] + 2.0, Math.PI);
+  put(createStreetlight(42), S[0] - 5.2, S[1] + 11.5, -Math.PI / 2);
   for (let i = 0; i < 5; i++) {
     const u = (i * 0.618) % 1;
     put(createTree(100 + i), S[0] - 24 + u * 10, S[1] + 26 + u * 8, u * 6, 0.9 + u * 0.4);
   }
   putGrass(10, { count: 900, radius: 30 }, S[0], S[1]);
+
+  // --- eastern cove waterfront (Shoreline Sprint & harbour landmarks) --------
+  // Grounded against actual terrain heights and waterLevel so every pile, boat
+  // hull, boathouse, and headland lighthouse sits convincingly in the landscape
+  // while keeping all course approaches, exits, and sight lines clear.
+
+  // 1. Headland lighthouse on the SE rocky bluff overlooking the cove & Shoreline Sprint.
+  // Set seaward of the east road on the rocky point so the road stays clear.
+  const lhX = 74.5, lhY = -26.5;
+  if (groundH(lhX, lhY) >= waterLevel + 0.5) {
+    put(createLighthouse(101, { height: 15 }), lhX, lhY, 0.85, 1, 'sink');
+    putRocks(6101, { count: 4, maxR: 1.5 }, 71.5, -22.5);
+    putRocks(6102, { count: 4, maxR: 1.6 }, 77.5, -28.0);
+    putRocks(6103, { count: 3, maxR: 1.3 }, 74.0, -31.5);
+  }
+
+  // 2. Wooden fishing pier extending east from the west cove shore into deep water.
+  // Local +Z (seaward end) points east (+X physics) at yaw = +Math.PI/2; piles
+  // query actual seabed height via groundAt so every stilt reaches solid ground.
+  const dockX = 36.0, dockY = 14.5, dockYaw = Math.PI / 2;
+  const dockAsset = createDock(201, {
+    length: 11.5,
+    width: 2.8,
+    pileDepth: 2.2,
+    shoreRamp: true,
+    lantern: true,
+    groundAt: groundAtFor(dockX, dockY, dockYaw, waterLevel),
+  });
+  dockAsset.group.position.set(dockX, waterLevel, -dockY);
+  dockAsset.group.rotation.y = dockYaw;
+  root.add(dockAsset.group);
+  colliders.push(...placeColliders(dockAsset.colliders, [dockX, dockY, waterLevel], dockYaw, 1));
+
+  // 3. Moored fishing skiffs floating at the waterline beside the pier and cove.
+  const moorBoat = (seed, bx, by, yaw) => {
+    if (groundH(bx, by) > waterLevel - 0.15) return; // keep boats in water
+    const boat = createSmallBoat(seed);
+    const boatZ = waterLevel - 0.10;
+    boat.group.position.set(bx, boatZ, -by);
+    boat.group.rotation.y = yaw;
+    root.add(boat.group);
+    colliders.push(...placeColliders(boat.colliders, [bx, by, boatZ], yaw, 1));
+  };
+  moorBoat(301, 38.8, 17.8, 1.42);   // moored along the north side of the pier
+  moorBoat(302, 47.8, 2.8, -0.55);   // anchored in the calm cove mouth
+
+  // 4. Timber boathouse / harbour shed on dry shore behind the pier (fly-through doors).
+  putBuilding(401, {
+    w: 6.2, d: 7.4, wallH: 3.1, roofH: 1.45, backDoor: true, style: 'boathouse',
+  }, 24.5, 15.0, -Math.PI / 2);
+  // Harbour dressing beside the boathouse & shore ramp (dry land, clear of pier walkway and doors).
+  put(createCrate(410, { size: 0.9 }), 27.2, 11.0, 0.25);
+  put(createCrate(411, { size: 0.75 }), 28.2, 10.6, -0.15);
+  put(createBarrels(412, { count: 3 }), 22.0, 18.5, 0.5);
+  put(createPallets(413, { stack: 2 }), 23.8, 19.0, 0.1);
+
+  // 5. Coastal palms & rocky shoreline accents framing the cove & Shoreline Sprint curve.
+  // Sightlines through Shoreline Sprint gates & roads stay clear while palms flank the edges.
+  const coastalPalms = [
+    [69.0, 31.5, 8.8], [56.5, 27.5, 7.6], [46.5, 29.0, 8.4], [32.0, 23.5, 7.2],
+    [28.5, 7.5, 8.2], [27.5, 2.5, 7.4], [43.0, -19.5, 8.6], [56.5, -19.5, 7.8],
+    [66.5, -23.5, 8.4], [76.5, -23.5, 7.6], [30.0, -29.5, 8.2], [9.5, -25.0, 7.8],
+  ];
+  coastalPalms.forEach(([px, py, height], i) => {
+    if (groundH(px, py) < waterLevel + 0.22) return;
+    put(createPalmTree(6200 + i, { height }), px, py, i * 1.15, 1, 'sink');
+  });
+  const coveRocks = [
+    [35.5, 20.5, 1.0], [41.5, -5.8, 1.2], [58.0, -12.5, 1.3],
+    [62.5, 23.2, 1.1], [48.5, 23.8, 1.0], [32.5, 4.5, 0.9],
+  ];
+  coveRocks.forEach(([rx, ry, maxR], i) => {
+    putRocks(6300 + i, { count: 3, maxR }, rx, ry);
+  });
 
   // --- hamlets (lane heading roughly matches the serving road) -------------
   const A = hamlet(31, 95, -60, 0.8);          // east, across the river
@@ -864,18 +1078,13 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   road([[130, -100], H3100]);                                             // SE spur
   road([[36, 168], [82, 114], [130, 80]]);                                // north river crossing
 
-  // Power lines follow the main east road and the south road.
-  powerRun([[12, 32], [23, 12], [31, -3], [55, -12]]);
+  // Power lines follow the main east road (inland shoulder) and the south road.
+  powerRun([[13.5, 29.0], [19.5, 11.0], [31.0, -4.0], [55.0, -12.0]]);
   powerRun([[2, 20], [10, -20], [18, -55], [24, -85]]);
   powerRun([[-36, 160], [0, 164], [34, 164], [64, 140], [78, 116]]);
 
-  // --- race furniture --------------------------------------------------------
-  put(createSquareGate(8), 25, 0, 0.6);
-  for (let i = 0; i < 4; i++) put(createFlagPylon(50 + i), 12 + i * 6, 25 - i * 9);
+  // --- distant practice markers (kept clear of active courses & never fake race gates) ---
   for (let i = 0; i < 6; i++) put(createFlagPylon(1900 + i), 14 + i * 2, -64 - i * 8);
-  put(createSquareGate(1950, { inner: 3 }), 50, -85, Math.PI / 2);
-  const gateSpots = [[-40, 100, 1.2], [24, -60, 0.2], [120, 40, -0.8], [-6, -164, 0], [-90, 162, 2.0], [82, 114, 1.57]];
-  gateSpots.forEach(([gx, gy, gyaw], i) => put(createSquareGate(4700 + i, { inner: 2.8 }), gx, gy, gyaw));
   for (let i = 0; i < 8; i++) put(createFlagPylon(4800 + i), -100 + i * 9, 60 + Math.sin(i) * 10);
 
   // Launch-pad signpost: a small arrow post at the pad perimeter pointing to the
@@ -901,9 +1110,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   forest(4100, -70, 40, 16, 10);
 
   // --- farmland ---------------------------------------------------------------
-  for (let i = 0; i < 4; i++) {
-    putBales(1600 + i, { count: 5 }, -20 + i * 18, -30 - i * 6, 0.2 * i);
-  }
+  // Hay bales kept cleanly inside the pasture meadows (off the south & SW roads).
+  const southBales = [[-22, -32, 0.0], [-4, -39, 0.25], [28, -44, 0.4], [40, -48, 0.6]];
+  southBales.forEach(([bx, by, byaw], i) => putBales(1600 + i, { count: 5 }, bx, by, byaw));
   putFence(1650, { length: 30 }, -24, -24, -0.2);
   putFence(1651, { length: 26 }, -20, -52, -0.2);
   for (let i = 0; i < 5; i++) {
@@ -927,8 +1136,18 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   put(createWaterTower(5020, { height: 16, tankR: 3.2 }), -138, -156, 0, 1, 'pad');
   put(createPipeTunnel(4410, { radius: 1.5, length: 8 }), 68, 94, 1.2);
 
-  // Streetlights along the main east road.
-  for (let i = 0; i < 5; i++) put(createStreetlight(2100 + i), 10 + i * 12, 14 - i * 5, Math.PI / 2);
+  // Streetlights along the dry inland shoulder of the main east road.
+  const eastLights = [
+    [13.0, 18.0, 0.45],
+    [21.5, 5.5, 0.95],
+    [36.5, -13.0, 0.35],
+    [52.0, -20.0, 0.40],
+  ];
+  eastLights.forEach(([lx, ly, lyaw], i) => {
+    if (groundH(lx, ly) >= waterLevel + 0.3) {
+      put(createStreetlight(2100 + i), lx, ly, lyaw);
+    }
+  });
 
   // Rock fields in the hills (map corners).
   for (let i = 0; i < 6; i++) {
