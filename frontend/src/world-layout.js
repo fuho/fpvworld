@@ -986,7 +986,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   });
 
   return {
-    group: mergeStaticMeshes(root),
+    group: mergeStaticMeshes(root, { cellSize: 64 }),
     colliders,
     inlandLakes,
     // River geometry for physics registration (WASM add_river_segments) and

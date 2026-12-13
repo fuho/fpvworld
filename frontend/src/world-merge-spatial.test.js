@@ -1,0 +1,43 @@
+import { expect, it } from 'vitest';
+import * as THREE from 'three';
+import { mergeStaticMeshes } from './world-merge.js';
+
+it('batches compatible colours locally and preserves indexed and unindexed faces', () => {
+  const root = new THREE.Group();
+  const box = new THREE.BoxGeometry();
+  const dark = new THREE.MeshLambertMaterial({ color: 0x121727 });
+  const light = new THREE.MeshLambertMaterial({ color: 0xc7b390 });
+  const parent = new THREE.Group();
+  parent.position.x = 10;
+  root.add(parent);
+  parent.add(new THREE.Mesh(box, dark), new THREE.Mesh(box.toNonIndexed(), light));
+  const distant = new THREE.Mesh(box, dark);
+  distant.position.x = -90;
+  root.add(distant);
+  const result = mergeStaticMeshes(root, { cellSize: 64 });
+  expect(result.children).toHaveLength(2);
+  const [near, far] = result.children;
+  expect(near.geometry.index.count).toBe(box.index.count * 2);
+  expect(near.geometry.attributes.position.count).toBe(24 + 36);
+  expect(new THREE.Box3().setFromObject(near).min.x).toBeCloseTo(9.5);
+  expect(new THREE.Box3().setFromObject(far).max.x).toBeCloseTo(-89.5);
+  expect(near.material.vertexColors).toBe(true);
+  expect(near.material.color.getHex()).toBe(0xffffff);
+  const colors = near.geometry.attributes.color;
+  for (const [index, source] of [[0, dark], [24, light]]) {
+    const tint = new THREE.Color().fromBufferAttribute(colors, index);
+    expect(tint.getHex()).toBe(source.color.getHex());
+  }
+  expect(dark.vertexColors).toBe(false);
+  expect(box.attributes.color).toBeUndefined();
+});
+
+it('keeps lit signs, decals and transparent surfaces out of opaque colour batches', () => {
+  const root = new THREE.Group();
+  for (const props of [{}, { emissive: 0xff8800 }, { polygonOffset: true }, { transparent: true }]) {
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(props)));
+  }
+  const result = mergeStaticMeshes(root, { cellSize: 64 });
+  expect(result.children).toHaveLength(4);
+  expect(result.children.filter(o => o.material.vertexColors)).toHaveLength(1);
+});

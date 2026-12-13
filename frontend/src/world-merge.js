@@ -11,14 +11,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// Collapse the static layout into one mesh per distinct material. The raw
-// layout is ~5000 individual meshes; submitted twice per frame (shadow pass
-// + main pass) that is pure CPU draw-call overhead — measured at ~22 ms a
-// frame, the whole 60 fps budget. Everything here is static scenery, so the
-// world transforms are baked into one big geometry per material bucket
-// (~25 draw calls). Lines (power wires) and InstancedMesh (grass) already
-// render as one call each and pass through untouched.
-export function mergeStaticMeshes(root) {
+// Static scenery shares draw calls. On large maps, batch plain opaque
+// Lambert surfaces by region and store their individual tints on vertices.
+// Each chunk gets its own bounds for camera and shadow frustum culling.
+export function mergeStaticMeshes(root, { cellSize = 0 } = {}) {
   root.updateMatrixWorld(true);
   const buckets = new Map();
   const keepers = [];
@@ -29,27 +25,58 @@ export function mergeStaticMeshes(root) {
     }
     if (!o.isMesh) return;
     const m = o.material;
+    const spatial = cellSize > 0 && m.isMeshLambertMaterial &&
+      !m.transparent && !m.map && !m.vertexColors && !m.polygonOffset &&
+      !m.flatShading && m.side === THREE.FrontSide && m.emissive.getHex() === 0;
+    const world = o.matrixWorld?.elements;
+    const tintKey = spatial
+      ? `cell:${Math.floor(world[12] / cellSize)},${Math.floor(world[14] / cellSize)}`
+      : m.color?.getHexString();
     // Bucket by visual properties, not material identity: several
     // generators construct an identical material per call (hay, flags,
     // lamps) and those should still land in one draw call.
-    const key = [m.type, m.color?.getHexString(), m.transparent, m.opacity, m.side, m.flatShading,
+    const key = [m.type, tintKey, m.transparent, m.opacity, m.side, m.flatShading,
       m.map?.uuid, m.vertexColors, m.emissive?.getHexString?.(), m.emissiveIntensity,
       m.roughness, m.metalness, m.alphaTest, m.depthWrite, m.polygonOffset,
       m.polygonOffsetFactor, m.polygonOffsetUnits].join('|');
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { material: m, geos: [] };
+      const material = spatial ? m.clone() : m;
+      if (spatial) {
+        material.color.set(0xffffff);
+        material.vertexColors = true;
+      }
+      bucket = { material, geos: [] };
       buckets.set(key, bucket);
     }
-    // Geometries are shared across meshes (wheels, gate bars), so always
-    // work on a copy; non-indexed everywhere makes the merge uniform.
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    // Retain shared vertices in the coloured batches. Give triangle soups
+    // sequential indices so every geometry in the batch has the same layout.
+    const g = !spatial && o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    if (spatial && !g.index) {
+      const count = g.attributes.position.count;
+      const indices = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+      for (let i = 0; i < count; i++) indices[i] = i;
+      g.setIndex(new THREE.BufferAttribute(indices, 1));
+    }
     g.applyMatrix4(o.matrixWorld);
     // Keep the attributes used by the material when baking transforms.
     for (const name of Object.keys(g.attributes)) {
       if (name === 'position' || name === 'normal') continue;
       if ((name === 'uv' && m.map) || (name === 'color' && m.vertexColors)) continue;
       g.deleteAttribute(name);
+    }
+    if (spatial) {
+      // Linear dark colours need more precision than 8 bits. Normalized
+      // integers halve the extra buffer size compared with Float32 RGB.
+      const values = new Uint16Array(g.attributes.position.count * 3);
+      const { r, g: green, b } = m.color;
+      const red16 = Math.round(r * 65535), green16 = Math.round(green * 65535), blue16 = Math.round(b * 65535);
+      for (let i = 0; i < values.length; i += 3) {
+        values[i] = red16;
+        values[i + 1] = green16;
+        values[i + 2] = blue16;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(values, 3, true));
     }
     bucket.geos.push(g);
   });
