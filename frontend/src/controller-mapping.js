@@ -537,8 +537,8 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   html += `</select></label>`;
   html += '</div>';
 
-  // Calibration wizard launcher (added by EPIC-UX sprint)
-  html += '<div class="panel-section"><button id="ctrl-calibrate-btn" style="font:12px monospace;background:#22224a;color:#00ff88;border:1px solid rgba(0,255,136,0.4);border-radius:4px;padding:4px 10px;cursor:pointer;">Calibration wizard…</button></div>';
+  // Calibration wizard launcher
+  html += '<div class="panel-section"><button id="ctrl-calibrate-btn" class="preset-btn preset-btn-primary" style="padding:5px 12px;font-size:11px;">Calibration wizard…</button></div>';
 
   panel.innerHTML = html;
 
@@ -560,7 +560,7 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   function setStatus(msg, isError = false) {
     if (!statusEl) return;
     statusEl.textContent = msg || '';
-    statusEl.style.color = isError ? '#ff7766' : '#6af09a';
+    statusEl.style.color = isError ? '#f07178' : '#5eead4';
   }
 
   function syncMappingControls() {
@@ -818,7 +818,7 @@ export function updateControllerPanel(gamepad, mapping) {
     if (!ind) continue;
     const pressed = gamepad.buttons[i] ? gamepad.buttons[i].pressed : false;
     ind.textContent = pressed ? '●' : '○';
-    ind.style.color = pressed ? '#00ff88' : '#666';
+    ind.style.color = pressed ? '#5eead4' : '#64748b';
   }
 }
 
@@ -848,11 +848,11 @@ export function showNoController() {
   }
   panel.innerHTML = '<div class="panel-header">No controller detected</div>'
     + '<div class="panel-section">Connect a gamepad and press any button.</div>'
-    + '<div class="panel-section" style="color:#6af09a;font-size:11px;">'
+    + '<div class="panel-section" style="color:#94a3b8;font-size:11px;">'
     + 'Flying without a radio? The keyboard works — '
-    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">W/S</kbd> throttle, '
-    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">Arrows</kbd> pitch/roll, '
-    + '<kbd style="background:rgba(0,255,136,.14);border:1px solid rgba(0,255,136,.35);border-bottom-width:2px;border-radius:3px;padding:1px 4px;font-size:10px;color:#00ff88;">Space</kbd> arm.</div>';
+    + '<kbd style="background:rgba(30,41,59,.9);border:1px solid rgba(148,163,184,.3);border-bottom-width:2px;border-radius:4px;padding:1px 5px;font-size:10px;color:#5eead4;">W/S</kbd> throttle, '
+    + '<kbd style="background:rgba(30,41,59,.9);border:1px solid rgba(148,163,184,.3);border-bottom-width:2px;border-radius:4px;padding:1px 5px;font-size:10px;color:#5eead4;">Arrows</kbd> pitch/roll, '
+    + '<kbd style="background:rgba(30,41,59,.9);border:1px solid rgba(148,163,184,.3);border-bottom-width:2px;border-radius:4px;padding:1px 5px;font-size:10px;color:#5eead4;">Space</kbd> arm.</div>';
   panelEl = panel;
   chromeControllerPanel(panel);
 }

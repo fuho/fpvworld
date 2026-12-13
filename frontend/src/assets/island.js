@@ -478,20 +478,23 @@ export function createSmallBoat(seed = 1, _opts = {}) {
   bowEye.castShadow = true;
   group.add(bowEye);
 
-  // Mooring rope coiled at bow — torus-of-torus visual
+  // Mooring rope coiled flat at bow
   const ropeMat = new THREE.MeshLambertMaterial({ color: 0xc8b880 });
   const rope = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.025, 6, 10), ropeMat);
+  rope.rotation.x = Math.PI / 2;
   rope.position.set(bm * 0.3, hullH * 0.74, -(len * 0.30));
   rope.castShadow = true;
   group.add(rope);
 
-  // Oar (single, resting in the boat)
+  // Oar (single, resting horizontally inside the boat)
   const oarMat = new THREE.MeshLambertMaterial({ color: 0x8a6a42 });
-  group.add(mesh(new THREE.CylinderGeometry(0.025, 0.020, len * 0.90, 5), oarMat,
-    bm * 0.20, hullH * 0.73, 0));
+  const oarShaft = mesh(new THREE.CylinderGeometry(0.025, 0.020, len * 0.85, 6), oarMat,
+    bm * 0.20, hullH * 0.73, 0);
+  oarShaft.rotation.x = Math.PI / 2;
+  group.add(oarShaft);
   // Oar blade at one end
-  group.add(mesh(new THREE.BoxGeometry(0.10, 0.04, 0.28), oarMat,
-    bm * 0.20, hullH * 0.73, len * 0.43));
+  group.add(mesh(new THREE.BoxGeometry(0.10, 0.025, 0.28), oarMat,
+    bm * 0.20, hullH * 0.73, len * 0.40));
 
   // Rowlocks — small U-shaped oar pivots on the gunwale at the mid thwart.
   const rowlockMat = new THREE.MeshLambertMaterial({ color: 0x777777 });

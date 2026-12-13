@@ -169,24 +169,17 @@ export function createBuilding(seed = 1, {
     const outSign = -inwardSign;
     const segW = (w - doorW) / 2;
 
-    // Left segment (no hole)
+    // Left segment (single clean wall box of thickness t — avoids coplanar inner/outer faces)
     group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), matWall,
       -(doorW + segW) / 2, wallH / 2, zSide));
-    group.add(mesh(new THREE.BoxGeometry(segW, wallH, t * 0.7), matWall,
-      -(doorW + segW) / 2, wallH / 2, zSide + inwardSign * t * 0.65));
 
-    // Right segment (no hole)
+    // Right segment
     group.add(mesh(new THREE.BoxGeometry(segW, wallH, t), matWall,
       (doorW + segW) / 2, wallH / 2, zSide));
-    group.add(mesh(new THREE.BoxGeometry(segW, wallH, t * 0.7), matWall,
-      (doorW + segW) / 2, wallH / 2, zSide + inwardSign * t * 0.65));
 
-    // Lintel above door (outer face)
+    // Lintel above door
     group.add(mesh(new THREE.BoxGeometry(doorW, wallH - doorH, t), matWall,
       0, doorH + (wallH - doorH) / 2, zSide));
-    // Lintel inner reveal (thicker strip spanning door width)
-    group.add(mesh(new THREE.BoxGeometry(doorW, wallH - doorH, t * 0.7), matWall,
-      0, doorH + (wallH - doorH) / 2, zSide + inwardSign * t * 0.65));
     // Low stone/timber door threshold strip (flush with floor, never obstructs flight)
     group.add(mesh(new THREE.BoxGeometry(doorW + 0.16, 0.08, t + 0.14), matQuoin,
       0, 0.04, zSide));
@@ -265,20 +258,17 @@ export function createBuilding(seed = 1, {
     doorWall(d / 2, false);
     addStoop(d / 2, backStoopDrop);
   } else {
-    // Solid back wall with real thickness (outer face + inner face)
+    // Solid back wall (single clean wall box, no coplanar overlap)
     group.add(mesh(new THREE.BoxGeometry(w, wallH, t), matWall, 0, wallH / 2, d / 2));
-    group.add(mesh(new THREE.BoxGeometry(w, wallH, t * 0.7), matWall, 0, wallH / 2, d / 2 - t * 0.65));
     colliders.push(cap(0, wallH / 2, d / 2, w / 2, wallH / 2, t / 2));
 
     for (const xs of [-1, 1]) windowAt(xs * w * 0.25, (d + t) / 2, 0);
   }
 
-  // Side walls with REAL THICKNESS: outer face at ±w/2, inner face ±(w/2 - t).
+  // Side walls trimmed cleanly between front & back walls (d - t - 0.004) to prevent corner Z-fighting.
   for (const xs of [-1, 1]) {
     const xFace = xs * w / 2;
-    const xInner = xFace - xs * t; // inner face position (grows inward)
-    group.add(mesh(new THREE.BoxGeometry(t, wallH, d), matWall, xFace, wallH / 2, 0));
-    group.add(mesh(new THREE.BoxGeometry(t * 0.7, wallH, d), matWall, xInner + xs * t * 0.35, wallH / 2, 0));
+    group.add(mesh(new THREE.BoxGeometry(t, wallH, Math.max(0.2, d - t - 0.004)), matWall, xFace, wallH / 2, 0));
   }
   // Colliders unchanged
   colliders.push(
@@ -333,9 +323,12 @@ export function createBuilding(seed = 1, {
   };
   addBaseEnd(-d / 2, true);
   addBaseEnd(d / 2, through);
+  // Trim side plinth & contact shadow strips cleanly between end plinths (no corner Z-fighting).
+  const sidePlinthLen = Math.max(0.2, d - plinthT - 0.01);
+  const sideContactLen = Math.max(0.2, d - plinthT - 0.09);
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(plinthT, plinthH, d + 0.08), plinthMat, xs * w / 2, plinthH / 2, 0));
-    group.add(mesh(new THREE.BoxGeometry(plinthT + 0.08, 0.08, d + 0.14), matContact, xs * w / 2, 0.04, 0));
+    group.add(mesh(new THREE.BoxGeometry(plinthT, plinthH, sidePlinthLen), plinthMat, xs * w / 2, plinthH / 2, 0));
+    group.add(mesh(new THREE.BoxGeometry(plinthT + 0.08, 0.08, sideContactLen), matContact, xs * w / 2, 0.04, 0));
   }
 
   // Gabled roof: two slabs with palette-matched materials and deep fascia overhang.
@@ -398,16 +391,16 @@ export function createBuilding(seed = 1, {
     group.add(mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 8), roofMat, chX, roofYAtX + chH + 0.05, chZ));
   }
 
-  // Gable ends: real triangular prisms matching the roof pitch.
+  // Gable ends: real triangular prisms recessed slightly below roof slab thickness
   const gable = new THREE.Shape();
-  gable.moveTo(-w / 2, 0);
-  gable.lineTo(w / 2, 0);
-  gable.lineTo(0, roofH);
+  gable.moveTo(-(w / 2 - 0.02), 0);
+  gable.lineTo(w / 2 - 0.02, 0);
+  gable.lineTo(0, Math.max(0.1, roofH - 0.04));
   gable.closePath();
-  const gableGeo = new THREE.ExtrudeGeometry(gable, { depth: t, bevelEnabled: false });
-  gableGeo.translate(0, 0, -t / 2);
+  const gableGeo = new THREE.ExtrudeGeometry(gable, { depth: t - 0.01, bevelEnabled: false });
+  gableGeo.translate(0, 0, -(t - 0.01) / 2);
   for (const zs of [-1, 1]) {
-    group.add(mesh(gableGeo, matWall, 0, wallH, zs * (d / 2)));
+    group.add(mesh(gableGeo, matWall, 0, wallH + 0.004, zs * (d / 2)));
   }
   // Small circular/arched gable vent louvre on front gable for architectural character
   if (roofH >= 1.3) {
@@ -471,63 +464,67 @@ export function createContainer(seed = 1, _opts = {}) {
   const bodyColor = CONTAINER_COLORS[(seed ^ (seed >>> 3)) % CONTAINER_COLORS.length];
   const matBody = new THREE.MeshLambertMaterial({ color: bodyColor });
 
-  // Main body — slightly inset from the rails so corrugation pops.
-  group.add(mesh(new THREE.BoxGeometry(w - 0.06, h - 0.08, len - 0.04), matBody, 0, h / 2, 0));
+  // Main body — recessed inside frame rails & corner castings so zero faces are coplanar.
+  group.add(mesh(new THREE.BoxGeometry(w - 0.10, h - 0.12, len - 0.12), matBody, 0, h / 2, 0));
 
   // Corrugation: 16 crisp ribs per long side, proud of the panel face.
   const ribCount = 16;
-  const ribPitch = (len - 0.2) / ribCount;
+  const ribPitch = (len - 0.42) / ribCount;
   const ribW = ribPitch * 0.55;
-  const ribProtrude = 0.06;
+  const ribProtrude = 0.05;
   const ribMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(bodyColor).multiplyScalar(0.88),
   });
   for (let i = 0; i < ribCount; i++) {
-    const z = -len / 2 + 0.1 + (i + 0.5) * ribPitch;
+    const z = -len / 2 + 0.21 + (i + 0.5) * ribPitch;
     for (const xs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(ribProtrude, h * 0.94, ribW), ribMat,
-        xs * (w / 2 - 0.01 + ribProtrude / 2), h / 2, z));
+      group.add(mesh(new THREE.BoxGeometry(ribProtrude, h - 0.26, ribW), ribMat,
+        xs * (w / 2 - 0.05 + ribProtrude / 2), h / 2, z));
     }
   }
 
-  // Roof corrugation ribs (horizontal, running along length)
+  // Roof corrugation ribs — recessed slightly below top castings (y = h - 0.015) so
+  // stacked containers never Z-fight between upper floor and lower roof.
   const roofRibCount = 5;
-  const roofRibPitch = (w - 0.12) / roofRibCount;
+  const roofRibPitch = (w - 0.28) / roofRibCount;
   const roofRibMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(bodyColor).multiplyScalar(0.78),
   });
   for (let i = 0; i < roofRibCount; i++) {
-    const rx = -w / 2 + 0.06 + (i + 0.5) * roofRibPitch;
-    group.add(mesh(new THREE.BoxGeometry(roofRibPitch * 0.6, 0.03, len - 0.1), roofRibMat,
-      rx, h + 0.015, 0));
+    const rx = -w / 2 + 0.14 + (i + 0.5) * roofRibPitch;
+    group.add(mesh(new THREE.BoxGeometry(roofRibPitch * 0.58, 0.03, len - 0.36), roofRibMat,
+      rx, h - 0.042, 0));
   }
 
-  // Corner castings (ISO corner blocks) — distinctly darker metal.
+  // Corner castings (ISO corner blocks) — flush at [0, 0.18] and [h-0.18, h].
   for (const xs of [-1, 1]) {
     for (const zs of [-1, 1]) {
-      for (const ys of [0.08, h - 0.08]) {
+      for (const ys of [0.09, h - 0.09]) {
         group.add(mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), MAT.metalDark,
-          xs * (w / 2 - 0.01), ys, zs * (len / 2 - 0.01)));
-        // ISO slot hole visual (a tiny inset disc to suggest the oval lifting hole)
+          xs * (w / 2 - 0.09), ys, zs * (len / 2 - 0.09)));
+        // ISO slot hole visual (protrudes slightly outside casting face, no Z-fight)
         const slotMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
-        const slot = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 8), slotMat,
-          xs * (w / 2 - 0.01), ys, zs * (len / 2 - 0.01));
+        const slot = mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 8), slotMat,
+          xs * (w / 2 + 0.004), ys, zs * (len / 2 - 0.09));
         slot.rotation.z = Math.PI / 2;
         group.add(slot);
       }
-      // Full-height corner post connecting top and bottom castings.
-      group.add(mesh(new THREE.BoxGeometry(0.12, h, 0.12), MAT.metalDark,
-        xs * (w / 2 - 0.02), h / 2, zs * (len / 2 - 0.02)));
+      // Corner post spans cleanly BETWEEN bottom and top castings (no overlap).
+      group.add(mesh(new THREE.BoxGeometry(0.12, h - 0.37, 0.12), MAT.metalDark,
+        xs * (w / 2 - 0.06), h / 2, zs * (len / 2 - 0.06)));
     }
-    // Top and bottom rails.
-    for (const ys of [0.04, h - 0.04]) {
-      group.add(mesh(new THREE.BoxGeometry(0.08, 0.08, len - 0.16), MAT.metalDark,
-        xs * (w / 2 - 0.02), ys, 0));
+    // Top and bottom rails span cleanly BETWEEN corner castings.
+    for (const ys of [0.05, h - 0.05]) {
+      group.add(mesh(new THREE.BoxGeometry(0.08, 0.08, len - 0.38), MAT.metalDark,
+        xs * (w / 2 - 0.04), ys, 0));
     }
   }
-  // Top and bottom cross-members (centre sill).
-  for (const ys of [0.04, h - 0.04]) {
-    group.add(mesh(new THREE.BoxGeometry(w - 0.12, 0.08, 0.08), MAT.metalDark, 0, ys, 0));
+  // Top and bottom end headers spanning between corner castings.
+  for (const ys of [0.05, h - 0.05]) {
+    for (const zs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(w - 0.38, 0.08, 0.08), MAT.metalDark,
+        0, ys, zs * (len / 2 - 0.04)));
+    }
   }
 
   // Door end (+z): two full-panel leaves with vertical locking rods and cam
@@ -537,31 +534,30 @@ export function createContainer(seed = 1, _opts = {}) {
     color: new THREE.Color(bodyColor).multiplyScalar(0.72),
   });
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(w / 2 - 0.08, h * 0.92, 0.07), matBody,
-      xs * (w - 0.08) / 4, h / 2, len / 2 + 0.035));
+    group.add(mesh(new THREE.BoxGeometry(w / 2 - 0.12, h - 0.24, 0.06), matBody,
+      xs * (w - 0.12) / 4, h / 2, len / 2 - 0.02));
     // Two locking rods per leaf.
     for (const bx of [0.22, 0.72]) {
-      group.add(mesh(new THREE.BoxGeometry(0.045, h * 0.88, 0.05), MAT.metalDark,
-        xs * (w / 2 - 0.06) * bx, h / 2, len / 2 + 0.08));
+      group.add(mesh(new THREE.BoxGeometry(0.04, h - 0.30, 0.04), MAT.metalDark,
+        xs * (w / 2 - 0.10) * bx, h / 2, len / 2 + 0.03));
     }
     // Cam handle — more realistic lever shape.
-    group.add(mesh(new THREE.BoxGeometry(0.14, 0.05, 0.07), MAT.metalDark,
-      xs * (w / 2) * 0.48, h * 0.44, len / 2 + 0.1));
+    group.add(mesh(new THREE.BoxGeometry(0.14, 0.045, 0.05), MAT.metalDark,
+      xs * (w / 2) * 0.48, h * 0.44, len / 2 + 0.055));
     // Handle keeper bar
-    group.add(mesh(new THREE.BoxGeometry(0.05, 0.22, 0.05), MAT.metalDark,
-      xs * (w / 2) * 0.48, h * 0.44 + 0.08, len / 2 + 0.1));
+    group.add(mesh(new THREE.BoxGeometry(0.045, 0.22, 0.04), MAT.metalDark,
+      xs * (w / 2) * 0.48, h * 0.44 + 0.08, len / 2 + 0.045));
 
-    // Seeded horizontal dent/crease marks on each door leaf panel
+    // Seeded horizontal dent/crease marks sitting cleanly proud of door leaf face
     for (let di = 0; di < dentsPerLeaf; di++) {
       const dy = range(rng, 0.3, h - 0.3);
-      const dw = range(rng, 0.18, 0.5);
-      group.add(mesh(new THREE.BoxGeometry(dw, 0.03, 0.015), dentMat,
-        xs * (w - 0.08) / 4, dy, len / 2 + 0.045));
+      const dw = range(rng, 0.18, 0.48);
+      group.add(mesh(new THREE.BoxGeometry(dw, 0.028, 0.01), dentMat,
+        xs * (w - 0.12) / 4, dy, len / 2 + 0.016));
     }
   }
 
-  // Rust streaks: darker drip marks running down from top rail on long sides
-  // Precomputed: blend bodyColor 65% + rust 35% — approximate with a dark rust tint
+  // Rust streaks: darker drip marks sitting cleanly outside the side ribs (no Z-fight)
   const rustStreakColor = Math.floor(
     ((bodyColor >> 16 & 0xff) * 0.65 + 0x7a * 0.35) * 0x10000 +
     ((bodyColor >> 8  & 0xff) * 0.65 + 0x30 * 0.35) * 0x100 +
@@ -570,23 +566,23 @@ export function createContainer(seed = 1, _opts = {}) {
   const rustMat = new THREE.MeshLambertMaterial({
     color: rustStreakColor,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.5,
   });
   const rustStreakCount = 4 + Math.floor(rng() * 5);
   for (let rs = 0; rs < rustStreakCount; rs++) {
-    const rz = range(rng, -len / 2 + 0.3, len / 2 - 0.3);
-    const rh = range(rng, 0.4, 1.4);
+    const rz = range(rng, -len / 2 + 0.35, len / 2 - 0.35);
+    const rh = range(rng, 0.4, 1.3);
     const rw2 = range(rng, 0.04, 0.09);
     for (const xs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(ribProtrude + 0.005, rh, rw2), rustMat,
-        xs * (w / 2 - 0.01 + ribProtrude / 2), h - rh / 2 - 0.05, rz));
+      group.add(mesh(new THREE.BoxGeometry(0.008, rh, rw2), rustMat,
+        xs * (w / 2 + 0.008), h - rh / 2 - 0.14, rz));
     }
   }
 
   // Identification placard: a small white panel on one long side near the door
   const placardMat = new THREE.MeshLambertMaterial({ color: 0xeeeeee });
-  group.add(mesh(new THREE.BoxGeometry(0.02, 0.35, 0.7), placardMat,
-    w / 2 + ribProtrude + 0.01, h * 0.38, len / 2 - 0.55));
+  group.add(mesh(new THREE.BoxGeometry(0.014, 0.35, 0.7), placardMat,
+    w / 2 + 0.012, h * 0.38, len / 2 - 0.55));
 
   return {
     group,
@@ -597,140 +593,289 @@ export function createContainer(seed = 1, _opts = {}) {
   };
 }
 
-// --- 7. parked car ------------------------------------------------------------
+// --- 7. vehicles (sculpted cars, tractor, excavator, bus) --------------------
+
+// Extrude a 2D (z, y) side-profile polygon cleanly across x ∈ [-width/2, +width/2].
+// Front is -z, rear is +z, up is +y.
+function extrudeSideProfile(pts, width, bevel = 0.03) {
+  const shape = new THREE.Shape();
+  shape.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+  shape.closePath();
+  const depth = Math.max(0.05, width - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -depth / 2);
+  geo.rotateY(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Shared wheel builder: tire + recessed alloy/steel rim + center hub cap.
+function addWheel(group, x, y, z, radius, width, rimColor, lugCount = 5) {
+  const wheel = mesh(new THREE.CylinderGeometry(radius, radius, width, 16), MAT.tire, x, y, z);
+  wheel.rotation.z = Math.PI / 2;
+  group.add(wheel);
+
+  const rimMat = new THREE.MeshLambertMaterial({ color: rimColor });
+  const rim = mesh(
+    new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.016, 12),
+    rimMat, x, y, z,
+  );
+  rim.rotation.z = Math.PI / 2;
+  group.add(rim);
+
+  const hubMat = new THREE.MeshLambertMaterial({ color: 0x34383d });
+  const hub = mesh(
+    new THREE.CylinderGeometry(radius * 0.22, radius * 0.22, width + 0.03, 8),
+    hubMat, x, y, z,
+  );
+  hub.rotation.z = Math.PI / 2;
+  group.add(hub);
+
+  if (lugCount > 0 && radius >= 0.45) {
+    // Deep agricultural / heavy-equipment tread cleats around the tire circumference
+    const cleatMat = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
+    for (let i = 0; i < lugCount; i++) {
+      const a = (i / lugCount) * Math.PI * 2;
+      const cleat = mesh(
+        new THREE.BoxGeometry(width * 0.94, 0.055, 0.09),
+        cleatMat,
+        x, y + Math.cos(a) * (radius + 0.015), z + Math.sin(a) * (radius + 0.015),
+      );
+      cleat.rotation.x = a;
+      group.add(cleat);
+    }
+  }
+}
 
 export function createCar(seed = 1, _opts = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const w = 1.8, len = 4.4, bodyH = 0.7, cabinH = 0.55, clear = 0.25;
+  const topH = clear + bodyH + cabinH; // 1.50 m (PRESERVED)
 
-  // Car body colour varies by seed — expanded palette with more variety
-  const carColors = [0x4a6fa5, 0xa03030, 0x30803a, 0x8a6020, 0x606060, 0x2a2a6a, 0xc0c0c0,
-    0x8b3a3a, 0x1e5c2a, 0xb07d30, 0x2a4a7a, 0x5a3080, 0xc07030, 0x3a3a3a];
+  // Three distinct sculpted body styles chosen deterministically from seed:
+  //   0 = sedan / sportback, 1 = hatchback / crossover, 2 = pickup truck
+  const variant = Math.abs((seed * 5 + (seed >>> 1)) | 0) % 3;
+
+  const carColors = [
+    0x3b6391, 0x9c3232, 0x2f7543, 0xa8762c, 0x5c646d, 0x2d3b66, 0xc2c6cc,
+    0x7c3538, 0x265c40, 0xb5682a, 0x305875, 0x523b6e, 0xb88f48, 0x3c4045,
+  ];
   const carColor = carColors[(seed ^ (seed >>> 2)) % carColors.length];
 
-  // Subtle seeded paint darkening (scuffs / fading)
-  const paintAge = range(rng, 0.82, 1.0);
+  const paintAge = range(rng, 0.86, 1.0);
   const paintR = Math.floor(((carColor >> 16) & 0xff) * paintAge);
   const paintG = Math.floor(((carColor >> 8)  & 0xff) * paintAge);
   const paintB = Math.floor(((carColor)       & 0xff) * paintAge);
   const paintColor = (paintR << 16) | (paintG << 8) | paintB;
   const carMat = new THREE.MeshLambertMaterial({ color: paintColor });
+  const trimDark = new THREE.MeshLambertMaterial({ color: 0x24282e });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x1e2e3d });
+  const roofTrimMat = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(paintColor).multiplyScalar(0.92),
+  });
 
-  // Main body
-  const body = mesh(new THREE.BoxGeometry(w, bodyH, len), carMat, 0, clear + bodyH / 2, 0);
+  // Lower chassis / rocker sill (sits cleanly beneath extruded body)
+  const lowerY = clear + 0.04;
+  const beltY = clear + bodyH; // 0.95
 
-  // Cabin with a more tapered windscreen shape
-  // Cabin shares the glass material for a coherent dark-glass look
-  const cabinGlassMat = new THREE.MeshLambertMaterial({ color: 0x1a2530 });
-  const cabin = mesh(new THREE.BoxGeometry(w * 0.88, cabinH, len * 0.5), cabinGlassMat,
-    0, clear + bodyH + cabinH / 2, -len * 0.05);
-  group.add(body, cabin);
+  // Sculpted side profile for the full lower body + hood + rear deck
+  let bodyProfile;
+  let cabinProfile;
+  let glassBandZ; // [frontZ, rearZ] for side windows
+  let windshieldPts; // [topZ, botZ, topY, botY]
+  let rearGlassPts;
 
-  // Bumpers front and rear — seeded light-dark (new vs. scuffed)
-  const bumperLightness = range(rng, 0.12, 0.28);
+  if (variant === 0) {
+    // Sculpted Sedan: sloped nose, clean hood, raked cabin, tapered trunk
+    bodyProfile = [
+      [-len * 0.49, lowerY + 0.06],
+      [-len * 0.48, beltY - 0.14],
+      [-len * 0.42, beltY - 0.02],
+      [-len * 0.21, beltY + 0.02],
+      [ len * 0.30, beltY + 0.02],
+      [ len * 0.47, beltY - 0.04],
+      [ len * 0.49, lowerY + 0.08],
+      [ len * 0.45, lowerY],
+      [-len * 0.45, lowerY],
+    ];
+    cabinProfile = [
+      [-len * 0.24, beltY - 0.04],
+      [-len * 0.11, topH - 0.03],
+      [ len * 0.16, topH - 0.03],
+      [ len * 0.30, beltY - 0.04],
+    ];
+    glassBandZ = [-len * 0.10, len * 0.14];
+    windshieldPts = [-len * 0.11, -len * 0.23, topH - 0.05, beltY + 0.02];
+    rearGlassPts = [len * 0.16, len * 0.29, topH - 0.05, beltY + 0.02];
+  } else if (variant === 1) {
+    // Hatchback / Crossover: fuller cabin greenhouse, steep tailgate hatch
+    bodyProfile = [
+      [-len * 0.48, lowerY + 0.07],
+      [-len * 0.46, beltY - 0.12],
+      [-len * 0.39, beltY],
+      [-len * 0.18, beltY + 0.03],
+      [ len * 0.43, beltY + 0.03],
+      [ len * 0.48, beltY - 0.08],
+      [ len * 0.47, lowerY + 0.08],
+      [ len * 0.43, lowerY],
+      [-len * 0.44, lowerY],
+    ];
+    cabinProfile = [
+      [-len * 0.21, beltY - 0.04],
+      [-len * 0.08, topH - 0.02],
+      [ len * 0.31, topH - 0.02],
+      [ len * 0.43, beltY - 0.04],
+    ];
+    glassBandZ = [-len * 0.06, len * 0.29];
+    windshieldPts = [-len * 0.08, -len * 0.20, topH - 0.04, beltY + 0.03];
+    rearGlassPts = [len * 0.31, len * 0.42, topH - 0.04, beltY + 0.03];
+  } else {
+    // Pickup Truck: sculpted hood, upright cab, open recessed cargo bed
+    bodyProfile = [
+      [-len * 0.49, lowerY + 0.08],
+      [-len * 0.47, beltY - 0.10],
+      [-len * 0.40, beltY + 0.02],
+      [-len * 0.18, beltY + 0.04],
+      [ len * 0.48, beltY + 0.04],
+      [ len * 0.49, lowerY + 0.08],
+      [ len * 0.45, lowerY],
+      [-len * 0.45, lowerY],
+    ];
+    cabinProfile = [
+      [-len * 0.21, beltY - 0.04],
+      [-len * 0.10, topH - 0.02],
+      [ len * 0.08, topH - 0.02],
+      [ len * 0.11, beltY - 0.04],
+    ];
+    glassBandZ = [-len * 0.09, len * 0.06];
+    windshieldPts = [-len * 0.10, -len * 0.20, topH - 0.04, beltY + 0.04];
+    rearGlassPts = [len * 0.08, len * 0.105, topH - 0.05, beltY + 0.06];
+  }
+
+  // Main extruded body & upper cabin (distinct widths so zero faces are coplanar)
+  group.add(mesh(extrudeSideProfile(bodyProfile, w - 0.06, 0.04), carMat, 0, 0, 0));
+  const cabW = w * 0.84;
+  group.add(mesh(extrudeSideProfile(cabinProfile, cabW, 0.03), carMat, 0, 0, 0));
+
+  // Pickup cargo bed liner (recessed dark tray sitting cleanly proud of bed top)
+  if (variant === 2) {
+    const bedLinerMat = new THREE.MeshLambertMaterial({ color: 0x26292e });
+    group.add(mesh(new THREE.BoxGeometry(w - 0.24, 0.05, len * 0.34), bedLinerMat,
+      0, beltY + 0.055, len * 0.29));
+    // Side bed rails
+    for (const xs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.08, 0.07, len * 0.35), trimDark,
+        xs * (w / 2 - 0.08), beltY + 0.075, len * 0.29));
+    }
+  }
+
+  // Raised roof rack rails on hatchback/crossover (adds unmistakable silhouette)
+  if (variant === 1) {
+    for (const xs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.05, 0.045, len * 0.34), trimDark,
+        xs * (cabW * 0.42), topH + 0.025, len * 0.11));
+    }
+  } else {
+    // Subtle raised roof cap plate cleanly above extruded roof bevel (no Z-fighting)
+    const roofZ0 = cabinProfile[1][0] + 0.08;
+    const roofZ1 = cabinProfile[2][0] - 0.08;
+    group.add(mesh(new THREE.BoxGeometry(cabW - 0.12, 0.025, Math.max(0.4, roofZ1 - roofZ0)), roofTrimMat,
+      0, topH + 0.008, (roofZ0 + roofZ1) / 2));
+  }
+
+  // Sloped front windshield & rear glass panels (flush with the raked cabin pillars)
+  const addSlopedGlass = ([zTop, zBot, yTop, yBot], outDir) => {
+    const dz = zTop - zBot;
+    const dy = yTop - yBot;
+    const slantLen = Math.hypot(dz, dy);
+    // Rotating local +Y by +angle around X yields (0, cos, +sin); match (dy, dz).
+    const angle = Math.atan2(dz, dy);
+    const pane = mesh(
+      new THREE.BoxGeometry(cabW - 0.14, slantLen * 0.90, 0.024),
+      glassMat,
+      0, (yTop + yBot) / 2, (zTop + zBot) / 2 + outDir * 0.022,
+    );
+    pane.rotation.x = angle;
+    group.add(pane);
+  };
+  addSlopedGlass(windshieldPts, -1);
+  addSlopedGlass(rearGlassPts, 1);
+
+  // Side windows sitting cleanly outside the cabin side surface (cabW/2 + 0.015)
+  const sideWinLen = glassBandZ[1] - glassBandZ[0];
+  const sideWinMidZ = (glassBandZ[0] + glassBandZ[1]) / 2;
+  for (const xs of [-1, 1]) {
+    group.add(mesh(
+      new THREE.BoxGeometry(0.02, cabinH * 0.62, sideWinLen),
+      glassMat,
+      xs * (cabW / 2 + 0.014), beltY + cabinH * 0.46, sideWinMidZ,
+    ));
+    // Dark B-pillar mullion proud of side glass
+    if (sideWinLen > 0.9) {
+      group.add(mesh(
+        new THREE.BoxGeometry(0.026, cabinH * 0.65, 0.08),
+        trimDark,
+        xs * (cabW / 2 + 0.018), beltY + cabinH * 0.46, sideWinMidZ - sideWinLen * 0.05,
+      ));
+    }
+  }
+
+  // Front grille, sculpted bumpers & license plates
+  const bumperLightness = range(rng, 0.14, 0.24);
   const bumperC = Math.floor(bumperLightness * 255);
   const bumperMat = new THREE.MeshLambertMaterial({ color: (bumperC << 16) | (bumperC << 8) | bumperC });
   for (const zs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(w + 0.04, 0.2, 0.14), bumperMat,
-      0, clear + 0.1, zs * (len / 2 + 0.06)));
-    // Licence plate recess
-    group.add(mesh(new THREE.BoxGeometry(0.52, 0.14, 0.04), new THREE.MeshLambertMaterial({ color: 0xf0f0e8 }),
-      0, clear + 0.18, zs * (len / 2 + 0.10)));
+    group.add(mesh(new THREE.BoxGeometry(w - 0.02, 0.19, 0.14), bumperMat,
+      0, clear + 0.12, zs * (len * 0.49 + 0.03)));
+    group.add(mesh(new THREE.BoxGeometry(0.48, 0.12, 0.02), new THREE.MeshLambertMaterial({ color: 0xeeece4 }),
+      0, clear + 0.14, zs * (len * 0.49 + 0.11)));
   }
+  // Recessed dark front radiator grille
+  group.add(mesh(new THREE.BoxGeometry(w * 0.46, 0.18, 0.04), trimDark,
+    0, clear + bodyH * 0.56, -(len * 0.48 + 0.03)));
 
-  // Side windows — glass strips cut into the cabin
-  const glassMat = new THREE.MeshLambertMaterial({ color: 0x2a4060, transparent: true, opacity: 0.7 });
-  const winH = cabinH * 0.6;
-  const winLen = len * 0.2;
-  for (const zOff of [-len * 0.1, len * 0.1]) {
-    for (const xs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(0.04, winH, winLen), glassMat,
-        xs * (w * 0.44 + 0.02), clear + bodyH + cabinH * 0.55, zOff));
-    }
-  }
-
-  // Windscreens (front and rear) — glass material (not body colour)
-  for (const zs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(w * 0.7, cabinH * 0.55, 0.04), glassMat,
-      0, clear + bodyH + cabinH * 0.55, zs * (len * 0.25 + 0.02)));
-  }
-
-  // A-pillars: narrow strips of body colour framing the windscreen corners
-  const pillarMat = new THREE.MeshLambertMaterial({ color: paintColor });
-  const pillarW = 0.06;
+  // Headlights (warm white + amber corner indicators) and taillights (deep red)
+  const headlightMat = new THREE.MeshLambertMaterial({ color: 0xfff6dc });
+  const amberMat = new THREE.MeshLambertMaterial({ color: 0xe69524 });
+  const taillightMat = new THREE.MeshLambertMaterial({ color: 0xc82222 });
   for (const xs of [-1, 1]) {
-    for (const zs of [-1, 1]) {
-      group.add(mesh(new THREE.BoxGeometry(pillarW, cabinH * 0.9, pillarW), pillarMat,
-        xs * (w * 0.44 - 0.02), clear + bodyH + cabinH * 0.52, zs * (len * 0.25)));
-    }
+    group.add(mesh(new THREE.BoxGeometry(0.28, 0.13, 0.045), headlightMat,
+      xs * (w / 2 - 0.24), clear + bodyH * 0.62, -(len * 0.48 + 0.025)));
+    group.add(mesh(new THREE.BoxGeometry(0.08, 0.12, 0.048), amberMat,
+      xs * (w / 2 - 0.08), clear + bodyH * 0.62, -(len * 0.48 + 0.02)));
+    group.add(mesh(new THREE.BoxGeometry(0.32, 0.11, 0.045), taillightMat,
+      xs * (w / 2 - 0.22), clear + bodyH * 0.64, len * 0.48 + 0.025));
   }
 
-  // Headlights and taillights
-  const headlightMat = new THREE.MeshLambertMaterial({ color: 0xfff8e0 });
-  const taillightMat = new THREE.MeshLambertMaterial({ color: 0xff2020 });
-  for (const xs of [-1, 1]) {
-    // Headlights (front = -z)
-    group.add(mesh(new THREE.BoxGeometry(0.3, 0.14, 0.06), headlightMat,
-      xs * (w / 2 - 0.18), clear + bodyH * 0.7, -(len / 2 + 0.04)));
-    // Taillights (rear = +z)
-    group.add(mesh(new THREE.BoxGeometry(0.28, 0.1, 0.06), taillightMat,
-      xs * (w / 2 - 0.17), clear + bodyH * 0.65, len / 2 + 0.04));
-  }
-
-  // Wheels — distinct material (tire rubber, black)
-  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14);
-  // Alloy hub: seeded finish (polished silver vs. dark gunmetal)
-  const hubFinish = range(rng, 0.55, 0.9);
-  const hubColor = Math.floor(hubFinish * 0.72 * 255) * 0x10101;
-  const hubMat = new THREE.MeshLambertMaterial({ color: hubColor });
-  const hubGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.24, 8);
+  // Dark wheel-well flares + 4 sculpted wheels
+  const hubFinish = range(rng, 0.58, 0.88);
+  const hubColor = Math.floor(hubFinish * 0.78 * 255) * 0x10101;
   for (const zs of [-1, 1]) {
     for (const xs of [-1, 1]) {
-      const wheel = mesh(wheelGeo, MAT.tire, xs * (w / 2 - 0.05), 0.32, zs * len * 0.32);
-      wheel.rotation.z = Math.PI / 2;
-      group.add(wheel);
-      // Hub cap (alloy wheel centre)
-      const hub = mesh(hubGeo, hubMat, xs * (w / 2 + 0.04), 0.32, zs * len * 0.32);
-      hub.rotation.z = Math.PI / 2;
-      group.add(hub);
-      // 4 lug nuts
-      const lugMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
-      for (let l = 0; l < 4; l++) {
-        const la = (l / 4) * Math.PI * 2;
-        const lugX = xs * (w / 2 + 0.055);
-        const lugY = 0.32 + Math.sin(la) * 0.09;
-        const lugZ = zs * len * 0.32 + Math.cos(la) * 0.09;
-        const lug = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.04, 5), lugMat, lugX, lugY, lugZ);
-        lug.rotation.z = Math.PI / 2;
-        group.add(lug);
-      }
+      const wz = zs * len * 0.31;
+      // Subtle fender arch lip
+      group.add(mesh(new THREE.BoxGeometry(0.06, 0.12, 0.76), trimDark,
+        xs * (w / 2 - 0.01), 0.64, wz));
+      addWheel(group, xs * (w / 2 - 0.06), 0.32, wz, 0.32, 0.22, hubColor, 0);
     }
   }
 
-  // Door seams — thin inset lines suggesting body panel gaps
-  const seamMat = new THREE.MeshLambertMaterial({
-    color: new THREE.Color(paintColor).multiplyScalar(0.65),
-  });
-  // Vertical door seam on each side
+  // Side mirrors on short dark stalks
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(0.03, bodyH * 0.9, 0.035), seamMat,
-      xs * (w / 2 + 0.01), clear + bodyH * 0.5, 0));
+    group.add(mesh(new THREE.BoxGeometry(0.08, 0.03, 0.04), trimDark,
+      xs * (w / 2 + 0.02), beltY + 0.06, -len * 0.14));
+    group.add(mesh(new THREE.BoxGeometry(0.10, 0.08, 0.13), carMat,
+      xs * (w / 2 + 0.08), beltY + 0.08, -len * 0.14));
   }
 
-  // Roof panel (body colour, distinct from cabin glass)
-  group.add(mesh(new THREE.BoxGeometry(w * 0.84, 0.04, len * 0.44), carMat,
-    0, clear + bodyH + cabinH - 0.02, -len * 0.05));
-
-  // Side mirror housings
-  const mirrorMat = new THREE.MeshLambertMaterial({ color: paintColor });
-  for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(0.08, 0.07, 0.14), mirrorMat,
-      xs * (w / 2 + 0.04), clear + bodyH + 0.1, -(len * 0.18)));
-  }
-
-  group.rotation.y = rng() * 0; // placement decides heading; seed reserved for color variants
-  const topH = clear + bodyH + cabinH;
   return {
     group,
     colliders: [
@@ -738,5 +883,373 @@ export function createCar(seed = 1, _opts = {}) {
       { type: 'box', center: [0, len * 0.05, clear + bodyH + cabinH / 2], half: [w * 0.44, len * 0.25, cabinH / 2], yaw: 0 },
     ],
     topHeight: topH,
+  };
+}
+
+// --- 8. agricultural tractor --------------------------------------------------
+
+export function createTractor(seed = 1, _opts = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const palettes = [
+    { body: 0x9e2b25, rim: 0xd8c894, roof: 0xd8d4c8 }, // classic red
+    { body: 0x2d6b34, rim: 0xd9b326, roof: 0x2a6130 }, // farm green & yellow rims
+    { body: 0x29568a, rim: 0xd4d6d8, roof: 0xd8dce0 }, // utility blue
+    { body: 0xb86820, rim: 0xd4c298, roof: 0x3b3d42 }, // orchard orange
+  ];
+  const pal = palettes[Math.abs(seed) % palettes.length];
+  const bodyMat = new THREE.MeshLambertMaterial({ color: pal.body });
+  const roofMat = new THREE.MeshLambertMaterial({ color: pal.roof });
+  const chassisMat = new THREE.MeshLambertMaterial({ color: 0x26292e });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x1e2f3d });
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565c63 });
+
+  // Central engine chassis spine + axles
+  group.add(mesh(new THREE.BoxGeometry(0.68, 0.46, 2.75), chassisMat, 0, 0.72, -0.05));
+  group.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.85, 8), chassisMat, 0, 0.72, 0.85));
+  group.children.at(-1).rotation.z = Math.PI / 2;
+  group.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.56, 8), chassisMat, 0, 0.42, -1.15));
+  group.children.at(-1).rotation.z = Math.PI / 2;
+
+  // Front ballast weights + sculpted tapered engine hood
+  group.add(mesh(new THREE.BoxGeometry(0.66, 0.34, 0.28), metalMat, 0, 0.66, -1.58));
+  const hoodProfile = [
+    [-1.45, 0.90],
+    [-1.42, 1.50],
+    [-1.26, 1.64],
+    [ 0.12, 1.72],
+    [ 0.14, 0.92],
+  ];
+  group.add(mesh(extrudeSideProfile(hoodProfile, 0.86, 0.04), bodyMat, 0, 0, 0));
+
+  // Dark front radiator grille & twin round headlights
+  group.add(mesh(new THREE.BoxGeometry(0.62, 0.48, 0.05), chassisMat, 0, 1.24, -1.46));
+  const lampMat = new THREE.MeshLambertMaterial({ color: 0xfff5d4 });
+  for (const xs of [-1, 1]) {
+    const lamp = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 10), lampMat, xs * 0.46, 1.32, -1.42);
+    lamp.rotation.x = Math.PI / 2;
+    group.add(lamp);
+  }
+
+  // Tall vertical exhaust stack with rain-cap tip on the right side of the hood
+  group.add(mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.15, 8), chassisMat, 0.50, 2.08, -0.58));
+  const tip = mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.18, 6), chassisMat, 0.54, 2.66, -0.58);
+  tip.rotation.z = -0.55;
+  group.add(tip);
+
+  // Rear mudguards curving over giant rear tires
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.46, 0.09, 1.15), bodyMat, xs * 0.92, 1.56, 0.86));
+    const rearFlap = mesh(new THREE.BoxGeometry(0.46, 0.55, 0.08), bodyMat, xs * 0.92, 1.30, 1.48);
+    rearFlap.rotation.x = -0.32;
+    group.add(rearFlap);
+  }
+
+  // ROPS cab: 4 corner pillars, rear-sloped roof canopy, glazed cab panels, driver seat
+  const cabFloorY = 1.22, cabTopY = 2.52;
+  const cabW = 1.22, cabZ0 = 0.12, cabZ1 = 1.32;
+  const cabMidZ = (cabZ0 + cabZ1) / 2;
+  group.add(mesh(new THREE.BoxGeometry(cabW, 0.12, cabZ1 - cabZ0), chassisMat, 0, cabFloorY, cabMidZ));
+  for (const xs of [-1, 1]) {
+    for (const cz of [cabZ0 + 0.05, cabZ1 - 0.05]) {
+      group.add(mesh(new THREE.BoxGeometry(0.07, cabTopY - cabFloorY, 0.07), chassisMat,
+        xs * (cabW / 2 - 0.04), (cabFloorY + cabTopY) / 2, cz));
+    }
+  }
+  // Cab roof canopy + amber roof work beacon
+  group.add(mesh(new THREE.BoxGeometry(cabW + 0.24, 0.14, cabZ1 - cabZ0 + 0.26), roofMat,
+    0, cabTopY + 0.07, cabMidZ));
+  group.add(mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.14, 8),
+    new THREE.MeshLambertMaterial({ color: 0xe69524 }), 0, cabTopY + 0.21, cabZ0 + 0.2));
+  // Front & side cab glass (inset cleanly inside pillars)
+  group.add(mesh(new THREE.BoxGeometry(cabW - 0.16, 0.92, 0.03), glassMat, 0, cabFloorY + 0.68, cabZ0 + 0.06));
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.03, 0.88, cabZ1 - cabZ0 - 0.22), glassMat,
+      xs * (cabW / 2 - 0.06), cabFloorY + 0.68, cabMidZ));
+  }
+  // Rear three-point hitch arms
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.08, 0.10, 0.65), metalMat, xs * 0.34, 0.62, 1.56));
+  }
+  group.add(mesh(new THREE.BoxGeometry(0.76, 0.08, 0.08), metalMat, 0, 0.62, 1.86));
+
+  // Huge rear agricultural tires (r = 0.72) & smaller front tires (r = 0.42)
+  for (const xs of [-1, 1]) {
+    addWheel(group, xs * 0.92, 0.72, 0.85, 0.72, 0.40, pal.rim, 14);
+    addWheel(group, xs * 0.76, 0.42, -1.15, 0.42, 0.24, pal.rim, 10);
+  }
+
+  // Slight deterministic variance keeps multiple tractors distinct
+  void rng();
+
+  return {
+    group,
+    colliders: [
+      { type: 'box', center: [0, 0.10, 0.86], half: [1.12, 1.75, 0.86], yaw: 0 },
+      { type: 'box', center: [0, -0.72, 1.92], half: [0.74, 0.72, 0.72], yaw: 0 },
+    ],
+    topHeight: cabTopY + 0.14,
+  };
+}
+
+// --- 9. tracked excavator / digger --------------------------------------------
+
+export function createExcavator(seed = 1, _opts = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const bodyPalettes = [0xd69b22, 0xc97b1e, 0xd4a428, 0xb86d1f];
+  const yellowMat = new THREE.MeshLambertMaterial({ color: bodyPalettes[Math.abs(seed) % bodyPalettes.length] });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x26292e });
+  const steelMat = new THREE.MeshLambertMaterial({ color: 0x4b5158 });
+  const chromeMat = new THREE.MeshLambertMaterial({ color: 0xc8ced4 });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x1d2d3b });
+  const stripeMat = new THREE.MeshLambertMaterial({ color: 0x1e2024 });
+
+  // Twin crawler tracks (left/right) with rounded front idler + rear sprocket
+  const trackLen = 3.2, trackH = 0.64, trackW = 0.48, trackSpan = 0.94;
+  for (const xs of [-1, 1]) {
+    const tx = xs * trackSpan;
+    group.add(mesh(new THREE.BoxGeometry(trackW, trackH, trackLen - trackH), darkMat, tx, trackH / 2, 0));
+    for (const zs of [-1, 1]) {
+      const drum = mesh(
+        new THREE.CylinderGeometry(trackH / 2, trackH / 2, trackW, 12),
+        darkMat, tx, trackH / 2, zs * (trackLen / 2 - trackH / 2),
+      );
+      drum.rotation.z = Math.PI / 2;
+      group.add(drum);
+      const hub = mesh(
+        new THREE.CylinderGeometry(trackH * 0.26, trackH * 0.26, trackW + 0.04, 8),
+        steelMat, tx, trackH / 2, zs * (trackLen / 2 - trackH / 2),
+      );
+      hub.rotation.z = Math.PI / 2;
+      group.add(hub);
+    }
+    // Track shoe plates along top and bottom
+    group.add(mesh(new THREE.BoxGeometry(trackW + 0.04, 0.06, trackLen - 0.55), steelMat, tx, trackH - 0.01, 0));
+  }
+  // Undercarriage H-frame + slew ring turntable
+  group.add(mesh(new THREE.BoxGeometry(trackSpan * 2 - 0.2, 0.26, 1.35), darkMat, 0, 0.52, 0));
+  group.add(mesh(new THREE.CylinderGeometry(0.76, 0.80, 0.28, 16), darkMat, 0, 0.78, 0));
+
+  // Upper rotating house (engine bay + counterweight + offset operator cab)
+  const deckY = 0.92;
+  // Main engine house + sculpted rear counterweight
+  group.add(mesh(new THREE.BoxGeometry(2.15, 0.92, 2.55), yellowMat, 0, deckY + 0.46, 0.22));
+  const counterwt = mesh(new THREE.CylinderGeometry(1.06, 1.06, 0.88, 16, 1, false, -Math.PI / 2, Math.PI),
+    yellowMat, 0, deckY + 0.45, 1.38);
+  counterwt.rotation.y = Math.PI / 2;
+  group.add(counterwt);
+  // Dark rear hazard band + engine louver top deck
+  group.add(mesh(new THREE.BoxGeometry(1.80, 0.22, 0.06), stripeMat, 0, deckY + 0.34, 2.42));
+  group.add(mesh(new THREE.BoxGeometry(1.42, 0.08, 1.45), darkMat, 0.22, deckY + 0.96, 0.65));
+  // Exhaust pipe
+  group.add(mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.58, 8), darkMat, 0.65, deckY + 1.22, 0.88));
+
+  // Offset glass operator cab on the left (-X) side
+  const cabX = -0.52, cabZ = -0.35, cabW = 0.96, cabH = 1.42, cabL = 1.45;
+  group.add(mesh(new THREE.BoxGeometry(cabW, cabH, cabL), yellowMat, cabX, deckY + cabH / 2 + 0.14, cabZ));
+  // Panoramic front, side, and rear glazing proud of cab shell (no Z-fighting)
+  group.add(mesh(new THREE.BoxGeometry(cabW - 0.14, cabH * 0.72, 0.03), glassMat,
+    cabX, deckY + cabH * 0.58 + 0.14, cabZ - cabL / 2 - 0.014));
+  group.add(mesh(new THREE.BoxGeometry(0.03, cabH * 0.66, cabL * 0.72), glassMat,
+    cabX - cabW / 2 - 0.014, deckY + cabH * 0.58 + 0.14, cabZ));
+  group.add(mesh(new THREE.BoxGeometry(0.03, cabH * 0.66, cabL * 0.55), glassMat,
+    cabX + cabW / 2 + 0.014, deckY + cabH * 0.58 + 0.14, cabZ - 0.12));
+  // Cab roof cap + beacon
+  group.add(mesh(new THREE.BoxGeometry(cabW + 0.08, 0.09, cabL + 0.08), darkMat,
+    cabX, deckY + cabH + 0.19, cabZ));
+  group.add(mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.14, 8),
+    new THREE.MeshLambertMaterial({ color: 0xe69524 }), cabX, deckY + cabH + 0.30, cabZ + 0.25));
+
+  // Articulated digging boom + dipper stick + hydraulic cylinders + toothed bucket
+  const boomX = 0.28;
+  // Boom mount clevis
+  group.add(mesh(new THREE.BoxGeometry(0.42, 0.52, 0.55), darkMat, boomX, deckY + 0.68, -0.82));
+  // Main bent boom (extruded side profile so it has the real excavator elbow!)
+  const boomProfile = [
+    [-0.85, deckY + 0.60],
+    [-2.45, deckY + 2.55],
+    [-3.75, deckY + 2.38],
+    [-3.78, deckY + 2.12],
+    [-2.52, deckY + 2.14],
+    [-1.08, deckY + 0.38],
+  ];
+  group.add(mesh(extrudeSideProfile(boomProfile, 0.32, 0.02), yellowMat, boomX, 0, 0));
+
+  // Twin main lift hydraulic cylinders with chrome rods
+  for (const bx of [-0.14, 0.14]) {
+    const cyl = mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.10, 8), darkMat,
+      boomX + bx, deckY + 1.08, -1.48);
+    cyl.rotation.x = 0.68;
+    group.add(cyl);
+    const rod = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.85, 8), chromeMat,
+      boomX + bx, deckY + 1.62, -1.92);
+    rod.rotation.x = 0.68;
+    group.add(rod);
+  }
+
+  // Dipper stick angling downward from boom tip toward the ground
+  const stickProfile = [
+    [-3.55, deckY + 2.68],
+    [-3.85, deckY + 2.58],
+    [-4.55, deckY + 0.32],
+    [-4.32, deckY + 0.26],
+  ];
+  group.add(mesh(extrudeSideProfile(stickProfile, 0.24, 0.015), yellowMat, boomX, 0, 0));
+
+  // Crowd hydraulic cylinder along top of boom
+  const crowdCyl = mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.15, 8), darkMat,
+    boomX, deckY + 2.62, -2.75);
+  crowdCyl.rotation.x = Math.PI / 2 - 0.14;
+  group.add(crowdCyl);
+  const crowdRod = mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.55, 8), chromeMat,
+    boomX, deckY + 2.69, -3.38);
+  crowdRod.rotation.x = Math.PI / 2 - 0.14;
+  group.add(crowdRod);
+
+  // Curved steel excavator bucket + 4 digging teeth
+  const bucketProfile = [
+    [-4.45, deckY + 0.30],
+    [-4.85, deckY - 0.22],
+    [-4.65, deckY - 0.68],
+    [-3.95, deckY - 0.62],
+    [-3.92, deckY - 0.48],
+    [-4.48, deckY - 0.50],
+    [-4.56, deckY - 0.14],
+    [-4.26, deckY + 0.22],
+  ];
+  group.add(mesh(extrudeSideProfile(bucketProfile, 0.82, 0.015), steelMat, boomX, 0, 0));
+  for (let ti = 0; ti < 4; ti++) {
+    const tx = boomX - 0.30 + ti * 0.20;
+    const tooth = mesh(new THREE.BoxGeometry(0.07, 0.07, 0.22), darkMat, tx, deckY - 0.58, -3.86);
+    tooth.rotation.x = 0.15;
+    group.add(tooth);
+  }
+
+  void rng();
+
+  return {
+    group,
+    colliders: [
+      { type: 'box', center: [0, 0, 0.46], half: [1.22, 1.62, 0.46], yaw: 0 },
+      { type: 'box', center: [0, -0.25, 1.72], half: [1.14, 1.48, 0.84], yaw: 0 },
+      { type: 'box', center: [boomX, 2.75, 1.85], half: [0.46, 1.65, 1.45], yaw: 0 },
+    ],
+    topHeight: deckY + 2.68,
+  };
+}
+
+// --- 10. coastal / village shuttle bus ----------------------------------------
+
+export function createBus(seed = 1, _opts = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const w = 2.38, len = 8.4, clear = 0.36, topH = 2.92;
+
+  const liveries = [
+    { upper: 0xe6e0d2, lower: 0x386685, stripe: 0xc95e3a }, // coastal cream + marine blue
+    { upper: 0xe8e4da, lower: 0x9c3d32, stripe: 0xd49c36 }, // island red & cream
+    { upper: 0xdce4df, lower: 0x366b56, stripe: 0xe0a840 }, // valley green shuttle
+    { upper: 0xe4dfd4, lower: 0xc98a2e, stripe: 0x2f4356 }, // warm ochre coach
+  ];
+  const liv = liveries[Math.abs(seed) % liveries.length];
+  const upperMat = new THREE.MeshLambertMaterial({ color: liv.upper });
+  const lowerMat = new THREE.MeshLambertMaterial({ color: liv.lower });
+  const stripeMat = new THREE.MeshLambertMaterial({ color: liv.stripe });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x24282e });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x1b2b38 });
+
+  // Sculpted bus shell (extruded side profile with subtly raked front fascia)
+  const lowerProfile = [
+    [-len * 0.49, clear + 0.08],
+    [-len * 0.50, 1.44],
+    [ len * 0.49, 1.44],
+    [ len * 0.49, clear + 0.12],
+    [ len * 0.45, clear],
+    [-len * 0.46, clear],
+  ];
+  const upperProfile = [
+    [-len * 0.49, 1.44],
+    [-len * 0.45, topH - 0.10],
+    [-len * 0.38, topH],
+    [ len * 0.46, topH],
+    [ len * 0.49, topH - 0.12],
+    [ len * 0.49, 1.44],
+  ];
+  group.add(mesh(extrudeSideProfile(lowerProfile, w - 0.04, 0.04), lowerMat, 0, 0, 0));
+  group.add(mesh(extrudeSideProfile(upperProfile, w - 0.08, 0.04), upperMat, 0, 0, 0));
+
+  // Crisp accent livery stripe along lower beltline (proud of body, zero Z-fight)
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.024, 0.14, len - 0.36), stripeMat,
+      xs * (w / 2 + 0.008), 1.38, 0));
+  }
+
+  // Continuous side passenger window band + vertical mullions
+  const winY = 2.04, winH = 0.96, winLen = len - 1.15;
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.024, winH, winLen), glassMat,
+      xs * (w / 2 - 0.01 + 0.008), winY, 0.08));
+    for (let mi = -3; mi <= 3; mi++) {
+      group.add(mesh(new THREE.BoxGeometry(0.032, winH + 0.02, 0.08), darkMat,
+        xs * (w / 2 - 0.006 + 0.01), winY, 0.08 + mi * (winLen / 7)));
+    }
+  }
+  // Curbside (+X) front passenger entry door
+  group.add(mesh(new THREE.BoxGeometry(0.03, 1.98, 0.92), glassMat,
+    w / 2 + 0.006, 1.44, -len * 0.36));
+  group.add(mesh(new THREE.BoxGeometry(0.04, 2.00, 0.05), darkMat,
+    w / 2 + 0.012, 1.44, -len * 0.36));
+
+  // Panoramic sloped front windshield + glowing amber destination board + rear glass
+  const fGlass = mesh(new THREE.BoxGeometry(w - 0.24, 1.08, 0.03), glassMat,
+    0, 2.02, -len * 0.485);
+  fGlass.rotation.x = 0.14;
+  group.add(fGlass);
+  // Amber LED destination header board
+  group.add(mesh(new THREE.BoxGeometry(1.18, 0.22, 0.04), darkMat, 0, topH - 0.22, -len * 0.468));
+  group.add(mesh(new THREE.BoxGeometry(0.98, 0.10, 0.045),
+    new THREE.MeshLambertMaterial({ color: 0xeba934 }), 0, topH - 0.22, -len * 0.472));
+  // Rear window
+  group.add(mesh(new THREE.BoxGeometry(w - 0.34, 0.88, 0.03), glassMat, 0, 2.08, len * 0.495));
+
+  // Front & rear bumpers, radiator grille, headlights & taillights
+  for (const zs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(w + 0.04, 0.24, 0.14), darkMat, 0, clear + 0.14, zs * (len * 0.495 + 0.04)));
+  }
+  group.add(mesh(new THREE.BoxGeometry(1.15, 0.28, 0.04), darkMat, 0, clear + 0.56, -len * 0.495 - 0.015));
+  const headMat = new THREE.MeshLambertMaterial({ color: 0xfff6dd });
+  const tailMat = new THREE.MeshLambertMaterial({ color: 0xc92626 });
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.32, 0.16, 0.04), headMat, xs * 0.86, clear + 0.54, -len * 0.495 - 0.015));
+    group.add(mesh(new THREE.BoxGeometry(0.16, 0.42, 0.04), tailMat, xs * 0.96, clear + 0.72, len * 0.495 + 0.015));
+    // Extended bus wing mirror arm + housing
+    group.add(mesh(new THREE.BoxGeometry(0.22, 0.04, 0.04), darkMat, xs * (w / 2 + 0.10), 2.15, -len * 0.46));
+    group.add(mesh(new THREE.BoxGeometry(0.08, 0.34, 0.14), darkMat, xs * (w / 2 + 0.20), 2.04, -len * 0.48));
+  }
+
+  // Twin low-profile roof HVAC pods (cleanly above topH, zero Z-fighting)
+  const podMat = new THREE.MeshLambertMaterial({ color: 0xd0d4d8 });
+  for (const pz of [-1.25, 1.55]) {
+    group.add(mesh(new THREE.BoxGeometry(1.38, 0.24, 1.65), podMat, 0, topH + 0.13, pz));
+    group.add(mesh(new THREE.BoxGeometry(1.16, 0.05, 1.38), darkMat, 0, topH + 0.26, pz));
+  }
+
+  // 4 bus wheels (r = 0.46) with wheel arch trim
+  for (const wz of [-len * 0.30, len * 0.29]) {
+    for (const xs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.07, 0.14, 1.05), darkMat, xs * (w / 2 + 0.01), 0.92, wz));
+      addWheel(group, xs * (w / 2 - 0.08), 0.46, wz, 0.46, 0.28, 0xb8bec4, 0);
+    }
+  }
+
+  void rng();
+
+  return {
+    group,
+    colliders: [
+      { type: 'box', center: [0, 0, topH / 2 + 0.04], half: [w / 2, len / 2, topH / 2 + 0.04], yaw: 0 },
+    ],
+    topHeight: topH + 0.26,
   };
 }

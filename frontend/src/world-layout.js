@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
-  createRocks, createContainer, createCar, createGrassField,
+  createRocks, createContainer, createCar, createTractor, createExcavator, createBus,
+  createGrassField,
   createWaterTower, createBridge, createPipeTunnel, createStreetlight,
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
@@ -121,7 +122,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
         const span = top - bottom;
         z = span > 0.9 ? Math.max(bottom + 0.75, top - Math.min(0.45, (span - 0.9) * 0.45)) : top - 0.02;
         if (z - bottom > 0.12) {
-          // Weathered stone/concrete foundation filling tightly from the slab down past grade.
+          // Weathered stone/concrete foundation filling tightly from just below coping down past grade.
           const depth = z - bottom + 0.45;
           const bw = 2 * fp.hx * scale + 0.14;
           const bd = 2 * fp.hy * scale + 0.14;
@@ -129,18 +130,18 @@ export function buildWorldLayout(terrain = null, simRef = null) {
             new THREE.BoxGeometry(bw, depth, bd),
             PLINTH_MAT,
           );
-          plinth.position.set(px, z - depth / 2 + 0.02, -py);
+          plinth.position.set(px, z - depth / 2 - 0.06, -py);
           plinth.rotation.y = yaw;
           plinth.castShadow = true;
           plinth.receiveShadow = true;
           root.add(plinth);
-          // Subtle darker coping sill at top of foundation to break the slab edge
+          // Subtle darker coping sill capping the foundation without coplanar overlap
           const copingMat = new THREE.MeshLambertMaterial({ color: 0x6f6b64 });
           const coping = new THREE.Mesh(
-            new THREE.BoxGeometry(bw + 0.10, 0.12, bd + 0.10),
+            new THREE.BoxGeometry(bw + 0.10, 0.09, bd + 0.10),
             copingMat,
           );
-          coping.position.set(px, z - 0.04, -py);
+          coping.position.set(px, z - 0.05, -py);
           coping.rotation.y = yaw;
           coping.receiveShadow = true;
           root.add(coping);
@@ -659,18 +660,37 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // ==== power lines: poles face the run, wires hang between real anchors ====
 
   function powerRun(pts) {
+    let prevArmX = null, prevArmY = null;
     const poles = pts.map(([x, y], i) => {
       const pa = pts[Math.max(0, i - 1)];
       const pb = pts[Math.min(pts.length - 1, i + 1)];
-      // Crossarm perpendicular to the wire run.
-      const heading = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]);
-      return put(createPowerPole(700 + ((x * 7 + y * 13) | 0), {}), x, y, heading + Math.PI / 2);
+      // Crossarm perpendicular to the wire run; keep handedness consistent along the run
+      // so outer wires never twist/cross between poles.
+      let yaw = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]) + Math.PI / 2;
+      const ax = Math.cos(yaw), ay = Math.sin(yaw);
+      if (prevArmX !== null && (ax * prevArmX + ay * prevArmY) < 0) {
+        yaw += Math.PI;
+      }
+      prevArmX = Math.cos(yaw);
+      prevArmY = Math.sin(yaw);
+      return put(createPowerPole(700 + ((x * 7 + y * 13) | 0), { height: 10.5 }), x, y, yaw);
     });
     for (let i = 0; i < poles.length - 1; i++) {
-      for (let w = 0; w < 3; w++) {
+      // Connect all 3 primary top-arm insulators
+      for (let w = 0; w < poles[i].asset.wireAnchors.length; w++) {
         const pa = anchorWorld(poles[i], poles[i].asset.wireAnchors[w]);
         const pb = anchorWorld(poles[i + 1], poles[i + 1].asset.wireAnchors[w]);
-        const span = createWireSpan(pa, pb);
+        const span = createWireSpan(pa, pb, { sag: 0.65 });
+        root.add(span.group);
+        colliders.push(...span.colliders);
+      }
+      // Connect both secondary lower-arm neutral/service insulators too
+      const lowerA = poles[i].asset.lowerWireAnchors || [];
+      const lowerB = poles[i + 1].asset.lowerWireAnchors || [];
+      for (let w = 0; w < Math.min(lowerA.length, lowerB.length); w++) {
+        const pa = anchorWorld(poles[i], lowerA[w]);
+        const pb = anchorWorld(poles[i + 1], lowerB[w]);
+        const span = createWireSpan(pa, pb, { sag: 0.50 });
         root.add(span.group);
         colliders.push(...span.colliders);
       }
@@ -707,30 +727,33 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     }
 
     // Houses: 3-5 per village, alternating sides, varied setback + spacing
-    // so the street feels organic rather than grid-stamped.
+    // so the street feels organic while strictly avoiding overlapping footprints.
+    const placed = []; // { x, y, r } collision-free placement ledger
+    const fitsClear = (x, y, r) => placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r);
     const n = 3 + Math.floor(rng() * 3);
     const positions = [];
-    // Build t-positions with irregular spacing.
+    // Build t-positions with gentle jitter, guaranteed separated along the lane.
     const tStart = -0.42, tEnd = 0.42;
     for (let i = 0; i < n; i++) {
       const base = tStart + (i / Math.max(1, n - 1)) * (tEnd - tStart);
-      positions.push(base + range(rng, -0.06, 0.06));
+      positions.push(base + range(rng, -0.04, 0.04));
     }
 
     for (let i = 0; i < n; i++) {
       const t = positions[i];
-      // Alternate sides; last house may break the alternation for drama.
-      const side = (i % 2 === 0 ? 1 : -1) * (rng() < 0.15 ? -1 : 1);
-      // Varied setback: closer houses feel denser, farther ones more rural.
-      const setback = 6.0 + rng() * 3.5;
-      const [bx, by] = lanePt(t, side * setback);
+      // Strict side alternation keeps consecutive houses on opposite sides of the lane.
+      const side = i % 2 === 0 ? 1 : -1;
       const big = rng() < 0.25;
       // Door faces the lane: heading +π for side>0, heading for side<0.
       const houseYaw = side > 0 ? heading + Math.PI : heading;
-      const bldW = big ? 7.5 + rng() * 1.8 : 4.5 + rng() * 2.8;
-      const bldD = big ? 9 + rng() * 2.5 : 5 + rng() * 3.5;
+      const bldW = big ? 7.2 + rng() * 1.4 : 4.5 + rng() * 2.5;
+      const bldD = big ? 8.4 + rng() * 1.8 : 5.0 + rng() * 3.0;
       const wallH = big ? 3.5 : 2.8 + rng() * 0.6;
       const roofH = big ? 2.0 : 1.4 + rng() * 0.6;
+      // Setback always clears the 3.5m lane + parked-car shoulder (2.8m + 1.2m).
+      const setback = Math.max(6.2, bldD / 2 + 4.4) + rng() * 2.4;
+      const [bx, by] = lanePt(t, side * setback);
+      const bldR = Math.hypot(bldW / 2 + 0.5, bldD / 2 + 0.5);
       const fhs = footprintHeights(bx, by, houseYaw, 1, { hx: bldW / 2, hy: bldD / 2 });
       const loH = Math.min(...fhs), hiH = Math.max(...fhs);
       const fenceExtra = rng() * 2;
@@ -744,9 +767,10 @@ export function buildWorldLayout(terrain = null, simRef = null) {
           0.8 + rng() * 0.5,
         ]);
       }
-      // Never place a house in water or perched on a sheer cliff face.
-      if (loH < waterLevel + 0.25 || hiH - loH > 2.0) continue;
+      // Never place a house in water, perched on a cliff, or overlapping another structure.
+      if (loH < waterLevel + 0.25 || hiH - loH > 2.0 || !fitsClear(bx, by, bldR)) continue;
       putBuilding(seed + i, { w: bldW, d: bldD, wallH, roofH }, bx, by, houseYaw, 1);
+      placed.push({ x: bx, y: by, r: bldR });
 
       // Yard fence: front gate posts along the lane side, side fence closing
       // the yard so each property reads as an enclosed plot.
@@ -757,7 +781,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
         putFence(seed + 30 + i, { length: bldW + 2 + fenceExtra, height: 1.1 }, fx0, fy0, heading);
       }
       // One side fence (perpendicular to lane).
-      const sideLen = setback * 0.65 + sideExtra;
+      const sideLen = setback * 0.55 + sideExtra * 0.5;
       const [sfx, sfy] = lanePt(t - 0.5 * (bldW / laneL + 0.05), side * (setback - bldD / 2));
       if (groundH(sfx, sfy) >= waterLevel + 0.25) {
         putFence(seed + 60 + i, { length: sideLen, height: 1.1 }, sfx, sfy,
@@ -772,28 +796,36 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       }
     }
 
-    // Parked cars along the lane shoulder (1-2 cars, dry ground only).
+    // Parked vehicles along the lane shoulder (1-2 vehicles, dry & strictly clear of buildings).
     const carCnt = 1 + (rng() < 0.5 ? 1 : 0);
     for (let ci = 0; ci < carCnt; ci++) {
-      const [cx2, cy2] = lanePt(range(rng, -0.3, 0.3), (ci % 2 === 0 ? 1 : -1) * 2.8);
-      if (groundH(cx2, cy2) < waterLevel + 0.25) continue;
-      put(createCar(seed + 3 + ci), cx2, cy2, heading + range(rng, -0.2, 0.2), 1, 'tilt');
+      const tCar = range(rng, -0.3, 0.3);
+      const jitter = range(rng, -0.2, 0.2);
+      const [cx2, cy2] = lanePt(tCar, (ci % 2 === 0 ? 1 : -1) * 2.5);
+      if (groundH(cx2, cy2) < waterLevel + 0.25 || !fitsClear(cx2, cy2, 3.1)) continue;
+      put(createCar(seed + 3 + ci), cx2, cy2, heading + Math.PI / 2 + jitter, 1, 'tilt');
+      placed.push({ x: cx2, y: cy2, r: 3.1 });
     }
 
     // Optional bale cluster for a farm flavour.
     if (rng() < 0.45) {
-      const [bx2, by2] = lanePt(0.35, -(positions[0] > 0 ? 1 : -1) * (8 + rng() * 4));
-      if (groundH(bx2, by2) >= waterLevel + 0.3) {
+      const [bx2, by2] = lanePt(0.55, -(positions[0] > 0 ? 1 : -1) * (10 + rng() * 4));
+      if (groundH(bx2, by2) >= waterLevel + 0.3 && fitsClear(bx2, by2, 4.0)) {
         putBales(seed + 8, { count: 3 + Math.floor(rng() * 3) }, bx2, by2, heading + rng());
+        placed.push({ x: bx2, y: by2, r: 4.0 });
       }
     }
 
-    // Optional water tower.
+    // Optional water tower — sited beyond the last house along the lane.
     if (rng() < 0.4) {
       const twSide = rng() < 0.5 ? 1 : -1;
-      const [wx, wy] = lanePt(0.45, twSide * (10 + rng() * 4));
-      if (groundH(wx, wy) >= waterLevel + 0.35) {
-        put(createWaterTower(seed + 4, { height: 10 + rng() * 5, tankR: 2 + rng() }), wx, wy, 0, 1, 'pad');
+      const twH = 10 + rng() * 5;
+      const tankR = 2 + rng();
+      const [wx, wy] = lanePt(0.62, twSide * (11 + rng() * 3));
+      const twR = tankR + 2.2;
+      if (groundH(wx, wy) >= waterLevel + 0.35 && fitsClear(wx, wy, twR)) {
+        put(createWaterTower(seed + 4, { height: twH, tankR }), wx, wy, 0, 1, 'pad');
+        placed.push({ x: wx, y: wy, r: twR });
       }
     }
 
@@ -874,14 +906,14 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       base.stackH = 1 + levels;
     }
 
-    // One container dropped at the yard entrance at a slight angle (just
-    // arrived / waiting to be sorted).
-    const entrance = slot(rows - 0.3, cols - 0.5);
-    put(createContainer(seed + 50), entrance[0], entrance[1], yaw + range(rng, 0.22, 0.42), 1, 'tilt');
+    // One container dropped at the yard entrance at a slight angle — clearly
+    // separated past the last row so it never intersects the stacked grid.
+    const entrance = slot(rows + 0.22, 1.0);
+    put(createContainer(seed + 50), entrance[0], entrance[1], yaw + range(rng, 0.22, 0.38), 1, 'tilt');
 
-    // Perimeter chain-link fence: four runs around the yard.
-    const halfFx = (cols * colSpacing) / 2 + 2.0;
-    const halfFy = (rows * rowSpacing) / 2 + 3.5;
+    // Perimeter chain-link fence: four runs around the yard (enclosing entrance container).
+    const halfFx = (cols * colSpacing) / 2 + 2.5;
+    const halfFy = ((rows + 1) * rowSpacing) / 2 + 3.2;
     // Four corners in local depot frame.
     const corners = [
       [-halfFx, -halfFy], [halfFx, -halfFy],
@@ -940,15 +972,20 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // West house (whitewash + terracotta): doorway faces EAST toward the village street.
   putBuilding(8, { w: 6.2, d: 8.0, wallH: 3.1, roofH: 1.7 }, S[0] - 11.5, S[1] + 8.5, -Math.PI / 2);
   // East workshop/cottage (limestone + dark slate): doorway faces WEST toward the yard.
-  putBuilding(14, { w: 5.4, d: 6.8, wallH: 2.85, roofH: 1.55 }, S[0] + 11.5, S[1] + 7.5, Math.PI / 2);
+  putBuilding(14, { w: 5.4, d: 6.8, wallH: 2.85, roofH: 1.55 }, S[0] + 12.2, S[1] + 5.5, Math.PI / 2);
   // North fly-through barn (ochre + terracotta): set east of the NW road bend so both doors are clear.
-  putBuilding(15, { w: 8.0, d: 9.2, wallH: 3.5, roofH: 1.9, backDoor: true }, S[0] + 3.5, S[1] + 16.0, Math.PI);
-  put(createContainer(3), S[0] + 14, S[1] - 4.5, 0.12, 1, 'tilt');
-  put(createContainer(4), S[0] + 14, S[1] - 9.0, 0.08, 1, 'tilt');
+  putBuilding(15, { w: 8.0, d: 9.2, wallH: 3.5, roofH: 1.9, backDoor: true }, S[0] + 2.5, S[1] + 17.5, Math.PI);
+  // Pair of shipping containers sited side-by-side with a clean 1.1m aisle (well clear of boathouse).
+  put(createContainer(3), S[0] + 12.0, S[1] - 5.2, 0.08, 1, 'tilt');
+  put(createContainer(4), S[0] + 15.6, S[1] - 5.2, -0.04, 1, 'tilt');
   put(createWaterTower(9), S[0] - 16, S[1] + 19, 0, 1, 'pad');
-  // Parked cars cleanly off the road and clear of power poles & building entrances.
+  // Parked vehicles cleanly off the road and clear of power poles & building entrances.
   put(createCar(5), S[0] - 5.5, S[1] + 2.5, 0.04, 1, 'tilt');
-  put(createCar(21), S[0] + 9.2, S[1] - 0.5, -1.5, 1, 'tilt');
+  put(createCar(21), S[0] + 8.6, S[1] - 0.5, -1.5, 1, 'tilt');
+  // Coastal shuttle bus parked at the village west pullover (clear of lane, yard fence & buildings).
+  put(createBus(101), S[0] - 11.5, S[1] - 6.8, -1.52, 1, 'tilt');
+  // Tracked digger working beside the yard containers (clear of road, containers & boathouse).
+  put(createExcavator(301), S[0] + 19.8, S[1] + 1.0, 2.35, 1, 'tilt');
   // Small yard props giving scale & speed cues at pilot height.
   put(createBarrels(71, { count: 3 }), S[0] + 8.5, S[1] + 12.0, 0.4);
   put(createPallets(72, { stack: 3 }), S[0] + 11.0, S[1] + 1.5, 0.15);
@@ -1113,6 +1150,10 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // Hay bales kept cleanly inside the pasture meadows (off the south & SW roads).
   const southBales = [[-22, -32, 0.0], [-4, -39, 0.25], [28, -44, 0.4], [40, -48, 0.6]];
   southBales.forEach(([bx, by, byaw], i) => putBales(1600 + i, { count: 5 }, bx, by, byaw));
+  // Agricultural tractors working the pastures and orchard (cleanly inside pasture fences).
+  put(createTractor(201), -14, -34.5, 0.55, 1, 'tilt');
+  put(createTractor(202), -72, -78, 0.20, 1, 'tilt');
+  put(createTractor(203), 86, 108, -0.8, 1, 'tilt');
   putFence(1650, { length: 30 }, -24, -24, -0.2);
   putFence(1651, { length: 26 }, -20, -52, -0.2);
   for (let i = 0; i < 5; i++) {
@@ -1132,6 +1173,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // --- industry ----------------------------------------------------------------
   depot(2000, 110, 24, 0.05, 4);
+  put(createExcavator(302), 92, 18, 0.75, 1, 'tilt');
   depot(5000, -150, -150, 0.0, 3);
   put(createWaterTower(5020, { height: 16, tankR: 3.2 }), -138, -156, 0, 1, 'pad');
   put(createPipeTunnel(4410, { radius: 1.5, length: 8 }), 68, 94, 1.2);
@@ -1156,9 +1198,10 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     putRocks(4650 + i, { count: 3, maxR: 1.2 }, 160 + u * 30, 160 - i * 14);
   }
 
-  // Cars parked along the ring road.
-  const carSpots = [[-40, 130, 1.6], [60, 166, 0.1], [148, 100, -0.9], [12, -140, 0.4], [-120, -100, 2.2], [90, -40, 1.0]];
+  // Vehicles parked along the ring road (kept clear of hamlet footprints).
+  const carSpots = [[-35, 92, 1.3], [60, 166, 0.1], [156, 112, -0.7], [12, -140, 0.4], [-120, -100, 2.2], [90, -40, 1.0]];
   carSpots.forEach(([cx, cy, cyaw], i) => put(createCar(4900 + i), cx, cy, cyaw, 1, 'tilt'));
+  put(createBus(102), 52, 169, Math.PI / 2 + 0.04, 1, 'tilt');
 
   // Grass everywhere there's a hamlet-less gap (cheap: instanced, no colliders).
   for (let i = 0; i < 6; i++) {
@@ -1204,10 +1247,82 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     return surface;
   });
 
+  // Fast O(1) spatial grass exclusion predicate shared with the dynamic plush
+  // grass carpet in renderer-terrain-sun.js so grass blankets all meadows &
+  // verges without ever poking through roads, lanes, buildings, or water.
+  const GRASS_CELL = 16;
+  const roadGrid = new Map();
+  const addRoadCell = (item) => {
+    const r = Math.sqrt(item.clearance) + 1.0;
+    const x0 = Math.floor((item.px - r) / GRASS_CELL);
+    const x1 = Math.floor((item.px + r) / GRASS_CELL);
+    const y0 = Math.floor((item.py - r) / GRASS_CELL);
+    const y1 = Math.floor((item.py + r) / GRASS_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const k = `${cx},${cy}`;
+        let list = roadGrid.get(k);
+        if (!list) { list = []; roadGrid.set(k, list); }
+        list.push(item);
+      }
+    }
+  };
+  for (const rs of roadSamples) addRoadCell(rs);
+
+  const solidGrid = new Map();
+  for (const col of colliders) {
+    if (col.type !== 'box') continue;
+    const [cx, cy] = col.center;
+    const [hx, hy] = col.half;
+    if (hx < 0.7 && hy < 0.7) continue;
+    const yaw = col.yaw || 0;
+    const ca = Math.abs(Math.cos(yaw)), sa = Math.abs(Math.sin(yaw));
+    const ex = hx * ca + hy * sa + 0.55;
+    const ey = hx * sa + hy * ca + 0.55;
+    const box = { minX: cx - ex, maxX: cx + ex, minY: cy - ey, maxY: cy + ey };
+    const x0 = Math.floor(box.minX / GRASS_CELL);
+    const x1 = Math.floor(box.maxX / GRASS_CELL);
+    const y0 = Math.floor(box.minY / GRASS_CELL);
+    const y1 = Math.floor(box.maxY / GRASS_CELL);
+    for (let gx = x0; gx <= x1; gx++) {
+      for (let gy = y0; gy <= y1; gy++) {
+        const k = `${gx},${gy}`;
+        let list = solidGrid.get(k);
+        if (!list) { list = []; solidGrid.set(k, list); }
+        list.push(box);
+      }
+    }
+  }
+
+  function acceptGrass(x, y) {
+    if (Math.max(Math.abs(x), Math.abs(y)) < 6.0) return false;
+    const h = groundH(x, y);
+    if (h < waterLevel + 0.35 || h > 36) return false;
+    if (terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2.2) ** 2)) return false;
+    const k = `${Math.floor(x / GRASS_CELL)},${Math.floor(y / GRASS_CELL)}`;
+    const rList = roadGrid.get(k);
+    if (rList) {
+      for (let i = 0; i < rList.length; i++) {
+        const r = rList[i];
+        const dx = x - r.px, dy = y - r.py;
+        if (dx * dx + dy * dy < r.clearance) return false;
+      }
+    }
+    const sList = solidGrid.get(k);
+    if (sList) {
+      for (let i = 0; i < sList.length; i++) {
+        const b = sList[i];
+        if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) return false;
+      }
+    }
+    return true;
+  }
+
   return {
     group: mergeStaticMeshes(root, { cellSize: 64 }),
     colliders,
     inlandLakes,
+    acceptGrass,
     // River geometry for physics registration (WASM add_river_segments) and
     // minimap display. riverSegments is an array of OBB descriptors matching
     // RiverSegment in rust/src/world.rs.

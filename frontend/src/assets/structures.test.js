@@ -11,7 +11,10 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createBuilding, createContainer, createCar } from './structures.js';
+import {
+  createBuilding, createContainer, createCar,
+  createTractor, createExcavator, createBus,
+} from './structures.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -300,4 +303,31 @@ describe('createCar', () => {
       for (const h of c.half) expect(h).toBeGreaterThan(0);
     }
   });
+});
+
+// ---------------------------------------------------------------------------
+// Additional vehicle models: createTractor, createExcavator, createBus
+// ---------------------------------------------------------------------------
+
+describe('additional vehicle generators', () => {
+  for (const [name, fn] of [
+    ['createTractor', createTractor],
+    ['createExcavator', createExcavator],
+    ['createBus', createBus],
+  ]) {
+    it(`${name} returns valid { group, colliders, topHeight } with finite positive colliders`, () => {
+      const a = fn(1);
+      const b = fn(1);
+      expect(isGroup(a.group)).toBe(true);
+      expect(a.group.children.length).toBeGreaterThan(8);
+      expect(a.colliders.length).toBeGreaterThanOrEqual(1);
+      expect(a.topHeight).toBeGreaterThan(2.0);
+      expect(allFinite(a.colliders)).toBe(true);
+      expect(a.colliders).toEqual(b.colliders);
+      for (const c of a.colliders) {
+        expect(c.type).toBe('box');
+        for (const h of c.half) expect(h).toBeGreaterThan(0);
+      }
+    });
+  }
 });

@@ -321,17 +321,19 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, skipD);
 
   // ------ internal ridge beam running full depth --------------------------
-  const ridgeY = wallH + roofH * 0.5;
-  const ridgeGeo = new THREE.BoxGeometry(t * 0.8, t * 0.8, d);
+  // When roofH === 0 (flat roof), tuck the beam cleanly below the roof slab so
+  // it never intersects or Z-fights the flat roof top surface.
+  const ridgeY = roofH > 0 ? wallH + roofH * 0.5 : wallH - t * 0.42;
+  const ridgeGeo = new THREE.BoxGeometry(t * 0.8, t * 0.8, d - t - 0.04);
   group.add(mesh(ridgeGeo, matConcreteRoof, 0, ridgeY, 0));
   colliders.push(cap(0, ridgeY, 0, t * 0.4, t * 0.4, d / 2));
 
-  // ------ fascia beams at wall top (east and west) ------------------------
+  // ------ parapet fascia beams on roof perimeter (sit ON TOP of roof slab, no Z-fighting)
   const fasciaH = 0.35;
   for (const xs of [-1, 1]) {
     group.add(mesh(
-      new THREE.BoxGeometry(t * 0.6, fasciaH, d),
-      matConcreteWall, xs * (w / 2 - t / 2), wallH + fasciaH / 2, 0,
+      new THREE.BoxGeometry(t * 0.6, fasciaH, d - 0.04),
+      matConcreteWall, xs * (w / 2 - t * 0.32), wallH + t + fasciaH / 2 + 0.004, 0,
     ));
     colliders.push(cap(xs * (w / 2 - t / 2), wallH + fasciaH / 2, 0, t * 0.3, fasciaH / 2, d / 2));
   }
@@ -352,16 +354,15 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
     }
   }
 
-  // ------ wall cladding seam strips — horizontal bands at mid-height ------
+  // ------ wall cladding seam strips — proud exterior bands (no Z-fighting) ------
   const cladMat = new THREE.MeshLambertMaterial({ color: 0x8a8882, flatShading: true });
   const cladBands = 2;
   for (let cb = 0; cb < cladBands; cb++) {
     const cy = wallH * ((cb + 1) / (cladBands + 1));
-    // Front and back walls (simple horizontal stripe)
     for (const zs of [-1, 1]) {
       group.add(mesh(
-        new THREE.BoxGeometry(w, 0.12, t + 0.02),
-        cladMat, 0, cy, zs * d / 2,
+        new THREE.BoxGeometry(w - 0.04, 0.12, 0.03),
+        cladMat, 0, cy, zs * (d / 2 + t / 2 + 0.015),
       ));
     }
   }
@@ -550,27 +551,27 @@ function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, sk
   }
   if (x2 > x1 + 0.1) {
     const sW = x2 - x1;
-    const sLen = z3 - z2;
+    const sLen = Math.max(0.05, z3 - z2 - 0.008);
     group.add(mesh(new THREE.BoxGeometry(sW, t, sLen), matConcreteRoof, (x1 + x2) / 2, roofY, (z2 + z3) / 2));
-    colliders.push(cap((x1 + x2) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, sLen / 2));
+    colliders.push(cap((x1 + x2) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, (z3 - z2) / 2));
   }
   if (x4 > x3 + 0.1) {
     const sW = x4 - x3;
-    const sLen = z3 - z2;
+    const sLen = Math.max(0.05, z3 - z2 - 0.008);
     group.add(mesh(new THREE.BoxGeometry(sW, t, sLen), matConcreteRoof, (x3 + x4) / 2, roofY, (z2 + z3) / 2));
-    colliders.push(cap((x3 + x4) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, sLen / 2));
+    colliders.push(cap((x3 + x4) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, (z3 - z2) / 2));
   }
 
-  // Corrugation ribs — wider and more prominent
+  // Corrugation ribs — tucked cleanly between east/west parapets and above roof top
   const ribCount = Math.floor(d / 1.8);
   const ribStep  = d / ribCount;
   const ribH     = 0.08;
-  for (let i = 0; i <= ribCount; i++) {
+  for (let i = 1; i < ribCount; i++) {
     const rz2 = -d / 2 + i * ribStep;
     if (rz2 > rz - skipD / 2 - 0.2 && rz2 < rz + skipD / 2 + 0.2) continue;
     group.add(mesh(
-      new THREE.BoxGeometry(w, ribH, 0.14),
-      matConcreteRoof, 0, wallH + t + ribH / 2, rz2,
+      new THREE.BoxGeometry(w - t * 1.4, ribH, 0.14),
+      matConcreteRoof, 0, wallH + t + ribH / 2 + 0.004, rz2,
     ));
   }
 

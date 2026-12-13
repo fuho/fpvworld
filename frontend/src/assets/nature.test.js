@@ -201,4 +201,14 @@ describe('createHayBales', () => {
       }
     });
   });
+
+  it('wraps baling twine tori around the horizontal bale axis via rotation.y (not rotation.z)', () => {
+    const { group } = createHayBales(5, { count: 3 });
+    const tori = group.children.filter((c) => c.geometry?.type === 'TorusGeometry');
+    expect(tori.length).toBeGreaterThanOrEqual(6);
+    for (const t of tori) {
+      expect(t.rotation.z).toBeCloseTo(0, 5);
+      expect(Math.abs(t.rotation.y)).toBeGreaterThan(0.5);
+    }
+  });
 });

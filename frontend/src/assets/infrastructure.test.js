@@ -416,3 +416,38 @@ describe('createStreetlight', () => {
     expect(colliders[1].radius).toBeCloseTo(0.08, 8);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regression guards: torus orientations & lower crossarm wire anchors
+// ---------------------------------------------------------------------------
+
+describe('torus orientation and pole wiring regressions', () => {
+  it('createWaterTower handrail torus lies horizontally around the vertical tank', () => {
+    const { group } = createWaterTower(9);
+    const tori = group.children.filter((c) => c.geometry?.type === 'TorusGeometry');
+    expect(tori.length).toBeGreaterThanOrEqual(1);
+    for (const t of tori) {
+      expect(Math.abs(t.rotation.x)).toBeCloseTo(Math.PI / 2, 5);
+    }
+  });
+
+  it('createPipeTunnel reinforcing ribs wrap around the Z-axis pipe (rotation.x === 0)', () => {
+    const { group } = createPipeTunnel(1);
+    const tori = group.children.filter((c) => c.geometry?.type === 'TorusGeometry');
+    expect(tori.length).toBeGreaterThanOrEqual(2);
+    for (const t of tori) {
+      expect(t.rotation.x).toBeCloseTo(0, 5);
+    }
+  });
+
+  it('createPowerPole exposes 2 finite lowerWireAnchors below primary wireAnchors', () => {
+    const { wireAnchors, lowerWireAnchors } = createPowerPole(700);
+    expect(Array.isArray(lowerWireAnchors)).toBe(true);
+    expect(lowerWireAnchors).toHaveLength(2);
+    for (const a of lowerWireAnchors) {
+      expect(a).toHaveLength(3);
+      expect(noNaN(a)).toBe(true);
+      expect(a[1]).toBeLessThan(wireAnchors[0][1]);
+    }
+  });
+});

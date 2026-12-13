@@ -298,23 +298,26 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
 
 // --- 9. grass tufts (instanced, no colliders) -----------------------------------
 
-// A single instanced draw per patch. Tapered blades share a dark root
-// and bend away from the centre of the clump toward their sunlit tips.
-export function createGrassField(seed = 1, {
-  count = 800, radius = 40, groundAt = () => 0, accept = () => true,
-} = {}) {
+// Build a fuller, plush multi-blade grass tuft geometry with grounded dark root
+// AO and softly arching sunlit tips. Shared by static patches and the dynamic
+// low-altitude plush turf carpet.
+export function buildLushGrassGeometry(seed = 1, { blades = 12, heightScale = 1.0, spread = 0.22 } = {}) {
   const rng = makeRng(seed);
   const pos = [], colors = [], indices = [];
-  for (let i = 0; i < 10; i++) {
-    const a = i * 2.4, x = Math.cos(a), z = Math.sin(a);
-    const h = range(rng, 0.16, 0.36), r = range(rng, 0, 0.13);
+  for (let i = 0; i < blades; i++) {
+    const a = i * 2.39996 + range(rng, -0.18, 0.18);
+    const x = Math.cos(a), z = Math.sin(a);
+    const h = range(rng, 0.15, 0.34) * heightScale;
+    const r = range(rng, 0.01, spread);
+    const wBase = range(rng, 0.024, 0.036);
+    const bend = range(rng, 0.09, 0.19);
     const blade = (d, y, w, light) => {
       pos.push(x * d - z * w, y, z * d + x * w);
-      colors.push(light, light, light * 0.8);
+      colors.push(light * 0.96, light, light * 0.78);
     };
-    for (const sign of [-1, 1]) blade(r, -0.035, sign * 0.023, 0.24);
-    for (const sign of [-1, 1]) blade(r + 0.03, h * 0.64, sign * 0.013, 0.77);
-    blade(r + 0.14, h, 0, 1.4);
+    for (const sign of [-1, 1]) blade(r, -0.04, sign * wBase, 0.26);
+    for (const sign of [-1, 1]) blade(r + bend * 0.38, h * 0.58, sign * (wBase * 0.58), 0.78);
+    blade(r + bend, h, 0, 1.32);
     const j = i * 5;
     indices.push(j, j + 1, j + 2, j + 2, j + 1, j + 3, j + 2, j + 3, j + 4);
   }
@@ -323,18 +326,28 @@ export function createGrassField(seed = 1, {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  return geo;
+}
+
+// A single instanced draw per patch. Tapered blades share a dark root
+// and bend away from the centre of the clump toward their sunlit tips.
+export function createGrassField(seed = 1, {
+  count = 800, radius = 40, groundAt = () => 0, accept = () => true,
+} = {}) {
+  const rng = makeRng(seed);
+  const geo = buildLushGrassGeometry(seed);
   const grass = new THREE.InstancedMesh(geo,
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), count);
   const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  const palette = [0x6d8935, 0x7d9940, 0x486c35, 0x99a556, 0x718936].map(c => new THREE.Color(c));
+  const palette = [0x658734, 0x76963d, 0x4b7034, 0x8ea04f, 0x5d8233, 0x7d9842].map(c => new THREE.Color(c));
   let placed = 0;
   for (let i = 0; i < count; i++) {
     const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * radius;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!accept(x, -z)) continue;
     rotation.setFromAxisAngle(up, rng() * Math.PI * 2);
-    const scale = range(rng, 0.6, 1.5);
+    const scale = range(rng, 0.65, 1.45);
     matrix.compose(new THREE.Vector3(x, groundAt(x, -z), z), rotation, new THREE.Vector3(scale, scale, scale));
     grass.setMatrixAt(placed, matrix);
     grass.setColorAt(placed++, palette[Math.floor(rng() * palette.length)]);
@@ -366,55 +379,60 @@ export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
     const x = i * 3.2 + range(rng, -0.6, 0.6);
     const z = range(rng, -1.5, 1.5);
     const g = gAt(x, -z);
+    const yaw = range(rng, -0.4, 0.4);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
 
-    // Bale body — more cylinder segments for rounder silhouette
+    // Bale body — cylinder laid on its side along local X, then rotated by yaw around Y.
+    // Note: in Three.js, rotating local (dx, 0, 0) by +yaw around Y moves it to (dx*cos(yaw), 0, -dx*sin(yaw)).
     const hayColor = hayColors[Math.floor(rng() * hayColors.length)];
     const hayMat = new THREE.MeshLambertMaterial({ color: hayColor });
     const bale = mesh(new THREE.CylinderGeometry(r, r, w, 18), hayMat, x, g + r, z);
+    bale.rotation.order = 'YXZ';
+    bale.rotation.y = yaw;
     bale.rotation.z = Math.PI / 2;
-    bale.rotation.y = range(rng, -0.4, 0.4);
     group.add(bale);
 
-    // Baling twine rings — 3–4 bands around the circumference
+    // Baling twine rings — TorusGeometry lies in XY (normal along Z); rotating around Y
+    // by (yaw + PI/2) wraps each ring cleanly around the bale's rotated cylinder axis.
     const twineCount = 2 + Math.floor(rng() * 3);
     const twineMat = new THREE.MeshLambertMaterial({
       color: bindColors[Math.floor(rng() * bindColors.length)],
     });
     for (let t = 0; t < twineCount; t++) {
-      const tOff = ((t + 0.5) / twineCount - 0.5) * w * 0.85;
+      const tOff = ((t + 0.5) / twineCount - 0.5) * w * 0.82;
       const twine = mesh(
-        new THREE.TorusGeometry(r + 0.015, 0.025, 5, 18),
+        new THREE.TorusGeometry(r + 0.012, 0.022, 6, 18),
         twineMat,
-        x + tOff * Math.cos(bale.rotation.y),  // approximate — laid flat
+        x + tOff * cy,
         g + r,
-        z + tOff * Math.sin(bale.rotation.y),
+        z - tOff * sy,
       );
-      twine.rotation.z = Math.PI / 2;
-      twine.rotation.y = bale.rotation.y;
+      twine.rotation.y = yaw + Math.PI / 2;
       group.add(twine);
     }
 
-    // Cap discs on each flat end — slightly darker than the body
+    // Cap discs on each flat end — offset slightly proud (w/2 + 0.008) to prevent Z-fighting
+    // and facing outward along ±local X.
     const capMat = new THREE.MeshLambertMaterial({
       color: new THREE.Color(hayColor).multiplyScalar(0.82),
     });
     for (const side of [-1, 1]) {
+      const dist = side * (w / 2 + 0.008);
       const cap = mesh(
-        new THREE.CircleGeometry(r * 0.97, 18),
+        new THREE.CircleGeometry(r * 0.95, 18),
         capMat,
-        x + side * (w / 2) * Math.cos(bale.rotation.y),
+        x + dist * cy,
         g + r,
-        z + side * (w / 2) * Math.sin(bale.rotation.y),
+        z - dist * sy,
       );
-      // Align cap face outward — the bale is rotated so the flat ends face along x
-      cap.rotation.y = bale.rotation.y + Math.PI / 2;
+      cap.rotation.y = yaw + side * (Math.PI / 2);
       group.add(cap);
     }
 
     colliders.push({
       type: 'capsule',
-      a: threeToPhys(x - w / 2, g + r, z),
-      b: threeToPhys(x + w / 2, g + r, z),
+      a: threeToPhys(x - (w / 2) * cy, g + r, z + (w / 2) * sy),
+      b: threeToPhys(x + (w / 2) * cy, g + r, z - (w / 2) * sy),
       radius: r,
     });
   }

@@ -118,14 +118,16 @@ function addRustStreaks(group, rng, count, xRange, yBase, yTop, z, rustColor) {
   }
 }
 
-// Bolt-head detail — a ring of small cylinder studs at a given radius and y.
+// Bolt-head detail — a ring of small cylinder studs radially around a vertical Y-axis cylinder.
 function addBoltRing(group, mat, count, radius, y, z = 0, boltR = 0.025, boltH = 0.04) {
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2;
     const bx = Math.cos(a) * radius;
     const bz = Math.sin(a) * radius + z;
     const bolt = mesh(new THREE.CylinderGeometry(boltR, boltR, boltH, 5), mat, bx, y, bz);
-    bolt.rotation.x = Math.PI / 2; // face outward
+    bolt.rotation.order = 'YXZ';
+    bolt.rotation.y = -a;
+    bolt.rotation.z = Math.PI / 2; // point cylinder axis radially outward
     group.add(bolt);
   }
 }
@@ -154,18 +156,18 @@ export function createPowerPole(seed = 1, { height = 9 } = {}) {
   const arm2Y = armY - 1.1;
   group.add(mesh(new THREE.BoxGeometry(arm2W, 0.10, 0.10), MAT.wood, 0, arm2Y, 0));
 
-  // Support braces from pole to cross-arm ends (both arms)
+  // Support braces angled cleanly from the pole shaft up to the cross-arm ends
   const braceMat = new THREE.MeshLambertMaterial({ color: 0x7a5c35 });
   for (const xs of [-1, 1]) {
     // Primary arm brace
-    const brace = mesh(new THREE.BoxGeometry(0.06, 0.4, 0.06), braceMat,
-      xs * armW * 0.25, armY - 0.2, 0);
-    brace.rotation.z = xs * 0.45;
+    const brace = mesh(new THREE.BoxGeometry(0.06, 0.56, 0.06), braceMat,
+      xs * armW * 0.20, armY - 0.22, 0);
+    brace.rotation.z = -xs * 0.72;
     group.add(brace);
     // Secondary arm brace
-    const brace2 = mesh(new THREE.BoxGeometry(0.05, 0.32, 0.05), braceMat,
-      xs * arm2W * 0.25, arm2Y - 0.16, 0);
-    brace2.rotation.z = xs * 0.45;
+    const brace2 = mesh(new THREE.BoxGeometry(0.05, 0.42, 0.05), braceMat,
+      xs * arm2W * 0.20, arm2Y - 0.16, 0);
+    brace2.rotation.z = -xs * 0.72;
     group.add(brace2);
   }
 
@@ -202,17 +204,23 @@ export function createPowerPole(seed = 1, { height = 9 } = {}) {
   // Rust streak drips on the south face of the pole
   addRustStreaks(group, rng, 3, [-r * 0.5, r * 0.5], height * 0.15, height * 0.6, r + 0.005);
 
-  // Wire attachment point — tiny hook cylinder on the tip of each insulator cap
+  // Wire attachment points — tiny hook cylinder on the tip of each insulator cap
   const hookMat = new THREE.MeshLambertMaterial({ color: 0x606060 });
   for (const xs of [-1, 0, 1]) {
     group.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 4), hookMat,
       xs * armW * 0.45, armY + 0.27, 0));
   }
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.05, 4), hookMat,
+      xs * arm2W * 0.45, arm2Y + 0.22, 0));
+  }
 
   return {
     group,
-    // wireAnchors: positions where wires connect — top of insulator hooks
-    wireAnchors: [-armW * 0.45, 0, armW * 0.45].map((x) => [x, armY + 0.2, 0]),
+    // wireAnchors: positions where primary wires connect — top of insulator hooks
+    wireAnchors: [-armW * 0.45, 0, armW * 0.45].map((x) => [x, armY + 0.27, 0]),
+    // lowerWireAnchors: secondary lower cross-arm neutral/telecom wire anchors
+    lowerWireAnchors: [-arm2W * 0.45, arm2W * 0.45].map((x) => [x, arm2Y + 0.22, 0]),
     colliders: [
       { type: 'capsule', a: [0, 0, 0], b: [0, 0, height], radius: r },
       { type: 'capsule', a: threeToPhys(-armW / 2, armY, 0), b: threeToPhys(armW / 2, armY, 0), radius: 0.08 },
@@ -444,9 +452,11 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
       ladderX, ry, 0));
   }
 
-  // Handrail ring at tank base
-  group.add(mesh(new THREE.TorusGeometry(tankR + 0.12, 0.04, 5, 20), rivetBandMat,
-    0, tankY - tankH / 2 - 0.15, 0));
+  // Handrail ring at tank base — TorusGeometry lies in XY by default, rotate into XZ
+  const handrail = mesh(new THREE.TorusGeometry(tankR + 0.14, 0.04, 6, 24), rivetBandMat,
+    0, tankY - tankH / 2 - 0.15, 0);
+  handrail.rotation.x = Math.PI / 2;
+  group.add(handrail);
 
   // Rust streaks dripping down the tank body — seeded so each instance differs
   const rustStreakCount = 3 + Math.floor(rng() * 4);
@@ -626,19 +636,34 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
     flange.position.set(0, radius + wallT, ez);
     group.add(flange);
 
-    // Inner flange (annular wall disc) — closes the wall thickness visually
+    // Inner flange (annular wall disc) — RingGeometry already lies in XY (normal along Z)
+    const innerFlangeMat = new THREE.MeshLambertMaterial({
+      color: new THREE.Color(pipeColor).multiplyScalar(0.8),
+      side: THREE.DoubleSide,
+    });
     const innerFlangeGeo = new THREE.RingGeometry(radius, radius + wallT + 0.14, 20);
-    const innerFlange = new THREE.Mesh(innerFlangeGeo, flangeMat);
-    innerFlange.rotation.x = Math.PI / 2;
-    innerFlange.position.set(0, radius + wallT, ez + (ez < 0 ? 0.046 : -0.046));
+    const innerFlange = new THREE.Mesh(innerFlangeGeo, innerFlangeMat);
+    innerFlange.position.set(0, radius + wallT, ez + (ez < 0 ? -0.048 : 0.048));
     group.add(innerFlange);
 
-    // Bolt ring around the flange
+    // Bolt ring around the Z-aligned circular flange (in the XY plane)
     const boltFM = new THREE.MeshLambertMaterial({ color: 0x3a3a3a });
-    addBoltRing(group, boltFM, 12, radius + wallT + 0.1, radius + wallT, ez, 0.022, 0.08);
+    const boltRingR = radius + wallT + 0.08;
+    for (let bi = 0; bi < 12; bi++) {
+      const ba = (bi / 12) * Math.PI * 2;
+      const bolt = mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.12, 5),
+        boltFM,
+        Math.cos(ba) * boltRingR,
+        radius + wallT + Math.sin(ba) * boltRingR,
+        ez,
+      );
+      bolt.rotation.x = Math.PI / 2; // stud axis along pipe Z
+      group.add(bolt);
+    }
   }
 
-  // Reinforcing ribs — flat rings around the outside every ~2m
+  // Reinforcing ribs — circular rings around the Z-aligned pipe (TorusGeometry is already in XY)
   const ribCount = Math.max(2, Math.floor(length / 2.2));
   const ribMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(pipeColor).multiplyScalar(0.75),
@@ -649,7 +674,6 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
       new THREE.TorusGeometry(radius + wallT + 0.04, 0.055, 6, 24),
       ribMat, 0, radius + wallT, rz,
     );
-    rib.rotation.x = Math.PI / 2;
     group.add(rib);
   }
 

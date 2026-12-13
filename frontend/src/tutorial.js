@@ -234,65 +234,66 @@ function _injectLandingStyles() {
     #landing-card-overlay {
       position: fixed; inset: 0; z-index: 210;
       display: flex; align-items: center; justify-content: center;
-      background: rgba(4, 6, 16, 0.82);
-      font-family: 'Courier New', monospace;
+      background: rgba(7, 10, 15, 0.72);
+      backdrop-filter: blur(6px);
+      font-family: var(--ui-font-sans, system-ui, sans-serif);
       pointer-events: auto;
     }
     #landing-card-overlay .lc-card {
-      background: rgba(16, 16, 36, 0.97);
-      border: 1px solid rgba(0, 255, 136, 0.35);
-      border-radius: 12px;
-      padding: 32px 28px 24px;
+      background: rgba(16, 20, 28, 0.94);
+      border: 1px solid rgba(148, 163, 184, 0.20);
+      border-radius: 14px;
+      padding: 32px 28px 26px;
       width: min(440px, calc(100vw - 40px));
       text-align: center;
-      box-shadow: 0 8px 48px rgba(0, 0, 0, 0.7);
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.58);
     }
     #landing-card-overlay .lc-logo {
-      color: #00ff88; font-size: 11px; font-weight: bold;
-      letter-spacing: 0.4em; margin-bottom: 16px;
+      color: #5eead4; font-size: 11px; font-weight: 600;
+      letter-spacing: 0.32em; margin-bottom: 14px;
     }
     #landing-card-overlay .lc-heading {
-      color: #e8f4ff; font-size: 24px; font-weight: bold; margin-bottom: 6px;
+      color: #f1f5f9; font-size: 24px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.01em;
     }
     #landing-card-overlay .lc-sub {
-      color: #7a9cc2; font-size: 13px; margin-bottom: 24px;
+      color: #94a3b8; font-size: 13px; margin-bottom: 24px;
     }
     #landing-card-overlay .lc-choices {
-      display: flex; flex-direction: column; gap: 12px;
+      display: flex; flex-direction: column; gap: 10px;
     }
     #landing-card-overlay .lc-btn {
       display: flex; flex-direction: column; align-items: flex-start;
-      padding: 14px 18px; border-radius: 8px; border: 1px solid;
+      padding: 14px 18px; border-radius: 10px; border: 1px solid;
       cursor: pointer; text-align: left; font-family: inherit;
-      transition: filter 0.12s;
+      transition: background 0.14s, border-color 0.14s;
     }
-    #landing-card-overlay .lc-btn:hover { filter: brightness(1.12); }
+    #landing-card-overlay .lc-btn:hover { filter: brightness(1.10); }
     #landing-card-overlay .lc-btn-learn {
-      background: rgba(0, 255, 136, 0.12);
-      border-color: rgba(0, 255, 136, 0.5);
+      background: rgba(94, 234, 212, 0.10);
+      border-color: rgba(94, 234, 212, 0.36);
     }
     #landing-card-overlay .lc-btn-free {
-      background: rgba(255,255,255,0.04);
-      border-color: rgba(255,255,255,0.12);
+      background: rgba(255, 255, 255, 0.035);
+      border-color: rgba(148, 163, 184, 0.18);
     }
     #landing-card-overlay .lc-btn-title {
-      font-size: 15px; font-weight: bold; margin-bottom: 3px;
+      font-size: 15px; font-weight: 600; margin-bottom: 3px;
     }
-    #landing-card-overlay .lc-btn-learn .lc-btn-title { color: #00ff88; }
-    #landing-card-overlay .lc-btn-free .lc-btn-title { color: #cfe3ff; }
+    #landing-card-overlay .lc-btn-learn .lc-btn-title { color: #5eead4; }
+    #landing-card-overlay .lc-btn-free .lc-btn-title { color: #e2e8f0; }
     #landing-card-overlay .lc-btn-desc {
-      font-size: 11px; color: #7a9cc2;
+      font-size: 11.5px; color: #94a3b8;
     }
     #landing-card-overlay .lc-keyboard-hint {
-      font-size: 11px; color: #6af09a; margin-bottom: 18px;
-      background: rgba(0,255,136,0.07); border-radius: 6px;
-      padding: 8px 12px; line-height: 1.9;
+      font-size: 11.5px; color: #cbd5e1; margin-bottom: 18px;
+      background: rgba(94, 234, 212, 0.07); border: 1px solid rgba(94, 234, 212, 0.16);
+      border-radius: 8px; padding: 8px 12px; line-height: 1.9;
     }
     #landing-card-overlay .lc-kbd {
-      display: inline-block; background: rgba(0,255,136,0.15);
-      border: 1px solid rgba(0,255,136,0.35); border-bottom-width: 2px;
-      border-radius: 3px; padding: 1px 5px; font-size: 10px;
-      color: #00ff88; font-family: inherit;
+      display: inline-block; background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.30); border-bottom-width: 2px;
+      border-radius: 4px; padding: 1px 6px; font-size: 10.5px;
+      color: #5eead4; font-family: var(--ui-font-mono, monospace);
     }
   `;
   document.head.appendChild(style);
@@ -312,47 +313,49 @@ function injectStyles() {
     #tutorial-overlay {
       position: fixed; inset: 0; z-index: 200;
       display: flex; align-items: center; justify-content: center;
-      background: rgba(8, 8, 18, 0.72);
+      background: rgba(7, 10, 15, 0.68);
+      backdrop-filter: blur(4px);
       pointer-events: auto;
-      font-family: 'Courier New', monospace;
+      font-family: var(--ui-font-sans, system-ui, sans-serif);
     }
     #tutorial-overlay .tut-card {
       position: relative;
       width: min(540px, calc(100vw - 40px));
       max-height: calc(100vh - 60px);
       overflow-y: auto;
-      background: rgba(20, 20, 40, 0.97);
-      border: 1px solid rgba(0, 255, 136, 0.4);
-      border-radius: 10px;
-      box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
-      padding: 22px 24px 16px;
-      color: #cfe;
+      background: rgba(16, 20, 28, 0.96);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.58);
+      padding: 22px 24px 18px;
+      color: #e2e8f0;
     }
     #tutorial-overlay .tut-close {
-      position: absolute; top: 8px; right: 10px;
-      background: none; border: none; color: #889;
+      position: absolute; top: 10px; right: 12px;
+      background: none; border: none; color: #94a3b8;
       font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px;
     }
-    #tutorial-overlay .tut-close:hover { color: #00ff88; }
+    #tutorial-overlay .tut-close:hover { color: #e2e8f0; }
     #tutorial-overlay .tut-title {
-      color: #00ff88; font-size: 18px; font-weight: bold; margin-bottom: 12px;
+      color: #5eead4; font-size: 18px; font-weight: 600; margin-bottom: 12px;
     }
     #tutorial-overlay .tut-para {
-      font-size: 13px; line-height: 1.6; color: #cdd6e6; margin-bottom: 10px;
+      font-size: 13px; line-height: 1.65; color: #cbd5e1; margin-bottom: 10px;
     }
     #tutorial-overlay .tut-keys {
       margin-top: 12px; padding-top: 10px;
-      border-top: 1px solid rgba(255,255,255,0.08);
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
       display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px;
     }
     #tutorial-overlay .tut-keyrow { display: flex; align-items: center; gap: 8px; }
-    #tutorial-overlay .tut-keydesc { font-size: 11px; color: #9aa7bd; }
+    #tutorial-overlay .tut-keydesc { font-size: 11.5px; color: #94a3b8; }
     #tutorial-overlay .tut-key {
       display: inline-block; min-width: 18px; text-align: center;
-      background: rgba(0, 255, 136, 0.12);
-      border: 1px solid rgba(0, 255, 136, 0.35);
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.28);
       border-bottom-width: 2px; border-radius: 4px;
-      padding: 2px 7px; font-size: 11px; color: #00ff88; white-space: nowrap;
+      padding: 2px 7px; font-size: 11px; color: #5eead4; white-space: nowrap;
+      font-family: var(--ui-font-mono, monospace);
     }
     #tutorial-overlay .tut-foot {
       display: flex; align-items: center; justify-content: space-between;
@@ -364,20 +367,20 @@ function injectStyles() {
     #tutorial-overlay .tut-dots { display: flex; gap: 5px; }
     #tutorial-overlay .tut-dot {
       width: 7px; height: 7px; border-radius: 50%;
-      background: rgba(255,255,255,0.2);
+      background: rgba(148, 163, 184, 0.25);
     }
-    #tutorial-overlay .tut-dot-on { background: #00ff88; }
-    #tutorial-overlay .tut-count { font-size: 10px; color: #778; min-width: 3.2em; text-align: right; }
+    #tutorial-overlay .tut-dot-on { background: #5eead4; }
+    #tutorial-overlay .tut-count { font-size: 10.5px; color: #64748b; min-width: 3.2em; text-align: right; }
     #tutorial-overlay .tut-nav { display: flex; gap: 8px; }
     #tutorial-overlay button.tut-skip,
     #tutorial-overlay button.tut-back,
     #tutorial-overlay button.tut-next {
-      background: #22224a; color: #cfe;
-      border: 1px solid #3a3a6a; border-radius: 5px;
-      padding: 5px 14px; font: inherit; font-size: 12px; cursor: pointer;
+      background: rgba(30, 41, 59, 0.9); color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 6px;
+      padding: 6px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
     }
     #tutorial-overlay button.tut-next {
-      background: rgba(0, 255, 136, 0.85); color: #04130b; font-weight: bold; border-color: transparent;
+      background: #5eead4; color: #0b131e; font-weight: 600; border-color: transparent;
     }
     #tutorial-overlay button.tut-skip { color: #99a; }
     #tutorial-overlay button:hover { filter: brightness(1.12); }

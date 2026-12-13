@@ -17,6 +17,8 @@
 
 import * as THREE from 'three';
 import { makeRng } from './assets/_kit.js';
+import { buildLushGrassGeometry } from './assets/nature.js';
+import { makeGroundHSampler } from './world-layout-math.js';
 import { ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, PLINTH_MAT } from './world-materials.js';
 import { sunPosition } from './sun-position.js';
 
@@ -230,15 +232,34 @@ export function createTerrainSun({
         ctx.beginPath(); ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2); ctx.fill();
       }
     } else {
-      // Organic turf/soil speckles & small meadow clumps for low-altitude parallax
-      for (let i = 0; i < 480; i++) {
-        const r = 1 + rng() * 3.8;
-        ctx.fillStyle = rng() > 0.25
-          ? `rgba(34, 48, 22, ${0.04 + rng() * 0.08})`
-          : `rgba(110, 96, 62, ${0.04 + rng() * 0.07})`;
+      // Rich plush turf detail: layered organic clover/moss blotches, subtle soil
+      // flecks, and hundreds of directional grass-blade strokes so low-altitude
+      // flight reads like tactile ground instead of a flat shaded plane.
+      for (let i = 0; i < 420; i++) {
+        const r = 2 + rng() * 6.5;
+        ctx.fillStyle = rng() > 0.28
+          ? `rgba(28, 46, 18, ${0.05 + rng() * 0.08})`
+          : `rgba(116, 102, 64, ${0.04 + rng() * 0.07})`;
         ctx.beginPath();
         ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
         ctx.fill();
+      }
+      // Fine overlapping grass blade wisps (dark root + sunlit olive tips)
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 1600; i++) {
+        const px = rng() * size;
+        const py = rng() * size;
+        const ang = rng() * Math.PI * 2;
+        const len = 3 + rng() * 7;
+        const bright = rng() > 0.45;
+        ctx.strokeStyle = bright
+          ? `rgba(218, 232, 172, ${0.09 + rng() * 0.12})`
+          : `rgba(26, 40, 18, ${0.10 + rng() * 0.14})`;
+        ctx.lineWidth = 0.8 + rng() * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len);
+        ctx.stroke();
       }
     }
 
@@ -246,6 +267,66 @@ export function createTerrainSun({
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = Math.min(8, rendererCapabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  // Seamless periodic turf micro-relief heightmap so sunlight catches tiny
+  // grass clumps, soil texture, and pebbles across every square metre of ground.
+  function _createGroundBumpTexture() {
+    if (typeof document === 'undefined') return null;
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    if (typeof canvas?.getContext !== 'function') return null;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const img = ctx.createImageData(size, size);
+    const rng = makeRng(9173);
+    const makeLattice = (cells) => {
+      const g = new Float32Array(cells * cells);
+      for (let i = 0; i < g.length; i++) g[i] = rng();
+      return g;
+    };
+    const sample = (g, cells, u, v) => {
+      const x0 = Math.floor(u) % cells, y0 = Math.floor(v) % cells;
+      const x1 = (x0 + 1) % cells, y1 = (y0 + 1) % cells;
+      const fx = u - Math.floor(u), fy = v - Math.floor(v);
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const a = g[y0 * cells + x0] * (1 - sx) + g[y0 * cells + x1] * sx;
+      const b = g[y1 * cells + x0] * (1 - sx) + g[y1 * cells + x1] * sx;
+      return a * (1 - sy) + b * sy;
+    };
+    const l1 = makeLattice(12), l2 = makeLattice(36);
+    for (let y = 0; y < size; y++) {
+      const ny = y / size;
+      for (let x = 0; x < size; x++) {
+        const nx = x / size;
+        const h = sample(l1, 12, nx * 12, ny * 12) * 0.45
+          + sample(l2, 36, nx * 36, ny * 36) * 0.35
+          + rng() * 0.20;
+        const v = Math.max(0, Math.min(255, Math.round(h * 255)));
+        const idx = (y * size + x) * 4;
+        img.data[idx] = img.data[idx + 1] = img.data[idx + 2] = v;
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    // Crisp high-frequency turf clump ridges
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 900; i++) {
+      const px = rng() * size, py = rng() * size;
+      const ang = rng() * Math.PI * 2, len = 2 + rng() * 5;
+      const shade = rng() > 0.4 ? 230 : 35;
+      ctx.strokeStyle = `rgba(${shade}, ${shade}, ${shade}, 0.28)`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = Math.min(4, rendererCapabilities.getMaxAnisotropy());
     return tex;
   }
 
@@ -381,8 +462,8 @@ export function createTerrainSun({
     const wetColor  = new THREE.Color(0x57533e);  // flooded ground, under water
     const sandColor = new THREE.Color(0xc4b287);  // beaches and lake shores
     const canyon = terrain.sceneId === 'canyon';
-    const baseColor = new THREE.Color(canyon ? 0xb9a376 : 0x779c50);  // meadows: grass green
-    const highColor = new THREE.Color(canyon ? 0xa57956 : 0x96915a);  // hilltops: dry grass
+    const baseColor = new THREE.Color(canyon ? 0xb9a376 : 0x678f42);  // meadows: lush grass green
+    const highColor = new THREE.Color(canyon ? 0xa57956 : 0x878c52);  // hilltops: warm highland grass
     const rockColor = new THREE.Color(canyon ? 0xba8964 : 0x7d7a72);  // rim mountains: bare rock
     const slopeColor = new THREE.Color(canyon ? 0x955d44 : 0x8a7351); // steep faces: dirt/rock
 
@@ -507,13 +588,28 @@ export function createTerrainSun({
       PLINTH_MAT.color.set(0x9b968c);
     }
     const groundTex = _createGroundTexture();
-    // Wider repeat (1 tile per ~7 m) with 512 px multi-octave grain eliminates visible tiling.
-    const repeats = Math.max(1, Math.round(size / 7));
+    const groundBump = !canyon ? _createGroundBumpTexture() : null;
+    // Wider repeat (1 tile per ~5.5 m) with 512 px turf grain + bump relief gives
+    // plush tactile micro-detail at low altitude without visible repetition.
+    const repeats = Math.max(1, Math.round(size / 5.5));
     if (groundTex) groundTex.repeat.set(repeats, repeats);
-    const mat    = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTex });
+    if (groundBump) groundBump.repeat.set(Math.round(repeats * 1.4), Math.round(repeats * 1.4));
+    const matOpts = { vertexColors: true, map: groundTex };
+    if (groundBump) {
+      matOpts.bumpMap = groundBump;
+      matOpts.bumpScale = 0.28;
+    }
+    const mat    = new THREE.MeshLambertMaterial(matOpts);
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     scene.add(ground);
+
+    // Dynamic camera-following plush 3D grass carpet on the island scene:
+    // 1 single InstancedMesh recycled on a deterministic world-space grid so
+    // everywhere you fly low has lush 3D blades with zero swimming or popping.
+    if (terrain.sceneId === 'island' && typeof THREE.InstancedMesh === 'function') {
+      _initGrassCarpet(terrain);
+    }
 
     // Sea/lake surface: one huge plane at the water line with subtle ripple normals
     // and restrained specular highlights that stay consistent with sunLight & fog.
@@ -567,6 +663,127 @@ export function createTerrainSun({
     scene.add(slab);
   }
 
+  // ---- Dynamic camera-following plush 3D grass carpet ----------------------
+  // Keeps a 38 m radius around the active camera blanketed in lush, world-locked
+  // 3D grass tufts (1 draw call, zero per-frame allocations, updates only when
+  // the camera moves across a 3.5 m cell boundary).
+  let _grassCarpet = null;
+  let _grassGroundH = null;
+  let _grassWaterLevel = -1;
+  let _grassHalfExtent = 195;
+  let _grassMaskFn = null;
+  let _grassLastCellX = Infinity;
+  let _grassLastCellZ = Infinity;
+
+  const GRASS_MAX_INSTANCES = 4500;
+  const GRASS_RADIUS_M = 36;
+  const GRASS_FADE_START_M = 27;
+  const GRASS_GRID_STEP_M = 0.92;
+  const GRASS_CELL_QUANT_M = 3.5;
+
+  const _grassMat4 = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  const _grassQuat = typeof THREE.Quaternion === 'function' ? new THREE.Quaternion() : null;
+  const _grassPos = typeof THREE.Vector3 === 'function' ? new THREE.Vector3() : null;
+  const _grassScale = typeof THREE.Vector3 === 'function' ? new THREE.Vector3() : null;
+  const _grassUp = typeof THREE.Vector3 === 'function' ? new THREE.Vector3(0, 1, 0) : null;
+  const _grassPalette = typeof THREE.Color === 'function'
+    ? [0x5e8232, 0x6f923a, 0x4b7031, 0x829b45, 0x577b30, 0x76943c, 0x91a34f].map((c) => new THREE.Color(c))
+    : [];
+
+  function _hash2(ix, iz, salt) {
+    let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(salt, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function _initGrassCarpet(terrain) {
+    if (!_grassMat4 || !_grassQuat || !_grassPos || !_grassScale) return;
+    _grassGroundH = makeGroundHSampler(terrain);
+    _grassWaterLevel = terrain.water_level_m ?? -1;
+    _grassHalfExtent = (terrain.size_m ?? terrain.width_m ?? 400) / 2 - 4;
+    const geo = buildLushGrassGeometry(404, { blades: 10, heightScale: 0.94, spread: 0.30 });
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    _grassCarpet = new THREE.InstancedMesh(geo, mat, GRASS_MAX_INSTANCES);
+    _grassCarpet.count = 0;
+    _grassCarpet.receiveShadow = true;
+    _grassCarpet.castShadow = false;
+    _grassCarpet.frustumCulled = false;
+    scene.add(_grassCarpet);
+    _grassLastCellX = Infinity;
+    _grassLastCellZ = Infinity;
+    updateGrassCarpet(0, 0);
+  }
+
+  function setGrassCarpetMask(acceptFn) {
+    _grassMaskFn = typeof acceptFn === 'function' ? acceptFn : null;
+    _grassLastCellX = Infinity;
+    _grassLastCellZ = Infinity;
+  }
+
+  function updateGrassCarpet(camX, camZ) {
+    if (!_grassCarpet || !_grassGroundH) return;
+    const qx = Math.round(camX / GRASS_CELL_QUANT_M) * GRASS_CELL_QUANT_M;
+    const qz = Math.round(camZ / GRASS_CELL_QUANT_M) * GRASS_CELL_QUANT_M;
+    if (qx === _grassLastCellX && qz === _grassLastCellZ) return;
+    _grassLastCellX = qx;
+    _grassLastCellZ = qz;
+
+    const minIx = Math.floor((qx - GRASS_RADIUS_M) / GRASS_GRID_STEP_M);
+    const maxIx = Math.ceil((qx + GRASS_RADIUS_M) / GRASS_GRID_STEP_M);
+    const minIz = Math.floor((qz - GRASS_RADIUS_M) / GRASS_GRID_STEP_M);
+    const maxIz = Math.ceil((qz + GRASS_RADIUS_M) / GRASS_GRID_STEP_M);
+    const r2Max = GRASS_RADIUS_M * GRASS_RADIUS_M;
+
+    let count = 0;
+    for (let iz = minIz; iz <= maxIz && count < GRASS_MAX_INSTANCES; iz++) {
+      for (let ix = minIx; ix <= maxIx && count < GRASS_MAX_INSTANCES; ix++) {
+        // World-locked jittered position in Three XZ (physics x = wx, physics y = -wz)
+        const wx = (ix + _hash2(ix, iz, 1) * 0.85) * GRASS_GRID_STEP_M;
+        const wz = (iz + _hash2(ix, iz, 2) * 0.85) * GRASS_GRID_STEP_M;
+        const dx = wx - qx, dz = wz - qz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > r2Max) continue;
+        const py = -wz;
+        if (Math.abs(wx) > _grassHalfExtent || Math.abs(py) > _grassHalfExtent) continue;
+
+        if (_grassMaskFn) {
+          if (!_grassMaskFn(wx, py)) continue;
+        } else {
+          if (Math.max(Math.abs(wx), Math.abs(py)) < 6.0) continue;
+        }
+
+        const h = _grassGroundH(wx, py);
+        if (h < _grassWaterLevel + 0.35 || h > 36) continue;
+        // Skip very steep rocky cliffs
+        const hx = _grassGroundH(wx + 1.0, py);
+        const hy = _grassGroundH(wx, py + 1.0);
+        if (Math.abs(hx - h) + Math.abs(hy - h) > 0.65) continue;
+
+        const dist = Math.sqrt(d2);
+        const edgeFade = dist > GRASS_FADE_START_M
+          ? Math.max(0.05, 1 - (dist - GRASS_FADE_START_M) / (GRASS_RADIUS_M - GRASS_FADE_START_M))
+          : 1.0;
+
+        const yaw = _hash2(ix, iz, 3) * Math.PI * 2;
+        const baseScale = 0.72 + _hash2(ix, iz, 4) * 0.68;
+        const sXZ = baseScale * (0.85 + 0.15 * edgeFade);
+        const sY = baseScale * edgeFade;
+
+        _grassQuat.setFromAxisAngle(_grassUp, yaw);
+        _grassPos.set(wx, h, wz);
+        _grassScale.set(sXZ, sY, sXZ);
+        _grassMat4.compose(_grassPos, _grassQuat, _grassScale);
+        _grassCarpet.setMatrixAt(count, _grassMat4);
+        const colIdx = Math.floor(_hash2(ix, iz, 5) * _grassPalette.length);
+        _grassCarpet.setColorAt(count, _grassPalette[colIdx]);
+        count++;
+      }
+    }
+    _grassCarpet.count = count;
+    _grassCarpet.instanceMatrix.needsUpdate = true;
+    if (_grassCarpet.instanceColor) _grassCarpet.instanceColor.needsUpdate = true;
+  }
+
   // ---- Returned interface --------------------------------------------------
   return {
     setSunDate,
@@ -574,6 +791,8 @@ export function createTerrainSun({
     getSunAzEl,
     addTerrain,
     addLaunchPad,
+    setGrassCarpetMask,
+    updateGrassCarpet,
     _updateSunPlacement,
     // Expose _launchPad as a getter so tests can inspect it.
     get _launchPad() { return _launchPad; },

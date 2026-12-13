@@ -395,6 +395,7 @@ async function main() {
     };
   }
   renderer.scene.add(layout.group);
+  if (layout.acceptGrass) renderer.setGrassCarpetMask(layout.acceptGrass);
   // Inland lake surfaces must be added directly to the scene — they are
   // transparent meshes that must render after the opaque terrain, so they
   // cannot be merged into the static draw-call bucket.

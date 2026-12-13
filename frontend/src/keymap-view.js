@@ -79,59 +79,61 @@ function injectStyles() {
   const css = `
     #keymap-view {
       position: absolute; top: 70px; right: 12px;
-      width: 360px; max-height: calc(100vh - 120px); overflow-y: auto;
-      background: rgba(20, 20, 40, 0.94);
-      border: 1px solid #2a2a4a; border-radius: 6px;
-      font: 12px monospace; color: #cfe3ff;
+      width: 364px; max-height: calc(100vh - 120px); overflow-y: auto;
+      background: rgba(16, 20, 28, 0.95);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.20); border-radius: 10px;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+      font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #e2e8f0;
       z-index: 33; pointer-events: auto;
     }
     #keymap-view .km-header {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 12px; border-bottom: 1px solid #2a2a4a;
+      padding: 10px 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.16);
     }
-    #keymap-view .km-title { font-weight: bold; font-size: 13px; color: #00ff88; }
+    #keymap-view .km-title { font-weight: 600; font-size: 13px; color: #5eead4; }
     #keymap-view .km-close {
-      background: none; border: none; color: #889;
+      background: none; border: none; color: #94a3b8;
       font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px;
     }
-    #keymap-view .km-close:hover { color: #00ff88; }
+    #keymap-view .km-close:hover { color: #e2e8f0; }
     #keymap-view .km-search {
       display: block; width: 100%; box-sizing: border-box;
-      padding: 6px 10px; margin: 0;
-      background: rgba(0,0,0,0.25); border: none; border-bottom: 1px solid #2a2a4a;
-      color: #cfe3ff; font: inherit; outline: none;
+      padding: 8px 12px; margin: 0;
+      background: rgba(10, 14, 20, 0.65); border: none; border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      color: #e2e8f0; font: inherit; outline: none;
     }
-    #keymap-view .km-search:focus { background: rgba(0,0,0,0.4); }
+    #keymap-view .km-search:focus { background: rgba(10, 14, 20, 0.85); }
     #keymap-view .km-group {
-      padding: 4px 10px 2px;
-      font-size: 10px; color: #556; letter-spacing: 1px; text-transform: uppercase;
-      border-top: 1px solid #1c1c38;
+      padding: 6px 12px 3px;
+      font-size: 10px; font-weight: 600; color: #94a3b8; letter-spacing: 0.08em; text-transform: uppercase;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
     }
     #keymap-view .km-row {
       display: grid; grid-template-columns: 1fr auto auto;
       align-items: center; gap: 6px;
-      padding: 4px 10px; border-top: 1px solid #181832;
+      padding: 5px 12px; border-top: 1px solid rgba(148, 163, 184, 0.08);
     }
-    #keymap-view .km-row:hover { background: rgba(0,255,136,0.04); }
-    #keymap-view .km-row.listening { background: rgba(0,255,136,0.10); }
-    #keymap-view .km-label { font-size: 11px; color: #cdd6e6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #keymap-view .km-row:hover { background: rgba(94, 234, 212, 0.06); }
+    #keymap-view .km-row.listening { background: rgba(94, 234, 212, 0.14); }
+    #keymap-view .km-label { font-size: 11.5px; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #keymap-view .km-key {
-      font-size: 11px; color: #00ff88;
-      background: rgba(0,255,136,0.08); border: 1px solid rgba(0,255,136,0.25);
-      border-bottom-width: 2px; border-radius: 3px;
-      padding: 1px 6px; min-width: 28px; text-align: center; cursor: pointer;
+      font-size: 11px; color: #5eead4; font-family: ui-monospace, Menlo, monospace;
+      background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.25);
+      border-bottom-width: 2px; border-radius: 4px;
+      padding: 1px 7px; min-width: 28px; text-align: center; cursor: pointer;
       white-space: nowrap;
     }
-    #keymap-view .km-key:hover { background: rgba(0,255,136,0.18); }
+    #keymap-view .km-key:hover { background: rgba(94, 234, 212, 0.16); border-color: rgba(94, 234, 212, 0.45); }
     #keymap-view .km-key.listening {
-      background: rgba(0,255,136,0.28); border-color: #00ff88; color: #fff;
+      background: rgba(94, 234, 212, 0.28); border-color: #5eead4; color: #fff;
     }
-    #keymap-view .km-key.custom { border-color: #88aaff; color: #88aaff; background: rgba(100,150,255,0.08); }
-    #keymap-view .km-tx { font-size: 10px; color: #667; white-space: nowrap; min-width: 36px; text-align: right; }
-    #keymap-view .km-empty { padding: 10px 12px; color: #556; font-style: italic; }
+    #keymap-view .km-key.custom { border-color: #7dd3fc; color: #7dd3fc; background: rgba(125, 211, 252, 0.10); }
+    #keymap-view .km-tx { font-size: 10px; color: #64748b; white-space: nowrap; min-width: 36px; text-align: right; }
+    #keymap-view .km-empty { padding: 10px 12px; color: #64748b; font-style: italic; }
     #keymap-view .km-footer {
-      display: flex; justify-content: flex-end; padding: 6px 10px;
-      border-top: 1px solid #2a2a4a;
+      display: flex; justify-content: flex-end; padding: 8px 12px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
     }
     #keymap-view .km-reset {
       background: #22224a; color: #99a; border: 1px solid #3a3a6a;

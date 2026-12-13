@@ -7,6 +7,24 @@
   <style>
     :root {
       --ui-scale: 1;
+      --ui-bg: rgba(15, 19, 26, 0.88);
+      --ui-bg-solid: rgba(16, 20, 28, 0.94);
+      --ui-bg-dim: rgba(15, 19, 26, 0.56);
+      --ui-surface: rgba(28, 35, 48, 0.90);
+      --ui-surface-hover: rgba(40, 50, 68, 0.95);
+      --ui-border: rgba(148, 163, 184, 0.18);
+      --ui-border-strong: rgba(94, 234, 212, 0.40);
+      --ui-text: #e2e8f0;
+      --ui-text-muted: #94a3b8;
+      --ui-text-dim: #64748b;
+      --ui-accent: #5eead4;
+      --ui-accent-soft: rgba(94, 234, 212, 0.14);
+      --ui-amber: #e6b566;
+      --ui-sky: #7dd3fc;
+      --ui-danger: #f07178;
+      --ui-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+      --ui-font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+      --ui-font-mono: "SF Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
     }
     * {
       margin: 0;
@@ -15,8 +33,10 @@
     }
     body {
       overflow: hidden;
-      background: #1a1a2e;
-      font-family: 'Courier New', monospace;
+      background: #0f131a;
+      color: var(--ui-text);
+      font-family: var(--ui-font-sans);
+      -webkit-font-smoothing: antialiased;
     }
     #canvas {
       display: block;
@@ -39,10 +59,12 @@
       position: absolute;
       top: 36px; /* clears the 26px top menu bar */
       left: 10px;
-      color: #00ff88;
-      font-size: 12px;
+      color: var(--ui-text);
+      font-family: var(--ui-font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
       line-height: 1.6;
-      text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+      text-shadow: 0 1px 3px rgba(0,0,0,0.75);
     }
     /* All right-edge panels live in one column so they can never overlap. */
     #right-stack {
@@ -61,10 +83,11 @@
       pointer-events: auto;
     }
     #status {
-      color: #ffaa00;
-      font-size: 12px;
+      color: var(--ui-amber);
+      font-family: var(--ui-font-mono);
+      font-size: 11.5px;
       text-align: right;
-      text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+      text-shadow: 0 1px 3px rgba(0,0,0,0.75);
     }
     #sticks {
       position: absolute;
@@ -72,20 +95,22 @@
       left: 50%;
       transform: translateX(-50%);
       display: flex;
-      gap: 60px;
+      gap: 56px;
     }
     .stick-container {
-      width: 120px;
-      height: 120px;
-      border: 2px solid rgba(0, 255, 136, 0.5);
+      width: 116px;
+      height: 116px;
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
       position: relative;
-      background: rgba(0, 0, 0, 0.3);
+      background: rgba(15, 19, 26, 0.45);
+      backdrop-filter: blur(4px);
     }
     .stick-container::before,
     .stick-container::after {
       content: '';
       position: absolute;
-      background: rgba(0, 255, 136, 0.2);
+      background: rgba(148, 163, 184, 0.22);
     }
     .stick-container::before {
       width: 1px;
@@ -98,147 +123,149 @@
       top: 50%;
     }
     .stick-dot {
-      width: 16px;
-      height: 16px;
-      background: #00ff88;
+      width: 14px;
+      height: 14px;
+      background: var(--ui-accent);
       border-radius: 50%;
       position: absolute;
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      box-shadow: 0 0 10px rgba(0, 255, 136, 0.8);
+      box-shadow: 0 0 8px rgba(94, 234, 212, 0.55);
       transition: none;
     }
     .stick-label {
       position: absolute;
-      bottom: -20px;
+      bottom: -19px;
       left: 50%;
       transform: translateX(-50%);
-      color: #00ff88;
+      color: var(--ui-text-muted);
       font-size: 10px;
+      letter-spacing: 0.04em;
       white-space: nowrap;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.7);
     }
     #controls-help {
       position: absolute;
-      bottom: 6px;
+      bottom: 8px;
       left: 50%;
       transform: translateX(-50%);
-      color: rgba(255, 255, 255, 0.5);
+      color: var(--ui-text-muted);
       font-size: 11px;
       text-align: center;
-      /* Wrap inside the strip between the bottom-left controller panel
-         (320px) and the bottom-right debug view (300px); the pill keeps it
-         readable if a narrow window still forces an overlap. */
       white-space: normal;
       max-width: max(280px, calc(100vw - 680px));
-      background: rgba(20, 20, 40, 0.85);
-      border-radius: 6px;
-      padding: 3px 10px;
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      backdrop-filter: blur(8px);
+      border-radius: 999px;
+      padding: 4px 12px;
       z-index: 30;
     }
-    /* Controls & keybindings reference (? key). A centered modal that dims the
-       feed; the three columns are Action / Key / Radio (live TX mapping). */
+    /* Controls & keybindings reference (? key). */
     #help-overlay {
       position: fixed;
       inset: 0;
       display: none; /* toggled to flex by help-overlay.js */
       align-items: center;
       justify-content: center;
-      background: rgba(0, 0, 0, 0.55);
+      background: rgba(6, 9, 14, 0.62);
+      backdrop-filter: blur(4px);
       z-index: 200;
-      pointer-events: auto; /* lives in #ui-overlay (none) — re-enable so X + scroll work */
+      pointer-events: auto;
     }
     .help-box {
       width: min(560px, 92vw);
       max-height: 80vh;
       display: flex;
       flex-direction: column;
-      background: rgba(20, 20, 40, 0.97);
-      border: 1px solid rgba(0, 255, 136, 0.4);
-      border-radius: 8px;
-      padding: 14px 16px;
-      color: #ddd;
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      color: var(--ui-text);
       font-size: 12px;
-      box-shadow: 0 0 24px rgba(0, 0, 0, 0.6);
+      box-shadow: var(--ui-shadow);
     }
     .help-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
     }
-    .help-title { color: #00ff88; font-size: 13px; letter-spacing: 1px; }
+    .help-title { color: var(--ui-accent); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
     .help-close {
       background: none;
       border: none;
-      color: #888;
+      color: var(--ui-text-muted);
       font-size: 20px;
       line-height: 1;
       cursor: pointer;
     }
-    .help-close:hover { color: #fff; }
+    .help-close:hover { color: var(--ui-text); }
     .help-search {
       width: 100%;
       box-sizing: border-box;
-      margin-bottom: 8px;
-      padding: 6px 8px;
-      background: rgba(0, 0, 0, 0.4);
-      border: 1px solid rgba(0, 255, 136, 0.25);
-      border-radius: 4px;
-      color: #fff;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      background: rgba(10, 14, 20, 0.7);
+      border: 1px solid var(--ui-border);
+      border-radius: 6px;
+      color: var(--ui-text);
       font-size: 12px;
+      font-family: inherit;
     }
-    .help-search:focus { outline: none; border-color: rgba(0, 255, 136, 0.6); }
+    .help-search:focus { outline: none; border-color: var(--ui-border-strong); }
     .help-cols, .help-row {
       display: grid;
       grid-template-columns: 1fr 110px 130px;
       gap: 6px;
-      padding: 2px 4px;
+      padding: 4px 6px;
+      border-radius: 4px;
     }
     .help-cols {
-      color: #00ff88;
+      color: var(--ui-text-muted);
       font-size: 10px;
-      letter-spacing: 0.5px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-      padding-bottom: 4px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      border-bottom: 1px solid var(--ui-border);
+      padding-bottom: 6px;
     }
     .help-list { overflow-y: auto; margin-top: 4px; }
     .help-group {
-      color: #ffaa00;
+      color: var(--ui-amber);
       font-size: 10px;
-      letter-spacing: 1px;
-      margin: 8px 0 2px;
-      padding: 0 4px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin: 10px 0 3px;
+      padding: 0 6px;
     }
-    .help-row:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
-    .help-key, .help-tx { color: #9fd; font-family: monospace; }
-    .help-tx { color: #fc9; }
-    .help-empty { color: #888; padding: 12px 4px; }
+    .help-row:nth-child(odd) { background: rgba(255, 255, 255, 0.025); }
+    .help-key, .help-tx { color: var(--ui-accent); font-family: var(--ui-font-mono); font-size: 11px; }
+    .help-tx { color: var(--ui-amber); }
+    .help-empty { color: var(--ui-text-muted); padding: 12px 6px; }
     .help-foot {
-      margin-top: 10px;
-      color: rgba(255, 255, 255, 0.45);
-      font-size: 10px;
+      margin-top: 12px;
+      color: var(--ui-text-dim);
+      font-size: 10.5px;
     }
-    /* Top menu bar — panel/feature launcher (menu-bar.js builds the items). */
+    /* Top menu bar — sleek low-glare slate glass. */
     #menu-bar {
       position: fixed;
       top: 0; left: 0; right: 0;
       height: 26px;
       display: flex;
       align-items: stretch;
-      background: rgba(15, 15, 30, 0.92);
-      border-bottom: 1px solid rgba(0, 255, 136, 0.25);
+      background: rgba(13, 17, 23, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--ui-border);
       z-index: 150;
       font-size: 12px;
       pointer-events: auto;
       user-select: none;
-      /* overflow must remain visible so absolutely-positioned submenus can
-         escape the 26 px bar height. Narrow-viewport scrolling is handled by
-         #menu-bar-inner below. */
     }
-    /* Inner flex row — scrolls horizontally on narrow viewports without
-       creating an overflow context that clips the absolutely-positioned
-       .menu-dropdown submenus (those are children of #menu-bar, not this). */
     #menu-bar-inner {
       display: flex;
       align-items: stretch;
@@ -247,30 +274,30 @@
       overflow-y: visible;
     }
     .menu-group-wrap { display: flex; }
-    /* Submenus are appended directly to #menu-bar (position:fixed) so they
-       are never clipped by #menu-bar-inner's overflow context.  Their left
-       offset is set dynamically in JS using getBoundingClientRect(). */
     .menu-group {
       background: none;
       border: none;
-      color: #cde;
+      color: var(--ui-text-muted);
       cursor: pointer;
-      padding: 0 12px;
-      font-size: 12px;
-      font-family: inherit;
+      padding: 0 11px;
+      font-size: 11.5px;
+      font-weight: 500;
+      font-family: var(--ui-font-sans);
+      transition: background 0.12s, color 0.12s;
     }
-    .menu-group:hover, .menu-group.active { background: rgba(0, 255, 136, 0.16); color: #fff; }
+    .menu-group:hover, .menu-group.active { background: var(--ui-accent-soft); color: var(--ui-text); }
     .menu-dropdown {
       display: none;
       position: fixed;
       top: 26px;
-      min-width: 200px;
-      background: rgba(20, 20, 40, 0.98);
-      border: 1px solid rgba(0, 255, 136, 0.3);
+      min-width: 210px;
+      background: var(--ui-bg-solid);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--ui-border);
       border-top: none;
-      border-radius: 0 0 6px 6px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-      padding: 4px 0;
+      border-radius: 0 0 8px 8px;
+      box-shadow: var(--ui-shadow);
+      padding: 5px;
     }
     .menu-dropdown.open { display: block; }
     .menu-item {
@@ -281,24 +308,26 @@
       width: 100%;
       background: none;
       border: none;
-      color: #ddd;
+      border-radius: 5px;
+      color: var(--ui-text);
       cursor: pointer;
-      padding: 5px 12px;
+      padding: 5px 10px;
       font-size: 12px;
-      font-family: inherit;
+      font-family: var(--ui-font-sans);
       text-align: left;
+      transition: background 0.1s;
     }
-    .menu-item:hover { background: rgba(0, 255, 136, 0.16); color: #fff; }
-    .mi-check { color: #00ff88; text-align: center; }
-    .mi-key { color: #fc9; font-family: monospace; font-size: 11px; opacity: 0.85; }
-    .mi-value { color: #8fbcff; font-size: 10px; text-align: right; white-space: nowrap; }
+    .menu-item:hover { background: var(--ui-accent-soft); color: #fff; }
+    .mi-check { color: var(--ui-accent); text-align: center; font-weight: 600; }
+    .mi-key { color: var(--ui-text-muted); font-family: var(--ui-font-mono); font-size: 10.5px; }
+    .mi-value { color: var(--ui-sky); font-size: 10.5px; text-align: right; white-space: nowrap; }
     body.hud-hidden #menu-bar { display: none; }
     /* --- Window chrome (window-chrome.js wraps panels + HUD windows) --------- */
     #window-layer {
       position: fixed;
       inset: 0;
-      pointer-events: none; /* the layer is click-through; windows opt back in */
-      z-index: 50;          /* above the HUD readouts, below menu (150) / help (200) */
+      pointer-events: none;
+      z-index: 50;
     }
     .app-window {
       position: fixed;
@@ -308,31 +337,31 @@
       min-height: 64px;
       max-width: 96vw;
       max-height: 92vh;
-      border: 1px solid rgba(0, 255, 136, 0.35);
-      border-radius: 6px;
-      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      box-shadow: var(--ui-shadow);
       resize: both;
       overflow: hidden;
       pointer-events: auto;
-      color: #ccc;
-      font-size: 11px;
-      font-family: 'Courier New', monospace;
+      color: var(--ui-text);
+      font-size: 11.5px;
+      font-family: var(--ui-font-sans);
     }
-    .app-window.win-bg-solid { background: rgba(20, 20, 40, 0.95); }
-    .app-window.win-bg-dim { background: rgba(20, 20, 40, 0.5); }
-    .app-window[data-win="tuning-panel"], .app-window[data-win="autotune-panel"] { border-color: rgba(255, 204, 0, 0.45); }
-    .app-window[data-win="config-panel"], .app-window[data-win="drone-manager-panel"] { border-color: rgba(0, 200, 255, 0.45); }
+    .app-window.win-bg-solid {
+      background: var(--ui-bg-solid);
+      backdrop-filter: blur(10px);
+    }
+    .app-window.win-bg-dim {
+      background: var(--ui-bg-dim);
+      backdrop-filter: blur(6px);
+    }
+    .app-window[data-win="tuning-panel"], .app-window[data-win="autotune-panel"] { border-color: rgba(230, 181, 102, 0.28); }
+    .app-window[data-win="config-panel"], .app-window[data-win="drone-manager-panel"] { border-color: rgba(125, 211, 252, 0.28); }
     /* Transparent wins over the accent rules above (declared last). */
-    .app-window.win-bg-transparent { background: transparent; border-color: transparent; box-shadow: none; }
-    /* HUD-only readout windows (telemetry, flight-data, sticks, etc.) must NOT
-       eat pointer events meant for the 3D canvas behind them. The outer frame is
-       pointer-events:none so clicks pass through; the titlebar re-enables
-       pointer-events so it remains draggable/closable when the user hovers it. */
+    .app-window.win-bg-transparent { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; }
     .app-window[data-hud] { pointer-events: none; }
     .app-window[data-hud] .win-titlebar { pointer-events: auto; }
     .app-window[data-hud] .win-titlebar:hover { opacity: 1; }
-    /* Titlebar only appears on hover — windows show just their content until
-       you mouse over them, then the title + controls fade in over the top. */
     .win-titlebar {
       position: absolute;
       top: 0; left: 0; right: 0;
@@ -341,24 +370,25 @@
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 2px 4px 2px 8px;
+      padding: 4px 6px 4px 10px;
       cursor: grab;
-      background: rgba(0, 0, 0, 0.55);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 6px 6px 0 0;
+      background: rgba(10, 14, 20, 0.78);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--ui-border);
+      border-radius: 10px 10px 0 0;
       user-select: none;
       touch-action: none;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.12s ease;
+      transition: opacity 0.14s ease;
     }
     .app-window:hover .win-titlebar { opacity: 1; pointer-events: auto; }
     .win-titlebar:active { cursor: grabbing; }
     .win-title {
-      color: #7fe9b0;
-      font-weight: bold;
+      color: var(--ui-text);
+      font-weight: 600;
       font-size: 11px;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.03em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -367,22 +397,20 @@
     .win-bg, .win-close {
       background: none;
       border: none;
-      color: #9ab;
+      color: var(--ui-text-muted);
       cursor: pointer;
       font-size: 13px;
       line-height: 1;
       padding: 1px 5px;
-      border-radius: 3px;
+      border-radius: 4px;
     }
-    .win-bg:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
-    .win-close:hover { color: #ff6b6b; background: rgba(255, 255, 255, 0.12); }
-    /* The body keeps writing its own innerHTML; we only neutralise the frame
-       styling its old per-id rules applied so the wrapper owns the chrome. */
+    .win-bg:hover { color: var(--ui-text); background: rgba(255, 255, 255, 0.10); }
+    .win-close:hover { color: var(--ui-danger); background: rgba(240, 113, 120, 0.14); }
     .win-body {
       flex: 1 1 auto;
       min-height: 0;
       overflow: auto;
-      padding: 10px;
+      padding: 12px;
       background: none !important;
       border: none !important;
       border-radius: 0 !important;
@@ -398,12 +426,9 @@
       max-height: none !important;
       z-index: auto !important;
     }
-    /* Flight-data window: stack its sections vertically. */
     .win-body#debug-info { flex-direction: column; gap: 6px; pointer-events: none; }
-    /* Debug 3D view fills its window; its canvas tracks the body size. */
     .win-body#debug-view { padding: 0; }
     .win-body#debug-view #debug-canvas { width: 100%; height: 100%; display: block; }
-    /* Radar window: the canvas fills the body edge-to-edge. */
     .win-body#minimap { padding: 0; overflow: hidden; }
     #loading {
       position: fixed;
@@ -414,209 +439,218 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #1a1a2e;
-      color: #00ff88;
-      font-size: 18px;
+      background: #0f131a;
+      color: var(--ui-accent);
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
       z-index: 100;
     }
     #controller-panel {
-      width: 320px;
-      max-height: 50vh;
+      width: 332px;
+      max-height: 54vh;
       overflow-y: auto;
-      background: rgba(20, 20, 40, 0.92);
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 6px;
-      padding: 10px;
-      color: #ccc;
-      font-size: 11px;
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      padding: 12px;
+      color: var(--ui-text);
+      font-size: 11.5px;
       pointer-events: auto;
       z-index: 20;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      box-shadow: var(--ui-shadow);
     }
     #telemetry-chart {
-      background: rgba(20, 20, 40, 0.92);
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 6px;
-      padding: 6px;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      padding: 8px;
+      box-shadow: var(--ui-shadow);
     }
     #telemetry-chart canvas {
       display: block;
     }
     #tuning-panel, #autotune-panel {
-      width: 340px;
+      width: 344px;
       max-height: 60vh;
       overflow-y: auto;
-      background: rgba(20, 20, 40, 0.95);
-      border: 1px solid rgba(255, 204, 0, 0.4);
-      border-radius: 6px;
-      padding: 10px;
-      color: #ccc;
-      font-size: 11px;
+      background: var(--ui-bg-solid);
+      border: 1px solid rgba(230, 181, 102, 0.28);
+      border-radius: 10px;
+      padding: 12px;
+      color: var(--ui-text);
+      font-size: 11.5px;
       pointer-events: auto;
       z-index: 30;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      box-shadow: var(--ui-shadow);
     }
     #blackbox-viewer {
-      width: 380px;
+      width: 384px;
       max-height: 80vh;
       overflow-y: auto;
-      background: rgba(20, 20, 40, 0.95);
-      border: 1px solid rgba(0, 255, 136, 0.4);
-      border-radius: 6px;
-      padding: 10px;
-      color: #ccc;
-      font-size: 11px;
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      padding: 12px;
+      color: var(--ui-text);
+      font-size: 11.5px;
       pointer-events: auto;
       z-index: 30;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      box-shadow: var(--ui-shadow);
     }
     .bbv-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-    .bbv-zoom-label { color: #888; font-size: 10px; margin-right: 2px; }
+    .bbv-zoom-label { color: var(--ui-text-muted); font-size: 10px; margin-right: 2px; }
     .bbv-tab, .bbv-zoom {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      color: #bbb;
-      font-size: 10px;
-      padding: 2px 8px;
-      border-radius: 3px;
+      background: var(--ui-surface);
+      border: 1px solid var(--ui-border);
+      color: var(--ui-text-muted);
+      font-size: 10.5px;
+      padding: 3px 8px;
+      border-radius: 5px;
       cursor: pointer;
       font-family: inherit;
     }
-    .bbv-tab:hover, .bbv-zoom:hover { border-color: rgba(0, 255, 136, 0.5); color: #fff; }
+    .bbv-tab:hover, .bbv-zoom:hover { border-color: var(--ui-border-strong); color: var(--ui-text); }
     .bbv-tab-on {
-      background: rgba(0, 255, 136, 0.2);
-      border-color: rgba(0, 255, 136, 0.6);
-      color: #00ff88;
+      background: var(--ui-accent-soft);
+      border-color: var(--ui-border-strong);
+      color: var(--ui-accent);
     }
-    .bbv-scrub { width: 100%; accent-color: #00ff88; cursor: pointer; }
+    .bbv-scrub { width: 100%; accent-color: var(--ui-accent); cursor: pointer; }
     .bbv-scrub[disabled] { opacity: 0.35; cursor: default; }
     #config-panel, #drone-manager-panel {
-      width: 250px;
+      width: 264px;
       max-height: 60vh;
       overflow-y: auto;
-      background: rgba(20, 20, 40, 0.95);
-      border: 1px solid rgba(0, 200, 255, 0.4);
-      border-radius: 6px;
-      padding: 10px;
-      color: #ccc;
-      font-size: 11px;
+      background: var(--ui-bg-solid);
+      border: 1px solid rgba(125, 211, 252, 0.28);
+      border-radius: 10px;
+      padding: 12px;
+      color: var(--ui-text);
+      font-size: 11.5px;
       pointer-events: auto;
       z-index: 30;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      box-shadow: var(--ui-shadow);
     }
     .config-row {
       display: flex;
       align-items: center;
       gap: 6px;
-      margin-bottom: 3px;
+      margin-bottom: 4px;
     }
     .config-label {
       flex: 1;
-      color: #9cf;
-      font-size: 10px;
+      color: var(--ui-text);
+      font-size: 11px;
     }
     .config-unit {
       width: 42px;
-      color: #777;
+      color: var(--ui-text-dim);
       font-size: 10px;
+      font-family: var(--ui-font-mono);
     }
     .drone-row {
       cursor: pointer;
-      padding: 2px 4px;
-      border-radius: 3px;
+      padding: 4px 6px;
+      border-radius: 5px;
     }
     .drone-row:hover {
-      background: rgba(0, 200, 255, 0.12);
+      background: rgba(125, 211, 252, 0.10);
     }
     .drone-row-active {
-      background: rgba(0, 255, 136, 0.12);
+      background: var(--ui-accent-soft);
     }
     .drone-row-active .config-label {
-      color: #00ff88;
+      color: var(--ui-accent);
     }
     .drone-remove, .drone-add {
-      padding: 2px 8px;
-      font-size: 10px;
+      padding: 3px 8px;
+      font-size: 10.5px;
     }
     .drone-remove[disabled], .drone-add[disabled] {
-      opacity: 0.4;
+      opacity: 0.38;
       cursor: default;
     }
     .drone-add {
-      margin-bottom: 3px;
+      margin-bottom: 4px;
     }
     .tuning-table { width: 100%; border-collapse: collapse; }
-    .tuning-table th { color: #888; text-align: left; font-size: 10px; padding: 2px; }
-    .tuning-axis { color: #ffcc00; text-transform: uppercase; font-size: 10px; padding-right: 4px; }
+    .tuning-table th { color: var(--ui-text-muted); text-align: left; font-size: 10px; padding: 3px 2px; font-weight: 600; }
+    .tuning-axis { color: var(--ui-amber); text-transform: uppercase; font-size: 10px; font-weight: 600; padding-right: 4px; }
     .tuning-input {
       width: 64px;
-      background: #0b0b0d;
-      border: 1px solid #333;
-      color: #cfe;
-      font-family: 'Courier New', monospace;
-      font-size: 10px;
-      padding: 2px 3px;
-    }
-    .tuning-btn {
-      background: rgba(255, 204, 0, 0.85);
-      border: none;
-      color: #000;
-      font-weight: bold;
-      padding: 4px 14px;
+      background: rgba(10, 14, 20, 0.78);
+      border: 1px solid var(--ui-border);
       border-radius: 4px;
+      color: var(--ui-text);
+      font-family: var(--ui-font-mono);
+      font-size: 10.5px;
+      padding: 3px 5px;
+    }
+    .tuning-input:focus { outline: none; border-color: var(--ui-border-strong); }
+    .tuning-btn {
+      background: var(--ui-amber);
+      border: none;
+      color: #11161f;
+      font-weight: 600;
+      padding: 5px 14px;
+      border-radius: 6px;
       cursor: pointer;
       font-size: 11px;
     }
-    .tuning-hint { color: #888; font-weight: normal; font-size: 10px; }
+    .tuning-btn:hover { filter: brightness(1.08); }
+    .tuning-hint { color: var(--ui-text-muted); font-weight: normal; font-size: 10.5px; }
     .config-row-reset {
       background: none;
-      border: 1px solid #555;
-      color: #888;
-      border-radius: 3px;
-      font-size: 9px;
-      padding: 1px 4px;
+      border: 1px solid var(--ui-border);
+      color: var(--ui-text-muted);
+      border-radius: 4px;
+      font-size: 9.5px;
+      padding: 1px 5px;
       cursor: pointer;
       flex-shrink: 0;
     }
     .config-row-reset:hover {
-      border-color: #00ff88;
-      color: #00ff88;
+      border-color: var(--ui-border-strong);
+      color: var(--ui-accent);
     }
-    .tuning-status { margin-left: 10px; font-size: 10px; }
-    .at-status { color: #aaa; font-size: 10px; margin-top: 6px; line-height: 1.4; }
-    .at-axis { margin: 6px 0; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); }
-    .at-axis-name { text-transform: capitalize; color: #ffcc00; font-size: 11px; }
-    .at-metrics { color: #999; font-size: 10px; margin: 2px 0; }
-    .at-notes { color: #88aaff; font-size: 10px; margin-top: 2px; }
-    .at-up { color: #00ff88; }
-    .at-down { color: #ff8866; }
-    .at-same { color: #888; }
-    #controller-panel::-webkit-scrollbar {
+    .tuning-status { margin-left: 10px; font-size: 10.5px; }
+    .at-status { color: var(--ui-text-muted); font-size: 10.5px; margin-top: 6px; line-height: 1.45; }
+    .at-axis { margin: 6px 0; padding-top: 6px; border-top: 1px solid var(--ui-border); }
+    .at-axis-name { text-transform: capitalize; color: var(--ui-amber); font-size: 11px; font-weight: 600; }
+    .at-metrics { color: var(--ui-text-muted); font-size: 10.5px; margin: 2px 0; font-family: var(--ui-font-mono); }
+    .at-notes { color: var(--ui-sky); font-size: 10.5px; margin-top: 2px; }
+    .at-up { color: var(--ui-accent); }
+    .at-down { color: var(--ui-danger); }
+    .at-same { color: var(--ui-text-dim); }
+    #controller-panel::-webkit-scrollbar,
+    .win-body::-webkit-scrollbar {
       width: 6px;
     }
-    #controller-panel::-webkit-scrollbar-thumb {
-      background: rgba(0, 255, 136, 0.3);
+    #controller-panel::-webkit-scrollbar-thumb,
+    .win-body::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
       border-radius: 3px;
     }
     .panel-header {
-      color: #00ff88;
+      color: var(--ui-text);
       font-size: 12px;
-      font-weight: bold;
-      margin-bottom: 8px;
-      padding-bottom: 6px;
-      border-bottom: 1px solid rgba(0, 255, 136, 0.2);
-      word-break: break-all;
+      font-weight: 600;
+      margin-bottom: 10px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--ui-border);
+      word-break: break-word;
     }
     .panel-section {
-      margin-bottom: 10px;
+      margin-bottom: 11px;
     }
     .panel-section-title {
-      color: #ffaa00;
+      color: var(--ui-text-muted);
       font-size: 10px;
-      font-weight: bold;
-      margin-bottom: 4px;
-      letter-spacing: 1px;
+      font-weight: 600;
+      margin-bottom: 5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
     .mapping-row {
       display: flex;
@@ -626,81 +660,88 @@
       padding: 2px 0;
     }
     .mapping-label {
-      width: 45px;
-      color: #888;
+      width: 44px;
+      color: var(--ui-text-muted);
+      font-size: 10.5px;
       flex-shrink: 0;
     }
     .value-bar-container {
-      width: 60px;
-      height: 10px;
-      background: rgba(255,255,255,0.1);
-      border-radius: 2px;
+      width: 58px;
+      height: 8px;
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
       overflow: hidden;
       flex-shrink: 0;
     }
     .value-bar {
       height: 100%;
       transition: width 0.05s;
-      border-radius: 2px;
+      border-radius: 999px;
     }
     .value-text {
       width: 38px;
       text-align: right;
-      font-family: 'Courier New', monospace;
-      color: #aaa;
+      font-family: var(--ui-font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      color: var(--ui-text-muted);
       flex-shrink: 0;
     }
     .invert-label {
       display: flex;
       align-items: center;
-      gap: 2px;
-      color: #888;
+      gap: 3px;
+      color: var(--ui-text-muted);
       font-size: 10px;
       cursor: pointer;
       flex-shrink: 0;
     }
     .invert-label input {
       cursor: pointer;
+      accent-color: var(--ui-accent);
     }
     .mapping-select {
-      background: rgba(30, 30, 50, 0.9);
-      color: #00ff88;
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 3px;
-      padding: 2px 4px;
-      font-size: 10px;
-      font-family: 'Courier New', monospace;
+      background: var(--ui-surface);
+      color: var(--ui-text);
+      border: 1px solid var(--ui-border);
+      border-radius: 5px;
+      padding: 3px 6px;
+      font-size: 10.5px;
+      font-family: var(--ui-font-mono);
       cursor: pointer;
       flex: 1;
       min-width: 0;
     }
     .mapping-select:focus {
       outline: none;
-      border-color: #00ff88;
+      border-color: var(--ui-border-strong);
     }
     .preset-row {
       display: flex;
       gap: 6px;
-      margin-bottom: 5px;
+      margin-bottom: 6px;
     }
     .preset-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 4px;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
     .preset-btn {
-      background: rgba(34, 34, 62, 0.9);
-      color: #c8f5df;
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 3px;
-      padding: 2px 6px;
-      font-size: 10px;
-      font-family: 'Courier New', monospace;
+      background: var(--ui-surface);
+      color: var(--ui-text);
+      border: 1px solid var(--ui-border);
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-size: 10.5px;
+      font-family: var(--ui-font-sans);
+      font-weight: 500;
       cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
     }
     .preset-btn:hover:not(:disabled) {
-      border-color: #00ff88;
+      background: var(--ui-surface-hover);
+      border-color: var(--ui-border-strong);
       color: #ffffff;
     }
     .preset-btn:disabled {
@@ -708,51 +749,52 @@
       cursor: default;
     }
     .preset-btn-primary {
-      background: rgba(0, 255, 136, 0.18);
-      color: #00ff88;
-      border-color: #00ff88;
+      background: var(--ui-accent-soft);
+      color: var(--ui-accent);
+      border-color: var(--ui-border-strong);
     }
     .preset-btn-danger:hover:not(:disabled) {
-      border-color: #ff6655;
-      color: #ff8877;
+      border-color: rgba(240, 113, 120, 0.55);
+      color: var(--ui-danger);
     }
     .preset-editor {
       display: flex;
       gap: 4px;
-      margin-top: 5px;
+      margin-top: 6px;
       margin-bottom: 4px;
     }
     .preset-input {
       flex: 1;
       min-width: 0;
-      background: rgba(20, 20, 38, 0.95);
-      color: #fff;
-      border: 1px solid rgba(0, 255, 136, 0.5);
-      border-radius: 3px;
-      padding: 2px 6px;
-      font-size: 10px;
-      font-family: 'Courier New', monospace;
+      background: rgba(10, 14, 20, 0.82);
+      color: var(--ui-text);
+      border: 1px solid var(--ui-border-strong);
+      border-radius: 5px;
+      padding: 4px 7px;
+      font-size: 11px;
+      font-family: var(--ui-font-sans);
     }
     .preset-input:focus {
       outline: none;
-      border-color: #00ff88;
+      border-color: var(--ui-accent);
     }
     .preset-status {
-      font-size: 10px;
-      min-height: 13px;
-      color: #6af09a;
+      font-size: 10.5px;
+      min-height: 14px;
+      color: var(--ui-accent);
     }
     .btn-indicator {
       width: 16px;
       text-align: center;
-      font-size: 14px;
+      font-size: 13px;
       flex-shrink: 0;
     }
     .camera-angle-label {
       display: flex;
       align-items: center;
-      gap: 6px;
-      color: #aaa;
+      gap: 8px;
+      color: var(--ui-text-muted);
+      font-size: 11px;
     }
     #debug-view {
       position: fixed;
@@ -760,9 +802,9 @@
       right: 10px;
       width: 300px;
       height: 300px;
-      background: rgba(20, 20, 40, 0.92);
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 6px;
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
       pointer-events: none;
       z-index: 20;
     }
@@ -772,68 +814,71 @@
     }
     .debug-label {
       position: absolute;
-      top: 5px;
+      top: 6px;
       left: 10px;
-      color: #00ff88;
-      font-size: 11px;
-      font-weight: bold;
+      color: var(--ui-text-muted);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
     }
     .motor-rpm {
       position: absolute;
-      color: #00ff88;
+      color: var(--ui-accent);
       font-size: 10px;
-      font-family: 'Courier New', monospace;
-      text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+      font-family: var(--ui-font-mono);
+      text-shadow: 0 1px 2px rgba(0,0,0,0.8);
     }
     #debug-info {
       position: fixed;
-      top: 36px; /* clears the 26px top menu bar */
+      top: 36px;
       left: 50%;
       transform: translateX(-50%);
-      background: rgba(20, 20, 40, 0.92);
-      border: 1px solid rgba(0, 255, 136, 0.3);
-      border-radius: 6px;
-      padding: 10px 15px;
-      color: #ccc;
+      background: var(--ui-bg-solid);
+      border: 1px solid var(--ui-border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      color: var(--ui-text);
       font-size: 11px;
-      font-family: 'Courier New', monospace;
+      font-family: var(--ui-font-mono);
       z-index: 20;
       display: flex;
       gap: 20px;
       pointer-events: none;
     }
     #camera-mode {
-      color: #00ff88;
-      font-size: 18px;
-      font-weight: bold;
-      text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
-      background: rgba(0, 0, 0, 0.5);
-      padding: 5px 15px;
-      border-radius: 4px;
-      border: 1px solid rgba(0, 255, 136, 0.3);
+      color: var(--ui-accent);
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      background: var(--ui-bg);
+      backdrop-filter: blur(8px);
+      padding: 5px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--ui-border);
     }
     .debug-section {
       min-width: 120px;
     }
     .debug-title {
-      color: #ffaa00;
+      color: var(--ui-amber);
       font-size: 10px;
-      font-weight: bold;
+      font-weight: 600;
       margin-bottom: 4px;
-      letter-spacing: 1px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
     .debug-row {
       line-height: 1.5;
     }
-    .axis-x { color: #ff4444; }
-    .axis-y { color: #44ff44; }
-    .axis-z { color: #4488ff; }
+    .axis-x { color: #f07178; }
+    .axis-y { color: #6ee7b7; }
+    .axis-z { color: #7dd3fc; }
     #crash-flash {
       position: fixed;
       inset: 0;
       pointer-events: none;
       z-index: 40;
-      background: radial-gradient(ellipse at center, transparent 35%, rgba(255, 0, 0, 0.6) 100%);
+      background: radial-gradient(ellipse at center, transparent 38%, rgba(220, 64, 68, 0.52) 100%);
       opacity: 0;
       transition: opacity 1.2s ease-out;
     }
@@ -841,36 +886,35 @@
       opacity: 1;
       transition: none;
     }
-    /* Clean-feed mode (H): only the camera view and the hint line remain.
-       Transient status toasts stay too — they're feedback, not HUD. */
     body.hud-hidden #ui-overlay > :not(#status-banner-stack):not(#help-overlay) {
       display: none !important;
     }
-    /* The windows live in #window-layer (outside #ui-overlay) — hide them too. */
     body.hud-hidden #window-layer { display: none !important; }
     /* Tune button — floating in-flight shortcut to toggle the Autotune panel. */
     .tune-btn {
       position: absolute;
       bottom: 48px;
-      right: 10px;
-      padding: 4px 10px;
-      background: rgba(0, 0, 0, 0.55);
-      color: #00ff88;
-      border: 1px solid #00ff88;
-      border-radius: 4px;
+      right: 12px;
+      padding: 5px 12px;
+      background: var(--ui-bg);
+      backdrop-filter: blur(8px);
+      color: var(--ui-text);
+      border: 1px solid var(--ui-border);
+      border-radius: 7px;
       font-size: 11px;
-      font-family: monospace;
+      font-weight: 500;
+      font-family: var(--ui-font-sans);
       cursor: pointer;
       pointer-events: auto;
       z-index: 20;
-      letter-spacing: 0.04em;
-      transition: background 0.15s, color 0.15s;
+      letter-spacing: 0.02em;
+      transition: background 0.14s, border-color 0.14s, color 0.14s;
     }
-    .tune-btn:hover { background: rgba(0, 255, 136, 0.18); }
+    .tune-btn:hover { background: var(--ui-surface-hover); border-color: var(--ui-border-strong); color: var(--ui-accent); }
     .tune-btn--active {
-      background: rgba(0, 255, 136, 0.30);
-      color: #fff;
-      border-color: #fff;
+      background: var(--ui-accent-soft);
+      color: var(--ui-accent);
+      border-color: var(--ui-border-strong);
     }
   </style>
 </head>

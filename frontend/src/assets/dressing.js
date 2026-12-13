@@ -886,12 +886,14 @@ export function createTrafficCones(seed = 1, { count = 6 } = {}) {
       new THREE.CylinderGeometry(baseR, baseR * 1.05, baseH, 12),
       matBase, 0, baseH / 2, 0,
     ));
-    // Tread groove ring
-    cone.add(mesh(
+    // Tread groove ring (horizontal around the rubber base)
+    const baseRing = mesh(
       new THREE.TorusGeometry(baseR * 0.78, baseH * 0.12, 4, 14),
       new THREE.MeshLambertMaterial({ color: 0x111111 }),
       0, baseH * 0.55, 0,
-    ));
+    );
+    baseRing.rotation.x = Math.PI / 2;
+    cone.add(baseRing);
 
     // Main orange body — 12-sided for smoother silhouette
     const bodyH = coneH - baseH;

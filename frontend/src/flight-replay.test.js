@@ -375,4 +375,33 @@ describe('island shoreline and settlement placement invariants', () => {
     }
     expect(maxPlinthH).toBeLessThan(2.5);
   });
+
+  it('has zero overlapping containers, buildings, vehicles, or water-tower pads on the island', () => {
+    const largeBoxes = layout.colliders
+      .filter(c => c.type === 'box' && c.half[0] >= 0.8 && c.half[1] >= 0.8 && c.half[2] >= 0.4)
+      .map(c => {
+        const [cx, cy, cz] = c.center;
+        const [hx, hy, hz] = c.half;
+        const ca = Math.abs(Math.cos(c.yaw || 0)), sa = Math.abs(Math.sin(c.yaw || 0));
+        const ex = hx * ca + hy * sa, ey = hx * sa + hy * ca;
+        return { c, min: [cx - ex, cy - ey, cz - hz], max: [cx + ex, cy + ey, cz + hz] };
+      });
+    const overlaps = [];
+    for (let i = 0; i < largeBoxes.length; i++) {
+      for (let j = i + 1; j < largeBoxes.length; j++) {
+        const a = largeBoxes[i], b = largeBoxes[j];
+        const ox = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
+        const oy = Math.min(a.max[1], b.max[1]) - Math.max(a.min[1], b.min[1]);
+        const oz = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
+        if (ox > 0.15 && oy > 0.15 && oz > 0.15) {
+          const dxy = Math.hypot(a.c.center[0] - b.c.center[0], a.c.center[1] - b.c.center[1]);
+          // Ignore multi-box parts of the same vehicle or a plinth directly beneath its structure
+          if (dxy < 0.85 && Math.min(a.c.half[0], b.c.half[0]) <= 1.25) continue;
+          if (dxy < 0.15 && Math.abs(a.max[2] - b.min[2]) < 0.3) continue;
+          overlaps.push({ a: a.c.center, b: b.c.center, overlap: [ox, oy, oz] });
+        }
+      }
+    }
+    expect(overlaps).toEqual([]);
+  });
 });

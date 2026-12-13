@@ -51,17 +51,18 @@ export function buildBandoLayout(_terrain = null) {
   const black = new THREE.MeshLambertMaterial({ color: 0x24262a });
   const lamp = new THREE.MeshBasicMaterial({ color: 0xfff5dc });
   const seam = new THREE.MeshLambertMaterial({ color: 0x686663 });
-  // Saw cuts in the concrete and a safety lane through the loading doors.
+  // Saw cuts in the concrete and a safety lane through the loading doors
+  // (stagger X/Z strips by 2mm in Y so crossings never Z-fight).
   for (let x = -18; x <= 18; x += 6) {
-    root.add(mesh(new THREE.BoxGeometry(0.028, 0.006, 60), seam, x, 0.004, 0));
+    root.add(mesh(new THREE.BoxGeometry(0.028, 0.005, 60), seam, x, 0.004, 0));
   }
   for (let y = -30; y <= 30; y += 6) {
-    root.add(mesh(new THREE.BoxGeometry(40, 0.006, 0.028), seam, 0, 0.004, -y));
+    root.add(mesh(new THREE.BoxGeometry(40, 0.005, 0.028), seam, 0, 0.007, -y));
   }
   for (const side of [-1, 1]) {
-    root.add(mesh(new THREE.BoxGeometry(0.16, 0.008, 64), yellow, side * 6.5, 0.011, 0));
+    root.add(mesh(new THREE.BoxGeometry(0.16, 0.006, 64), yellow, side * 6.5, 0.012, 0));
     for (let y = -27; y <= 27; y += 9) {
-      root.add(mesh(new THREE.BoxGeometry(12, 0.008, 0.12), yellow, side * 13.5, 0.011, -y));
+      root.add(mesh(new THREE.BoxGeometry(12, 0.006, 0.12), yellow, side * 13.5, 0.015, -y));
     }
   }
   for (const [i, y] of colPYs.entries()) {

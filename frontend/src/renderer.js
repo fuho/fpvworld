@@ -339,6 +339,7 @@ export class Renderer {
 
   // The terrain mesh is displaced from the physics heightfield.
   addTerrain(terrain) { return this._terrainSun.addTerrain(terrain); }
+  setGrassCarpetMask(fn) { return this._terrainSun.setGrassCarpetMask?.(fn); }
 
   _addWorldAxes() {
     const axisLength = 5;
@@ -1452,6 +1453,9 @@ export class Renderer {
 
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
+    if (this.activeCamera) {
+      this._terrainSun.updateGrassCarpet?.(this.activeCamera.position.x, this.activeCamera.position.z);
+    }
 
     const w = this._vw();
     const h = this._vh();

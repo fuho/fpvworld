@@ -302,11 +302,13 @@ export function createAntennaTower(seed = 1, { height = 20 } = {}) {
       makeDiagonalBar(group, corners0[n], corners1[f], 0.025, MAT.metalDark);
     }
 
-    // Horizontal ring plate at the top of each section
+    // Horizontal ring plate at the top of each section (rotate into XZ, align square corners)
     const ringPlate = mesh(
       new THREE.TorusGeometry(hw1 * Math.SQRT2, 0.025, 4, 4),
       MAT.metalDark, 0, h1, 0,
     );
+    ringPlate.rotation.x = Math.PI / 2;
+    ringPlate.rotation.z = Math.PI / 4;
     group.add(ringPlate);
   }
   // Ring plate at ground level (base)
@@ -315,6 +317,8 @@ export function createAntennaTower(seed = 1, { height = 20 } = {}) {
       new THREE.TorusGeometry(baseHalf * Math.SQRT2, 0.025, 4, 4),
       MAT.metalDark, 0, 0, 0,
     );
+    ringPlate.rotation.x = Math.PI / 2;
+    ringPlate.rotation.z = Math.PI / 4;
     group.add(ringPlate);
   }
 
