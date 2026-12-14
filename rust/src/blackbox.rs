@@ -491,10 +491,13 @@ pub struct ReplayLog {
     pub vbat_v: Vec<f64>,
 }
 
-/// Decode a .bbl produced by `export` for audio replay. Mirrors the
-/// Explorer's parser; returns None on malformed input instead of panicking
-/// (this feeds user uploads in the lab). The unit tests keep their own
-/// independent decoder so export verification stays separate from this code.
+/// Decode a Betaflight Blackbox v2 (.bbl / .bfl) or FPV-sim `export` log for
+/// audio replay and analysis. Parses field definitions, encodings, and
+/// predictors dynamically from the `H ` header lines, supporting all standard
+/// Betaflight v2 frame codecs (SVB, UVB, NEG_14BIT, TAG8_8SVB, TAG2_3S32,
+/// TAG8_4S16, NULL, TAG2_3SVARIABLE) and predictors (ZERO, PREVIOUS,
+/// STRAIGHT_LINE, AVERAGE_2, MINTHROTTLE, MOTOR_0, INCREMENT, VBATREF,
+/// MINMOTOR). Returns None on malformed input instead of panicking.
 pub fn decode_replay(bytes: &[u8]) -> Option<ReplayLog> {
     fn uvb(buf: &[u8], pos: &mut usize) -> Option<u32> {
         let mut v: u32 = 0;
@@ -516,89 +519,431 @@ pub fn decode_replay(bytes: &[u8]) -> Option<ReplayLog> {
         let u = uvb(buf, pos)?;
         Some(((u >> 1) as i32) ^ -((u & 1) as i32))
     }
-    let idx = |name: &str| FIELDS.iter().position(|(n, _)| *n == name).unwrap();
-    let (i_time, i_thr, i_vbat, i_motor, i_rpm) = (
-        idx("time"),
-        idx("setpoint[3]"),
-        idx("vbatLatest"),
-        idx("motor[0]"),
-        idx("debug[0]"),
-    );
+    fn sign_ext(v: u32, bits: u32) -> i32 {
+        let shift = 32 - bits;
+        ((v << shift) as i32) >> shift
+    }
+    fn read_le_signed(buf: &[u8], pos: &mut usize, nbytes: usize) -> Option<i32> {
+        let mut raw = 0u32;
+        for k in 0..nbytes {
+            raw |= (*buf.get(*pos)? as u32) << (8 * k);
+            *pos += 1;
+        }
+        Some(match nbytes {
+            1 => raw as i8 as i32,
+            2 => raw as i16 as i32,
+            3 => sign_ext(raw, 24),
+            _ => raw as i32,
+        })
+    }
+    fn decode_tag2_3s32(buf: &[u8], pos: &mut usize) -> Option<[i64; 3]> {
+        let lead = *buf.get(*pos)?;
+        *pos += 1;
+        match lead >> 6 {
+            0 => Some([
+                sign_ext(((lead >> 4) & 0x03) as u32, 2) as i64,
+                sign_ext(((lead >> 2) & 0x03) as u32, 2) as i64,
+                sign_ext((lead & 0x03) as u32, 2) as i64,
+            ]),
+            1 => {
+                let b1 = *buf.get(*pos)?;
+                *pos += 1;
+                Some([
+                    sign_ext((lead & 0x0f) as u32, 4) as i64,
+                    sign_ext((b1 >> 4) as u32, 4) as i64,
+                    sign_ext((b1 & 0x0f) as u32, 4) as i64,
+                ])
+            }
+            2 => {
+                let b1 = *buf.get(*pos)?;
+                let b2 = *buf.get(*pos + 1)?;
+                *pos += 2;
+                Some([
+                    sign_ext((lead & 0x3f) as u32, 6) as i64,
+                    sign_ext((b1 & 0x3f) as u32, 6) as i64,
+                    sign_ext((b2 & 0x3f) as u32, 6) as i64,
+                ])
+            }
+            _ => {
+                let v0 = read_le_signed(buf, pos, ((lead & 0x03) + 1) as usize)? as i64;
+                let v1 = read_le_signed(buf, pos, (((lead >> 2) & 0x03) + 1) as usize)? as i64;
+                let v2 = read_le_signed(buf, pos, (((lead >> 4) & 0x03) + 1) as usize)? as i64;
+                Some([v0, v1, v2])
+            }
+        }
+    }
+    fn decode_tag2_3svariable(buf: &[u8], pos: &mut usize) -> Option<[i64; 3]> {
+        let lead = *buf.get(*pos)?;
+        *pos += 1;
+        match lead >> 6 {
+            0 => Some([
+                sign_ext(((lead >> 4) & 0x03) as u32, 2) as i64,
+                sign_ext(((lead >> 2) & 0x03) as u32, 2) as i64,
+                sign_ext((lead & 0x03) as u32, 2) as i64,
+            ]),
+            1 => {
+                let b1 = *buf.get(*pos)?;
+                *pos += 1;
+                let w = ((lead as u32) << 8) | (b1 as u32);
+                Some([
+                    sign_ext((w >> 9) & 0x1f, 5) as i64,
+                    sign_ext((w >> 4) & 0x1f, 5) as i64,
+                    sign_ext(w & 0x0f, 4) as i64,
+                ])
+            }
+            2 => {
+                let b1 = *buf.get(*pos)?;
+                let b2 = *buf.get(*pos + 1)?;
+                *pos += 2;
+                let w = ((lead as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+                Some([
+                    sign_ext((w >> 14) & 0xff, 8) as i64,
+                    sign_ext((w >> 7) & 0x7f, 7) as i64,
+                    sign_ext(w & 0x7f, 7) as i64,
+                ])
+            }
+            _ => {
+                let v0 = read_le_signed(buf, pos, ((lead & 0x03) + 1) as usize)? as i64;
+                let v1 = read_le_signed(buf, pos, (((lead >> 2) & 0x03) + 1) as usize)? as i64;
+                let v2 = read_le_signed(buf, pos, (((lead >> 4) & 0x03) + 1) as usize)? as i64;
+                Some([v0, v1, v2])
+            }
+        }
+    }
+    fn decode_tag8_4s16(buf: &[u8], pos: &mut usize) -> Option<[i64; 4]> {
+        let mut sel = *buf.get(*pos)?;
+        *pos += 1;
+        let mut out = [0i64; 4];
+        let mut nibble_buf: u8 = 0;
+        let mut nibble_hi = true;
+        for slot in out.iter_mut() {
+            match sel & 0x03 {
+                0 => *slot = 0,
+                1 => {
+                    if nibble_hi {
+                        nibble_buf = *buf.get(*pos)?;
+                        *pos += 1;
+                        *slot = sign_ext((nibble_buf >> 4) as u32, 4) as i64;
+                        nibble_hi = false;
+                    } else {
+                        *slot = sign_ext((nibble_buf & 0x0f) as u32, 4) as i64;
+                        nibble_hi = true;
+                    }
+                }
+                2 => *slot = read_le_signed(buf, pos, 1)? as i64,
+                _ => *slot = read_le_signed(buf, pos, 2)? as i64,
+            }
+            sel >>= 2;
+        }
+        Some(out)
+    }
+    fn decode_encodings(buf: &[u8], pos: &mut usize, encodings: &[u8], out: &mut [i64]) -> Option<()> {
+        let n = encodings.len();
+        let mut i = 0;
+        while i < n {
+            match encodings[i] {
+                0 => {
+                    out[i] = svb(buf, pos)? as i64;
+                    i += 1;
+                }
+                1 => {
+                    out[i] = uvb(buf, pos)? as i64;
+                    i += 1;
+                }
+                3 => {
+                    // NEG_14BIT: negated 14-bit signed value encoded as UVB
+                    out[i] = -(sign_ext(uvb(buf, pos)?, 14) as i64);
+                    i += 1;
+                }
+                6 => {
+                    // TAG8_8SVB: group of consecutive encoding-6 fields (up to 8)
+                    let mut count = 1;
+                    while count < 8 && i + count < n && encodings[i + count] == 6 {
+                        count += 1;
+                    }
+                    if count == 1 {
+                        out[i] = svb(buf, pos)? as i64;
+                    } else {
+                        let mask = *buf.get(*pos)?;
+                        *pos += 1;
+                        for k in 0..count {
+                            out[i + k] = if (mask & (1 << k)) != 0 {
+                                svb(buf, pos)? as i64
+                            } else {
+                                0
+                            };
+                        }
+                    }
+                    i += count;
+                }
+                7 => {
+                    let vals = decode_tag2_3s32(buf, pos)?;
+                    for k in 0..3 {
+                        if i + k < n {
+                            out[i + k] = vals[k];
+                        }
+                    }
+                    i += 3;
+                }
+                8 => {
+                    let vals = decode_tag8_4s16(buf, pos)?;
+                    for k in 0..4 {
+                        if i + k < n {
+                            out[i + k] = vals[k];
+                        }
+                    }
+                    i += 4;
+                }
+                9 => {
+                    out[i] = 0;
+                    i += 1;
+                }
+                10 => {
+                    let vals = decode_tag2_3svariable(buf, pos)?;
+                    for k in 0..3 {
+                        if i + k < n {
+                            out[i + k] = vals[k];
+                        }
+                    }
+                    i += 3;
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+    fn parse_u8_list(s: &str) -> Vec<u8> {
+        s.split(',').filter_map(|t| t.trim().parse::<u8>().ok()).collect()
+    }
 
     let mut log = ReplayLog::default();
     let mut pos = 0;
+    let mut field_names: Vec<String> = Vec::new();
+    let mut i_pred: Vec<u8> = Vec::new();
+    let mut i_enc: Vec<u8> = Vec::new();
+    let mut p_pred: Vec<u8> = Vec::new();
+    let mut p_enc: Vec<u8> = Vec::new();
+    let mut s_enc: Vec<u8> = Vec::new();
+    let mut g_enc: Vec<u8> = Vec::new();
+    let mut h_enc: Vec<u8> = Vec::new();
+    let mut minthrottle: i64 = 1070;
+    let mut motor_min: i64 = 0;
+    let mut motor_max: i64 = 2047;
+    let mut vbatref: i64 = 0;
+    let mut is_fpv_sim = false;
+    let mut debug_rpm = false;
+
     while bytes.get(pos) == Some(&b'H') {
         let end = bytes[pos..].iter().position(|&b| b == b'\n')? + pos;
-        let line = std::str::from_utf8(&bytes[pos..end]).ok()?;
+        let line = std::str::from_utf8(&bytes[pos..end]).ok()?.trim_end_matches('\r');
         if let Some(v) = line.strip_prefix("H Craft name:") {
             log.craft_name = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("H Firmware revision:") {
+            let low = v.to_ascii_lowercase();
+            if low.contains("fpvsim") || low.contains("fpv-sim") {
+                is_fpv_sim = true;
+            }
         } else if let Some(v) = line.strip_prefix("H looptime:") {
             log.looptime_us = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = line.strip_prefix("H minthrottle:") {
+            minthrottle = v.trim().parse().unwrap_or(1070);
+        } else if let Some(v) = line.strip_prefix("H motorOutput:") {
+            let parts: Vec<i64> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            if parts.len() >= 2 && parts[1] > parts[0] {
+                motor_min = parts[0];
+                motor_max = parts[1];
+            }
+        } else if let Some(v) = line.strip_prefix("H vbatref:") {
+            vbatref = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = line.strip_prefix("H debug_mode:") {
+            // BF DEBUG_DSHOT_RPM_TELEMETRY = 34, DEBUG_RPM_FILTER = 33
+            let t = v.trim();
+            if t == "34" || t.eq_ignore_ascii_case("DSHOT_RPM_TELEMETRY") {
+                debug_rpm = true;
+            }
+        } else if let Some(v) = line.strip_prefix("H Field I name:") {
+            field_names = v.split(',').map(|s| s.trim().to_string()).collect();
+        } else if let Some(v) = line.strip_prefix("H Field I predictor:") {
+            i_pred = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field I encoding:") {
+            i_enc = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field P predictor:") {
+            p_pred = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field P encoding:") {
+            p_enc = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field S encoding:") {
+            s_enc = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field G encoding:") {
+            g_enc = parse_u8_list(v);
+        } else if let Some(v) = line.strip_prefix("H Field H encoding:") {
+            h_enc = parse_u8_list(v);
         }
         pos = end + 1;
     }
 
-    let (mut prev, mut prev2) = ([0i64; N_FIELDS], [0i64; N_FIELDS]);
-    loop {
-        let mut q = [0i64; N_FIELDS];
-        match *bytes.get(pos)? {
+    let n_fields = field_names.len();
+    if n_fields == 0 || i_enc.len() != n_fields || i_pred.len() != n_fields {
+        return None;
+    }
+    if p_enc.is_empty() {
+        p_enc = i_enc.clone();
+    }
+    if p_pred.is_empty() {
+        p_pred = i_pred.clone();
+    }
+    if p_enc.len() != n_fields || p_pred.len() != n_fields {
+        return None;
+    }
+
+    let find = |name: &str| field_names.iter().position(|n| n == name);
+    let i_time = find("time")?;
+    let i_sp3 = find("setpoint[3]");
+    let i_rc3 = find("rcCommand[3]");
+    let i_vbat = find("vbatLatest");
+    let i_motors = [find("motor[0]"), find("motor[1]"), find("motor[2]"), find("motor[3]")];
+    let i_erpm = [find("eRPM[0]"), find("eRPM[1]"), find("eRPM[2]"), find("eRPM[3]")];
+    let i_debug = [find("debug[0]"), find("debug[1]"), find("debug[2]"), find("debug[3]")];
+    let i_m0 = i_motors[0];
+
+    let apply_predictor = |pred: u8, idx: usize, cur: &[i64], prev: &[i64], prev2: &[i64]| -> i64 {
+        match pred {
+            0 => 0,
+            1 => prev[idx],
+            2 => 2 * prev[idx] - prev2[idx],
+            3 => (prev[idx] + prev2[idx]) / 2,
+            4 => minthrottle,
+            5 => i_m0.map(|m0| cur[m0]).unwrap_or(0),
+            6 => prev[idx] + 1,
+            9 => vbatref,
+            11 => motor_min,
+            _ => 0,
+        }
+    };
+
+    let mut prev = vec![0i64; n_fields];
+    let mut prev2 = vec![0i64; n_fields];
+    let mut raw = vec![0i64; n_fields];
+    let mut cur = vec![0i64; n_fields];
+    let mut s_buf = vec![0i64; s_enc.len()];
+    let mut g_buf = vec![0i64; g_enc.len()];
+    let mut h_buf = vec![0i64; h_enc.len()];
+    let mut seen_i = false;
+    let motor_span = (motor_max - motor_min).max(1) as f64;
+
+    while pos < bytes.len() && log.time_s.len() < MAX_FRAMES {
+        let marker = bytes[pos];
+        match marker {
             b'I' => {
                 pos += 1;
-                for (i, (_, unsigned)) in FIELDS.iter().enumerate() {
-                    q[i] = if *unsigned {
-                        uvb(bytes, &mut pos)? as i64
-                    } else {
-                        svb(bytes, &mut pos)? as i64
-                    };
+                if decode_encodings(bytes, &mut pos, &i_enc, &mut raw).is_none() {
+                    break;
                 }
-                prev = q;
-                prev2 = q;
+                for idx in 0..n_fields {
+                    cur[idx] = raw[idx] + apply_predictor(i_pred[idx], idx, &cur, &prev, &prev2);
+                }
+                prev.copy_from_slice(&cur);
+                prev2.copy_from_slice(&cur);
+                seen_i = true;
             }
             b'P' => {
                 pos += 1;
-                q[0] = prev[0] + 1;
-                q[1] = svb(bytes, &mut pos)? as i64 + 2 * prev[1] - prev2[1];
-                for i in 2..N_FIELDS {
-                    q[i] = svb(bytes, &mut pos)? as i64 + prev[i];
+                if !seen_i {
+                    break;
                 }
-                prev2 = prev;
-                prev = q;
+                if decode_encodings(bytes, &mut pos, &p_enc, &mut raw).is_none() {
+                    break;
+                }
+                for idx in 0..n_fields {
+                    cur[idx] = raw[idx] + apply_predictor(p_pred[idx], idx, &cur, &prev, &prev2);
+                }
+                prev2.copy_from_slice(&prev);
+                prev.copy_from_slice(&cur);
             }
             b'S' => {
-                // S (slow) frame: skip it — the replay rig only needs I/P data.
-                // Fields (per header): flightModeFlags(UVB), stateFlags(UVB),
-                // then one TAG2_3S32 token for failsafePhase/rxSignalReceived/
-                // rxFlightChannelsValid. We must consume the bytes or the
-                // subsequent frame-marker read will be off.
                 pos += 1;
-                uvb(bytes, &mut pos)?; // flightModeFlags
-                uvb(bytes, &mut pos)?; // stateFlags
-                // TAG2_3S32: read lead byte, then consume the rest by size.
-                let lead = *bytes.get(pos)? as u32;
-                pos += 1;
-                match lead >> 6 {
-                    0 => { /* all 3 values in the lead byte, already consumed */ }
-                    1 => { pos += 1; } // 1 more byte
-                    2 => { pos += 2; } // 2 more bytes
-                    _ => {
-                        // Case 3: variable. bits[5:4]=sz_v2, [3:2]=sz_v1, [1:0]=sz_v0
-                        let n = |sz: u32| -> usize { (sz + 1) as usize };
-                        pos += n(lead & 0x03) + n((lead >> 2) & 0x03) + n((lead >> 4) & 0x03);
-                    }
+                if s_enc.is_empty() || decode_encodings(bytes, &mut pos, &s_enc, &mut s_buf).is_none() {
+                    break;
                 }
-                continue; // do not push to log vectors
+                continue;
             }
-            b'E' => break,
-            _ => return None,
+            b'G' => {
+                pos += 1;
+                if g_enc.is_empty() || decode_encodings(bytes, &mut pos, &g_enc, &mut g_buf).is_none() {
+                    break;
+                }
+                continue;
+            }
+            b'H' => {
+                // Multi-session .bbl/.bfl files start a second log with "H Product:"
+                if bytes[pos..].starts_with(b"H Product:") {
+                    break;
+                }
+                pos += 1;
+                if h_enc.is_empty() || decode_encodings(bytes, &mut pos, &h_enc, &mut h_buf).is_none() {
+                    break;
+                }
+                continue;
+            }
+            b'E' => {
+                pos += 1;
+                let Some(&ev) = bytes.get(pos) else { break };
+                pos += 1;
+                match ev {
+                    0xff => break, // LOG_END
+                    0 => { let _ = uvb(bytes, &mut pos); } // SYNC_BEEP
+                    12 => { // INFLIGHT_ADJUSTMENT
+                        if let Some(&func) = bytes.get(pos) {
+                            pos += 1;
+                            if (func & 0x80) != 0 { pos = pos.saturating_add(4); }
+                            else { let _ = svb(bytes, &mut pos); }
+                        }
+                    }
+                    13 => { let _ = uvb(bytes, &mut pos); let _ = uvb(bytes, &mut pos); } // LOGGING_RESUME
+                    14 => { let _ = uvb(bytes, &mut pos); let _ = uvb(bytes, &mut pos); } // FLIGHT_MODE
+                    15 => { let _ = uvb(bytes, &mut pos); } // DISARM
+                    _ => break,
+                }
+                continue;
+            }
+            _ => {
+                if !seen_i {
+                    return None;
+                }
+                break;
+            }
         }
-        log.time_s.push(q[i_time] as f64 / 1e6);
-        log.throttle.push(q[i_thr] as f64 / 1000.0);
-        log.vbat_v.push(q[i_vbat] as f64 / 100.0);
+
+        log.time_s.push(cur[i_time] as f64 / 1e6);
+        let thr = if let Some(ix) = i_sp3 {
+            (cur[ix] as f64 / 1000.0).clamp(0.0, 1.0)
+        } else if let Some(ix) = i_rc3 {
+            ((cur[ix] as f64 - 1000.0) / 1000.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        log.throttle.push(thr);
+
+        let vbat = i_vbat.map(|ix| cur[ix] as f64 / 100.0).unwrap_or(15.2);
+        log.vbat_v.push(if vbat > 2.0 { vbat } else { 15.2 });
+
         for m in 0..4 {
-            log.duty[m].push(q[i_motor + m] as f64 / 2047.0);
-            log.rpm[m].push(q[i_rpm + m] as f64);
+            let duty = i_motors[m]
+                .map(|ix| ((cur[ix] - motor_min) as f64 / motor_span).clamp(0.0, 1.0))
+                .unwrap_or(0.0);
+            log.duty[m].push(duty);
+
+            let rpm = if let Some(ix) = i_erpm[m] {
+                // BF 4.3+ eRPM field in 100 eRPM units; assume 7 pole pairs (14-pole)
+                (cur[ix].max(0) as f64) * 100.0 / 7.0
+            } else if (is_fpv_sim || debug_rpm) && i_debug[m].is_some() {
+                cur[i_debug[m].unwrap()].max(0) as f64
+            } else {
+                0.0
+            };
+            log.rpm[m].push(rpm);
         }
     }
+
     if log.time_s.is_empty() {
         return None;
     }
@@ -998,5 +1343,70 @@ mod tests {
         // Values must still decode correctly.
         assert!((log.time_s[5] - 0.005).abs() < 1e-6);
         assert!((log.rpm[0][0] - 20000.0).abs() < 0.5);
+    }
+
+    /// decode_replay decodes standard Betaflight 4.x .bfl/.bbl binary headers,
+    /// predictors (VBATREF, MINMOTOR, MOTOR_0, AVERAGE_2, STRAIGHT_LINE), and
+    /// codecs (NEG_14BIT, TAG8_8SVB, TAG8_4S16, TAG2_3S32, NULL).
+    #[test]
+    fn test_decode_replay_betaflight_v2_codecs() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(concat!(
+            "H Product:Blackbox flight data recorder by Nicholas Sherlock\n",
+            "H Data version:2\n",
+            "H Firmware revision:Betaflight 4.2.0 RADIX\n",
+            "H Craft name:NeuroBEM5\n",
+            "H looptime:312\n",
+            "H motorOutput:158,2047\n",
+            "H vbatref:1524\n",
+            "H Field I name:loopIteration,time,rcCommand[0],rcCommand[1],rcCommand[2],rcCommand[3],vbatLatest,motor[0],motor[1],motor[2],motor[3]\n",
+            "H Field I signed:0,0,1,1,1,0,0,0,0,0,0\n",
+            "H Field I predictor:0,0,0,0,0,4,9,11,5,5,5\n",
+            "H Field I encoding:1,1,0,0,0,1,3,1,0,0,0\n",
+            "H Field P predictor:6,2,1,1,1,1,1,3,3,3,3\n",
+            "H Field P encoding:9,0,8,8,8,8,0,6,6,6,6\n",
+        ).as_bytes());
+
+        // I-frame: iter=10, time=1_000_000, rc=[0,0,0,430 (+1070=1500)], vbatLatest=-(-24)=+24 (+1524=1548 -> 15.48V),
+        // motor[0]=944 (+158=1102), motor[1..3] deltas=[+10,-5,+2] -> [1112,1097,1104]
+        bytes.push(b'I');
+        write_uvb(&mut bytes, 10);
+        write_uvb(&mut bytes, 1_000_000);
+        write_svb(&mut bytes, 0);
+        write_svb(&mut bytes, 0);
+        write_svb(&mut bytes, 0);
+        write_uvb(&mut bytes, 430);
+        write_uvb(&mut bytes, (-24i32 & 0x3fff) as u32); // NEG_14BIT => -(-24) = +24
+        write_uvb(&mut bytes, 944);
+        write_svb(&mut bytes, 10);
+        write_svb(&mut bytes, -5);
+        write_svb(&mut bytes, 2);
+
+        // P-frame: iter=INC(11), time=STRAIGHT_LINE+1000=1_001_000,
+        // rc[0..3] via TAG8_4S16 (all zero selector = 0x00),
+        // vbatLatest delta=-8 (1540 -> 15.40V),
+        // motor[0..3] via TAG8_8SVB (mask=0b0001 => motor[0] += 50 -> 1152, others += 0)
+        bytes.push(b'P');
+        write_svb(&mut bytes, 1000);
+        bytes.push(0x00); // TAG8_4S16: 4 zeros
+        write_svb(&mut bytes, -8);
+        bytes.push(0b0001); // TAG8_8SVB mask: only motor[0] non-zero
+        write_svb(&mut bytes, 50);
+
+        // End of log event
+        bytes.extend_from_slice(&[b'E', 0xff]);
+
+        let log = decode_replay(&bytes).expect("Betaflight v2 log should decode");
+        assert_eq!(log.craft_name, "NeuroBEM5");
+        assert_eq!(log.time_s.len(), 2);
+        assert!((log.time_s[0] - 1.0).abs() < 1e-6);
+        assert!((log.time_s[1] - 1.001).abs() < 1e-6);
+        assert!((log.vbat_v[0] - 15.48).abs() < 1e-3);
+        assert!((log.vbat_v[1] - 15.40).abs() < 1e-3);
+        assert!((log.throttle[0] - 0.5).abs() < 1e-3);
+        // motor[0] frame 0 = 1102 => (1102-158)/(2047-158) = 944/1889 = 0.4997
+        assert!((log.duty[0][0] - (944.0 / 1889.0)).abs() < 1e-3);
+        // motor[0] frame 1 = 1152 => (1152-158)/1889 = 994/1889
+        assert!((log.duty[0][1] - (994.0 / 1889.0)).abs() < 1e-3);
     }
 }

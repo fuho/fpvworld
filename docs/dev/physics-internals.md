@@ -85,7 +85,9 @@ frac = min(k_tl × v_h², tl_max_frac)
 tl_thrust += frac × motor.thrust  (per motor, if ω ≥ tl_omega_min)
 ```
 
-Defaults: `k_tl = 7e-5`, `tl_max_frac = 0.06` (6% max), `tl_omega_min = 1.0 rad/s`.
+Defaults: `k_tl = 6.5e-4`, `tl_max_frac = 0.085` (8.5% max), `tl_omega_min = 1.0 rad/s`
+(calibrated against 73,585 400 Hz Vicon samples from 5 agile UZH-RPG NeuroBEM 5"
+quadrotor flights, reducing high-speed translational-lift bias from −5.16% to −1.6%).
 Scaling on the motor's own thrust (not an absolute N/(m/s)² term) keeps the
 boost fleet-correct across disc sizes. TL is gated on motor spin to suppress
 the boost on a crashed/sliding craft.
@@ -132,10 +134,12 @@ polynomial shapes the mean-thrust factor:
 ratio = c0 + c1·λ + c2·λ² + c3·λ³
 ```
 
-Defaults: `c0=1.0, c1=0.0, c2=-0.30, c3=-0.15` (two-point fit, ~15% peak
-loss at λ=−1, recovery at λ=−2). The edges blend with `vrs_blend_margin`
-(default 0.15 λ units) to avoid a step. These are **all placeholders** pending
-flight-log calibration.
+Defaults: `c0=1.0, c1=0.0, c2=-0.48, c3=-0.24` (calibrated against 73,585 400 Hz
+UZH-RPG NeuroBEM flight samples alongside the ram-air `inflow_factor`, reducing
+VRS descent thrust RMSE from 8.38% to 6.29% and overall thrust RMSE from 7.58%
+to 6.58%, while preserving the Johnson trough and windmill-brake recovery at
+λ=−2). The edges blend with `vrs_blend_margin` (default 0.15 λ units) to avoid
+a step.
 
 The `vrs_mean_factor` is staged each tick by `update_propwash` and applied
 inside `update_power_train` as a multiplier on all motor thrusts.

@@ -53,7 +53,7 @@ struct TerrainSpec {
 #[wasm_bindgen]
 pub fn parse_blackbox(bytes: &[u8]) -> Result<JsValue, JsError> {
     let log = blackbox::decode_replay(bytes)
-        .ok_or_else(|| JsError::new("Not a valid FPV-sim .bbl file"))?;
+        .ok_or_else(|| JsError::new("Not a valid Betaflight/FPV-sim .bbl/.bfl file"))?;
     serde_wasm_bindgen::to_value(&log).map_err(|e| JsError::new(&e.to_string()))
 }
 

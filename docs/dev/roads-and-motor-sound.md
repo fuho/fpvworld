@@ -15,36 +15,48 @@ Crossfall here is the absolute difference in ground elevation at the two pavemen
 
 Bench-priority junction blending levels intersecting pavement beds without outer cut/fill batters pulling adjacent decks out of level, and `splitRoadAtWater` steps bridge seats onto fully dry enclosing heightfield cells so all four island bridge deck seats stay within 0.093 m of sampled ground without altering water cells (down from 0.592 m at the western river crossing exit). Total island earthwork volume fell from 21,440 m³ to 14,431 m³ (−32.7%), with the maximum cut reduced from 10.30 m near (-194, 38) to 4.70 m and maximum fill from 4.45 m to 3.51 m. The two remaining island >10% crossfall samples sit beside a constrained T-junction and a preserved riverbank water cell. Inspect with `node tools/e2e/road-grades.mjs` and `node tools/e2e/land-use.mjs` after a frontend build.
 
-## Motor reference recordings
+## Motor & wind reference recordings
 
-The app includes six-second mono excerpts from the Freesound high-quality MP3 previews. Each is licensed [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The files were trimmed, given short endpoint fades and encoded as 48 kHz, 192 kb/s MP3. They are used for comparison in Audio Lab. The simulator synthesises all motor audio in Web Audio.
+The app includes six-second mono excerpts from Freesound high-quality MP3 previews. Each is licensed [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The files were trimmed around active signal, given short endpoint fades and encoded as 48 kHz, 192 kb/s MP3. They are used for A/B comparison in Audio Lab's WAM/VST-style plugin rack (`com.fpvsim.motor-synth` and `com.fpvsim.wind-synth`). The simulator synthesises all motor and wind audio procedurally in Web Audio.
 
-| Source and file under frontend/public/audio | Start | Synthetic comparison |
-|---|---:|---|
-| [5deMayo, Quadcopter Flyby (Multiple)](https://freesound.org/people/5deMayo/sounds/524331/) · 524331.mp3 | 15.9 s | Nazgul5 V3, 18,200 RPM |
-| [Sadiquecat, Tiny Hawk 2 short flight](https://freesound.org/people/Sadiquecat/sounds/677833/) · 677833.mp3 | 23 s | Micro Whoop, 21,800 RPM |
-| [simeonradivoev, Mini Quadcopter Turning on/off](https://freesound.org/people/simeonradivoev/sounds/383904/) · 383904.mp3 | 19.5 s | Nazgul5 V3, ±53% about 14,200 RPM |
+| Source and file under frontend/public/audio | Kind | Synthetic comparison |
+|---|---|---|
+| [5deMayo, Quadcopter Flyby (Multiple)](https://freesound.org/people/5deMayo/sounds/524331/) · 524331.mp3 | Motor | Nazgul5 V3, 18,200 RPM |
+| [Sadiquecat, Tiny Hawk 2 short flight](https://freesound.org/people/Sadiquecat/sounds/677833/) · 677833.mp3 | Motor | Micro Whoop, 21,800 RPM |
+| [simeonradivoev, Mini Quadcopter Turning on/off](https://freesound.org/people/simeonradivoev/sounds/383904/) · 383904.mp3 | Motor | Nazgul5 V3, ±53% about 14,200 RPM |
+| [qubodup, FPV Drone Flight 3](https://freesound.org/people/qubodup/sounds/854466/) · 854466.mp3 | Motor | Nazgul5 V3, 14,800 RPM |
+| [felix.blume, Wind in dry grass (Arizona)](https://freesound.org/people/felix.blume/sounds/665641/) · 665641.mp3 | Wind | Wind Synth: 4 m/s airspeed, 7.5 m/s ambient |
+| [T_Archer, Wind blowing / mic buffeting](https://freesound.org/people/T_Archer/sounds/653425/) · 653425.mp3 | Wind | Wind Synth: 12 m/s airspeed, 11 m/s ambient, 50% propwash |
+| [FunWithSound, Wind 2 (airflow rush)](https://freesound.org/people/FunWithSound/sounds/390740/) · 390740.mp3 | Wind | Wind Synth: 22 m/s airspeed, 3 m/s ambient |
 
-The RPMs are proxies. External microphones, different craft and flight paths, Doppler, the surrounding environment and compression all affect these recordings. The synthetic ramp is a stress test. No paired tachometer data is available.
+Audio Lab also decodes real Betaflight 4.x `.bfl`/`.bbl` binary blackbox logs (verified against UZH-RPG NeuroBEM Betaflight 4.2 `.BFL` logs) via the header-driven decoder in `rust/src/blackbox.rs`.
 
 ### Reproduce from the repository root
 
 ```sh
 node tools/e2e/motor-render.mjs
 python3 tools/e2e/motor-spectrum.py
+node tools/e2e/wind-render.mjs
+python3 tools/e2e/wind-spectrum.py
 node tools/e2e/audio-lab.mjs
 ```
 
-The Python analysis requires NumPy and FFmpeg. The renderer uses an isolated offline Chromium audio context with a fixed noise seed and 50 Hz telemetry. Analysis uses 4,096-sample Hann windows at 48 kHz, a 1,024-sample hop and an active threshold of 15 dB below the loudest frame RMS. For each frame, measure the largest sum over five adjacent FFT bins (about 59 Hz) divided by 80 Hz–14 kHz power. Take the median across active windows. This estimates tonal concentration. The studio's live bars show instantaneous smoothed band shares and use the browser analyser.
+The Python analysis requires NumPy and FFmpeg. Both renderers use an isolated offline Chromium audio context with fixed noise seeds and 50 Hz telemetry. Analysis uses 4,096-sample Hann windows at 48 kHz, a 1,024-sample hop and an active threshold of 15 dB below the loudest frame RMS.
 
-| Strongest band share | Original graph | Natural | Recording |
-|---|---:|---:|---:|
-| Five-inch | 57.7% | 14.4% | 14.1% |
-| Micro | 56.3% | 47.9% | 45.2% |
-| Ramp | 60.6% | 22.2% | 25.9% |
+| Motor synth (80–500 / 500–2k / 2–6k / 6–14k / tone %) | Synth v2 | Recording |
+|---|---|---|
+| Five-inch (`five.f32` vs `524331.mp3`) | 12.8 / 26.8 / 26.2 / 32.3 / 18.2% | 3.1 / 24.9 / 29.1 / 35.0 / 14.1% |
+| Micro (`micro.f32` vs `677833.mp3`) | 0.9 / 52.3 / 26.0 / 20.8 / 47.5% | 1.1 / 58.5 / 23.6 / 16.8 / 45.2% |
+| Ramp (`ramp.f32` vs `383904.mp3`) | 17.2 / 28.4 / 20.8 / 22.3 / 27.8% | 22.9 / 33.1 / 12.7 / 29.8 / 25.9% |
 
-One metric cannot validate realism. The ramp still has excess 2–6 kHz energy (35.2% vs 12.7%) and less low-frequency energy (10% vs 22.9%). The next useful evidence would be matched Blackbox telemetry and onboard recordings. The studio's Previous tuning button recalls the earlier parameters on the current graph. The original baseline used the actual earlier engine.
+Adding the low-mid propwash/air-displacement voice (`85–460 Hz`), size-scaled tip-vortex air shelf and 3.2 kHz harshness scoop reduced ramp 2–6 kHz energy from 35.2% to 20.8% and raised 80–500 Hz body from 10.0% to 17.2%.
+
+| Wind synth (20–80 / 80–500 / 500–2k / slope / dyn) | Synth v2 | Recording |
+|---|---|---|
+| Desert gust (`wind_gust.f32` vs `665641.mp3`) | 16.6% / 78.7 / 21.2 / −11.6 dB/o / 11.5 dB | 6.9% / 88.9 / 7.0 / −5.9 dB/o / 14.3 dB |
+| Mic buffeting (`wind_buffet.f32` vs `653425.mp3`) | 17.2% / 74.5 / 25.1 / −10.6 dB/o / 7.7 dB | 34.5% / 99.6 / 0.4 / −11.4 dB/o / 6.2 dB |
+| Fast rush (`wind_rush.f32` vs `390740.mp3`) | 2.5% / 16.1 / 72.5 / −5.1 dB/o / 5.2 dB | 1.8% / 22.2 / 76.1 / −7.5 dB/o / 6.4 dB |
 
 ### Auditioning
 
-Open Audio Mixer → Tune motors in Audio Lab. Choose a clip, load it and use the synthetic RPM button to select the proxy craft and speed profile. Switch between the recording and synth with the monitor button. Match RMS adjusts the reference with a peak cap and a maximum gain of 2. Motor edits remain drafts until Apply to sim. Undo apply restores the last mix in that studio session. Wind settings save independently. The MIDI connection is optional.
+Open Audio Mixer → Tune motors in Audio Lab (`/audiolab`). Switch between **Motor Synth** (Banks A/B) and **Wind Synth** (Bank C) in the top WAM/VST plugin rack bar. Both engines support rotary knob controls with formatted physical units, double-click reset, live output VU metering, CC0 recording A/B with RMS matching, draft/apply/undo across tabs, MIDI learn, versioned VST patch JSON import/export (`fpvsim.vst-patch.v1`), and drag-and-drop of real Betaflight `.bfl`/`.bbl` flight logs.

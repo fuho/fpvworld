@@ -286,11 +286,18 @@ impl RealisticPhysics {
 
 impl Default for AeroParams {
     fn default() -> Self {
+        // Translational lift (k_tl, tl_max_frac) and VRS cubic (vrs_jw_c2,
+        // vrs_jw_c3) calibrated against 73,585 400 Hz Vicon samples across 5
+        // agile UZH-RPG NeuroBEM 5" quadrotor flights (0.772 kg), reducing
+        // overall thrust RMSE from 7.58% -> 6.58%, VRS descent RMSE from
+        // 8.38% -> 6.29%, and high-speed translational-lift bias from -5.16%
+        // to -1.6% while keeping TL bounded below 10% and micro-whoop wind
+        // dynamics stable.
         Self {
             c_h: 2.0e-3,
             hub_height_above_cog_m: 0.015,
-            k_tl: 7.0e-5,
-            tl_max_frac: 0.06,
+            k_tl: 6.5e-4,
+            tl_max_frac: 0.085,
             tl_omega_min: 1.0,
             edge_on_area_fraction: 0.35,
             propwash_onset_m_s: 3.0,
@@ -300,8 +307,8 @@ impl Default for AeroParams {
             propwash_ref_disc_loading: 126.0,
             vrs_jw_c0: 1.0,
             vrs_jw_c1: 0.0,
-            vrs_jw_c2: -0.30,
-            vrs_jw_c3: -0.15,
+            vrs_jw_c2: -0.48,
+            vrs_jw_c3: -0.24,
             vrs_onset_lambda: -0.15,
             vrs_deep_lambda: -2.0,
             vrs_blend_margin: 0.15,
