@@ -79,7 +79,7 @@ export function buildCustomWorldLayout(worldPayload, terrain = null) {
     placedCount++;
   }
 
-  const group = mergeStaticMeshes(root);
+  const group = mergeStaticMeshes(root, { cellSize: 80 });
   let acceptGrass;
   if (validInfrastructure(worldPayload?.infrastructure)) {
     const generated = buildInfrastructure(worldPayload.infrastructure, ground);

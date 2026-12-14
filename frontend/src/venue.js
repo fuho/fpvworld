@@ -2,7 +2,7 @@
 // All heights are metres in the east/north/up physics frame.
 export function sceneFromQuery(query) {
   const name = new URLSearchParams(query).get('scene');
-  return ['canyon', 'bando'].includes(name) ? name : 'island';
+  return ['canyon', 'bando', 'alder'].includes(name) ? name : 'island';
 }
 
 export function canyonAxis(y) {

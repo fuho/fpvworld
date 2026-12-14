@@ -354,7 +354,34 @@ function _renderChallenges(onStart, tabBarHTML) {
 
   const scene = sceneFromQuery(window.location?.search);
   const gateMode = loadGateCollisionMode();
-  const challengeItems = BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map((c) => {
+  const venueLabels = { island: 'Island', bando: 'Bando', canyon: 'Canyon', alder: 'Alder Valley' };
+  const alderItemHTML = scene === 'alder' ? (() => {
+    const tiers = { gold: 22000, silver: 30000, bronze: 42000 };
+    const tiersStr = `${MEDAL_GLYPH.gold} 22.0s  ${MEDAL_GLYPH.silver} 30.0s  ${MEDAL_GLYPH.bronze} 42.0s`;
+    const pb = getBestEntryForCourse(board, 'Alder Valley', RaceMode.TIME_TRIAL);
+    const pbLine = _buildPbLine(pb, tiers);
+    const isVirtual = areGatesVirtual(gateMode, 'intermediate');
+    const gateBadge = isVirtual
+      ? `<span style="margin-left:6px;font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(94,234,212,0.14);color:#5eead4;border:1px solid rgba(94,234,212,0.3)" title="Pass-through holographic gates (no frame crash)">VIRTUAL</span>`
+      : `<span style="margin-left:6px;font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(245,158,11,0.14);color:#fbbf24;border:1px solid rgba(245,158,11,0.3)" title="Solid physical gate frames (clipping the rim bounces/crashes)">SOLID</span>`;
+    return `
+      <div style="padding:8px 0;border-bottom:1px solid rgba(148,163,184,0.16)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <span style="font-weight:bold">Alder Valley</span>
+            <span style="margin-left:6px;font-size:10px;color:#94a3b8;text-transform:uppercase">INTERMEDIATE</span>${gateBadge}
+          </div>
+          <div style="display:flex;gap:4px;align-items:center">
+            <button class="cp-alder-start" style="white-space:nowrap">Start</button>
+          </div>
+        </div>
+        <div style="font-size:10.5px;color:#cbd5e1;margin:3px 0">Graded mountain valley roads, timber bridges, lakes, and farmstead gates — ready to fly out of the box.</div>
+        <div style="font-size:10px;color:#94a3b8">${tiersStr}</div>
+        ${pbLine}
+      </div>
+    `;
+  })() : '';
+  const challengeItems = alderItemHTML + BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map((c) => {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
     // Check if the PB entry for this challenge has a ghost array.
@@ -394,13 +421,14 @@ function _renderChallenges(onStart, tabBarHTML) {
   }).join('');
 
   panelEl.innerHTML = `
-    <div style="font-weight:600;font-size:13px;margin-bottom:10px;letter-spacing:0.1em;color:#f1f5f9">
-      SELECT COURSE · ${scene.toUpperCase()}
+    <div style="font-weight:600;font-size:13px;margin:14px 0 10px;letter-spacing:0.1em;color:#f1f5f9">
+      SELECT COURSE · ${(venueLabels[scene] || scene).toUpperCase()}
     </div>
     ${tabBarHTML}
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:4px 0 10px">
-      ${['island', 'bando', 'canyon'].filter(id => id !== scene).map(id =>
-        `<a style="color:#5eead4;text-decoration:none;font-size:11.5px" href="?scene=${id}&amp;courses=1">Switch to ${id}</a>`).join('')}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 10px">
+      <span style="font-size:10px;color:#94a3b8;letter-spacing:0.08em">VENUE:</span>
+      ${['island', 'bando', 'canyon', 'alder'].filter(id => id !== scene).map(id =>
+        `<a style="color:#5eead4;text-decoration:none;font-size:11.5px;padding:2px 7px;border-radius:4px;background:rgba(94,234,212,0.10);border:1px solid rgba(94,234,212,0.28)" href="?scene=${id}&amp;courses=1">${venueLabels[id]}</a>`).join('')}
     </div>
     ${_rulesetHTML()}
     ${_specClassHTML()}
@@ -414,6 +442,32 @@ function _renderChallenges(onStart, tabBarHTML) {
   `;
 
   panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
+
+  const alderBtn = panelEl.querySelector('.cp-alder-start');
+  if (alderBtn) {
+    alderBtn.addEventListener('click', async () => {
+      hideCoursePicker();
+      let course = typeof window !== 'undefined' ? window.fpvAlderCourse : null;
+      if (!course) {
+        const [{ alderValley }, { buildRaceCourse }] = await Promise.all([
+          import('./maps-editor/alder-valley.js'),
+          import('./maps-editor/send-to-race.js'),
+        ]);
+        course = buildRaceCourse(alderValley());
+      }
+      if (typeof onStart === 'function' && course) {
+        onStart(
+          course.name,
+          course.gates,
+          { mode: RaceMode.TIME_TRIAL, laps: 1, ruleset: activeRuleset, category: 'intermediate' },
+          { gold: 22000, silver: 30000, bronze: 42000 },
+          0x4de2a8,
+          // When already booted on ?scene=alder, base world IS Alder Valley (pass null to avoid rebuilding)
+          scene === 'alder' ? null : course.world,
+        );
+      }
+    });
+  }
 
   for (const btn of panelEl.querySelectorAll('.cp-challenge-start')) {
     btn.addEventListener('click', () => {

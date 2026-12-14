@@ -102,6 +102,15 @@ import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 import { createFreestyleMode } from './freestyle-mode.js';
+import {
+  createFreestyleFlowDetector,
+  minDistanceToColliders,
+  shouldShowFreestyleFlow,
+  initFreestyleFlowHud,
+  updateFreestyleFlowHud,
+  toggleFreestyleFlow,
+  isFreestyleFlowEnabled,
+} from './freestyle.js';
 // --- Training mode ---
 import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
 import {
@@ -178,6 +187,7 @@ let _hoverCenter = null;   // captured spawn XY (physics frame) for the active
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
 let freestyle = null;      // Freestyle Trickline scoring mode (P11)
+let freestyleFlow = null;  // Passive Free Flight trick & proximity flow detector
 let raceDroneName = null;  // last active drone name (for the record key below)
 let raceSpecClass = 'All'; // spec class chosen in the course-picker at race-arm time
 let raceRecordKey = null;  // `${course}::${drone}` — re-seed best lap when it changes
@@ -372,15 +382,26 @@ async function main() {
   renderer = new Renderer(canvas);
   const query = new URLSearchParams(window.location.search);
   const sceneId = sceneFromQuery(query);
-  if (sceneId !== 'island') {
+  let alderCourse = null;
+  if (sceneId === 'alder') {
+    const [{ alderValley }, { buildRaceCourse }] = await Promise.all([
+      import('./maps-editor/alder-valley.js'),
+      import('./maps-editor/send-to-race.js'),
+    ]);
+    alderCourse = buildRaceCourse(alderValley());
+    window.fpvAlderCourse = alderCourse;
+    sim.set_terrain_from_json(JSON.stringify(raceTerrain(alderCourse.world)));
+  } else if (sceneId !== 'island') {
     sim.set_terrain_from_json(JSON.stringify(venueTerrain(sceneId)));
   }
   let terrain = sim.get_terrain();
   renderer.addLaunchPad(sim.get_launch_pad());
   const homeChallenge = BUNDLED_CHALLENGES.find(c => c.scene === sceneId);
-  homeCourse = homeChallenge
-    ? { ...homeChallenge.course, category: homeChallenge.category }
-    : { name: 'Island Ridge', gates: sim.get_gates(), category: 'freefly' };
+  homeCourse = alderCourse
+    ? { name: alderCourse.name, gates: alderCourse.gates, category: 'intermediate', theme: 0x4de2a8 }
+    : homeChallenge
+      ? { ...homeChallenge.course, category: homeChallenge.category }
+      : { name: 'Island Ridge', gates: sim.get_gates(), category: 'freefly' };
   const { gates } = homeCourse;
   raceCourseName = homeCourse.name;
   activeCourseGates = gates;
@@ -423,7 +444,9 @@ async function main() {
   renderer.setSunDate(sun);
 
   let layout;
-  if (sceneId === 'bando') {
+  if (sceneId === 'alder') {
+    layout = buildCustomWorldLayout(alderCourse.world, terrain);
+  } else if (sceneId === 'bando') {
     const { buildBandoLayout } = await import('./bando-layout.js');
     layout = buildBandoLayout(terrain);
   } else if (sceneId === 'canyon') {
@@ -439,8 +462,16 @@ async function main() {
     sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
     terrain = sim.get_terrain();
   }
-  renderer.addTerrain({ ...terrain, sceneId });
-  initMinimap(terrain);
+  if (sceneId === 'alder') {
+    renderer.addTerrain({ ...terrain, sceneId: 'custom', surfaces: alderCourse.world.surfaces });
+    initMinimap(terrain);
+    setRadarTerrain(terrain, alderCourse.world.infrastructure);
+    minimapPad = minimapPois = minimapRiver = null;
+    minimapLakes = terrain.lakes ?? [];
+  } else {
+    renderer.addTerrain({ ...terrain, sceneId });
+    initMinimap(terrain);
+  }
   // River centerline for the radar: segment centres make a robust [[x,y]] poly.
   if (layout.riverSegments && layout.riverSegments.length) {
     minimapRiver = {
@@ -516,7 +547,7 @@ async function main() {
       sim.set_world_colliders(JSON.stringify(baseWorldLayout.colliders));
       ({ minimapPad, minimapPois, minimapLakes, minimapRiver } = baseWorldLayout);
       setRadarTerrain(null);
-      renderer.setLinkWorld({ station: { x: 0, y: 0, z: minimapPad.top_m }, colliders: layout.colliders });
+      renderer.setLinkWorld({ station: { x: 0, y: 0, z: minimapPad?.top_m ?? 0 }, colliders: layout.colliders });
       window.fpvShowcaseColliders = layout.colliders;
     }
     if (customWorld && (customWorld.terrain || (customWorld.objects && customWorld.objects.length > 0))) {
@@ -598,6 +629,15 @@ async function main() {
 
   setControllerId(sim.add_controller());
   sim.bind_controller(getControllerId(), 0);
+  // On Alder Valley, stage drone 0 on the flat approach facing Gate 1 instead of
+  // the ungraded origin pad.
+  if (sceneId === 'alder' && gates?.[0]) {
+    const pose = terrainStagePose(gates[0], sim, terrain);
+    if (pose) {
+      sim.set_drone_position(0, pose.x, pose.y, pose.z);
+      sim.set_drone_yaw(0, pose.yaw_rad);
+    }
+  }
 
   // Weather & atmosphere layer (- panel / weather-cycle role): bolts onto the
   // scene the sun already lit, so the base sky is correct from the first frame.
@@ -693,6 +733,20 @@ async function main() {
   window.fpvWeather = { initWeather, updateWeather };
   window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
   window.fpvFreestyle = freestyle; // menu/console: start/stop runs, capture
+
+  // Free Flight Freestyle Flow detector + unobtrusive toggleable HUD pill
+  // (quiet during active races, training drills, and timed Trickline runs).
+  initFreestyleFlowHud();
+  freestyleFlow = createFreestyleFlowDetector({
+    groundHeightAt: (x, y) => (sim?.sample_height ? sim.sample_height(x, y) : 0),
+    nearestObstacleDist: (pos) => minDistanceToColliders(pos, window.fpvShowcaseColliders || layout.colliders),
+  });
+  window.fpvFreestyleFlow = {
+    toggle: toggleFreestyleFlow,
+    isEnabled: isFreestyleFlowEnabled,
+    reset: () => freestyleFlow.reset(),
+    getState: (nowMs) => freestyleFlow.getState(nowMs ?? performance.now()),
+  };
   // P8 rival ghost API — wired to menu items via onClick (see menu-bar.js).
   // Also accessible from the console for ad-hoc ghost sharing.
   window.fpvRival = {
@@ -1994,6 +2048,22 @@ function runFrame(now) {
 
   // Freestyle Trickline: tick the trick scorer + callouts when a run is live.
   if (freestyle && activeState) freestyle.update(activeState, frameDt, now);
+
+  // Passive Free Flight Freestyle Flow detector + unobtrusive HUD pill.
+  if (freestyleFlow && activeState) {
+    const showFlow = shouldShowFreestyleFlow({
+      enabled: isFreestyleFlowEnabled(),
+      raceActive: !!(raceStart || race?.running),
+      trainingActive: !!getActiveTrainingSession(),
+      tricklineActive: !!freestyle?.isActive?.(),
+    });
+    if (showFlow) {
+      freestyleFlow.update(activeState, frameDt, now);
+      updateFreestyleFlowHud(freestyleFlow.getState(now), { visible: true });
+    } else {
+      updateFreestyleFlowHud(null, { visible: false });
+    }
+  }
 
   // 3. Race: lap timing, countdown, leaderboard, finish-screen.
   _tickRace(activeState, activeConfig, now);

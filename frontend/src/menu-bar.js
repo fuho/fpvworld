@@ -118,6 +118,9 @@ export const MENU = [
     { label: 'Status (top-right)', action: 'toggleStatusWindow', active: () => isWindowOpen('right-stack') },
     { label: 'Battery / power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
     { label: 'Race HUD', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
+    { label: 'Freestyle flow HUD',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleFlow?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleFlow?.isEnabled?.()) },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
@@ -154,6 +157,9 @@ export const MENU = [
     { label: 'Scene: Forest Canyon',
       onClick: () => { window.location.href = '?scene=canyon'; },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
+    { label: 'Scene: Alder Valley',
+      onClick: () => { window.location.href = '?scene=alder'; },
+      active: () => new URLSearchParams(window.location.search).get('scene') === 'alder' },
   ] },
   { title: 'Audio', items: [
     // "M" — the master kill switch over every engine (checked while muted).

@@ -439,11 +439,70 @@ const millRun = withYaw([
   hoop([-20, -35, 4]), typedGate([0, -31, 4], 'finish', 1.6),
 ]);
 
+// Bando technical course: thread the east interior aisle, punch UP through the
+// 8x8 roof skylight collapse at (2.54, 11.93), sweep the rooftop, dive back
+// outside the south loading bay, and finish inside the warehouse.
+const skylightTechnical = withYaw([
+  hoop([ 3.5, -18, 3.0], 'medium'),
+  octa([ 3.5,  -4, 3.2], 'medium'),
+  { ...hoop([ 3.5,  11.8, 6.2], 'medium'), pitch_rad: Math.PI / 5 },
+  { ...hoop([ 3.5,  12.2, 12.2], 'medium'), pitch_rad: Math.PI / 6 },
+  octa([-4.5,  16, 13.0], 'medium'),
+  octa([-8.0,  -8, 12.6], 'medium'),
+  hoop([ 0.0, -22, 14.6], 'medium'),
+  { ...hoop([ 0.0, -36, 5.5], 'medium'), pitch_rad: -Math.PI / 8 },
+  typedGate([ 0.0, -26, 3.2], 'finish', 1.5),
+]);
+
+// Bando exterior speed course: launch from the south yard, blast past the tower
+// crane, climb over the stacked east containers, loop past the smokestack, and
+// carve back around the west compound to the runway finish.
+const yardSprint = withBank(withYaw([
+  hoop([ 14, -35, 3.8], 'medium'),
+  octa([ 28, -32, 5.2], 'medium'),
+  hoop([ 34, -13, 8.2], 'medium'),
+  octa([ 26,  10, 5.8], 'medium'),
+  hoop([ 26,  33, 6.8], 'medium'),
+  octa([  4,  36, 5.5], 'medium'),
+  hoop([-24,  35, 5.0], 'medium'),
+  octa([-30,  12, 4.8], 'medium'),
+  octa([-29, -24, 4.8], 'medium'),
+  typedGate([-14, -35, 4.2], 'finish', 1.7),
+]));
+
 const ravine = withBank(withYaw(
   [-100, -78, -55, -34, -17, 0, 19, 39, 59, 80, 103].map((y, i) =>
     typedGate([canyonAxis(y), y, 5.4 + 1.45 * Math.sin(y / 13)],
       i === 10 ? 'finish' : i % 2 ? 'round' : 'octa', 1.95)),
 ));
+
+// Canyon freestyle-race loop: charge north UNDER the high overpass bridge (y=30),
+// climb and power-loop OVER the bridge deck, then plunge back down past the dive tube.
+const overpassLoop = withBank(withYaw([
+  hoop([canyonAxis(-20), -20,  6.0], 'medium'),
+  octa([canyonAxis(  0),   0,  5.6], 'medium'),          // thread between the ruined columns
+  hoop([canyonAxis( 30),  30,  6.5], 'medium'),          // under the overpass deck
+  octa([canyonAxis( 54),  54, 13.5], 'medium'),          // climb north of bridge
+  hoop([canyonAxis( 58) + 6, 58, 21.0], 'medium'),       // high apex turn
+  { ...hoop([canyonAxis( 30),  30, 19.5], 'medium'), pitch_rad: -Math.PI / 10 }, // over bridge deck
+  octa([canyonAxis( -2),  -2, 16.0], 'medium'),
+  { ...hoop([canyonAxis(-35), -35, 11.5], 'medium'), pitch_rad: -Math.PI / 8 },  // dive past tube
+  typedGate([canyonAxis(-56), -56, 6.2], 'finish', 1.9),
+]));
+
+// Canyon elevation gauntlet: launch high above the south canyon rim, skim past the
+// antenna skyline, plunge down pitched dive gates into the riverbed, shoot under
+// the overpass bridge, and finish north along the corridor.
+const rimDive = withBank(withYaw([
+  hoop([canyonAxis(-82), -82, 24.0], 'medium'),
+  octa([canyonAxis(-58), -58, 22.0], 'medium'),
+  { ...hoop([canyonAxis(-32), -32, 14.5], 'medium'), pitch_rad: -Math.PI / 6 },
+  { ...hoop([canyonAxis( -6),  -6,  7.5], 'medium'), pitch_rad: -Math.PI / 10 },
+  octa([canyonAxis( 18),  18,  6.4], 'medium'),
+  hoop([canyonAxis( 36),  36,  6.8], 'medium'),          // right under overpass bridge
+  octa([canyonAxis( 62),  62, 14.5], 'medium'),          // climb toward water tower rim
+  typedGate([canyonAxis( 92),  92,  8.2], 'finish', 1.95),
+]));
 
 export const BUNDLED_CHALLENGES = [
   {
@@ -539,10 +598,34 @@ export const BUNDLED_CHALLENGES = [
     course: { schema: 1, name: 'Mill Run', gates: millRun, theme: 0xff9635 },
   },
   {
+    id: 'skylight-technical', scene: 'bando', category: 'technical',
+    description: 'Thread the interior aisle, punch up through the collapsed roof skylight, skim the HVAC arches, and dive back into the bay.',
+    tiers: { gold: 17000, silver: 25000, bronze: 36000 },
+    course: { schema: 1, name: 'Skylight Technical', gates: skylightTechnical, theme: 0x5eead4 },
+  },
+  {
+    id: 'yard-sprint', scene: 'bando', category: 'advanced',
+    description: 'Full-throttle compound sprint: clear the tower crane, hop the stacked containers, loop the smokestack, and carve back to the runway.',
+    tiers: { gold: 19000, silver: 27000, bronze: 39000 },
+    course: { schema: 1, name: 'Yard Sprint', gates: yardSprint, theme: 0xfbbf24 },
+  },
+  {
     id: 'ravine', scene: 'canyon', category: 'intermediate',
     description: 'Follow the riverbed north between steep rock shelves and stands of pine.',
     tiers: { gold: 16000, silver: 23000, bronze: 34000 },
     course: { schema: 1, name: 'Ravine Sprint', gates: ravine, theme: 0x36dbff },
+  },
+  {
+    id: 'overpass-loop', scene: 'canyon', category: 'advanced',
+    description: 'Blast under the high canyon overpass, power-loop back over the deck, and dive past the ravine tube to finish.',
+    tiers: { gold: 18000, silver: 26000, bronze: 38000 },
+    course: { schema: 1, name: 'Overpass Loop', gates: overpassLoop, theme: 0xf97316 },
+  },
+  {
+    id: 'rim-dive', scene: 'canyon', category: 'technical',
+    description: 'Launch high above the south rim, plunge through steep dive gates into the riverbed, shoot under the bridge, and climb to finish.',
+    tiers: { gold: 17000, silver: 25000, bronze: 36000 },
+    course: { schema: 1, name: 'Rim Dive', gates: rimDive, theme: 0xa855f7 },
   },
 ];
 
