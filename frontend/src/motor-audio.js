@@ -19,24 +19,34 @@ export const PREVIOUS_TONE = Object.freeze({
 });
 export const AUDIO_PARAMS = [
   // Bank A — the original modifier set.
-  { id: 'volume',  label: 'Master Volume',   min: 0,    max: 1,    def: 0.4961, bank: 0 },
-  { id: 'jitter',  label: 'Pitch Jitter',    min: 0,    max: 1,    def: 0.31, bank: 0 },
-  { id: 'chop',    label: 'Blade Chop (AM)', min: 0,    max: 1,    def: 0.49, bank: 0 },
-  { id: 'whine',   label: 'ESC Whine',       min: 0,    max: 1,    def: 0.16, bank: 0 },
-  { id: 'drive',   label: 'Soft Overdrive',  min: 0,    max: 1,    def: 0.34, bank: 0 },
-  { id: 'comb',    label: 'Comb Filter',     min: 0,    max: 1,    def: 0.2,  bank: 0 },
-  { id: 'tonal',   label: 'Tonal Level',     min: 0,    max: 1,    def: 0.39, bank: 0 },
-  { id: 'noise',   label: 'Noise Level',     min: 0,    max: 1.5,  def: 1.28,  bank: 0 },
+  { id: 'volume',  label: 'Master Volume',   unit: '%',  min: 0,    max: 1,    def: 0.4961, curve: 'linear', group: 'Master',   bank: 0 },
+  { id: 'jitter',  label: 'Pitch Jitter',    unit: '%',  min: 0,    max: 1,    def: 0.31,   curve: 'linear', group: 'Pitch',    bank: 0 },
+  { id: 'chop',    label: 'Blade Chop (AM)', unit: '%',  min: 0,    max: 1,    def: 0.49,   curve: 'linear', group: 'Airflow',  bank: 0 },
+  { id: 'whine',   label: 'ESC Whine',       unit: '%',  min: 0,    max: 1,    def: 0.16,   curve: 'linear', group: 'Electric', bank: 0 },
+  { id: 'drive',   label: 'Soft Overdrive',  unit: '%',  min: 0,    max: 1,    def: 0.34,   curve: 'linear', group: 'Master',   bank: 0 },
+  { id: 'comb',    label: 'Comb Filter',     unit: '%',  min: 0,    max: 1,    def: 0.2,    curve: 'linear', group: 'Space',    bank: 0 },
+  { id: 'tonal',   label: 'Tonal Level',     unit: '%',  min: 0,    max: 1,    def: 0.39,   curve: 'linear', group: 'Tonal',    bank: 0 },
+  { id: 'noise',   label: 'Noise Level',     unit: '%',  min: 0,    max: 1.5,  def: 1.28,   curve: 'linear', group: 'Airflow',  bank: 0 },
   // Bank B — formerly buried constants.
-  { id: 'rolloff', label: 'Harmonic Rolloff', min: 0.5, max: 3.5,  def: 1.74,    bank: 1 },
-  { id: 'reso',    label: 'Noise Resonance',  min: 0,   max: 4,    def: 0.65,    bank: 1 },
-  { id: 'whineHz', label: 'Whine Highpass',   min: 200, max: 4000, def: 2400, bank: 1 },
-  { id: 'detune',  label: 'Motor Detune',     min: 0,   max: 0.06, def: 0.012,    bank: 1 },
-  { id: 'combMs',  label: 'Comb Delay (ms)',  min: 0.3, max: 8,    def: 2.8,    bank: 1 },
-  { id: 'noiseLo', label: 'Noise BP Floor',   min: 50,  max: 1000, def: 390,  bank: 1 },
-  { id: 'bpRatio', label: 'Noise BP Ratio',   min: 0.5, max: 6,    def: 2.8,    bank: 1 },
-  { id: 'amFloor', label: 'Chop Floor',       min: 0,   max: 1,    def: 0.87,    bank: 1 },
+  { id: 'rolloff', label: 'Harmonic Rolloff', unit: '',   min: 0.5, max: 3.5,  def: 1.74,   curve: 'linear', group: 'Tonal',    bank: 1 },
+  { id: 'reso',    label: 'Noise Resonance',  unit: 'Q',  min: 0,   max: 4,    def: 0.65,   curve: 'linear', group: 'Airflow',  bank: 1 },
+  { id: 'whineHz', label: 'Whine Highpass',   unit: 'Hz', min: 200, max: 4000, def: 2400,   curve: 'log',    group: 'Electric', bank: 1 },
+  { id: 'detune',  label: 'Motor Detune',     unit: '%',  min: 0,   max: 0.06, def: 0.012,  curve: 'linear', group: 'Pitch',    bank: 1 },
+  { id: 'combMs',  label: 'Comb Delay',       unit: 'ms', min: 0.3, max: 8,    def: 2.8,    curve: 'linear', group: 'Space',    bank: 1 },
+  { id: 'noiseLo', label: 'Noise BP Floor',   unit: 'Hz', min: 50,  max: 1000, def: 310,    curve: 'log',    group: 'Airflow',  bank: 1 },
+  { id: 'bpRatio', label: 'Noise BP Ratio',   unit: '',   min: 0.5, max: 6,    def: 2.45,   curve: 'linear', group: 'Airflow',  bank: 1 },
+  { id: 'amFloor', label: 'Chop Floor',       unit: '%',  min: 0,   max: 1,    def: 0.87,   curve: 'linear', group: 'Airflow',  bank: 1 },
 ];
+
+export const MOTOR_PLUGIN_DESCRIPTOR = Object.freeze({
+  id: 'com.fpvsim.motor-synth',
+  name: 'FPV Aeroacoustics Motor Synth',
+  shortName: 'Motor Synth',
+  vendor: 'FPV Sim',
+  version: '2.0.0',
+  category: 'Synth | Quadrotor Aeroacoustics',
+  parameters: AUDIO_PARAMS,
+});
 
 const STORAGE_KEY = 'fpvsim.audioParams';
 // The pilot's per-bus mute intent persists on its own key so a bus silenced in
@@ -117,6 +127,26 @@ function makeNoise(audioCtx) {
   return buf;
 }
 
+function makeWashNoise(audioCtx) {
+  const size = audioCtx.sampleRate * 2;
+  const buf = audioCtx.createBuffer(1, size, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  // Pink-tilted turbulence buffer for low-mid propwash air displacement (80-500 Hz).
+  let b0 = 0, b1 = 0, b2 = 0, peak = 1e-6;
+  for (let i = 0; i < size; i++) {
+    const w = Math.random() * 2 - 1;
+    b0 = 0.997 * b0 + w * 0.029;
+    b1 = 0.985 * b1 + w * 0.032;
+    b2 = 0.950 * b2 + w * 0.048;
+    const out = b0 + b1 + b2 + w * 0.12;
+    d[i] = out;
+    if (Math.abs(out) > peak) peak = Math.abs(out);
+  }
+  const s = 0.9 / peak;
+  for (let i = 0; i < size; i++) d[i] *= s;
+  return buf;
+}
+
 class MotorVoice {
   constructor(audioCtx, offset) {
     this.ctx = audioCtx;
@@ -152,12 +182,22 @@ class MotorVoice {
     this.noise.loop = true;
     this.bp = audioCtx.createBiquadFilter();
     this.bp.type = 'bandpass';
+    // Tip-vortex air shimmer + subtle 3.2 kHz harshness scoop on larger props.
+    this.midDip = audioCtx.createBiquadFilter();
+    this.midDip.type = 'peaking';
+    this.midDip.frequency.value = 3200;
+    this.midDip.Q.value = 0.75;
+    if (this.midDip.gain) this.midDip.gain.value = -3.5;
+    this.airShelf = audioCtx.createBiquadFilter();
+    this.airShelf.type = 'highshelf';
+    this.airShelf.frequency.value = 5800;
+    if (this.airShelf.gain) this.airShelf.gain.value = 5.0;
     this.amGain = audioCtx.createGain();   // final broadband multiplier
     this.amDepth = audioCtx.createGain();  // modulation depth
     this.amOsc = audioCtx.createOscillator();
     this.noiseLevel = audioCtx.createGain();
     this.noiseLevel.gain.value = P.noise;
-    this.noise.connect(this.bp).connect(this.amGain).connect(this.noiseLevel).connect(this.voiceGain);
+    this.noise.connect(this.bp).connect(this.midDip).connect(this.airShelf).connect(this.amGain).connect(this.noiseLevel).connect(this.voiceGain);
     // The chop floor is the amGain param's own (intrinsic) value; the depth
     // oscillator sums on top of it. (A GainNode with no input source outputs
     // silence, so the old `amBase` node injected nothing and the floor was
@@ -176,13 +216,30 @@ class MotorVoice {
     this.whineHP.frequency.value = P.whineHz;
     this.whineOsc.connect(this.whineHP).connect(this.whineGain).connect(this.voiceGain);
     this.whineOsc.start();
+
+    // 4) Low-mid propwash / air-displacement rumble (80-500 Hz), strongest on
+    //    larger props during throttle ramps and vertical descent propwash.
+    this.wash = audioCtx.createBufferSource();
+    this.wash.buffer = makeWashNoise(audioCtx);
+    this.wash.loop = true;
+    this.washLP = audioCtx.createBiquadFilter();
+    this.washLP.type = 'lowpass';
+    this.washLP.frequency.value = 340;
+    this.washLP.Q.value = 0.85;
+    this.washHP = audioCtx.createBiquadFilter();
+    this.washHP.type = 'highpass';
+    this.washHP.frequency.value = 85;
+    this.washGain = audioCtx.createGain();
+    this.washGain.gain.value = 0;
+    this.wash.connect(this.washHP).connect(this.washLP).connect(this.washGain).connect(this.voiceGain);
+    this.wash.start();
   }
 
   connect(dest) {
     this.voiceGain.connect(dest);
   }
 
-  update(rpm, reqRpm, maxRpm, blades, polePairs, size, dopplerFactor = 1.0) {
+  update(rpm, reqRpm, maxRpm, blades, polePairs, size, dopplerFactor = 1.0, propwash = 0) {
     const now = this.ctx.currentTime;
     const norm = Math.max(0, Math.min(1, rpm / Math.max(maxRpm, 1)));
     if (rpm < 200) {
@@ -204,7 +261,7 @@ class MotorVoice {
     const bpf = rotHz * blades * dopplerFactor;
 
     this.shaft.frequency.setTargetAtTime(rotHz * dopplerFactor, now, 0.015);
-    this.shaftLevel.gain.setTargetAtTime(0.12 + size * (0.32 + 0.55 * (1 - norm) ** 2), now, 0.035);
+    this.shaftLevel.gain.setTargetAtTime(0.11 + size * (0.24 + 0.58 * (1 - norm) ** 2), now, 0.035);
     this.osc.forEach((o, i) => {
       const f = bpf * (i + 1);
       const nyquist = this.ctx.sampleRate / 2;
@@ -215,10 +272,14 @@ class MotorVoice {
     });
     this.tonalGain.gain.setTargetAtTime(P.tonal * (1.09 - 0.31 * size), now, 0.05);
 
+    // Broadband airflow bandpass + size-scaled high-tip-speed vortex air shelf.
+    const bpTarget = bpf * P.bpRatio * (1 + 0.28 * size);
     this.bp.frequency.setTargetAtTime(
-      Math.max(P.noiseLo, Math.min(bpf * P.bpRatio * (1 + 0.52 * size), this.ctx.sampleRate / 2 - 100)), now, 0.015);
-    this.bp.Q.setTargetAtTime((0.5 + norm) * P.reso, now, 0.015);
-    this.noiseLevel.gain.setTargetAtTime(P.noise * (0.58 + 0.7 * norm + 0.28 * size + 0.2 * effort), now, 0.05);
+      Math.max(P.noiseLo, Math.min(bpTarget, this.ctx.sampleRate / 2 - 100)), now, 0.015);
+    this.bp.Q.setTargetAtTime((0.45 + 0.85 * norm) * P.reso, now, 0.015);
+    if (this.midDip.gain) this.midDip.gain.setTargetAtTime(-4.0 * size, now, 0.05);
+    if (this.airShelf.gain) this.airShelf.gain.setTargetAtTime(1.0 + 3.0 * norm * size, now, 0.05);
+    this.noiseLevel.gain.setTargetAtTime(P.noise * (0.56 + 0.70 * norm + 0.24 * size + 0.12 * effort), now, 0.05);
 
     this.amOsc.frequency.setTargetAtTime(Math.max(1, Math.min(bpf, this.ctx.sampleRate / 2 - 100)), now, 0.015);
     const chopFloor = Math.max(1 - P.chop, P.amFloor);
@@ -228,8 +289,16 @@ class MotorVoice {
     const eHz = rotHz * polePairs * dopplerFactor;
     this.whineOsc.frequency.setTargetAtTime(Math.min(eHz, this.ctx.sampleRate / 2 - 100), now, 0.02);
     this.whineHP.frequency.setTargetAtTime(P.whineHz, now, 0.05);
-    const whineLevel = P.whine * (0.05 + 0.12 * norm + 0.18 * effort);
+    const whineLevel = P.whine * (0.04 + 0.10 * norm + 0.14 * effort);
     this.whineGain.gain.setTargetAtTime(whineLevel, now, 0.04);
+
+    // Low-mid propwash / air-displacement body (80-500 Hz): strongest during
+    // mid-RPM ramps, load transients, and vertical propwash descents.
+    const pw = clamp(Number.isFinite(propwash) ? propwash : 0, 0, 1);
+    const washCutoff = Math.min(460, 185 + 225 * norm + 80 * pw);
+    this.washLP.frequency.setTargetAtTime(washCutoff, now, 0.04);
+    const washDrive = P.noise * size * (0.24 + 0.85 * (1 - norm) ** 2 + 0.50 * effort + 0.95 * pw);
+    this.washGain.gain.setTargetAtTime(washDrive, now, 0.04);
   }
 }
 
@@ -460,6 +529,7 @@ export function getMotorAudioState() {
 // (no window) doesn't throw — menu-bar now imports it for the toggle state.
 if (typeof window !== 'undefined') {
   window.fpvMotorAudio = {
+    descriptor: MOTOR_PLUGIN_DESCRIPTOR,
     getState: getMotorAudioState,
     toggle: toggleMotorAudio,
     setParam: setAudioParam,
@@ -470,21 +540,22 @@ if (typeof window !== 'undefined') {
 
 export function updateMotorAudio(state, config, dopplerFactor = 1.0) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;
-  // Achievable RPM right now: terminal voltage * kv. Sag lowers the ceiling,
-  // which both the loudness norm and the ESC effort term feel.
-  // Guard against non-finite telemetry: Math.max(NaN, 0.1) === NaN (not 0.1),
-  // and a NaN kv likewise yields NaN. That NaN survives the Math.max(maxRpm, 1)
-  // "guards" inside update() and reaches bp.Q / the whine gain, which throw on a
-  // real AudioParam. Coerce to a finite positive ceiling here.
   const rawMaxRpm = Math.max(state.battery_voltage, 0.1) * config.motors[0].kv;
   const maxRpm = Number.isFinite(rawMaxRpm) && rawMaxRpm > 0 ? rawMaxRpm : 1;
   const blades = config.props.blade_count;
-  // Pole pairs aren't in the config; tiny whoop motors are typically 9N12P
-  // (6 pairs), bigger quads 12N14P (7 pairs).
   const size = clamp(((config.props.diameter_m ?? 0.127) - 0.04) / 0.087, 0, 1);
   const polePairs = config.props.diameter_m < 0.06 ? 6 : 7;
+  // Estimate propwash rumble intensity from vertical descent when present.
+  let propwash = typeof state.propwash === 'number' ? state.propwash : 0;
+  if (!propwash && state.linear_velocity) {
+    const vz = state.linear_velocity.z ?? 0;
+    const vh = Math.hypot(state.linear_velocity.x ?? 0, state.linear_velocity.y ?? 0);
+    if (vz < -3.0 && vh < 1.5 * Math.abs(vz)) {
+      propwash = clamp((-vz - 3.0) / 5.0, 0, 1);
+    }
+  }
   for (let i = 0; i < voices.length; i++) {
     const m = state.motors[i];
-    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs, size, dopplerFactor);
+    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs, size, dopplerFactor, propwash);
   }
 }

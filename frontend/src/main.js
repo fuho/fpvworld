@@ -65,7 +65,7 @@ import {
   computeRivalGapMs, updateRivalGap,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
-import { enableWindAudio, updateWindAudio, setWindAudioPaused } from './wind-audio.js';
+import { enableWindAudio, updateWindAudio, setWindAudioPaused, followWindMix } from './wind-audio.js';
 import { triggerImpact } from './collision-audio.js';
 import { spawnCrashBurst } from './crash-particles.js';
 import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFactor } from './doppler.js';
@@ -375,6 +375,7 @@ async function main() {
   initFullscreen(); // F key → fullscreen, handled in-gesture (not via the action loop)
   // UX epic: contextual tips + rebindable keymap view
   followMotorMix(emitUiRefresh);
+  followWindMix(emitUiRefresh);
   initTips();
   initKeymapView(KEY_MAP, getControllerMapping);
 
@@ -1851,10 +1852,14 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
   }
   updateMotorAudio(activeState, activeConfig, activeDoppler);
   updateAmbientAudio(activeState); // island soundscape rides airspeed/altitude
-  // Wind-rush audio: close-mic airflow on the active drone + weather howl.
+  // Wind-rush & mic-buffeting audio: close-mic airflow + weather gusts + vertical propwash.
   if (activeState) {
-    const airspeedMs = speedMag(activeState.linear_velocity);
-    updateWindAudio(airspeedMs, getWeatherWindSpeed());
+    const lv = activeState.linear_velocity;
+    const airspeedMs = speedMag(lv);
+    const vz = lv?.z ?? 0;
+    const vh = Math.hypot(lv?.x ?? 0, lv?.y ?? 0);
+    const propwash = vz < -3.0 && vh < 1.5 * Math.abs(vz) ? Math.min(1, (-vz - 3.0) / 5.0) : 0;
+    updateWindAudio(airspeedMs, getWeatherWindSpeed(), propwash);
   }
   // Doppler: pitch factors for non-active drones. motor-audio only voices the
   // ACTIVE drone today, so nothing consumes these — skip the per-frame wasm

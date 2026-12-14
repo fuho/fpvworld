@@ -26,12 +26,19 @@ export function matchGain({ rms, peak }, target) {
   return Math.max(0, Math.min(2, 0.95 / peak, target / rms));
 }
 
-// Illustrative motor speeds for reproducible comparisons. The recordings
-// have no synchronized telemetry. These are proxies, not recovered RPM.
+// Illustrative motor speeds & wind states for reproducible comparisons.
+// All bundled clips are CC0 (public domain) excerpts under frontend/public/audio/.
 export const RECORDINGS = {
-  677833: { by: 'Sadiquecat', craft: 'micro_whoop', rpm: 21800, voltage: 3.8 },
-  524331: { by: '5deMayo', craft: 'nazgul5_v3', rpm: 18200, voltage: 22.2 },
-  383904: { by: 'simeonradivoev', craft: 'nazgul5_v3', rpm: 14200, voltage: 22.2, ramp: true },
+  677833: { by: 'Sadiquecat', kind: 'motor', craft: 'micro_whoop', rpm: 21800, voltage: 3.8 },
+  524331: { by: '5deMayo', kind: 'motor', craft: 'nazgul5_v3', rpm: 18200, voltage: 22.2 },
+  383904: { by: 'simeonradivoev', kind: 'motor', craft: 'nazgul5_v3', rpm: 14200, voltage: 22.2, ramp: true },
+  854466: { by: 'qubodup', kind: 'motor', craft: 'nazgul5_v3', rpm: 14800, voltage: 22.2 },
+};
+
+export const WIND_RECORDINGS = {
+  665641: { by: 'felix.blume', kind: 'wind', wind: { airspeed: 4, ambient: 7.5, propwash: 0 }, label: 'Desert wind gust' },
+  653425: { by: 'T_Archer', kind: 'wind', wind: { airspeed: 12, ambient: 11.0, propwash: 0.5 }, label: 'Mic wind buffeting' },
+  390740: { by: 'FunWithSound', kind: 'wind', wind: { airspeed: 22, ambient: 3.0, propwash: 0 }, label: 'Fast airflow rush' },
 };
 
 export function comparisonLog({ rpm: base, voltage, ramp }) {

@@ -66,9 +66,18 @@ try {
     await page.click('#btn-audio');
     await page.click('#btn-audio');
     assert.equal(await page.evaluate(() => localStorage.getItem('fpvsim.motorMuted')), 'true');
+    // Verify Wind Synth VST rack tab, CC0 wind clip pairing, and Wind live audition
+    await page.click('#tab-plugin-wind');
+    assert.ok(await page.evaluate(() => window.fpvAudioLab.isWindMode()));
+    await page.selectOption('#recording', '665641');
+    await page.click('#btn-compare');
+    await page.waitForFunction(() => document.getElementById('ref-source').href.includes('665641'));
+    await page.click('#pair-clip');
+    await page.waitForTimeout(320);
+    await page.screenshot({ path: dir + '/wind-lab.jpg', quality: 92, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
-    console.log('Clip decoding, monitoring, pause, draft, cross-tab apply, undo, mute and mobile width passed.');
+    console.log('Clip decoding, monitoring, pause, draft, cross-tab apply, undo, mute, wind VST rack and mobile width passed.');
   } finally { await server.close(); }
 } finally { await browser.close(); }
