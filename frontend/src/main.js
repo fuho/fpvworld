@@ -43,7 +43,7 @@ import {
   loadPresetId, setActivePresetId, loadAutoQualityPrefs, syncAutoQualityCheckbox,
 } from './render-quality.js';
 import { initGateEditor, loadCourses, deserializeCourse } from './gate-editor.js';
-import { buildCustomWorldLayout } from './custom-world.js';
+import { buildCustomWorldLayout, raceTerrain } from './custom-world.js';
 import { RaceTracker } from './race.js';
 import { sceneFromQuery, venueTerrain } from './venue.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
@@ -373,9 +373,8 @@ async function main() {
   if (sceneId !== 'island') {
     sim.set_terrain_from_json(JSON.stringify(venueTerrain(sceneId)));
   }
-  const terrain = sim.get_terrain();
+  let terrain = sim.get_terrain();
   renderer.addLaunchPad(sim.get_launch_pad());
-  renderer.addTerrain({ ...terrain, sceneId });
   const homeChallenge = BUNDLED_CHALLENGES.find(c => c.scene === sceneId);
   homeCourse = homeChallenge
     ? { ...homeChallenge.course, category: homeChallenge.category }
@@ -416,7 +415,7 @@ async function main() {
   minimapGates = gates;
   minimapPad = sim.get_launch_pad();
   minimapLakes = [];
-  initMinimap(terrain);
+
   const sun = new Date();
   sun.setUTCHours(15, 30, 0, 0);
   renderer.setSunDate(sun);
@@ -434,6 +433,12 @@ async function main() {
     minimapPois = WORLD_POIS;  // island POIs: launch/lake/hamlets/depot on the radar
     minimapLakes = terrain.lakes ?? [];  // island inland lakes on the radar
   }
+  if (layout.roadTerrain) {
+    sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
+    terrain = sim.get_terrain();
+  }
+  renderer.addTerrain({ ...terrain, sceneId });
+  initMinimap(terrain);
   // River centerline for the radar: segment centres make a robust [[x,y]] poly.
   if (layout.riverSegments && layout.riverSegments.length) {
     minimapRiver = {
@@ -520,7 +525,7 @@ async function main() {
         if (lake?.group) renderer.scene.remove(lake.group);
       }
       if (customWorld.terrain && typeof sim.set_terrain_from_json === 'function') {
-        sim.set_terrain_from_json(JSON.stringify(customWorld.terrain));
+        sim.set_terrain_from_json(JSON.stringify(raceTerrain(customWorld)));
         activeTerrain = sim.get_terrain();
         renderer.addTerrain({ ...activeTerrain, sceneId: 'custom', surfaces: customWorld.surfaces });
       }

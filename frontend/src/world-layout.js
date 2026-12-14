@@ -1,3 +1,4 @@
+import { gradeRoads } from './road-grade.js';
 import * as THREE from 'three';
 import {
   createWaterQuery, routeTerrainRoad, smoothRoadSpline, splitRoadAtWater, offsetShoulderPath,
@@ -404,18 +405,6 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     renderRiver(river);
     waterfalls = renderWaterfalls(river);
     riverSegments = buildRiverSegments(river);
-    // Bank dressing follows the actual river, not a hardcoded curve.
-    for (let i = 4; i < river.pts.length - 2; i += 6) {
-      const [px, py] = river.pts[i];
-      const [tx, ty] = riverTangent(river.pts, i);
-      const nx = -ty, ny = tx;
-      const w = widthAt(i, river.pts.length);
-      const side = (i % 12 === 4) ? 1 : -1;
-      putRocks(1700 + i, { count: 2, maxR: 0.8 }, px + nx * side * (w / 2 + 1.5), py + ny * side * (w / 2 + 1.5));
-      if (i % 12 === 4) {
-        put(createTree(1800 + i), px - nx * (w / 2 + 3.5), py - ny * (w / 2 + 3.5), i * 0.7, 0.85 + (i % 5) * 0.1);
-      }
-    }
   }
 
   // The visible shoreline extends two metres past the physics disk.
@@ -448,7 +437,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   }
 
   const { drawRoad, ribbonAlong, powerRun } = createRoadBuilder({
-    root, colliders, groundH, roadSamples, bridgesPlaced, polesPlaced,
+    root, colliders, groundH: (x, y) => groundH(x, y), roadSamples, bridgesPlaced, polesPlaced,
   });
 
   // Route between fixed junctions. A* chooses the intermediate controls,
@@ -489,7 +478,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     return hub;
   }
 
-  function furnishVillage({ seed, hub: [hx, hy], heading, length: laneL, houses, rng }) {
+  function furnishVillage({ lane, seed, hub: [hx, hy], heading, length: laneL, houses, rng }) {
     const c = Math.cos(heading), s = Math.sin(heading);
     // Lane-local -> world coords. t in [-0.5, 0.5], offset = lateral metres.
     const lanePt = (t, offset = 0) => [
@@ -504,7 +493,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       (x - px) ** 2 + (y - py) ** 2 >= (radius + 2.5) ** 2);
 
     // Lane surface — slightly wider than before so two cars can pass.
-    ribbonAlong(resample([lanePt(-0.5), lanePt(0.5)], 3), 3.5, LANE_MAT);
+    ribbonAlong(lane, 3.5, LANE_MAT);
 
     // Streetlights: one pair near the centre, one pair near the ends (dry ground only).
     const lightPositions = [-0.35, -0.05, 0.05, 0.35];
@@ -536,11 +525,11 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const wallH = big ? 3.5 : 2.8 + rng() * 0.6;
       const roofH = big ? 2.0 : 1.4 + rng() * 0.6;
       // Setback always clears the 3.5m lane + parked-car shoulder (2.8m + 1.2m).
-      const setback = Math.max(6.2, bldD / 2 + 4.4) + rng() * 2.4;
+      const frontage = Math.max(6.2, bldD / 2 + 4.4) + rng() * 2.4;
       const bldR = Math.hypot(bldW / 2 + 1.25, bldD / 2 + 1.25);
       // Try the opposite frontage and neighbouring plots before giving up
       // on a steep or flooded lot. Keep every driveway off through traffic.
-      function chooseLot() {
+      function chooseLot(setback) {
         for (const t of [positions[i], -0.42, 0.42, -0.22, 0.22, 0]) {
           for (const side of [preferred, -preferred]) {
             const [bx, by] = lanePt(t, side * setback);
@@ -549,13 +538,13 @@ export function buildWorldLayout(terrain = null, simRef = null) {
             const heights = footprintHeights(bx, by, houseYaw, 1, { hx: bldW / 2, hy: bldD / 2 });
             if (Math.max(...heights) - Math.min(...heights) > 2 ||
               !drySite(bx, by, houseYaw, bldW / 2, bldD / 2)) continue;
-            return { t, side, bx, by, houseYaw };
+            return { t, side, bx, by, houseYaw, setback };
           }
         }
       }
-      const lot = chooseLot();
+      const lot = chooseLot(frontage) ?? chooseLot(frontage + 2.5) ?? chooseLot(frontage + 5);
       if (!lot) continue;
-      const { t, side, bx, by, houseYaw } = lot;
+      const { t, side, bx, by, houseYaw, setback } = lot;
       const fenceExtra = rng() * 2;
       const sideExtra = rng() * 2.5;
       const treeCnt = 2 + Math.floor(rng() * 2);
@@ -623,7 +612,8 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const tankR = 2 + rng();
       const [wx, wy] = lanePt(0.62, twSide * (11 + rng() * 3));
       const twR = tankR + 2.2;
-      if (drySite(wx, wy, 0, twR, twR) && fitsClear(wx, wy, twR)) {
+      const site = footprintHeights(wx, wy, 0, 1, { hx: twR, hy: twR });
+      if (Math.max(...site) - Math.min(...site) <= 2 && drySite(wx, wy, 0, twR, twR) && fitsClear(wx, wy, twR)) {
         put(createWaterTower(seed + 4, { height: twH, tankR }), wx, wy, 0, 1, 'pad');
         placed.push({ x: wx, y: wy, r: twR });
       }
@@ -902,10 +892,40 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   road([H3040, H860]);
 
   const junctions = [junction, north, south, southeast, orchard, depotFork, ...villages.map(v => v.hub)];
+  // Plan against untouched contours. Only then cut the connected network,
+  // so routing, village seeds and shore crossings are independent of draw order.
+  const lanes = villages.map(v => {
+    const [x, y] = v.hub;
+    const ends = [-0.5, 0.5].map(t => [
+      x + t * v.length * Math.cos(v.heading), y + t * v.length * Math.sin(v.heading),
+    ]);
+    v.lane = resample(ends, 1.3);
+    return { lane: true, width: 3.5, dryRuns: [v.lane], bridges: [] };
+  });
+  const roadTerrain = gradeRoads(terrain, [...roads, ...lanes], {
+    protectedAt: (x, y) => (Math.abs(x) < 6 && Math.abs(y) < 6) || !water.isDry(x, y),
+  });
+  if (roadTerrain && roadTerrain !== terrain) groundH = makeGroundHSampler(roadTerrain);
   for (const plan of roads) drawRoad(plan, junctions, junction);
 
   // Reserve through roads before laying out village plots and utility runs.
   for (const village of villages) furnishVillage(village);
+  if (river) {
+    // Reserve the entire crossing before placing rocks and trees on the banks.
+    for (let i = 4; i < river.pts.length - 2; i += 6) {
+      const [px, py] = river.pts[i];
+      const [tx, ty] = riverTangent(river.pts, i);
+      const nx = -ty, ny = tx;
+      const w = widthAt(i, river.pts.length);
+      const side = (i % 12 === 4) ? 1 : -1;
+      const rx = px + nx * side * (w / 2 + 1.5), ry = py + ny * side * (w / 2 + 1.5);
+      if (!nearRoad(rx, ry, 6)) putRocks(1700 + i, { count: 2, maxR: 0.8 }, rx, ry);
+      if (i % 12 === 4) {
+        const x = px - nx * (w / 2 + 3.5), y = py - ny * (w / 2 + 3.5);
+        if (!nearRoad(x, y, 4) && water.isDry(x, y)) put(createTree(1800 + i), x, y, i * 0.7, 0.85 + (i % 5) * 0.1);
+      }
+    }
+  }
   function shoulder(pts, side, spacingM) {
     return offsetShoulderPath(pts, { offsetM: 4.5, spacingM, side, waterQuery: water })
       .filter(([x, y]) => Math.hypot(x, y) > 17 && !nearRoad(x, y, 3) &&
@@ -1099,6 +1119,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     group: mergeStaticMeshes(root, { cellSize: 64 }),
     colliders,
     inlandLakes,
+    roadTerrain,
     acceptGrass,
     // River geometry for physics registration (WASM add_river_segments) and
     // minimap display. riverSegments is an array of OBB descriptors matching

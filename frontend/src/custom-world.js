@@ -11,7 +11,21 @@ import { validInfrastructure, buildInfrastructure } from './infrastructure-layou
 import { placeColliders } from './assets/_kit.js';
 import { generatorFn } from './maps-editor/palette.js';
 import { mergeStaticMeshes } from './world-merge.js';
+import { gradeRoads } from './road-grade.js';
+import { ZONE } from './maps-editor/map-doc.js';
 import { makeGroundHSampler } from './world-layout-math.js';
+
+// Older My Courses payloads contain the unmodified sculpt. Grade those
+// once on load without rewriting saved data or grading modern exports twice.
+export function raceTerrain({ terrain, infrastructure, surfaces, roadBed }) {
+  if (roadBed || !validInfrastructure(infrastructure)) return terrain;
+  return gradeRoads(terrain, infrastructure.roads, {
+    protectedAt: (_x, _y, i) => {
+      const row = terrain.rows - 1 - Math.floor(i / terrain.cols);
+      return Number(surfaces?.[row * terrain.cols + i % terrain.cols]) === ZONE.WATER;
+    },
+  });
+}
 
 /**
  * Instantiate all placed non-gate objects from a Map Editor world payload.

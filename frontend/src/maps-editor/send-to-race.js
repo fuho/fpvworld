@@ -1,3 +1,4 @@
+import { gradedMap } from './road-terrain.js';
 /**
  * send-to-race.js — "Send to Race" / "Race this map" action for the Map Editor.
  *
@@ -156,7 +157,7 @@ export function mapDocToWorldPayload(doc) {
 
   let terrain = null;
   if (doc.heights && doc.heights.length > 0 && Number.isFinite(doc.cols) && Number.isFinite(doc.rows)) {
-    const spec = toTerrainSpec(doc);
+    const spec = toTerrainSpec(gradedMap(doc));
     // Compact rounded heights (mm precision) keep localStorage payloads lean.
     terrain = {
       ...spec,
@@ -183,7 +184,7 @@ export function mapDocToWorldPayload(doc) {
   if (!terrain && objects.length === 0) return null;
   return {
     terrain, objects,
-    ...(doc.infrastructure && { infrastructure: doc.infrastructure }),
+    ...(doc.infrastructure && { infrastructure: doc.infrastructure, roadBed: true }),
     // Surface cells retain editor order. One character per cell keeps saved courses small.
     ...(doc.zones?.some(Boolean) && { surfaces: doc.zones.join('') }),
   };

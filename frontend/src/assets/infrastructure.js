@@ -576,7 +576,8 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4, ground
     group.add(mesh(new THREE.BoxGeometry(pillarW, pierH, width * 0.8), pillarMat,
       px, baseY + pierH / 2, 0));
     // Pillar base plinth at ground contact
-    const plinthY = Math.max(baseY, localG);
+    // A filled approach can reach the deck. Keep the footing below the slab.
+    const plinthY = Math.min(deckH - 0.3, Math.max(baseY, localG));
     group.add(mesh(new THREE.BoxGeometry(pillarW + 0.35, 0.3, width * 0.8 + 0.25), pillarMat,
       px, plinthY + 0.15, 0));
     // Pillar cap beam

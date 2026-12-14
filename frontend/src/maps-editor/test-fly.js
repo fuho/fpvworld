@@ -1,3 +1,4 @@
+import { gradedMap } from './road-terrain.js';
 /**
  * test-fly.js — Test-fly mode for the Map Editor.
  *
@@ -174,7 +175,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
   let spawnZ = 2, spawnX = 0, spawnY = 0;
   let spawnOk = false;
   try {
-    _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(doc)));
+    _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(gradedMap(doc))));
     const shapes = [];
     scene.traverse(o => {
       if (!o.userData.localColliders?.length) return;

@@ -6,10 +6,12 @@ import { riverTangentAt as riverTangent } from './rivers.js';
 import { ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT } from './world-materials.js';
 
 export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], bridgesPlaced = [], polesPlaced = [] }) {
-  // One continuous terrain-draped ribbon along `pts`; cross-sections every
-  // ~3 m, vertex heights sampled per-point so the strip hugs the ground.
-  // Asphalt roads sample 3 points across their width (left, center, right) so
-  // convex terrain humps never poke through, and emit weathered gravel shoulders.
+  // The road centre controls the entire cross section, including paint.
+  // Crown drains to both shoulders and disappears at a flat bridge seat.
+  function crown(offset, i, count, startDeck, endDeck) {
+    if ((i === 0 && startDeck) || (i === count - 1 && endDeck)) return 0;
+    return 0.015 * Math.abs(offset);
+  }
   function ribbonAlong(pts, width, mat, lift = 0.07, grade = groundH, startDeck, endDeck) {
     if (pts.length < 2) return;
     const asphalt = mat === ROAD_MAT || mat === LANE_MAT;
@@ -30,7 +32,7 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
         for (const sShift of offsets) {
           const vx = px + nx * sShift, vy = py + ny * sShift;
           uv.push(vx / 4, vy / 4);
-          pos.push(vx, grade(vx, vy) + lift, -vy);
+          pos.push(vx, grade(px, py) + lift - crown(sShift, i, pts.length, startDeck, endDeck), -vy);
         }
         if (i > 0) {
           const b = i * 3;
@@ -67,7 +69,9 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
             sUv.push(vx / 4, vy / 4);
             // The outer verge falls to terrain, forming a solid embankment
             // instead of a floating sheet along a raised bridge approach.
-            sPos.push(vx, (off === outer ? groundH : grade)(vx, vy) + lf, -vy);
+            const z = off === outer ? groundH(vx, vy)
+              : grade(px, py) - crown(off, i, pts.length, startDeck, endDeck);
+            sPos.push(vx, z + lf, -vy);
           }
           if (i > 0) {
             const b = i * 2;
@@ -93,7 +97,7 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
       const nx = -ty, ny = tx;
       for (const sShift of [-width / 2, width / 2]) {
         const vx = px + nx * sShift, vy = py + ny * sShift;
-        pos.push(vx, grade(vx, vy) + lift, -vy);
+        pos.push(vx, grade(vx, vy, i) + lift, -vy);
       }
       if (i > 0) {
         const b = i * 2;
@@ -129,7 +133,8 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
         const nx = -ty, ny = tx;
         return [px + nx * edgeOffset, py + ny * edgeOffset];
       });
-      ribbonAlong(sidePts, edgeW, ROAD_EDGE_MAT, markLift, grade);
+      ribbonAlong(sidePts, edgeW, ROAD_EDGE_MAT, markLift, (_x, _y, i) =>
+        grade(...pts[i]) - crown(edgeOffset, i, pts.length, startDeck, endDeck));
     }
 
     // Centre-line dashes: walk the pts arc-length and emit short quads.
@@ -153,13 +158,14 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
             [ax + (bx - ax) * t0, ay + (by - ay) * t0],
             [ax + (bx - ax) * t1, ay + (by - ay) * t1],
           ];
-          for (const [px, py] of interpPts) {
+          const z0 = grade(ax, ay), z1 = grade(bx, by);
+          for (const [j, [px, py]] of interpPts.entries()) {
             // Use the per-segment tangent for the half-normal.
             const [tx, ty] = riverTangent(pts, i);
             const nx = -ty, ny = tx;
             for (const sShift of [-dashW / 2, dashW / 2]) {
               const vx = px + nx * sShift, vy = py + ny * sShift;
-              dashPos.push(vx, grade(vx, vy) + markLift + 0.005, -vy);
+              dashPos.push(vx, z0 + (j ? t1 : t0) * (z1 - z0) + markLift, -vy);
             }
           }
           dashIdx.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx + 2, baseIdx + 3, baseIdx + 1);
@@ -189,6 +195,11 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
   function drawRoad({ bridges, dryRuns, width }, junctions, junction = null) {
     for (const bridge of bridges) {
       const { cx, cy, yaw, zBase, span, deckH } = bridge;
+      const steps = Math.ceil(span);
+      for (let i = 0; i <= steps; i++) {
+        const d = span * (i / steps - 0.5);
+        roadSamples.push({ px: cx + d * Math.cos(yaw), py: cy + d * Math.sin(yaw), clearance: (width / 2 + 1) ** 2 });
+      }
       const b = createBridge(50 + bridgesPlaced.length, {
         span, deckH, width: width + 1, groundAt: (x, y) => groundH(
           cx + x * Math.cos(yaw) - y * Math.sin(yaw),
@@ -201,7 +212,7 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
       colliders.push(...placeColliders(b.colliders, [cx, cy, zBase], yaw, 1));
       bridgesPlaced.push({ ...bridge, x: cx, y: cy });
       // Continue both edge stripes and dashes across the deck slab.
-      roadMarkings([bridge.entry, bridge.exit], width, () => bridge.deckTop - 0.07);
+      roadMarkings([bridge.entry, bridge.exit], width, () => bridge.deckTop - 0.07, bridge, bridge);
     }
     for (const [i, run] of dryRuns.entries()) {
       // Bring pavement, paint and verges up to exactly the same deck height.
@@ -212,12 +223,13 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
         const h = groundH(x, y);
         let z = h;
         for (const bridge of ramps) {
-          const { yaw, deckTop } = bridge;
           const [ax, ay] = bridge === bridges[i] ? bridge.entry : bridge.exit;
-          if (Math.hypot(x - ax, y - ay) > 14) continue;
-          const along = Math.abs((x - ax) * Math.cos(yaw) + (y - ay) * Math.sin(yaw));
-          const t = Math.min(1, along / 12);
-          z = Math.max(z, h + (deckTop - 0.07 - h) * (1 - t * t * (3 - 2 * t)));
+          const d = Math.hypot(x - ax, y - ay);
+          // A preserved water cell can pull the bilinear sample down at the
+          // bank. Continue the graded bed there and meet the deck exactly.
+          if (d >= 5) continue;
+          const seat = bridge.deckTop - 0.07;
+          z = Math.max(seat - d * 0.18, Math.min(z, seat + d * 0.18));
         }
         return z;
       };

@@ -51,8 +51,9 @@ export function buildInfrastructure(plan, groundH) {
   }
   for (const poles of plan.power) builder.powerRun(poles);
 
-  for (const { kind, x, y, z, yaw, seed, r, access } of plan.sites) {
+  for (const { kind, x, y, yaw, seed, r, access } of plan.sites) {
     const c = Math.cos(yaw), s = Math.sin(yaw);
+    let z = groundH(x, y);
     const groundAt = (a, b) => groundH(x + a * c - b * s, y + a * s + b * c) - z;
     let asset;
     if (kind === 'car') asset = createCar(seed);
@@ -72,6 +73,7 @@ export function buildInfrastructure(plan, groundH) {
       const barn = kind === 'barn';
       const w = barn ? 7.2 : 4.8 + (seed % 13) * 0.1;
       const d = barn ? 8.8 : 6 + (seed % 11) * 0.13;
+      z += Math.max(0, ...[-1, 1].flatMap(a => [-1, 1].map(b => groundAt(a*w/2, b*d/2))));
       const drop = dir => Math.max(0, -groundAt(0, dir * (d / 2 + 0.6)));
       asset = createBuilding(seed, {
         w, d, wallH: barn ? 3.7 : 2.8 + (seed % 5) * 0.17, roofH: barn ? 2 : 1.65,

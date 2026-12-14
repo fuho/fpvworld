@@ -35,6 +35,7 @@ const sim = new WasmSimulation();
 const terrain = sim.get_terrain();
 const island = { sim, terrain };
 const layout = buildWorldLayout(terrain, sim);
+sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
 sim.set_world_colliders(JSON.stringify(layout.colliders));
 
 function quatYaw(q) {
@@ -397,6 +398,13 @@ describe('island shoreline and settlement placement invariants', () => {
         if (dryRuns.some(run => run.some(([px, py]) => (px - x) ** 2 + (py - y) ** 2 < clearance))) {
           blocked.push([x, y]);
         }
+      }
+    }
+    for (const { cx, cy, span, yaw } of bridges) {
+      for (const { a: [x, y], radius } of obstacles) {
+        const dx = x - cx, dy = y - cy;
+        if (Math.abs(dx * Math.cos(yaw) + dy * Math.sin(yaw)) < span / 2 &&
+            Math.abs(-dx * Math.sin(yaw) + dy * Math.cos(yaw)) < 2 + radius) blocked.push([x, y]);
       }
     }
     expect(blocked).toEqual([]);

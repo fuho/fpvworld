@@ -427,13 +427,14 @@ async function boot() {
   const canvas = $('filterlab-canvas');
   renderer = new Renderer(canvas);
   renderer.addLaunchPad(sim.get_launch_pad());
-  renderer.addTerrain(sim.get_terrain());
   // Fixed high-summer midday sun: bright, consistent light for tuning (the sim
   // uses real time, but a dark night feed is useless here) and reproducible
   // across contact-sheet runs.
   renderer.setSunDate(new Date(2026, 5, 21, 13, 30, 0));
 
   const layout = buildWorldLayout(sim.get_terrain());
+  sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
+  renderer.addTerrain(sim.get_terrain());
   renderer.scene.add(layout.group);
   if (layout.inlandLakes) {
     for (const lake of layout.inlandLakes) {

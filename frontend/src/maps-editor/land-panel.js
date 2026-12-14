@@ -1,3 +1,4 @@
+import { gradedMap } from './road-terrain.js';
 import * as THREE from 'three';
 import { buildInfrastructure, validInfrastructure } from '../infrastructure-layout.js';
 import { LAND, LAND_NAMES, LAND_COLORS, editorGround, planInfrastructure, settingsFor } from './land-plan.js';
@@ -115,7 +116,14 @@ export function mountLandPanel(scene, getDoc) {
 
   function renderPlan(plan) {
     if (plan === visiblePlan) return;
-    const next = plan ? buildInfrastructure(plan, editorGround(getDoc())).group : null;
+    const display = gradedMap(getDoc(), plan);
+    const geo = getTerrainMesh().geometry;
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, display.heights[i]);
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const next = plan ? buildInfrastructure(plan, editorGround(display)).group : null;
     if (generated) {
       scene.remove(generated);
       generated.traverse(o => o.geometry?.dispose());
