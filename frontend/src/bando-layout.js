@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import {
   createContainer, createFence, createBarrels,
   createPallets, createDumpster, createTrafficCones, createBandoWall,
-  createFlagPylon, placeColliders,
+  createFlagPylon, createSmokestack, createCrane, createExcavator,
+  createBus, createCar, createPipeTunnel, placeColliders,
 } from './world-assets.js';
 import {
   createConcreteColumn, createMetalGirder, createWarehouseShell,
@@ -162,6 +163,33 @@ export function buildBandoLayout(_terrain = null) {
   // -------------------------------------------------------------------------
   put(createPallets(80, { count: 6 }),  20,  10, 0, 0.2);
   put(createPallets(81, { count: 5 }), -20, -10, 0, -0.5);
+
+  // -------------------------------------------------------------------------
+  // Industrial freestyle landmarks (east yard & rooftop — clear of Mill Run)
+  // -------------------------------------------------------------------------
+  // Diveable factory smokestack in NE compound corner
+  put(createSmokestack(81, { height: 24, radius: 1.7 }), 38, 28, 0, 0);
+  // Tower crane in SE corner for diving & power-looping
+  put(createCrane(82, { mastH: 19, jib: 14 }), 38, -28, 0, -2.2);
+  // Derelict yard vehicles (excavator, bus, parked car)
+  put(createExcavator(83), 30, 4, 0, 1.9);
+  put(createBus(84), 34, 15, 0, -1.55);
+  put(createCar(85), -40, 34, 0, 0.45);
+  // Open fly-through industrial pipe tunnel along the east concrete alley
+  put(createPipeTunnel(86, { radius: 1.85, length: 8.5 }), 26, -5, 0, 0);
+
+  // Rooftop industrial HVAC duct frames (z = 9.45) — power-loop & Matty-flip gaps
+  // well clear of the central collapse hole.
+  const ductMat = new THREE.MeshLambertMaterial({ color: 0x62686e });
+  for (const ry of [-22, 22]) {
+    // Two raised concrete curbs + overhead steel duct bridge (2.6 m clear gap)
+    for (const xs of [-1, 1]) {
+      root.add(mesh(new THREE.BoxGeometry(0.9, 2.8, 1.2), ductMat, xs * 3.8, 9.42 + 1.4, -ry));
+      colliders.push({ type: 'box', center: [xs * 3.8, ry, 9.42 + 1.4], half: [0.45, 0.6, 1.4], yaw: 0 });
+    }
+    root.add(mesh(new THREE.BoxGeometry(8.8, 0.85, 1.3), ductMat, 0, 9.42 + 3.22, -ry));
+    colliders.push({ type: 'box', center: [0, ry, 9.42 + 3.22], half: [4.4, 0.65, 0.425], yaw: 0 });
+  }
 
   // -------------------------------------------------------------------------
   // Traffic cones — marking an imaginary runway approach from the south

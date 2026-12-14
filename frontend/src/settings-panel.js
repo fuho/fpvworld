@@ -294,14 +294,14 @@ function renderList(listEl) {
 function sectionHeading(text) {
   const h = document.createElement('div');
   Object.assign(h.style, {
-    color: '#ffaa00',
+    color: '#e6b566',
     fontSize: '10px',
-    fontWeight: 'bold',
-    letterSpacing: '1px',
+    fontWeight: '600',
+    letterSpacing: '0.08em',
     marginTop: '10px',
-    marginBottom: '4px',
-    paddingBottom: '2px',
-    borderBottom: '1px solid #2a2a5a',
+    marginBottom: '5px',
+    paddingBottom: '3px',
+    borderBottom: '1px solid rgba(148, 163, 184, 0.16)',
   });
   h.textContent = text;
   return h;
@@ -331,7 +331,7 @@ function buildA11ySection() {
   scaleSlider.max = String(SCALE_MAX);
   scaleSlider.step = '0.05';
   scaleSlider.value = String(loadScale());
-  scaleSlider.style.cssText = 'flex:1;accent-color:#00ff88;cursor:pointer;';
+  scaleSlider.style.cssText = 'flex:1;accent-color:#5eead4;cursor:pointer;';
   scaleVal.textContent = parseFloat(scaleSlider.value).toFixed(2);
 
   scaleSlider.addEventListener('input', () => {
@@ -354,7 +354,7 @@ function buildA11ySection() {
 
   const paletteSelect = document.createElement('select');
   paletteSelect.id = 'settings-a11y-palette';
-  paletteSelect.style.cssText = 'background:#1a1a30;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:3px;padding:2px 4px;font:inherit;cursor:pointer;';
+  paletteSelect.style.cssText = 'background:rgba(28,35,48,0.92);color:#e2e8f0;border:1px solid rgba(148,163,184,0.22);border-radius:5px;padding:3px 6px;font:inherit;cursor:pointer;';
   for (const opt of PALETTE_OPTIONS) {
     const o = document.createElement('option');
     o.value = opt.value;

@@ -24,15 +24,15 @@ function ensureDom() {
   overlayEl = document.createElement('div');
   overlayEl.id = 'freestyle-overlay';
   overlayEl.style.cssText =
-    'position:fixed;top:12%;left:0;right:0;text-align:center;pointer-events:none;z-index:40;display:none;font-family:monospace';
+    'position:fixed;top:44px;left:0;right:0;text-align:center;pointer-events:none;z-index:40;display:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
   calloutEl = document.createElement('div');
   calloutEl.id = 'freestyle-callout';
   calloutEl.style.cssText =
-    'font-size:34px;font-weight:900;color:#ffd23f;text-shadow:0 0 12px #ff7b00,0 2px 4px #000;opacity:0;transition:opacity .15s';
+    'font-size:28px;font-weight:800;letter-spacing:0.06em;color:#e6b566;text-shadow:0 2px 12px rgba(0,0,0,0.75);opacity:0;transition:opacity .16s';
   hudEl = document.createElement('div');
   hudEl.id = 'freestyle-hud';
   hudEl.style.cssText =
-    'margin-top:8px;font-size:18px;color:#00e0ff;text-shadow:0 1px 3px #000';
+    'display:inline-block;margin-top:6px;padding:5px 14px;border-radius:999px;background:rgba(15,19,26,0.82);backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.22);font-size:13px;font-weight:600;letter-spacing:0.04em;color:#5eead4;font-variant-numeric:tabular-nums';
   overlayEl.appendChild(calloutEl);
   overlayEl.appendChild(hudEl);
   document.body.appendChild(overlayEl);

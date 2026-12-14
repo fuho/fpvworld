@@ -82,5 +82,16 @@ export function canyonObjects(terrain) {
   put('debris_pile', 3000, {}, -8, 8);
   put('debris_pile', 3001, {}, 8, -8);
 
+  // High canyon overpass bridge spanning the ravine cleanly ABOVE Ravine Sprint gates
+  // (deck at ~13.5 m above canyon floor vs gate height ~5.6 m: race under, power-loop over!)
+  const brY = 30;
+  put('bridge', 3100, { span: 28, deckH: 13.5, width: 4.2 }, canyonAxis(brY), brY, 0);
+
+  // Rim landmarks framing the canyon skyline for long-range orientation & dives
+  put('antenna_tower', 3200, { height: 22 }, canyonAxis(-62) - 24, -62, 0.3);
+  put('water_tower', 3201, { height: 14, tankR: 2.8 }, canyonAxis(64) + 24, 64, 0);
+  put('excavator', 3202, {}, canyonAxis(-22) - 18, -22, 0.8);
+  put('car', 3203, {}, canyonAxis(46) + 18, 46, -0.4);
+
   return objects;
 }

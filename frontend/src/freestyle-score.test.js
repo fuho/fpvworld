@@ -39,6 +39,16 @@ describe('freestyle trick detector', () => {
     expect(ev.filter((e) => e.type === 'flip').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('credits a forward-moving 360 pitch loop as a powerloop and tracks proximity progress', () => {
+    const s = createFreestyleScorer({ groundAlt: (st) => st.position.z - 10 });
+    const ev = spin(s, { pitch: Math.PI, vx: 12, alt: 25 }, 2.1);
+    expect(ev.filter((e) => e.type === 'powerloop').length).toBeGreaterThanOrEqual(1);
+    expect(s.getTrickCounts().powerloop).toBeGreaterThanOrEqual(1);
+    // Low pass at 11.5 m over a 10 m hill (AGL = 1.5 m) builds proximity progress
+    s.update(state({ vx: 12, alt: 11.5 }), 0.4, 3000);
+    expect(s.getProximityProgress()).toBeCloseTo(0.5, 2);
+  });
+
   it('rejects a chaotic tumble (sign-reversing rate never banks a clean turn)', () => {
     const s = createFreestyleScorer();
     // Alternate roll direction every frame: accumulates near zero, resets on reversal.

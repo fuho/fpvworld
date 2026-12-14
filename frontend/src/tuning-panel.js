@@ -7,7 +7,7 @@ import {
 } from './tune-store.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
-import { RATE_CURVES as CURVE_KEYS, sampleCurve, maxRateDegS } from './rate-curve.js';
+import { RATE_CURVES as CURVE_KEYS, sampleCurve, maxRateDegS, targetRateDegS } from './rate-curve.js';
 import { listJsonDrones, getJsonDrone, getJsonDroneName } from './drone-library.js';
 import {
   computeFcDiff, renderDiffTable,
@@ -35,6 +35,45 @@ const RATE_FIELDS = [
 const AXIS_COLORS = { roll: '#ff5252', pitch: '#4caf50', yaw: '#42a5f5' };
 const RATE_GRAPH_W = 300;
 const RATE_GRAPH_H = 140;
+
+// Quick 1-click rate presets (Actual & Classic Betaflight raw integers).
+export const RATE_PRESETS = Object.freeze([
+  Object.freeze({
+    id: 'freestyle',
+    label: 'Freestyle',
+    curve: 'actual',
+    roll:  { rc_rate: 7, rc_expo: 55, super_rate: 72 },
+    pitch: { rc_rate: 7, rc_expo: 55, super_rate: 72 },
+    yaw:   { rc_rate: 7, rc_expo: 45, super_rate: 60 },
+  }),
+  Object.freeze({
+    id: 'race',
+    label: 'Race',
+    curve: 'actual',
+    roll:  { rc_rate: 12, rc_expo: 25, super_rate: 56 },
+    pitch: { rc_rate: 12, rc_expo: 25, super_rate: 56 },
+    yaw:   { rc_rate: 10, rc_expo: 20, super_rate: 48 },
+  }),
+  Object.freeze({
+    id: 'cine',
+    label: 'Cine / Whoop',
+    curve: 'actual',
+    roll:  { rc_rate: 5, rc_expo: 60, super_rate: 38 },
+    pitch: { rc_rate: 5, rc_expo: 60, super_rate: 38 },
+    yaw:   { rc_rate: 5, rc_expo: 55, super_rate: 34 },
+  }),
+  Object.freeze({
+    id: 'bf-classic',
+    label: 'BF Classic',
+    curve: 'betaflight',
+    roll:  { rc_rate: 100, rc_expo: 20, super_rate: 70 },
+    pitch: { rc_rate: 100, rc_expo: 20, super_rate: 70 },
+    yaw:   { rc_rate: 100, rc_expo: 15, super_rate: 65 },
+  }),
+]);
+
+let _lastLiveCrosshairMs = 0;
+let _lastStickSample = null;
 
 // Betaflight-configurator units (P=45-style numbers).
 const PID_FIELDS = [
@@ -195,7 +234,12 @@ function render(getConfig, applyConfig) {
     // Switching curves doesn't move the numbers — it re-interprets them, which
     // the graph below visualises. Note this so it doesn't read as "broken".
     if (group === 'rates') {
-      html += '<div class="tuning-hint" style="margin:2px 0 4px;font-size:11px;opacity:0.7;">'
+      html += '<div class="preset-actions" style="margin:4px 0 6px;">';
+      for (const rp of RATE_PRESETS) {
+        html += `<button type="button" class="preset-btn tune-rate-preset" data-rate-preset="${rp.id}">${rp.label}</button>`;
+      }
+      html += '</div>';
+      html += '<div class="tuning-hint" style="margin:2px 0 4px;font-size:10.5px;opacity:0.75;">'
         + 'Raw Betaflight integers — reinterpreted per curve. Switching the curve '
         + 'reshapes the graph below, not these numbers.</div>';
     }
@@ -218,10 +262,13 @@ function render(getConfig, applyConfig) {
   // re-renders on every render() pass, so editing a rate field or switching the
   // curve dropdown (both of which re-render) updates it live.
   html += '<div class="panel-section"><div class="panel-section-title">RATE CURVE</div>';
-  html += '<div class="config-row" style="gap:10px;font-size:11px;">';
-  html += '<span style="color:' + AXIS_COLORS.roll + '">— roll</span>';
-  html += '<span style="color:' + AXIS_COLORS.pitch + '">— pitch</span>';
-  html += '<span style="color:' + AXIS_COLORS.yaw + '">— yaw</span>';
+  html += '<div class="config-row" style="gap:10px;font-size:11px;justify-content:space-between;">';
+  html += '<div>'
+    + '<span style="color:' + AXIS_COLORS.roll + '">— roll</span> '
+    + '<span style="color:' + AXIS_COLORS.pitch + '">— pitch</span> '
+    + '<span style="color:' + AXIS_COLORS.yaw + '">— yaw</span>'
+    + '</div>';
+  html += '<span id="tuning-rate-live" style="font-family:var(--ui-font-mono,monospace);font-size:10px;color:#94a3b8;"></span>';
   html += '</div>';
   html += `<canvas id="tuning-rate-graph" width="${RATE_GRAPH_W}" height="${RATE_GRAPH_H}" `
     + `style="width:${RATE_GRAPH_W}px;height:${RATE_GRAPH_H}px;display:block;"></canvas>`;
@@ -353,6 +400,29 @@ function render(getConfig, applyConfig) {
       console.error('Failed to apply tune:', err);
     }
     render(getConfig, applyConfig);
+  });
+
+  // Quick 1-click Rate Presets (Freestyle / Race / Cine / BF Classic)
+  const presetBtns = panelEl.querySelectorAll ? panelEl.querySelectorAll('.tune-rate-preset') : [];
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rp = RATE_PRESETS.find((p) => p.id === btn.dataset.ratePreset);
+      if (!rp) return;
+      const next = structuredClone(getConfig());
+      for (const axis of AXES) {
+        next.fc.rates[axis].curve = rp.curve;
+        next.fc.rates[axis].rc_rate = rp[axis].rc_rate;
+        next.fc.rates[axis].rc_expo = rp[axis].rc_expo;
+        next.fc.rates[axis].super_rate = rp[axis].super_rate;
+      }
+      try {
+        applyConfig(next);
+        flashBanner('tune', `Rates: ${rp.label}`);
+      } catch (err) {
+        console.error('Failed to apply rate preset:', err);
+      }
+      render(getConfig, applyConfig);
+    });
   });
 
   panelEl.querySelector('#tune-saveas').addEventListener('click', () => {
@@ -549,9 +619,24 @@ function readRateCfgFromInputs(fc) {
   return out;
 }
 
+// Live radio stick crosshair on the rate-curve graph (~20 Hz when Tuning is open).
+export function updateTuningRateLive(sticks) {
+  if (!visible || !panelEl || !lastGetConfig || !sticks) return;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (now - _lastLiveCrosshairMs < 50) return;
+  _lastLiveCrosshairMs = now;
+  _lastStickSample = {
+    roll: Number(sticks.roll) || 0,
+    pitch: Number(sticks.pitch) || 0,
+    yaw: Number(sticks.yaw) || 0,
+  };
+  const cfg = lastGetConfig();
+  if (cfg?.fc) drawRateGraph(cfg.fc, _lastStickSample);
+}
+
 // Q6: render the three rate curves to the DPR-scaled canvas. Pattern copied from
 // telemetry-chart.js (DPR scale on a fresh context). No charting library.
-function drawRateGraph(fc) {
+function drawRateGraph(fc, liveSticks = _lastStickSample) {
   const canvas = panelEl && panelEl.querySelector('#tuning-rate-graph');
   if (!canvas || typeof canvas.getContext !== 'function') return;
   const g = canvas.getContext('2d');
@@ -582,7 +667,7 @@ function drawRateGraph(fc) {
   const yToPx = (y) => padT + (1 - (y + maxY) / (2 * maxY)) * plotH;
 
   // Axes / grid: zero lines for stick-center and rate-zero.
-  g.strokeStyle = 'rgba(255,255,255,0.18)';
+  g.strokeStyle = 'rgba(148,163,184,0.22)';
   g.lineWidth = 1;
   g.beginPath();
   g.moveTo(xToPx(0), padT);
@@ -592,7 +677,7 @@ function drawRateGraph(fc) {
   g.stroke();
 
   // Labels: peak deg/s (top) and stick extents.
-  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.fillStyle = 'rgba(148,163,184,0.75)';
   g.font = '10px monospace';
   g.fillText(`${Math.round(maxY)}°/s`, padL + 2, padT + 9);
   g.fillText('-1', padL, RATE_GRAPH_H - 3);
@@ -601,7 +686,7 @@ function drawRateGraph(fc) {
   for (const axis of AXES) {
     const pts = sampleCurve(cfgs[axis], 81);
     g.strokeStyle = AXIS_COLORS[axis];
-    g.lineWidth = 1.5;
+    g.lineWidth = 1.6;
     g.beginPath();
     pts.forEach((p, i) => {
       const px = xToPx(p.x);
@@ -610,6 +695,24 @@ function drawRateGraph(fc) {
       else g.lineTo(px, py);
     });
     g.stroke();
+  }
+
+  // Live stick crosshair markers + deg/s readout when radio/keyboard input is active
+  if (liveSticks) {
+    const readouts = [];
+    for (const axis of AXES) {
+      const x = Math.max(-1, Math.min(1, liveSticks[axis] || 0));
+      const degS = targetRateDegS(cfgs[axis], x);
+      const px = xToPx(x);
+      const py = yToPx(degS);
+      g.fillStyle = AXIS_COLORS[axis];
+      g.beginPath();
+      g.arc(px, py, 3.4, 0, Math.PI * 2);
+      g.fill();
+      readouts.push(`${axis[0].toUpperCase()}:${Math.round(degS)}`);
+    }
+    const liveEl = panelEl && panelEl.querySelector('#tuning-rate-live');
+    if (liveEl) liveEl.textContent = `${readouts.join(' ')} °/s`;
   }
 }
 

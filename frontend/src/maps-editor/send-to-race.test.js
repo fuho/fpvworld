@@ -333,4 +333,34 @@ describe('sendToRace', () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toMatch(/localStorage/i);
   });
+
+  it('carries custom terrain and placed solid objects through buildRaceCourse -> deserializeCourse -> buildCustomWorldLayout', async () => {
+    const { buildCustomWorldLayout } = await import('../custom-world.js');
+    const doc = makeDocWithGates(2);
+    doc.name = 'Custom Quarry';
+    // Sculpt a hill at row 0 (north edge in editor -> last row in physics after row reversal)
+    doc.heights[0] = 6.25;
+    doc.objects.push(
+      { generator: 'tractor', seed: 1, params: {}, x: 12, y: 8, z: 0, yaw: 0.4, scale: 1 },
+      { generator: 'excavator', seed: 2, params: {}, x: -10, y: 14, z: 0, yaw: 1.2, scale: 1 },
+      { generator: 'bus', seed: 3, params: {}, x: 0, y: -15, z: 0, yaw: 0, scale: 1 },
+    );
+
+    const store = makeStore();
+    const res = sendToRace(doc, store);
+    expect(res.ok).toBe(true);
+
+    const raw = JSON.parse(store.getItem('fpvsim_courses'))['Custom Quarry'];
+    const parsed = deserializeCourse(raw);
+    expect(parsed.gates).toHaveLength(2);
+    expect(parsed.world).toBeDefined();
+    expect(parsed.world.terrain.cols).toBe(doc.cols);
+    // Editor row 0 (north) must reverse to physics last row (rows - 1)
+    expect(parsed.world.terrain.heights[(doc.rows - 1) * doc.cols]).toBeCloseTo(6.25, 2);
+    expect(parsed.world.objects).toHaveLength(3);
+
+    const built = buildCustomWorldLayout(parsed.world, parsed.world.terrain);
+    expect(built.placedCount).toBe(3);
+    expect(built.colliders.length).toBeGreaterThanOrEqual(6);
+  });
 });

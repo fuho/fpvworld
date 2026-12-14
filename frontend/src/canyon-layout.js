@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
   createTree, createRocks, createFlagPylon,
-  createDiveTube, placeColliders,
+  createDiveTube, createBridge, createAntennaTower, createWaterTower,
+  createExcavator, createCar, placeColliders,
 } from './world-assets.js';
 import {
   createConcreteColumn, createDebrisPile,
@@ -14,6 +15,8 @@ import { canyonObjects } from './canyon-objects.js';
 const generators = {
   tree: createTree, flag_pylon: createFlagPylon, rocks: createRocks,
   dive_tube: createDiveTube, concrete_column: createConcreteColumn, debris_pile: createDebrisPile,
+  bridge: createBridge, antenna_tower: createAntennaTower, water_tower: createWaterTower,
+  excavator: createExcavator, car: createCar,
 };
 
 export function buildCanyonLayout(terrain = null) {

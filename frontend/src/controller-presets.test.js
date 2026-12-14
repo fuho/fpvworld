@@ -21,6 +21,7 @@ import {
   ControllerMapping,
   AXIS_ROLES,
   BUTTON_ROLES,
+  formatAxisLiveState,
 } from './controller-mapping.js';
 
 function makeGamepad({ axes = [], buttons = [] } = {}) {
@@ -301,5 +302,19 @@ describe('custom preset CRUD', () => {
 
     localStorage.setItem(PRESETS_STORAGE_KEY, '{not valid json');
     expect(loadCustomPresets(undefined, ROLE_GUARDS)).toEqual([]);
+  });
+});
+
+describe('formatAxisLiveState switch badges', () => {
+  it('formats 2-pos arm, 3-pos aux1 flight modes, airmode, turtle, and camera angle', () => {
+    expect(formatAxisLiveState('arm', 1).text).toBe('ARMED');
+    expect(formatAxisLiveState('arm', -1).text).toBe('SAFE');
+    expect(formatAxisLiveState('aux1', -1).text).toBe('ANGLE');
+    expect(formatAxisLiveState('aux1', 0).text).toBe('HORIZ');
+    expect(formatAxisLiveState('aux1', 1).text).toBe('ACRO');
+    expect(formatAxisLiveState('aux2', 0.8).text).toBe('AIR+');
+    expect(formatAxisLiveState('turtleMode', 0.9).text).toBe('FLIP');
+    expect(formatAxisLiveState('cameraAngle', 0).text).toBe('20°');
+    expect(formatAxisLiveState('roll', 0.5)).toBeNull();
   });
 });

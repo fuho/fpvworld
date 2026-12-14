@@ -795,6 +795,37 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
 // fine and saves a few dozen querySelector + style writes per rendered frame.
 let lastPanelUpdateMs = 0;
 
+// Switch-aware live readout for non-stick axis roles (returns { text, color } or null).
+export function formatAxisLiveState(role, val) {
+  switch (role) {
+    case 'arm':
+      return val > 0.25
+        ? { text: 'ARMED', color: '#5eead4' }
+        : { text: 'SAFE', color: '#94a3b8' };
+    case 'aux1':
+      if (val > 0.35) return { text: 'ACRO', color: '#5eead4' };
+      if (val < -0.35) return { text: 'ANGLE', color: '#7dd3fc' };
+      return { text: 'HORIZ', color: '#e6b566' };
+    case 'aux2':
+      return val > 0
+        ? { text: 'AIR+', color: '#5eead4' }
+        : { text: 'AIR-', color: '#94a3b8' };
+    case 'turtleMode':
+      return val > 0.25
+        ? { text: 'FLIP', color: '#e6b566' }
+        : { text: 'OFF', color: '#94a3b8' };
+    case 'cameraAngle':
+      return { text: `${Math.round(-10 + ((val + 1) / 2) * 60)}°`, color: '#7dd3fc' };
+    default:
+      if (BUTTON_ROLES.includes(role) && role !== 'none') {
+        return Math.abs(val) > AXIS_BUTTON_THRESHOLD
+          ? { text: 'HIGH', color: '#5eead4' }
+          : { text: 'LOW', color: '#94a3b8' };
+      }
+      return null;
+  }
+}
+
 export function updateControllerPanel(gamepad, mapping) {
   if (!panelEl || !gamepad) return;
   const now = performance.now();
@@ -806,11 +837,19 @@ export function updateControllerPanel(gamepad, mapping) {
     const valEl = panelEl.querySelector(`#axis-val-${i}`);
     if (!bar || !valEl) continue;
 
-    const raw = gamepad.axes[i] || 0;
+    let raw = gamepad.axes[i] || 0;
+    if (mapping.axes[i]?.inverted) raw = -raw;
     const pct = ((raw + 1) / 2) * 100;
     bar.style.width = `${pct}%`;
     bar.style.background = valueToColor(raw);
-    valEl.textContent = raw >= 0 ? `+${raw.toFixed(2)}` : raw.toFixed(2);
+    const badge = formatAxisLiveState(mapping.axes[i]?.role, raw);
+    if (badge) {
+      valEl.textContent = badge.text;
+      valEl.style.color = badge.color;
+    } else {
+      valEl.textContent = raw >= 0 ? `+${raw.toFixed(2)}` : raw.toFixed(2);
+      valEl.style.color = '';
+    }
   }
 
   for (let i = 0; i < mapping.buttonCount; i++) {

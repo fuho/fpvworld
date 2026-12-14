@@ -30,10 +30,11 @@
 // Trick catalogue — base points + display label. Tuning is iterative; these are
 // drama-leaning per the "drama over subtlety" feel note.
 export const TRICK_DEFS = {
-  roll:    { label: 'ROLL',      points: 100 },
-  flip:    { label: 'FLIP',      points: 150 },
-  dive:    { label: 'DIVE',      points: 120 },
-  lowpass: { label: 'LOW PASS',  points: 80  },
+  roll:      { label: 'ROLL',       points: 100 },
+  flip:      { label: 'FLIP',       points: 150 },
+  powerloop: { label: 'POWER LOOP', points: 200 },
+  dive:      { label: 'DIVE',       points: 120 },
+  lowpass:   { label: 'LOW PASS',   points: 80  },
 };
 
 // --- detector thresholds (tuned for "intentional, not a tumble") --------------
@@ -100,7 +101,7 @@ export function createFreestyleScorer(opts = {}) {
   let score = 0;
   let combo = 0;            // current chain length
   let lastTrickT = -Infinity;
-  const counts = { roll: 0, flip: 0, dive: 0, lowpass: 0 };
+  const counts = { roll: 0, flip: 0, powerloop: 0, dive: 0, lowpass: 0 };
 
   function multiplierFor(chain) {
     // 1×, 2×, 3× … capped. chain=0/1 → 1×, chain=2 → 2×, etc.
@@ -187,10 +188,13 @@ export function createFreestyleScorer(opts = {}) {
     if (r.completed) events.push(land('roll', tSec));
     lastRollRate = rollRate;
 
-    // --- flips / loops -------------------------------------------------------
+    // --- flips / power loops -------------------------------------------------
     const p = stepAxis(pitchAccum, pitchCrossAxis, lastPitchRate, pitchRate, rollRate, dt);
     pitchAccum = p.accum; pitchCrossAxis = p.cross;
-    if (p.completed) events.push(land('flip', tSec));
+    if (p.completed) {
+      // Forward-moving pitch loop = POWER LOOP; stationary pitch rotation = FLIP.
+      events.push(land(speedXY(vel) >= 7.0 ? 'powerloop' : 'flip', tSec));
+    }
     lastPitchRate = pitchRate;
 
     // --- dive recovery -------------------------------------------------------
@@ -232,14 +236,14 @@ export function createFreestyleScorer(opts = {}) {
     score = 0;
     combo = 0;
     lastTrickT = -Infinity;
-    counts.roll = counts.flip = counts.dive = counts.lowpass = 0;
+    counts.roll = counts.flip = counts.powerloop = counts.dive = counts.lowpass = 0;
   }
 
   function getRunSummary() {
     return {
       score: Math.round(score),
       counts: { ...counts },
-      totalTricks: counts.roll + counts.flip + counts.dive + counts.lowpass,
+      totalTricks: counts.roll + counts.flip + counts.powerloop + counts.dive + counts.lowpass,
     };
   }
 
@@ -249,6 +253,7 @@ export function createFreestyleScorer(opts = {}) {
     getScore: () => Math.round(score),
     getCombo: () => combo,
     getMultiplier,
+    getProximityProgress: () => Math.min(1, lowpassTime / LOWPASS_MIN_TIME),
     getTrickCounts: () => ({ ...counts }),
     getRunSummary,
     // exposed for tests / tuning of detector thresholds without re-importing

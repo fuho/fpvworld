@@ -4,6 +4,7 @@ import {
   getActiveGamepad, sampleRcTimestamp, KEY_MAP,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
+import { updateTuningRateLive } from './tuning-panel.js';
 import { Renderer } from './renderer.js';
 import { updateUI, initHudWindows } from './ui.js';
 import { initTelemetryChart, updateTelemetryChart } from './telemetry-chart.js';
@@ -41,7 +42,8 @@ import {
   initRqPresetPanel, setPresetApplyHook, applyPreset,
   loadPresetId, setActivePresetId, loadAutoQualityPrefs, syncAutoQualityCheckbox,
 } from './render-quality.js';
-import { initGateEditor } from './gate-editor.js';
+import { initGateEditor, loadCourses, deserializeCourse } from './gate-editor.js';
+import { buildCustomWorldLayout } from './custom-world.js';
 import { RaceTracker } from './race.js';
 import { sceneFromQuery, venueTerrain } from './venue.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
@@ -423,6 +425,60 @@ async function main() {
   window.fpvShowcaseColliders = layout.colliders;
   window.fpvWorldDebug = layout.debug;
 
+  let activeTerrain = terrain;
+  let activeLayoutGroup = layout.group;
+  const baseTerrainJson = JSON.stringify(terrain);
+  const baseWorldLayout = {
+    terrain,
+    group: layout.group,
+    colliders: layout.colliders,
+    acceptGrass: layout.acceptGrass || null,
+    inlandLakes: layout.inlandLakes || [],
+  };
+  let isCustomWorldActive = false;
+
+  function _applyWorldForRace(customWorld) {
+    if (customWorld && (customWorld.terrain || (customWorld.objects && customWorld.objects.length > 0))) {
+      // Remove current venue layout & inland lakes before installing custom map
+      if (activeLayoutGroup) renderer.scene.remove(activeLayoutGroup);
+      for (const lake of baseWorldLayout.inlandLakes) {
+        if (lake?.group) renderer.scene.remove(lake.group);
+      }
+      if (customWorld.terrain && typeof sim.set_terrain_from_json === 'function') {
+        sim.set_terrain_from_json(JSON.stringify(customWorld.terrain));
+        activeTerrain = sim.get_terrain();
+        renderer.addTerrain({ ...activeTerrain, sceneId: 'custom' });
+      }
+      const customLayout = buildCustomWorldLayout(customWorld, activeTerrain);
+      activeLayoutGroup = customLayout.group;
+      renderer.scene.add(activeLayoutGroup);
+      if (typeof sim.set_world_colliders === 'function') {
+        sim.set_world_colliders(JSON.stringify(customLayout.colliders));
+      }
+      isCustomWorldActive = true;
+      return;
+    }
+    if (isCustomWorldActive) {
+      // Restore original venue terrain & scenery when switching back to a standard course
+      if (activeLayoutGroup) renderer.scene.remove(activeLayoutGroup);
+      if (typeof sim.set_terrain_from_json === 'function') {
+        sim.set_terrain_from_json(baseTerrainJson);
+        activeTerrain = sim.get_terrain();
+        renderer.addTerrain({ ...activeTerrain, sceneId });
+      }
+      activeLayoutGroup = baseWorldLayout.group;
+      renderer.scene.add(activeLayoutGroup);
+      if (baseWorldLayout.acceptGrass) renderer.setGrassCarpetMask(baseWorldLayout.acceptGrass);
+      for (const lake of baseWorldLayout.inlandLakes) {
+        if (lake?.group) renderer.scene.add(lake.group);
+      }
+      if (typeof sim.set_world_colliders === 'function') {
+        sim.set_world_colliders(JSON.stringify(baseWorldLayout.colliders));
+      }
+      isCustomWorldActive = false;
+    }
+  }
+
   // Feed the FPV video-link signal model: the pilot/ground station sits on the
   // launch pad at the world origin, and the world colliders occlude its
   // line-of-sight, so the feed degrades by range + buildings + attitude.
@@ -547,6 +603,7 @@ async function main() {
   freestyle = createFreestyleMode({
     getScene: () => sceneId,
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
+    groundAlt: (s) => (s?.position ? s.position.z - sim.sample_height(s.position.x, s.position.y) : 0),
     cineCtx: {
       renderer, replayPlayer, replayRecorder, loopState,
       getLabel: () => getDroneConfig(getActiveDroneId())?.name || 'freestyle',
@@ -669,14 +726,15 @@ async function main() {
 
   // --- Race loop epic wiring ---
   function stageDrone(aid, gate) {
-    const pose = terrainStagePose(gate, sim, terrain);
+    const pose = terrainStagePose(gate, sim, activeTerrain);
     stagingAltitude = pose?.z ?? spawnZ();
     sim.set_drone_position(aid, pose?.x ?? spawnX(aid), pose?.y ?? 0, stagingAltitude);
     if (pose) sim.set_drone_yaw(aid, pose.yaw_rad);
   }
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
-  function _armRace(courseName, gates, modeConfig, tiers, theme) {
+  function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null) {
+    _applyWorldForRace(customWorld);
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
     raceCourseTheme = theme;
@@ -716,8 +774,9 @@ async function main() {
     raceGhostBuffer = null;
     resetRaceHud(); // zero throttle timestamps so first update renders immediately
     hideFinishScreen();
-    // Tell the ghost controller which course we're on so it loads the right PB.
+    // Tell the ghost controller which course we're on and auto-spawn any saved PB ghost.
     ghost.setCourseName(courseName);
+    ghost.startBestIfAvailable();
 
     // Stage behind the first gate, disarmed until the pilot starts the hold.
     const aid = getActiveDroneId();
@@ -744,6 +803,20 @@ async function main() {
   // Expose course picker so menu-bar / keybindings can open it.
   window.fpvOpenCoursePicker = () => showCoursePicker(_armRace);
   if (query.has('courses')) window.fpvOpenCoursePicker();
+  // Deep-link from Map Editor ("Send to Race"): ?customCourse=<name> loads the
+  // saved custom map's terrain, placed solid objects, and gates automatically.
+  const customCourseParam = query.get('customCourse');
+  if (customCourseParam) {
+    try {
+      const saved = loadCourses(window.localStorage)[customCourseParam];
+      if (saved) {
+        const parsed = deserializeCourse(saved);
+        _armRace(parsed.name, parsed.gates, createModeConfig(RaceMode.TIME_TRIAL), null, null, parsed.world || null);
+      }
+    } catch (e) {
+      console.warn('Failed to auto-load customCourse:', e);
+    }
+  }
 
   // Expose arm-race so finish-screen buttons can re-arm without going through
   // the picker modal (used by Retry and Next-course affordances).
@@ -920,6 +993,7 @@ function _tickInput(gamepad, mapping) {
   if (mapping) {
     updateControllerPanel(gamepad, mapping);
   }
+  updateTuningRateLive(readInput());
 
   const actions = consumeJustPressed();
 

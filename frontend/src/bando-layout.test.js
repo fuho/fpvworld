@@ -46,7 +46,12 @@ vi.mock('three', () => {
     setAttribute(name, attr) { this.attributes[name] = attr; }
     setIndex() {}
     computeVertexNormals() {}
-    translate() {}
+    translate() { return this; }
+    rotateX() { return this; }
+    rotateY() { return this; }
+    rotateZ() { return this; }
+    scale() { return this; }
+    setFromPoints() { return this; }
   }
 
   class Matrix4 {
@@ -56,17 +61,49 @@ vi.mock('three', () => {
       if (quat && quat.set) quat.set(0, 0, 0, 1);
       if (scale && scale.set) scale.set(1, 1, 1);
     }
+    makeRotationFromQuaternion() { return this; }
+    compose() { return this; }
+  }
+
+  class Vector3 {
+    constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
+    set(x,y,z) { this.x=x; this.y=y; this.z=z; return this; }
+    setX(x) { this.x=x; return this; }
+    setY(y) { this.y=y; return this; }
+    setZ(z) { this.z=z; return this; }
+    copy(v) { this.x=v.x; this.y=v.y; this.z=v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    add(v) { this.x+=v.x; this.y+=v.y; this.z+=v.z; return this; }
+    sub(v) { this.x-=v.x; this.y-=v.y; this.z-=v.z; return this; }
+    subVectors(a, b) { this.x=a.x-b.x; this.y=a.y-b.y; this.z=a.z-b.z; return this; }
+    addVectors(a, b) { this.x=a.x+b.x; this.y=a.y+b.y; this.z=a.z+b.z; return this; }
+    multiplyScalar(s) { this.x*=s; this.y*=s; this.z*=s; return this; }
+    length() { return Math.hypot(this.x, this.y, this.z); }
+    distanceTo(v) { return Math.hypot(this.x-v.x, this.y-v.y, this.z-v.z); }
+    normalize() { return this; }
+    lerp() { return this; }
+  }
+
+  class Quaternion {
+    constructor() { this.x=0; this.y=0; this.z=0; this.w=1; }
+    set() { return this; }
+    copy() { return this; }
+    multiply() { return this; }
+    setFromUnitVectors() { return this; }
+    setFromAxisAngle() { return this; }
   }
 
   class FakeObj {
     constructor() {
-      this.position = { set() {}, x: 0, y: 0, z: 0 };
+      this.position = new Vector3();
       this.rotation = { x: 0, y: 0, z: 0, set(x,y,z){this.x=x;this.y=y;this.z=z;} };
-      this.scale = { setScalar() {}, set() {}, x: 1, y: 1, z: 1 };
+      this.quaternion = new Quaternion();
+      this.scale = { setScalar(s) { this.x=s; this.y=s; this.z=s; }, set(x,y,z) { this.x=x; this.y=y; this.z=z; }, x: 1, y: 1, z: 1 };
       this.castShadow = false;
       this.receiveShadow = false;
       this.matrixAutoUpdate = true;
       this.children = [];
+      this.matrix = new Matrix4();
       this.matrixWorld = new Matrix4();
       this.isMesh = false;
       this.isLine = false;
@@ -74,8 +111,12 @@ vi.mock('three', () => {
     }
     add(...objs) { this.children.push(...objs); return this; }
     traverse(fn) { fn(this); this.children.forEach(c => { if (c.traverse) c.traverse(fn); }); }
+    updateMatrix() {}
     updateMatrixWorld() {}
     lookAt() { return this; }
+    rotateX(a) { this.rotation.x += a; return this; }
+    rotateY(a) { this.rotation.y += a; return this; }
+    rotateZ(a) { this.rotation.z += a; return this; }
   }
 
   class FakeMesh extends FakeObj {
@@ -91,21 +132,6 @@ vi.mock('three', () => {
 
   class Shape {
     moveTo() {} lineTo() {} closePath() {}
-  }
-
-  class Vector3 {
-    constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
-    normalize() { return this; }
-    lerp() { return this; }
-  }
-
-  class Quaternion {
-    constructor() { this.x=0; this.y=0; this.z=0; this.w=1; }
-    set() { return this; }
-    copy() { return this; }
-    multiply() { return this; }
-    setFromUnitVectors() { return this; }
-    setFromAxisAngle() { return this; }
   }
 
   class MeshLambertMaterial {
@@ -155,6 +181,7 @@ vi.mock('three', () => {
   }
 
   return {
+    Object3D: FakeObj,
     Group,
     Mesh: FakeMesh,
     BufferGeometry: FakeGeometry,
@@ -163,6 +190,9 @@ vi.mock('three', () => {
     ConeGeometry: FakeGeometry,
     SphereGeometry: FakeGeometry,
     PlaneGeometry: FakeGeometry,
+    CircleGeometry: FakeGeometry,
+    RingGeometry: FakeGeometry,
+    DodecahedronGeometry: FakeGeometry,
     IcosahedronGeometry: FakeGeometry,
     TetrahedronGeometry: FakeGeometry,
     TorusGeometry: FakeGeometry,
@@ -175,6 +205,7 @@ vi.mock('three', () => {
     Color,
     DoubleSide: 2,
     MeshLambertMaterial,
+    MeshStandardMaterial: MeshLambertMaterial,
     MeshBasicMaterial,
     LineBasicMaterial,
     Line,

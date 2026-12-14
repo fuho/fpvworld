@@ -435,6 +435,23 @@ export class GhostController {
     flashBanner('ghost', `Ghost: racing your best (${runDuration(run).toFixed(1)} s)`);
   }
 
+  /**
+   * Automatically start racing the saved PB ghost for the current course when a
+   * race begins (no-op if no real-stick PB ghost is saved yet).
+   */
+  startBestIfAvailable() {
+    const run = this.bestRun();
+    if (!run || run.length < 2) return false;
+    if (this.playing) this._stopPlayback();
+    this.playRun = run;
+    const srcId = this.deps.getActiveDroneId();
+    if (!this.deps.renderer.addGhostDrone(srcId)) return false;
+    this.playing = true;
+    this.playStartMs = performance.now();
+    flashBanner('ghost', `Ghost: racing your PB (${runDuration(run).toFixed(1)} s)`);
+    return true;
+  }
+
   _stopPlayback() {
     this.playing = false;
     this.playRun = null;

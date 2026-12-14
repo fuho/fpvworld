@@ -508,10 +508,10 @@ function _renderMyCourses(onStart, tabBarHTML) {
     const [modeKey, lapsStr] = modeVal.split(':');
     const modeConfig = { mode: modeKey, laps: Number(lapsStr), ruleset: activeRuleset };
 
-    let gates;
+    let gates, world;
     try {
       const raw = loadCourses(store)[courseName];
-      ({ gates } = deserializeCourse(raw));
+      ({ gates, world } = deserializeCourse(raw));
     } catch (e) {
       // Surface load errors without crashing the sim.
       const err = panelEl.querySelector('#cp-error');
@@ -520,7 +520,10 @@ function _renderMyCourses(onStart, tabBarHTML) {
     }
 
     hideCoursePicker();
-    if (typeof onStart === 'function') onStart(courseName, gates, modeConfig);
+    if (typeof onStart === 'function') {
+      if (world) onStart(courseName, gates, modeConfig, undefined, undefined, world);
+      else onStart(courseName, gates, modeConfig);
+    }
   });
 
   // Race ghost: load ghost samples from leaderboard PB and hand to GhostController.

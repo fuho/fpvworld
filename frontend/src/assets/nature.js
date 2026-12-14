@@ -136,31 +136,31 @@ export function createTree(seed = 1, { height = null, pine = false } = {}) {
     return geo;
   }
 
-  // Helper: add a canopy cluster (1 core + 1-2 satellites) around a point
+  // Helper: add a canopy cluster (1 core + 2-3 layered satellites) around a point
+  // with vertical sun-to-shade tonal shift so crowns read fuller and less spherical.
   const addCluster = (cx, cy, cz, baseR) => {
-    const detail = baseR > 1.2 ? 2 : 1;
+    const detail = baseR > 1.1 ? 2 : 1;
     const core = mesh(
       foliage(baseR, detail),
       MAT.leaf,
       cx, cy, cz,
     );
-    core.scale.y = range(rng, 0.72, 0.92);
+    core.scale.set(range(rng, 0.92, 1.12), range(rng, 0.68, 0.88), range(rng, 0.92, 1.12));
     const cIdx = Math.floor(rng() * leafColors.length);
     core.material = new THREE.MeshLambertMaterial({ color: leafColors[cIdx] });
     group.add(core);
 
-    // 1-2 smaller satellite blobs overlapping the core so they always connect
-    const satCount = 1 + Math.floor(rng() * 2);
+    // 2-3 overlapping satellite puffs so canopies read as natural foliage billows
+    const satCount = 2 + Math.floor(rng() * 2);
     for (let s = 0; s < satCount; s++) {
-      const sr = baseR * range(rng, 0.45, 0.72);
-      const sa = rng() * Math.PI * 2;
-      const sElev = range(rng, -0.3, 0.5);
-      // Place satellite OVERLAPPING the core by keeping distance < baseR + sr
-      const sdist = (baseR + sr) * range(rng, 0.4, 0.75);
+      const sr = baseR * range(rng, 0.44, 0.72);
+      const sa = (s / satCount) * Math.PI * 2 + rng() * 1.1;
+      const sElev = range(rng, -0.35, 0.52);
+      const sdist = (baseR + sr) * range(rng, 0.38, 0.72);
       const sx = cx + Math.cos(sa) * sdist * Math.cos(sElev);
       const sy = cy + sdist * Math.sin(sElev);
       const sz = cz + Math.sin(sa) * sdist * Math.cos(sElev);
-      const sDetail = sr > 0.8 ? 1 : 0;
+      const sDetail = sr > 0.75 ? 1 : 0;
       const sat = mesh(
         foliage(sr, sDetail),
         MAT.leaf,

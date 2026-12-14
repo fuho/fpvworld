@@ -42,6 +42,14 @@ const PALETTES = {
     COLOR_SPLIT_FASTER: '#00ff88', // green  — sector faster than PB (racing convention)
     COLOR_SPLIT_SLOWER: '#cc44ff', // purple — sector slower than PB (racing convention)
   },
+  clean: {
+    COLOR_OK:           '#eef6ff', // crisp DJI-style soft white — low eye fatigue
+    COLOR_WARN:         '#e6b566', // muted warm amber
+    COLOR_CRIT:         '#f07178', // muted coral red
+    COLOR_DIM:          '#a8bfd4', // cool slate mist
+    COLOR_SPLIT_FASTER: '#5eead4', // soft seafoam teal
+    COLOR_SPLIT_SLOWER: '#f07178', // muted coral
+  },
   deuteranopia: {
     COLOR_OK:           '#0072B2', // blue   — replaces green (armed, ok)
     COLOR_WARN:         '#E69F00', // orange — amber is already safe; shift slightly

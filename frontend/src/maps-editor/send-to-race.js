@@ -13,6 +13,7 @@
 
 import { serializeCourse, STORAGE_KEY } from '../gate-editor.js';
 import { squareDimensions, hoopDimensions } from '../assets/race.js';
+import { toTerrainSpec } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -141,6 +142,49 @@ export function mapDocToGates(doc) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Extract custom terrain heightfield (with editor-to-physics row reversal via
+ * toTerrainSpec) and all non-gate solid objects from a MapDoc so custom maps
+ * carry their terrain and scenery into racing.
+ *
+ * PURE — no DOM / no WASM / no window.
+ *
+ * @param {import('./map-doc.js').MapDoc} doc
+ * @returns {{ terrain: object | null, objects: Array<object> } | null}
+ */
+export function mapDocToWorldPayload(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+
+  let terrain = null;
+  if (doc.heights && doc.heights.length > 0 && Number.isFinite(doc.cols) && Number.isFinite(doc.rows)) {
+    const spec = toTerrainSpec(doc);
+    // Compact rounded heights (mm precision) keep localStorage payloads lean.
+    terrain = {
+      ...spec,
+      heights: spec.heights.map((h) => Math.round((Number.isFinite(h) ? h : 0) * 1000) / 1000),
+    };
+  }
+
+  const objects = Array.isArray(doc.objects)
+    ? doc.objects
+      .filter((obj) => obj && !isGate(obj) && typeof obj.generator === 'string')
+      .filter((obj) => Number.isFinite(obj.x) && Number.isFinite(obj.y) && Number.isFinite(obj.z))
+      .map((obj) => ({
+        generator: obj.generator,
+        seed: Number.isFinite(obj.seed) ? obj.seed : 1,
+        params: obj.params && typeof obj.params === 'object' ? { ...obj.params } : {},
+        x: obj.x,
+        y: obj.y,
+        z: obj.z,
+        yaw: Number.isFinite(obj.yaw) ? obj.yaw : 0,
+        scale: Number.isFinite(obj.scale) && obj.scale > 0 ? obj.scale : 1,
+      }))
+    : [];
+
+  if (!terrain && objects.length === 0) return null;
+  return { terrain, objects };
+}
+
+/**
  * Convert a MapDoc to a course envelope ready to pass to saveCourse / store
  * directly in the gate-editor's localStorage map. Uses serializeCourse from
  * gate-editor.js so the format is guaranteed to round-trip through
@@ -150,12 +194,15 @@ export function mapDocToGates(doc) {
  *
  * @param {import('./map-doc.js').MapDoc} doc
  * @param {string} [courseName]  Defaults to doc.name.
- * @returns {{ schema: number, name: string, gates: Array }}
+ * @returns {{ schema: number, name: string, gates: Array, world?: object }}
  */
 export function buildRaceCourse(doc, courseName) {
   const name = (courseName ?? doc?.name ?? 'Untitled').trim() || 'Untitled';
   const gates = mapDocToGates(doc);
-  return serializeCourse(name, gates);
+  const envelope = serializeCourse(name, gates);
+  const world = mapDocToWorldPayload(doc);
+  if (world) envelope.world = world;
+  return envelope;
 }
 
 // ---------------------------------------------------------------------------

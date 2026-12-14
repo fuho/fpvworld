@@ -155,9 +155,10 @@ export function init(opts = {}) {
         showEditorToast(`Cannot send to race: ${result.reason}`, { duration: 4000 });
         return;
       }
-      // Feedback toast + navigation hint.
+      // Feedback toast + deep-link hint (terrain, solid objects, and gates are carried over).
       showEditorToast(
-        `"${result.courseName}" saved to My Courses. Open the race picker (R key in the sim) to start.`,
+        `"${result.courseName}" (terrain + objects + gates) saved to My Courses — launch at /?customCourse=${encodeURIComponent(result.courseName)} or press R in the sim.`,
+        { duration: 5000 },
       );
     },
     onUndo: null,

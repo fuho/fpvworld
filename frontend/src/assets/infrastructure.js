@@ -487,8 +487,9 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
 // --- 11. bridge / overpass ------------------------------------------------------
 
 // Flat deck on two pillars, spanning along local x. The under-then-over move.
-export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {}) {
+export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4, groundAt = null } = {}) {
   const rng = makeRng(seed);
+  const gAt = groundAt ?? (() => 0);
   const group = new THREE.Group();
   const deckT = 0.4;
 
@@ -524,23 +525,37 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {})
     }
   }
 
-  // Truss diagonals on each side — visual only
-  const trussCount = Math.round(span / 2.5);
-  const trussMat = new THREE.MeshLambertMaterial({ color: 0x70787f });
-  for (let t = 0; t < trussCount; t++) {
-    const tx = -span / 2 + (t + 0.5) * (span / trussCount);
-    const trussLen = Math.hypot(span / trussCount, deckH * 0.5);
-    for (const zs of [-1, 1]) {
-      const rz = zs * (width / 2 - 0.15);
-      const diag = mesh(new THREE.BoxGeometry(0.1, trussLen * 0.55, 0.1), trussMat, tx, deckH * 0.75, rz);
-      diag.rotation.z = t % 2 === 0 ? 0.5 : -0.5;
+  // Under-deck steel girder truss on each side — tucked cleanly beneath deckH
+  // with bottom chord and web diagonals so tall bridges never have floating struts.
+  const trussH = Math.min(1.5, Math.max(0.65, deckH * 0.28));
+  const trussPanels = Math.max(4, Math.round(span / 2.6));
+  const panelW = span / trussPanels;
+  const trussMat = new THREE.MeshLambertMaterial({ color: 0x6c747c });
+  const diagLen = Math.hypot(panelW, trussH);
+  const diagAngle = Math.atan2(panelW, trussH);
+  for (const zs of [-1, 1]) {
+    const rz = zs * (width / 2 - 0.16);
+    // Lower steel chord beam running between the two concrete piers
+    group.add(mesh(new THREE.BoxGeometry(span - 0.8, 0.14, 0.14), trussMat,
+      0, deckH - trussH, rz));
+    // Vertical stiffener posts + alternating Pratt/Warren diagonals
+    for (let t = 0; t < trussPanels; t++) {
+      const x0 = -span / 2 + t * panelW;
+      const tx = x0 + panelW * 0.5;
+      if (t > 0) {
+        group.add(mesh(new THREE.BoxGeometry(0.10, trussH, 0.10), trussMat,
+          x0, deckH - trussH * 0.5, rz));
+      }
+      const diag = mesh(new THREE.BoxGeometry(0.09, diagLen, 0.09), trussMat,
+        tx, deckH - trussH * 0.5, rz);
+      diag.rotation.z = t % 2 === 0 ? diagAngle : -diagAngle;
       group.add(diag);
     }
   }
 
   // Bolt rows on the truss chords — adds mechanical thickness/realism
   const boltMat = new THREE.MeshLambertMaterial({ color: 0x404448 });
-  const boltStep = span / Math.max(trussCount * 2, 4);
+  const boltStep = span / Math.max(trussPanels * 2, 4);
   for (let b = 0; b <= Math.round(span / boltStep); b++) {
     const bx = -span / 2 + b * boltStep;
     for (const zs of [-1, 1]) {
@@ -563,23 +578,28 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4 } = {})
       sx, deckH - sh / 2, sz));
   }
 
-  // Pillars — wider at base, concrete texture colour
-  const pillarW = 0.8;
+  // Pillars — extend down into sloped terrain if groundAt dips below origin
+  const pillarW = 0.85;
   const pillarMat = new THREE.MeshLambertMaterial({ color: 0xb0a898 });
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(pillarW, deckH, width * 0.8), pillarMat,
-      xs * (span / 2 - pillarW / 2), deckH / 2, 0));
-    // Pillar base plinth
-    group.add(mesh(new THREE.BoxGeometry(pillarW + 0.3, 0.25, width * 0.8 + 0.2), pillarMat,
-      xs * (span / 2 - pillarW / 2), 0.125, 0));
+    const px = xs * (span / 2 - pillarW / 2);
+    const localG = gAt(px, 0);
+    const baseY = Math.min(0, localG - 0.8);
+    const pierH = deckH - baseY;
+    group.add(mesh(new THREE.BoxGeometry(pillarW, pierH, width * 0.8), pillarMat,
+      px, baseY + pierH / 2, 0));
+    // Pillar base plinth at ground contact
+    const plinthY = Math.max(baseY, localG);
+    group.add(mesh(new THREE.BoxGeometry(pillarW + 0.35, 0.3, width * 0.8 + 0.25), pillarMat,
+      px, plinthY + 0.15, 0));
     // Pillar cap beam
-    group.add(mesh(new THREE.BoxGeometry(pillarW + 0.2, 0.2, width + 0.1), pillarMat,
-      xs * (span / 2 - pillarW / 2), deckH - 0.1, 0));
+    group.add(mesh(new THREE.BoxGeometry(pillarW + 0.25, 0.24, width + 0.12), pillarMat,
+      px, deckH - 0.12, 0));
     // Pillar construction joint lines — horizontal seams suggesting poured lifts
     const jointMat = new THREE.MeshLambertMaterial({ color: 0x908880 });
     for (const jy of [deckH * 0.33, deckH * 0.66]) {
       group.add(mesh(new THREE.BoxGeometry(pillarW + 0.01, 0.04, width * 0.8 + 0.01), jointMat,
-        xs * (span / 2 - pillarW / 2), jy, 0));
+        px, jy, 0));
     }
   }
 
@@ -627,24 +647,26 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
     color: new THREE.Color(pipeColor).multiplyScalar(0.8),
   });
   for (const ez of [-length / 2, length / 2]) {
-    // Outer flange ring
+    // Outer flange rim (openEnded: true so the tunnel bore stays completely open!)
     const flangeGeo = new THREE.CylinderGeometry(
-      radius + wallT + 0.14, radius + wallT + 0.14, 0.09, 20, 1, false,
+      radius + wallT + 0.14, radius + wallT + 0.14, 0.09, 20, 1, true,
     );
     const flange = new THREE.Mesh(flangeGeo, flangeMat);
     flange.rotation.x = Math.PI / 2;
     flange.position.set(0, radius + wallT, ez);
     group.add(flange);
 
-    // Inner flange (annular wall disc) — RingGeometry already lies in XY (normal along Z)
+    // Front & back annular flange faces — RingGeometry lies in XY (normal along Z)
     const innerFlangeMat = new THREE.MeshLambertMaterial({
       color: new THREE.Color(pipeColor).multiplyScalar(0.8),
       side: THREE.DoubleSide,
     });
     const innerFlangeGeo = new THREE.RingGeometry(radius, radius + wallT + 0.14, 20);
-    const innerFlange = new THREE.Mesh(innerFlangeGeo, innerFlangeMat);
-    innerFlange.position.set(0, radius + wallT, ez + (ez < 0 ? -0.048 : 0.048));
-    group.add(innerFlange);
+    for (const faceOff of [-0.045, 0.045]) {
+      const innerFlange = new THREE.Mesh(innerFlangeGeo, innerFlangeMat);
+      innerFlange.position.set(0, radius + wallT, ez + faceOff);
+      group.add(innerFlange);
+    }
 
     // Bolt ring around the Z-aligned circular flange (in the XY plane)
     const boltFM = new THREE.MeshLambertMaterial({ color: 0x3a3a3a });

@@ -172,7 +172,9 @@ export function deserializeCourse(obj) {
     if (Number.isFinite(g.pitch_rad) && g.pitch_rad !== 0) out.pitch_rad = g.pitch_rad;
     return out;
   });
-  return { name: String(obj.name || '').trim(), gates };
+  const out = { name: String(obj.name || '').trim(), gates };
+  if (obj.world && typeof obj.world === 'object') out.world = obj.world;
+  return out;
 }
 
 // Read the full { name -> course } map from a store (localStorage-shaped:

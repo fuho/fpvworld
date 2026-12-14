@@ -34,7 +34,7 @@ export function createFreestyleMode(ctx = {}) {
   const getDroneName = ctx.getDroneName || (() => 'drone');
   const store = ctx.store; // undefined → scorer/board use localStorage default
 
-  const scorer = createFreestyleScorer();
+  const scorer = createFreestyleScorer(ctx.groundAlt ? { groundAlt: ctx.groundAlt } : {});
   let active = false;
   let runEndsAt = 0;       // wall-clock ms when the timed run ends
 
@@ -87,7 +87,12 @@ export function createFreestyleMode(ctx = {}) {
 
     const remainingS = Math.max(0, Math.ceil((runEndsAt - nowMs) / 1000));
     updateFreestyleHud(
-      { score: scorer.getScore(), multiplier: scorer.getMultiplier(), remainingS },
+      {
+        score: scorer.getScore(),
+        multiplier: scorer.getMultiplier(),
+        remainingS,
+        proximity: scorer.getProximityProgress(),
+      },
       nowMs,
     );
     if (nowMs >= runEndsAt) stop();

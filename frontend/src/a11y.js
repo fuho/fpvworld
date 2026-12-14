@@ -29,7 +29,8 @@ export const SCALE_MAX     = 1.50;
 export const SCALE_DEFAULT = 1.00;
 
 export const PALETTE_OPTIONS = [
-  { value: 'off',          label: 'Off (default)' },
+  { value: 'off',          label: 'Classic Green (Betaflight)' },
+  { value: 'clean',        label: 'Clean White (DJI-style)' },
   { value: 'deuteranopia', label: 'Deuteranopia-safe' },
   { value: 'protanopia',   label: 'Protanopia-safe' },
 ];
