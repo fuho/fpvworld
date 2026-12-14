@@ -385,6 +385,21 @@ describe('island shoreline and settlement placement invariants', () => {
     expect(wet).toEqual([]);
   });
 
+  it('keeps tree trunks and upright poles clear of through roads', () => {
+    const obstacles = layout.colliders.filter(c => c.type === 'capsule' &&
+      Math.hypot(c.a[0] - c.b[0], c.a[1] - c.b[1]) < 0.1 && Math.abs(c.b[2] - c.a[2]) > 1.4);
+    const blocked = [];
+    for (const { dryRuns, width } of roads) {
+      for (const { a: [x, y], radius } of obstacles) {
+        const clearance = (width / 2 + radius) ** 2;
+        if (dryRuns.some(run => run.some(([px, py]) => (px - x) ** 2 + (py - y) ** 2 < clearance))) {
+          blocked.push([x, y]);
+        }
+      }
+    }
+    expect(blocked).toEqual([]);
+  });
+
   it('keeps both diggers, their buckets and roadside poles on dry ground', () => {
     expect(machines).toHaveLength(2);
     for (const { x, y, yaw, hx, hy } of machines) {

@@ -1048,7 +1048,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   put(createStreetlight(42), S[0] - 5.2, S[1] + 11.5, -Math.PI / 2);
   for (let i = 0; i < 5; i++) {
     const u = (i * 0.618) % 1;
-    put(createTree(100 + i), S[0] - 24 + u * 10, S[1] + 26 + u * 8, u * 6, 0.9 + u * 0.4);
+    put(createTree(100 + i), S[0] - 31 + u * 10, S[1] + 26 + u * 8, u * 6, 0.9 + u * 0.4);
   }
   putGrass(10, { count: 900, radius: 30 }, S[0], S[1]);
 
