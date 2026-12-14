@@ -2,7 +2,8 @@ import { computeRacingLine } from './racing-line.js';
 import { gradeRoads } from './road-grade.js';
 import * as THREE from 'three';
 import {
-  createWaterQuery, routeTerrainRoad, smoothRoadSpline, splitRoadAtWater, offsetShoulderPath,
+  createWaterQuery, routeTerrainRoad, smoothRoadSpline, splitRoadAtWater,
+  offsetShoulderPath, selectVillageLane,
 } from './road-network.js';
 import {
   createTree, createBuilding, createFence,
@@ -483,7 +484,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       }
       if (!controls.length) continue;
       const pts = smoothRoadSpline(controls, { stepM: 1.3 });
-      plan = splitRoadAtWater(pts, water, { groundH, halfWidth: width / 2 + 1.2 });
+      plan = splitRoadAtWater(pts, water, {
+        groundH, halfWidth: width / 2 + 1.2, gridSpacing: terrain?.spacing_m ?? 0,
+      });
       if (!plan.blocked) break;
     }
     roads.push({ hubs, width, ...plan });
@@ -498,13 +501,18 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // `heading` should roughly match the road that serves it.
   function hamlet(seed, hx, hy, heading = 0) {
     const rng = makeRng(seed);
-    const length = 34 + rng() * 16;
-    const fits = (x, y) => drySite(x, y, heading, length / 2, 2.6);
+    const prefLength = 34 + rng() * 16;
+    const fits = (x, y) => drySite(x, y, heading, prefLength / 2, 2.6);
     const hub = flatSpot(hx, hy, 14, 9, fits) ?? flatSpot(hx, hy, 32, 9, fits);
     if (!hub) return [hx, hy];
-    villages.push({ seed, hub, heading, length, houses: [], rng });
+    villages.push({
+      seed, hub, heading, preferredHeading: heading,
+      length: prefLength, prefLength, houses: [], rng,
+    });
     return hub;
   }
+
+  const placedVillageLots = []; // global village house ledger to prevent inter-village overlaps
 
   function furnishVillage({ lane, seed, hub: [hx, hy], heading, length: laneL, houses, rng }) {
     const c = Math.cos(heading), s = Math.sin(heading);
@@ -535,7 +543,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     // Houses: 3-5 per village, alternating sides, varied setback + spacing
     // so the street feels organic while strictly avoiding overlapping footprints.
     const placed = []; // { x, y, r } collision-free placement ledger
-    const fitsClear = (x, y, r) => besideRoad(x, y, r) && placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r);
+    const fitsClear = (x, y, r) => besideRoad(x, y, r) && clearOfGuide(x, y) &&
+      placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r) &&
+      placedVillageLots.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r);
     const n = 3 + Math.floor(rng() * 3);
     const positions = [];
     // Build t-positions with gentle jitter, guaranteed separated along the lane.
@@ -587,6 +597,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       putBuilding(seed + i, { w: bldW, d: bldD, wallH, roofH }, bx, by, houseYaw, 1);
       houses.push([bx, by]);
       placed.push({ x: bx, y: by, r: bldR });
+      placedVillageLots.push({ x: bx, y: by, r: bldR });
 
       // Yard fence: front gate posts along the lane side, side fence closing
       // the yard so each property reads as an enclosed plot.
@@ -890,7 +901,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const H860 = hamlet(860, 130, 80, 0.8);
   const H880 = hamlet(880, -116, -163, 0.45);
   const H920 = hamlet(920, 145, -105, -0.5);
-  const H3000 = hamlet(3000, -170, 30, 0.4);
+  const H3000 = hamlet(3000, -162, 50, 0.85); // Flat shelf east of the west rim wall.
   const H3020 = hamlet(3020, -90, 170, -0.6);
   const H3040 = hamlet(3040, 40, 170, 0.2);
   const H3060 = hamlet(3060, 124, 120, -0.15); // Low shelf below the northeast ridge.
@@ -915,11 +926,73 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const northRoad = road([H800, H3020, H3040, H3060]);
   road([depotFork, H3080]);
   road([H840, H3120, orchard, [-90, -166], H880]);
-  road([H880, [-141, -138], [-166, -109], H3140, H3000, H800]);
+  road([H880, [-141, -138], [-161, -108], H3140, [-178, 24], [-170, 44], H3000, H800]);
   road([southeast, H3100]);
   road([H3040, H860]);
 
   const junctions = [junction, north, south, southeast, orchard, depotFork, ...villages.map(v => v.hub)];
+  // Optimize each village lane's heading & length against raw terrain cut/fill,
+  // cross-slope, water clearance, buildable house plots, and routed through-
+  // road approaches — minimizing hillside earthworks while keeping all 16
+  // villages richly inhabited.
+  const allThroughPts = roads.flatMap(r => r.dryRuns.flat());
+  for (const v of villages) {
+    const [hx, hy] = v.hub;
+    const localRoads = allThroughPts.filter(([px, py]) => Math.hypot(px - hx, py - hy) < 55);
+    const headings = Array.from({ length: 16 }, (_, k) => v.preferredHeading + k * (Math.PI / 16));
+    const lengths = [20, 25, Math.max(30, v.prefLength * 0.78), v.prefLength];
+    const clearOfApproaches = (x, y) => {
+      if (Math.hypot(x - hx, y - hy) <= 8.5) return true;
+      return localRoads.every(([px, py]) => (x - px) ** 2 + (y - py) ** 2 >= 4.8 ** 2);
+    };
+    // Match furnishVillage's besideRoad clearance (~7.8 m) + guide clearance
+    // so selectVillageLane only credits plots that can actually hold a house.
+    const lotClear = (x, y) => clearOfGuide(x, y) &&
+      localRoads.every(([px, py]) => (x - px) ** 2 + (y - py) ** 2 >= 8.2 ** 2);
+    const refined = selectVillageLane({
+      candidates: [v.hub],
+      headings,
+      lengths,
+      groundH,
+      isDry: (x, y) => water.isDry(x, y, 0.25),
+      isAllowed: clearOfApproaches,
+      lotAllowed: lotClear,
+      laneHalfW: 2.6,
+      preferredHub: v.hub,
+      preferredHeading: v.preferredHeading,
+      preferredLength: v.prefLength,
+      minPlots: 2,
+    }) ?? selectVillageLane({
+      candidates: [v.hub],
+      headings,
+      lengths,
+      groundH,
+      isDry: (x, y) => water.isDry(x, y, 0.25),
+      isAllowed: clearOfApproaches,
+      lotAllowed: lotClear,
+      laneHalfW: 2.6,
+      preferredHub: v.hub,
+      preferredHeading: v.preferredHeading,
+      preferredLength: v.prefLength,
+      minPlots: 1,
+    }) ?? selectVillageLane({
+      candidates: [v.hub],
+      headings,
+      lengths,
+      groundH,
+      isDry: (x, y) => water.isDry(x, y, 0.25),
+      lotAllowed: lotClear,
+      laneHalfW: 2.6,
+      preferredHub: v.hub,
+      preferredHeading: v.preferredHeading,
+      preferredLength: v.prefLength,
+      minPlots: 1,
+    });
+    if (refined) {
+      v.heading = refined.heading;
+      v.length = refined.length;
+    }
+  }
   // Plan against untouched contours. Only then cut the connected network,
   // so routing, village seeds and shore crossings are independent of draw order.
   const lanes = villages.map(v => {

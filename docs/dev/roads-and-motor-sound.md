@@ -8,12 +8,12 @@ Editor previews start from the original north-first sculpt. Test Fly and custom 
 
 | Terrain under the final routes | Samples | Over 10% before → after | 95th percentile before → after |
 |---|---:|---:|---:|
-| Island through roads | 1,717 | 796 → 5 | 42.24% → 1.73% |
-| Alder Valley roads and lanes | 566 | 103 → 0 | 35.26% → 0.54% |
+| Island through roads | 1,712 | 790 → 2 | 41.78% → 1.64% |
+| Alder Valley roads and lanes | 565 | 102 → 0 | 35.26% → 0.53% |
 
-Crossfall here is the absolute difference in ground elevation at the two pavement edges divided by width, sampled perpendicular to every dry-run point. These figures compare identical routes. The original island alignment had 866 of 1,752 samples over 10%. The northeast village moved off the high ridge and the southwest road now follows the lower contour.
+Crossfall here is the absolute difference in ground elevation at the two pavement edges divided by width, sampled perpendicular to every dry-run point. These figures compare identical routes. The original island alignment had 866 of 1,752 samples over 10%. The northeast village moved off the high ridge, the southwest road follows the lower contour, the western lagoon village moved onto the adjacent shelf, and `selectVillageLane` rotates and sizes village lanes against terrain cut/fill, cross-slope and buildable house plots across all 16 inhabited villages.
 
-The remaining island outliers are near constrained junctions and deck ends. At a bank one preserved water cell puts the sampled terrain roughly 0.59 m below the deck seat. The road surface joins the slab at deck height. The largest island cut, including village lanes, is around 10 m. Prioritise reducing earthwork volume in route and lane selection before adding detailed retaining structures. Inspect with `node tools/e2e/road-grades.mjs` and `node tools/e2e/land-use.mjs` after a frontend build.
+Bench-priority junction blending levels intersecting pavement beds without outer cut/fill batters pulling adjacent decks out of level, and `splitRoadAtWater` steps bridge seats onto fully dry enclosing heightfield cells so all four island bridge deck seats stay within 0.093 m of sampled ground without altering water cells (down from 0.592 m at the western river crossing exit). Total island earthwork volume fell from 21,440 m³ to 14,431 m³ (−32.7%), with the maximum cut reduced from 10.30 m near (-194, 38) to 4.70 m and maximum fill from 4.45 m to 3.51 m. The two remaining island >10% crossfall samples sit beside a constrained T-junction and a preserved riverbank water cell. Inspect with `node tools/e2e/road-grades.mjs` and `node tools/e2e/land-use.mjs` after a frontend build.
 
 ## Motor reference recordings
 

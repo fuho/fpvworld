@@ -208,6 +208,7 @@ export function routeTerrainRoad(start, end, {
   clearance = 0,
   blocked = null,
   bridgeInlets = false,
+  sideSlopeWeight = 0,
 } = {}) {
   const [sx, sy] = start;
   const [ex, ey] = end;
@@ -302,6 +303,11 @@ export function routeTerrainRoad(start, end, {
       const nh = groundH ? groundH(nx, ny) : 0;
       const slope = Math.abs(nh - ch) / stepDist;
       edgeCost += stepDist * slope * slope * slopeWeight * 3.0 + stepDist * slope * slopeWeight * 0.4;
+      if (groundH && sideSlopeWeight > 0) {
+        const px = -dy / distMul * 4.0, py = dx / distMul * 4.0;
+        const sideSlope = Math.abs(groundH(nx + px, ny + py) - groundH(nx - px, ny - py)) / 8.0;
+        edgeCost += stepDist * sideSlope * sideSlope * slopeWeight * sideSlopeWeight;
+      }
 
       if (waterQuery) {
         const w = waterQuery.waterAt(nx, ny);
@@ -355,7 +361,7 @@ export function routeTerrainRoad(start, end, {
 // Check the asphalt and both verges. The input must already be sampled at
 // road mesh resolution. A failed crossing invalidates the whole connection.
 export function splitRoadAtWater(pts, waterQuery, {
-  groundH, halfWidth = 0, maxBridgeSpan = 44, minBridgeClearance = 1.45,
+  groundH, halfWidth = 0, maxBridgeSpan = 44, minBridgeClearance = 1.45, gridSpacing = 0,
 } = {}) {
   if (!pts || pts.length < 2) return { dryRuns: [], bridges: [] };
   if (!waterQuery) return { dryRuns: [pts], bridges: [] };
@@ -370,12 +376,32 @@ export function splitRoadAtWater(pts, waterQuery, {
     }
     return z;
   });
+  // Verify that all 4 corners of the terrain heightfield cell enclosing the
+  // bridge seat (centre and pavement edges) are dry so grading can raise the
+  // abutment flush to deck height without altering any preserved water cell.
+  function seatSupported(idx) {
+    if (!(gridSpacing > 0)) return true;
+    const [x, y] = pts[idx];
+    const [tx, ty] = riverTangentAt(pts, idx);
+    const edgeW = Math.min(1.0, Math.max(0, halfWidth - 1.2));
+    for (const off of [-edgeW, 0, edgeW]) {
+      const px = x - ty * off, py = y + tx * off;
+      const x0 = Math.floor(px / gridSpacing) * gridSpacing;
+      const y0 = Math.floor(py / gridSpacing) * gridSpacing;
+      for (const gx of [x0, x0 + gridSpacing]) {
+        for (const gy of [y0, y0 + gridSpacing]) {
+          if (!waterQuery.isDry(gx, gy)) return false;
+        }
+      }
+    }
+    return true;
+  }
   const dryRuns = [], bridges = [];
   const blocked = { dryRuns: [], bridges: [], blocked: true };
   let start = 0;
   for (let i = 0; i < pts.length; i++) {
     if (!Number.isFinite(heights[i])) continue;
-    const a = i - 1;
+    let a = i - 1;
     if (a <= start) return blocked;
     let waterZ = heights[i];
     // Merge short dry patches between wet samples into one crossing.
@@ -384,6 +410,10 @@ export function splitRoadAtWater(pts, waterQuery, {
       waterZ = Math.max(waterZ, heights[i++]);
     }
     if (i >= pts.length - 1) return blocked;
+    // Step seats back onto fully dry heightfield cells when a preserved water
+    // corner would otherwise pull down the bilinear ground under the deck end.
+    while (a > start + 1 && !seatSupported(a)) a--;
+    while (i < pts.length - 2 && !seatSupported(i)) i++;
     const entry = pts[a], exit = pts[i];
     const dx = exit[0] - entry[0], dy = exit[1] - entry[1];
     const span = Math.hypot(dx, dy);
@@ -455,4 +485,146 @@ export function offsetShoulderPath(pts, {
     out.push([cx, cy]);
   }
   return out;
+}
+
+/**
+ * Shared earthwork-aware village lane selector. Compares candidate hubs,
+ * headings, and lane lengths against terrain cut/fill depth, cross-slope,
+ * water clearance, and viable buildable house plots.
+ *
+ * Used by both the Island world (16 hamlets) and Map Editor land-use planning
+ * so village streets hug contours and sit on buildable benches rather than
+ * carving deep mountain cuts.
+ */
+export function selectVillageLane({
+  candidates,
+  headings,
+  lengths,
+  groundH,
+  isDry,
+  isAllowed = null,
+  lotAllowed = null,
+  laneHalfW = 2.6,
+  benchHalfW = 4.2,
+  maxGrade = 0.16,
+  lotSetback = 8.2,
+  lotHalfW = 3.2,
+  lotHalfD = 3.6,
+  lotSpanMax = 2.0,
+  preferredHub = null,
+  preferredHeading = null,
+  preferredLength = null,
+  hubWeight = 0.22,
+  minPlots = 1,
+} = {}) {
+  const angleDiff = (a, b) => {
+    let d = Math.abs((a - b) % Math.PI);
+    if (d > Math.PI / 2) d = Math.PI - d;
+    return d;
+  };
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const hub of candidates) {
+    const [hx, hy] = hub;
+    if (!isDry(hx, hy)) continue;
+    if (isAllowed && !isAllowed(hx, hy)) continue;
+    const zHub = groundH(hx, hy);
+    const hubDist = preferredHub ? Math.hypot(hx - preferredHub[0], hy - preferredHub[1]) : 0;
+
+    for (const heading of headings) {
+      const c = Math.cos(heading), s = Math.sin(heading);
+      const hDiff = preferredHeading != null ? angleDiff(heading, preferredHeading) : 0;
+
+      for (const length of lengths) {
+        const halfL = length * 0.5;
+        const steps = Math.max(6, Math.ceil(length / 3.0));
+        let ok = true;
+        let maxCut = 0, maxFill = 0, cutFillSum = 0, crossSum = 0;
+        let minZ = Infinity, maxZ = -Infinity;
+
+        for (let i = 0; i <= steps; i++) {
+          const t = -halfL + (length * i) / steps;
+          const cx = hx + c * t, cy = hy + s * t;
+          // Lane width dry & legal check
+          for (const off of [-laneHalfW, 0, laneHalfW]) {
+            const px = cx - s * off, py = cy + c * off;
+            if (!isDry(px, py) || (isAllowed && !isAllowed(px, py))) { ok = false; break; }
+          }
+          if (!ok) break;
+
+          const zc = groundH(cx, cy);
+          if (zc < minZ) minZ = zc;
+          if (zc > maxZ) maxZ = zc;
+          // Grade-capped profile anchored near hub elevation
+          const maxDelta = Math.abs(t) * maxGrade;
+          const zRef = Math.max(zHub - maxDelta, Math.min(zHub + maxDelta, zc));
+          const zL = groundH(cx - s * benchHalfW, cy + c * benchHalfW);
+          const zR = groundH(cx + s * benchHalfW, cy - c * benchHalfW);
+          const cross = Math.abs(zL - zR) / (2 * benchHalfW);
+          crossSum += cross;
+
+          for (const zs of [zc, zL, zR]) {
+            const d = zs - zRef;
+            if (d > maxCut) maxCut = d;
+            if (-d > maxFill) maxFill = -d;
+            cutFillSum += Math.abs(d);
+          }
+        }
+        if (!ok) continue;
+
+        // Count dry, flat house plots along both sides of this candidate lane
+        let plots = 0;
+        for (const frac of [-0.36, 0, 0.36]) {
+          const t = frac * length;
+          for (const side of [-1, 1]) {
+            const bx = hx + c * t - s * (side * lotSetback);
+            const by = hy + s * t + c * (side * lotSetback);
+            if (lotAllowed && !lotAllowed(bx, by)) continue;
+            let lotOk = true;
+            let lo = Infinity, hi = -Infinity;
+            for (const lx of [-lotHalfW, 0, lotHalfW]) {
+              for (const ly of [-lotHalfD, 0, lotHalfD]) {
+                const px = bx + c * lx - s * ly;
+                const py = by + s * lx + c * ly;
+                if (!isDry(px, py) || (isAllowed && !isAllowed(px, py))) { lotOk = false; break; }
+                const h = groundH(px, py);
+                if (h < lo) lo = h;
+                if (h > hi) hi = h;
+              }
+              if (!lotOk) break;
+            }
+            if (lotOk && hi - lo <= lotSpanMax) plots++;
+          }
+        }
+        if (plots < minPlots) continue;
+
+        const peak = Math.max(maxCut, maxFill);
+        const avgCross = crossSum / (steps + 1);
+        const avgDev = cutFillSum / ((steps + 1) * 3);
+        const relief = maxZ - minZ;
+        const lenShortfall = preferredLength ? Math.max(0, preferredLength - length) : 0;
+
+        // Strongly penalize deep peak cuts (>3 m) and steep cross-slope benches
+        // while rewarding buildable house plots and staying near the requested area.
+        const score =
+          peak * peak * 12.0 +
+          avgDev * 16.0 +
+          avgCross * 34.0 +
+          relief * 1.6 +
+          (plots < 2 ? 32.0 : 0) -
+          Math.min(plots, 5) * 4.5 +
+          hubDist * hubWeight +
+          hDiff * 1.4 +
+          lenShortfall * 0.16;
+
+        if (score < bestScore) {
+          bestScore = score;
+          best = { hub, heading, length, plots, peak, maxCut, maxFill, avgCross, relief, score };
+        }
+      }
+    }
+  }
+  return best;
 }

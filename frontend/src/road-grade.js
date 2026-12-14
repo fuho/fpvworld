@@ -101,13 +101,20 @@ export function gradeRoads(terrain, roads, { northFirst = false, protectedAt = n
   const hx = width_m / 2, hy = height_m / 2, sign = northFirst ? -1 : 1;
   const sample = makeGroundHSampler(terrain);
   const runs = profiles(roads, (x, y) => sample(x, sign * y), ceilingAt);
-  const nearest = new Float32Array(source.length).fill(Infinity);
+  // Track the closest distance to each road separately so isolated runs stay
+  // sharp while multi-road intersections blend smoothly into a level table.
+  const maxW = new Float32Array(source.length);
+  const zSum = new Float32Array(source.length);
+  const wSum = new Float32Array(source.length);
+  const touched = [];
 
   for (const { path, width } of runs) {
     // Include the terrain cells supporting the asphalt edges. Beyond the
     // bench, blend back to natural terrain to form cut and fill batters.
     const flat = width / 2 + 1.15 * sp;
     const reach = flat + Math.max(3, sp * 1.75);
+    const localBestD2 = new Map();
+    const localBestZ = new Map();
     for (let k = 1; k < path.length; k++) {
       const a = path[k - 1], b = path[k];
       const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
@@ -120,15 +127,32 @@ export function gradeRoads(terrain, roads, { northFirst = false, protectedAt = n
         const i = row * cols + col, x = col * sp - hx, y = sign * (row * sp - hy);
         const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / len2, 0, 1);
         const d2 = (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2;
-        if (d2 >= reach * reach || d2 >= nearest[i]) continue;
+        if (d2 >= reach * reach) continue;
+        const prev = localBestD2.get(i);
+        if (prev !== undefined && d2 >= prev) continue;
         if (source[i] < water || protectedAt?.(x, y, i)) continue;
-        nearest[i] = d2;
+        localBestD2.set(i, d2);
         const d = Math.sqrt(d2);
-        const weight = ease(clamp((reach - d) / (reach - flat), 0, 1));
-        const z = Math.max(water ?? -Infinity, a.z + t * (b.z - a.z) - 0.015 * Math.min(d, width / 2));
-        heights[i] = source[i] + weight * (z - source[i]);
+        localBestZ.set(i, Math.max(water ?? -Infinity, a.z + t * (b.z - a.z) - 0.015 * Math.min(d, width / 2)));
       }
     }
+    for (const [i, d2] of localBestD2) {
+      const d = Math.sqrt(d2);
+      const weight = ease(clamp((reach - d) / (reach - flat), 0, 1));
+      if (weight <= 0) continue;
+      if (wSum[i] === 0) touched.push(i);
+      // Intersecting road benches blend smoothly; outer cut/fill batters never
+      // pull an adjacent road's flat pavement out of level.
+      const blend = (weight >= 0.999 ? 1.0 : weight * weight * 0.05) / (d2 + 1.0);
+      zSum[i] += localBestZ.get(i) * blend;
+      wSum[i] += blend;
+      if (weight > maxW[i]) maxW[i] = weight;
+    }
+  }
+  for (let k = 0; k < touched.length; k++) {
+    const i = touched[k];
+    const targetZ = zSum[i] / wSum[i];
+    heights[i] = source[i] + maxW[i] * (targetZ - source[i]);
   }
   return { ...terrain, heights };
 }

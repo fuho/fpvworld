@@ -3,7 +3,9 @@
 import { makeRng } from '../assets/_kit.js';
 import { makeGroundHSampler } from '../world-layout-math.js';
 import { riverTangentAt } from '../rivers.js';
-import { routeTerrainRoad, smoothRoadSpline, splitRoadAtWater } from '../road-network.js';
+import {
+  routeTerrainRoad, smoothRoadSpline, splitRoadAtWater, selectVillageLane,
+} from '../road-network.js';
 import { ZONE } from './map-doc.js';
 
 export const LAND = Object.freeze({ CLEAR: 0, VILLAGE: 1, FARM: 2, DEPOT: 3, WOODS: 4, RESERVE: 5 });
@@ -149,7 +151,9 @@ export function planInfrastructure(doc, options = doc.planning) {
         }
       }
       if (!legal) continue;
-      const split = splitRoadAtWater(path, water, { halfWidth: 3.2, groundH: height, maxBridgeSpan: 38 });
+      const split = splitRoadAtWater(path, water, {
+        halfWidth: 3.2, groundH: height, maxBridgeSpan: 38, gridSpacing: spacing,
+      });
       if (split.blocked || (!bridge && split.bridges.length)) continue;
       if (split.dryRuns.some(run => run.some((p, i) => i &&
         Math.abs(height(...p) - height(...run[i - 1])) > distance(p, run[i - 1]) * 0.32))) continue;
@@ -227,15 +231,35 @@ export function planInfrastructure(doc, options = doc.planning) {
     }
     const facing = branches[0];
     const angle = facing ? Math.atan2(facing[1] - y, facing[0] - x) + Math.PI / 2 : (rng() - 0.5) * (1 - settings.style);
-    const radius = limit(Math.sqrt(hub.area) * 0.43, 8, 34);
-    const angles = [0, 0.25, -0.25, 0.4, -0.4].map(f => angle + Math.PI * f);
+    const baseRadius = limit(Math.sqrt(hub.area) * 0.43, 8, 34);
+    const rawAngles = [0, 0.25, -0.25, 0.4, -0.4, 0.125, -0.125].map(f => angle + Math.PI * f);
     function clearance(yaw) {
       return Math.min(1, ...branches.map(([px, py]) => Math.abs(
         Math.sin(yaw - Math.atan2(py - y, px - x)),
       )));
     }
-    angles.sort((a, b) => clearance(b) - clearance(a));
-    for (const yaw of angles) {
+    const validAngles = rawAngles.filter(yaw => clearance(yaw) > 0.32);
+    const candAngles = validAngles.length ? validAngles : rawAngles;
+    const candLengths = [baseRadius * 2, Math.max(16, baseRadius * 1.6), Math.max(14, baseRadius * 1.3)];
+    const laneOk = (px, py) => inBounds(px, py, 3) &&
+      (Math.hypot(px - x, py - y) <= 9 || nearby.every(q => distance(q, [px, py]) >= 5));
+    const chosen = selectVillageLane({
+      candidates: [[x, y]],
+      headings: candAngles,
+      lengths: candLengths,
+      groundH: height,
+      isDry: (px, py) => dry(px, py) && clear(px, py),
+      isAllowed: laneOk,
+      laneHalfW: 3.0,
+      preferredHub: [x, y],
+      preferredHeading: angle,
+      preferredLength: baseRadius * 2,
+      minPlots: 0,
+    });
+    const tryOrder = chosen
+      ? [{ yaw: chosen.heading, radius: chosen.length / 2 }, ...candAngles.map(yaw => ({ yaw, radius: baseRadius }))]
+      : candAngles.sort((a, b) => clearance(b) - clearance(a)).map(yaw => ({ yaw, radius: baseRadius }));
+    for (const { yaw, radius } of tryOrder) {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const lane = [[x - radius * c, y - radius * s], [x, y], [x + radius * c, y + radius * s]];
       const pts = smoothRoadSpline(lane, { stepM: 1.2 });

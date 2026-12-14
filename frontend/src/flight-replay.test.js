@@ -357,8 +357,11 @@ describe('island shoreline and settlement placement invariants', () => {
         expect(dryRuns[i + 1][0]).toEqual(b.exit);
         expect(b.zBase + b.deckH + 0.4).toBeCloseTo(b.deckTop);
         expect(b.deckTop - b.waterZ).toBeGreaterThan(1.4);
-        // The last grid cell may include water. One section inland the
-        // physical road must already support the bridge approach.
+        // Every bridge deck seat and its adjacent approach must rest flush on
+        // gradable dry ground without altering any preserved water cell.
+        for (const pt of [b.entry, b.exit]) {
+          expect(Math.abs(sim.sample_height(...pt) + 0.07 - b.deckTop)).toBeLessThan(0.15);
+        }
         for (const pt of [dryRuns[i].at(-2), dryRuns[i + 1][1]]) {
           expect(Math.abs(sim.sample_height(...pt) + 0.07 - b.deckTop)).toBeLessThan(0.35);
         }
@@ -382,7 +385,7 @@ describe('island shoreline and settlement placement invariants', () => {
     expect(wet).toEqual([]);
     crossfalls.sort((a, b) => a - b);
     expect(crossfalls[Math.floor(crossfalls.length * 0.95)]).toBeLessThan(0.02);
-    expect(crossfalls.filter(v => v > 0.1).length).toBeLessThan(6);
+    expect(crossfalls.filter(v => v > 0.1).length).toBeLessThanOrEqual(2);
     expect(maxTurn * 180 / Math.PI).toBeLessThan(12);
     expect(villages).toHaveLength(16);
     for (const { hub, houses, heading, length } of villages) {

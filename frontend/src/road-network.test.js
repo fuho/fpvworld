@@ -5,6 +5,7 @@ import {
   routeTerrainRoad,
   splitRoadAtWater,
   offsetShoulderPath,
+  selectVillageLane,
 } from './road-network.js';
 
 describe('road-network.js', () => {
@@ -104,5 +105,41 @@ describe('road-network.js', () => {
     const plan = splitRoadAtWater(smoothRoadSpline(ends), waterQuery, { groundH });
     expect(plan).toEqual({ dryRuns: [], bridges: [], blocked: true });
     expect(routeTerrainRoad(...ends, { groundH, waterQuery, bounds: 70 })).toEqual([]);
+  });
+
+  it('splitRoadAtWater with gridSpacing steps bridge seats onto fully dry terrain cells', () => {
+    // Channel spans x in [-4.5, 4.5]; a dry point at x = -5.1 sits in cell [-6, -4]
+    // whose x = -4 corner is still wet, so gridSpacing = 2 steps the seat to <= -6.
+    const groundH = (x) => (Math.abs(x) < 4.5 ? -2.0 : 2.0);
+    const wq = createWaterQuery({ groundH, waterLevel: -1.0 });
+    const pts = smoothRoadSpline([[-20, 0], [20, 0]], { stepM: 1.0 });
+    const { bridges } = splitRoadAtWater(pts, wq, { groundH, halfWidth: 2, gridSpacing: 2 });
+    expect(bridges).toHaveLength(1);
+    for (const [x, y] of [bridges[0].entry, bridges[0].exit]) {
+      const x0 = Math.floor(x / 2) * 2, y0 = Math.floor(y / 2) * 2;
+      for (const gx of [x0, x0 + 2]) for (const gy of [y0, y0 + 2]) {
+        expect(wq.isDry(gx, gy)).toBe(true);
+      }
+    }
+  });
+
+  it('selectVillageLane rotates onto a level contour instead of cutting into a steep slope', () => {
+    // Steep E-W mountain slope (z grows fast with -x), completely flat N-S (along y).
+    const groundH = (x) => Math.max(0, -x * 0.45);
+    const picked = selectVillageLane({
+      candidates: [[0, 0]],
+      headings: [0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4],
+      lengths: [24, 36, 48],
+      groundH,
+      isDry: () => true,
+      preferredHub: [0, 0],
+      preferredHeading: 0,
+      preferredLength: 44,
+      minPlots: 1,
+    });
+    expect(picked).toBeTruthy();
+    // Should choose the N-S contour (heading = PI/2), not the E-W cliff (heading = 0).
+    expect(Math.abs(picked.heading - Math.PI / 2)).toBeLessThan(0.01);
+    expect(picked.maxCut).toBeLessThan(2.5);
   });
 });
