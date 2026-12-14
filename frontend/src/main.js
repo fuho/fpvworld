@@ -8,7 +8,8 @@ import { updateTuningRateLive } from './tuning-panel.js';
 import { Renderer } from './renderer.js';
 import { updateUI, initHudWindows } from './ui.js';
 import { initTelemetryChart, updateTelemetryChart } from './telemetry-chart.js';
-import { isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
+import { emitUiRefresh } from './ui-bus.js';
+import { followMotorMix, isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
@@ -363,6 +364,7 @@ async function main() {
   initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
   initFullscreen(); // F key → fullscreen, handled in-gesture (not via the action loop)
   // UX epic: contextual tips + rebindable keymap view
+  followMotorMix(emitUiRefresh);
   initTips();
   initKeymapView(KEY_MAP, getControllerMapping);
 

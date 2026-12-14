@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { loadBestLap, saveBestLap, clearBestLap, _clearCache } from './course-store.js';
 
 beforeEach(() => {
@@ -139,11 +139,12 @@ describe('course-store edge cases: timestamp handling', () => {
     saveBestLap('sprint', 'Whoop', 12000);
     const first = loadBestLap('sprint', 'Whoop').timestamp;
 
-    // Wait a tiny bit to ensure timestamps differ
-    const start = Date.now();
-    while (Date.now() === start) {} // spin until next ms
-
-    saveBestLap('sprint', 'Whoop', 11000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(first + 1);
+    try {
+      saveBestLap('sprint', 'Whoop', 11000);
+    } finally {
+      clock.mockRestore();
+    }
     const second = loadBestLap('sprint', 'Whoop').timestamp;
 
     expect(second).toBeGreaterThan(first);

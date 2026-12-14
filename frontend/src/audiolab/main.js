@@ -1,11 +1,10 @@
 // FPV Audio Lab (/audiolab): tune the motor-audio synth live with an MPK
 // Mini while looping recorded (blackbox) or synthetic telemetry through the
-// exact engine the sim uses. On-screen knobs/pads mirror the hardware —
-// the hardware is the controller, the screen is the display.
+// same signal path as the simulator. Pointer, keyboard and MIDI share state.
 
 import {
   AUDIO_PARAMS, setAudioParam, setAudioParams, getAudioParamValues,
-  resetAudioParams, enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled,
+  PREVIOUS_TONE, beginMotorPreview, applyMotorPreview, followMotorMix, enableMotorAudio, toggleMotorAudio, isMotorAudioEnabled,
   updateMotorAudio, createAnalyser, getAudioContext, setSynthMonitorGain,
 } from '../motor-audio.js';
 import {
@@ -13,8 +12,10 @@ import {
 } from '../wind-audio.js';
 import { initWasm, getSim, listPresets } from '../wasm-bridge.js';
 import { parse_blackbox } from '@wasm/fpv_physics.js';
-import { Transport, blackboxToLog, retargetLog, makeDemoLog, sampleLog } from './player.js';
+import { Transport, blackboxToLog, retargetLog, makeDemoLog } from './player.js';
 import { MidiInput, PAD_ACTIONS } from './midi.js';
+import { listJsonDrones, getJsonDrone } from '../drone-library.js';
+import { spectrumBands, clipLevels, matchGain, RECORDINGS, comparisonLog } from './matching.js';
 import { PROFILES, makeProfileLog } from './profiles.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,9 @@ const MOTOR_COLORS = ['#4cc9f0', '#f72585', '#ffd166', '#90e039'];
 const SNAPSHOT_KEY = 'fpvsim.audiolab.snapshots';
 const PRESETS_KEY = 'fpvsim.audiolab.presets';
 
+let applied = beginMotorPreview();
+let undoMix = null;
+let saveError = false;
 const transport = new Transport();
 const crafts = {};            // preset name -> DroneConfig
 let craftName = null;
@@ -65,7 +69,7 @@ function setBankParam(id, value) {
 }
 function resetBankParams() {
   if (bank === 2) resetWindParams();
-  else resetAudioParams();
+  else for (const p of bankParams()) setAudioParam(p.id, p.def);
 }
 
 // ---------------------------------------------------------------- knobs UI
@@ -81,9 +85,15 @@ function renderKnobs() {
     cell.innerHTML = `
       <div class="k-label">${p.label}</div>
       <div class="k-value">—</div>
-      <div class="k-bar"><div></div></div>
+      <input class="k-slider" type="range" aria-label="${p.label}" min="${p.min}" max="${p.max}" step="${(p.max - p.min) / 1000}">
       <div class="k-cc"><span>K${slot + 1}${cc !== null ? ` · CC${cc}` : ''}</span>
         <span class="k-learn" title="MIDI learn">&#9678;</span></div>`;
+    cell.querySelector('.k-slider').addEventListener('input', e => {
+      setBankParam(p.id, Number(e.target.value));
+      pickup[slot] = false;
+      lastKnob[slot] = null;
+      refreshKnobValues();
+    });
     cell.querySelector('.k-learn').addEventListener('click', () => {
       document.querySelectorAll('.knob-cell').forEach((c) => c.classList.remove('learning'));
       cell.classList.add('learning');
@@ -95,6 +105,13 @@ function renderKnobs() {
 }
 
 function refreshKnobValues() {
+  const draft = getAudioParamValues();
+  const dirty = Object.keys(draft).some(id => draft[id] !== applied[id]);
+  const status = $('mix-state');
+  status.textContent = saveError ? 'Storage unavailable' : dirty ? 'Preview only' : 'In sync with sim';
+  status.classList.toggle('dirty', dirty);
+  $('btn-apply').disabled = $('btn-discard').disabled = !dirty;
+  $('btn-undo').disabled = !undoMix;
   const values = getBankParamValues();
   bankParams().forEach((p, slot) => {
     const cell = $(`knob-${slot}`);
@@ -102,8 +119,7 @@ function refreshKnobValues() {
     const v = values[p.id];
     cell.querySelector('.k-value').textContent =
       p.max >= 100 ? v.toFixed(0) : v.toFixed(p.max - p.min < 0.5 ? 3 : 2);
-    cell.querySelector('.k-bar > div').style.width =
-      `${((v - p.min) / (p.max - p.min)) * 100}%`;
+    cell.querySelector('.k-slider').value = v;
     cell.classList.toggle('pickup', softTakeover && !pickup[slot]);
   });
 }
@@ -155,6 +171,7 @@ function renderPads() {
     cell.innerHTML = `${i < 8 ? i + 1 : `B${i - 7}`} · ${a.label}
       <div class="p-note">${note !== null ? `note ${note}` : 'unbound'}
         <span class="p-learn" title="MIDI learn">&#9678;</span></div>`;
+    cell.addEventListener('click', e => { if (!e.target.closest('.p-learn')) onPad(a.id); });
     cell.querySelector('.p-learn').addEventListener('click', () => {
       document.querySelectorAll('.pad-cell').forEach((c) => c.classList.remove('learning'));
       cell.classList.add('learning');
@@ -272,6 +289,19 @@ function drawTimeline() {
   }
 }
 
+function mountMeters() {
+  $('bands').innerHTML = ['80–500 Hz', '500 Hz–2 kHz', '2–6 kHz', '6–14 kHz'].map(label =>
+    `<div>${label}${['synth', 'field'].map(key =>
+      `<div class="meter ${key}"><i><b></b></i><span>—</span></div>`).join('')}</div>`).join('');
+}
+
+function drawMeters(key, bands) {
+  $('bands').querySelectorAll('.' + key).forEach((el, i) => {
+    el.querySelector('b').style.width = (bands?.[i] ?? 0) + '%';
+    el.querySelector('span').textContent = bands ? Math.round(bands[i]) + '%' : '—';
+  });
+}
+
 function drawAnalyzer() {
   if (!analyser) return;
   const canvas = $('analyzer-canvas');
@@ -293,6 +323,11 @@ function drawAnalyzer() {
     const polePairs = craft().props.diameter_m < 0.06 ? 6 : 7;
     const meanRpm = lastState.motors.reduce((s, m) => s + m.current_rpm, 0) / 4;
     const rotHz = meanRpm / 60;
+    if (frameCount % 6 === 0) {
+      $('rpm-readout').textContent = Math.round(meanRpm).toLocaleString() + ' RPM · ' +
+        Math.round(rotHz * blades) + ' Hz blade pass · ' + blades + ' blades · ' +
+        lastState.battery_voltage.toFixed(1) + ' V';
+    }
     for (let k = 1; k <= 5; k++) {
       const f = rotHz * blades * k;
       if (f < fMin || f > fMax) continue;
@@ -324,9 +359,16 @@ function drawAnalyzer() {
   // Reference recording behind (orange), synth in front (green).
   if (refAnalyser && refSource) {
     refAnalyser.getFloatFrequencyData(refSpecBuf);
+    const db = 20 * Math.log10(Math.max(1e-6, refTrim));
+    for (let i = 0; i < refSpecBuf.length; i++) refSpecBuf[i] += db;
     trace(refSpecBuf, refAnalyser.frequencyBinCount, 'rgba(240, 165, 25, 0.8)', 1);
   }
   trace(analyserBuf, analyser.frequencyBinCount, '#19f0a5', 1.5);
+
+  if (frameCount % 6 === 0) {
+    drawMeters('synth', spectrumBands(analyserBuf, sampleRate));
+    drawMeters('field', refSource ? spectrumBands(refSpecBuf, sampleRate) : null);
+  }
 
   // Frequency gridline labels.
   g.fillStyle = '#6e7681';
@@ -340,6 +382,7 @@ function drawAnalyzer() {
   const [sw, sh] = fitCanvas(scope);
   const sg = scope.getContext('2d');
   analyser.getFloatTimeDomainData(scopeBuf);
+  if (frameCount % 5 === 0) updateTrim();
   sg.fillStyle = '#0d0f12';
   sg.fillRect(0, 0, sw, sh);
   sg.strokeStyle = '#4cc9f0';
@@ -390,9 +433,31 @@ function savePreset() {
 
 // --------------------------------------------------------- reference audio
 
+let comparison = null;
+let loadId = 0, levels, refTrim = 1, synthPower = 0;
+function updateTrim() {
+  if (!levels || !scopeBuf || !transport.playing) return;
+  let sum = 0;
+  for (const v of scopeBuf) sum += v * v;
+  const power = sum / scopeBuf.length;
+  // Slow the meter so short throttle changes still sound like throttle changes.
+  if (power > 1e-8) synthPower = synthPower ? 0.91 * synthPower + 0.09 * power : power;
+  refTrim = $('match').checked ? matchGain(levels, Math.sqrt(synthPower)) : 1;
+  $('level-info').textContent = refTrim ? (20 * Math.log10(refTrim)).toFixed(1) + ' dB ref' : 'Silent';
+  if (monitoringRef) refGain.gain.setTargetAtTime(refTrim, getAudioContext().currentTime, 0.08);
+}
+
+function stopRef() {
+  if (!refSource) return;
+  refSource.stop();
+  refSource.disconnect();
+  refSource = null;
+}
+
 function startRef() {
+  if (!refBuffer || !transport.playing) return;
   const ctx = getAudioContext();
-  if (refSource) { try { refSource.stop(); } catch { /* already stopped */ } }
+  stopRef();
   if (!refGain) {
     refGain = ctx.createGain();
     refGain.gain.value = 0;
@@ -406,35 +471,51 @@ function startRef() {
   refSource.buffer = refBuffer;
   refSource.loop = true;
   refSource.connect(refAnalyser);
-  refAnalyser.connect(refGain);
-  refSource.start();
-  refGain.gain.setTargetAtTime(monitoringRef ? 1 : 0, ctx.currentTime, 0.015);
+  refSource.connect(refGain);
+  refSource.start(0, transport.t % refBuffer.duration);
+  refGain.gain.setTargetAtTime(monitoringRef ? refTrim : 0, ctx.currentTime, 0.015);
 }
 
-/// Flip the speakers between the synth and the reference recording. Both
-/// keep running (and keep feeding their analysers) — only the monitor
-/// gains swap, so the A/B is instant.
 function setMonitor(ref) {
   monitoringRef = ref && !!refBuffer;
   setSynthMonitorGain(monitoringRef ? 0 : 1);
   if (refGain) {
-    refGain.gain.setTargetAtTime(monitoringRef ? 1 : 0, getAudioContext().currentTime, 0.015);
+    refGain.gain.setTargetAtTime(monitoringRef ? refTrim : 0, getAudioContext().currentTime, 0.015);
   }
   const btn = $('btn-ref-toggle');
-  btn.textContent = monitoringRef ? 'Ref' : 'Synth';
+  btn.textContent = monitoringRef ? 'Hear synth' : 'Hear recording';
   btn.classList.toggle('active', monitoringRef);
+  btn.setAttribute('aria-pressed', String(monitoringRef));
 }
 
-async function loadRefFile(file) {
+async function loadRefFile(file, id = null) {
+  const request = ++loadId;
   try {
     ensureAudio();
-    refBuffer = await getAudioContext().decodeAudioData(await file.arrayBuffer());
-    $('ref-info').textContent =
-      `${file.name} — ${refBuffer.duration.toFixed(1)} s, ${refBuffer.sampleRate} Hz — looping`;
+    const name = file?.name ?? $('recording').selectedOptions[0].textContent;
+    $('ref-info').textContent = 'Loading ' + name;
+    const source = file ?? await fetch('/audio/' + id + '.mp3');
+    if (source.ok === false) throw new Error('Clip unavailable');
+    const decoded = await getAudioContext().decodeAudioData(await source.arrayBuffer());
+    if (request !== loadId) return;
+    levels = clipLevels(decoded);
+    refBuffer = decoded;
+    refTrim = $('match').checked ? matchGain(levels, 0.065) : 1;
+    const link = $('ref-source');
+    link.hidden = !id;
+    comparison = RECORDINGS[id];
+    $('pair-clip').hidden = !comparison;
+    if (comparison) {
+      $('pair-clip').textContent = 'Try synthetic RPM · ' + crafts[comparison.craft].name;
+      link.href = 'https://freesound.org/people/' + comparison.by + '/sounds/' + id + '/';
+      link.textContent = comparison.by + ' · CC0 ↗';
+    }
+    $('ref-info').textContent = name + ' · ' + decoded.duration.toFixed(1) + ' s · orange spectrum';
     $('btn-ref-toggle').disabled = false;
+    setMonitor(false);
     startRef();
   } catch (err) {
-    $('ref-info').textContent = `decode failed: ${err.message || err}`;
+    if (request === loadId) $('ref-info').textContent = 'Could not load recording. ' + err.message;
   }
 }
 
@@ -449,6 +530,7 @@ function loadFile(file) {
 
 function setLog(log) {
   transport.setLog(log);
+  syncTransport();
   timelineImage = null;
   $('log-info').textContent =
     `${log.name} — ${transport.duration.toFixed(1)} s` +
@@ -482,7 +564,9 @@ function applySource() {
   } else if (bblLog) {
     setLog(bblLog);
   } else {
+    transport.playing = false;
     transport.setLog(null);
+    syncTransport();
     timelineImage = null;
     $('log-info').textContent = 'no log loaded — fly in the sim and press L, or use Demo';
   }
@@ -517,6 +601,12 @@ function playPause() {
   ensureAudio();
   if (!transport.log) applySource();
   transport.toggle();
+  syncTransport();
+}
+
+function syncTransport() {
+  if (transport.playing) startRef();
+  else stopRef();
   $('btn-play').innerHTML = transport.playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
 }
 
@@ -528,7 +618,8 @@ const midi = new MidiInput({
   onBend: (b) => { transport.bend = Math.pow(2, b); },
   onActivity: (text) => { $('midi-monitor').textContent = text; },
   onStatus: (text, ok) => {
-    $('midi-status').textContent = text;
+    $('midi-status').textContent = ok ? text : 'Retry MIDI';
+    $('midi-status').title = text;
     $('midi-status').classList.toggle('connected', ok);
   },
   onMapChanged: () => { renderKnobs(); renderPads(); },
@@ -564,12 +655,52 @@ function wireUi() {
     if (softTakeover) paramsJumped(); else refreshKnobValues();
     takeoverLabel();
   });
-  $('btn-reset').addEventListener('click', () => { resetAudioParams(); paramsJumped(); });
+  function recall(mix) {
+    setAudioParams(mix);
+    paramsJumped();
+  }
+  function apply() {
+    saveError = !applyMotorPreview();
+    if (!saveError) {
+      undoMix = applied;
+      applied = getAudioParamValues();
+    }
+    refreshKnobValues();
+  }
+  followMotorMix(next => {
+    applied = next;
+    undoMix = null;
+    paramsJumped();
+  });
+  $('btn-reset').onclick = () => { resetBankParams(); paramsJumped(); };
+  $('btn-natural').onclick = () => recall(Object.fromEntries(AUDIO_PARAMS.filter(p => p.id !== 'volume').map(p => [p.id, p.def])));
+  $('btn-previous').onclick = () => recall(PREVIOUS_TONE);
+  $('btn-apply').onclick = apply;
+  $('btn-discard').onclick = () => recall(applied);
+  $('btn-undo').onclick = () => {
+    recall(undoMix);
+    apply();
+    if (!saveError) undoMix = null;
+    refreshKnobValues();
+  };
+  $('pair-clip').onclick = () => {
+    craftName = comparison.craft;
+    $('craft-select').value = craftName;
+    $('source-select').value = 'compare';
+    $('profiles-section').style.display = 'none';
+    setLog(comparisonLog(comparison));
+    setMonitor(false);
+    if (!transport.playing) playPause();
+  };
+  $('btn-compare').onclick = () => loadRefFile(null, $('recording').value);
   $('btn-ref-file').addEventListener('click', () => $('ref-file-input').click());
   $('ref-file-input').addEventListener('change', (e) => {
     if (e.target.files[0]) loadRefFile(e.target.files[0]);
   });
-  $('btn-ref-toggle').addEventListener('click', () => setMonitor(!monitoringRef));
+  $('btn-ref-toggle').onclick = () => {
+    if (!transport.playing) playPause();
+    setMonitor(!monitoringRef);
+  };
   $('btn-save-preset').addEventListener('click', savePreset);
   $('btn-export').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(getAudioParamValues(), null, 2)], { type: 'application/json' });
@@ -603,6 +734,7 @@ function wireUi() {
   });
   $('craft-select').addEventListener('change', (e) => {
     craftName = e.target.value;
+    if ($('source-select').value === 'compare') $('source-select').value = 'demo';
     if (transport.log === bblLog && bblLog) {
       retargetLog(bblLog, kv());
     } else if (transport.log) {
@@ -613,6 +745,7 @@ function wireUi() {
     if (!transport.log) return;
     const rect = e.currentTarget.getBoundingClientRect();
     transport.seek(((e.clientX - rect.left) / rect.width) * transport.duration);
+    startRef();
   });
 
   // Drag & drop a .bbl anywhere.
@@ -650,7 +783,10 @@ let frameCount = 0;
 function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
+  const playing = transport.playing;
   let state = transport.tick(dt);
+  if (playing && !transport.playing) syncTransport();
+  if (!transport.playing) state = null;
   if (heldNotes.size > 0) state = noteState();
   if (!state) {
     state = {
@@ -677,6 +813,7 @@ async function boot() {
     crafts[name] = sim.get_drone_config(id);
     sim.remove_drone(id);
   }
+  for (const key of listJsonDrones()) crafts[key] ??= getJsonDrone(key);
   const select = $('craft-select');
   for (const name of Object.keys(crafts)) {
     const opt = document.createElement('option');
@@ -684,7 +821,8 @@ async function boot() {
     opt.textContent = `Craft: ${crafts[name].name || name}`;
     select.appendChild(opt);
   }
-  craftName = Object.keys(crafts)[0];
+  const requested = new URLSearchParams(location.search).get('craft');
+  craftName = Object.keys(crafts).find(k => crafts[k].name === requested) ?? 'nazgul5_v3';
   select.value = craftName;
 
   // Populate the scripted-profile dropdown from the registry.
@@ -696,11 +834,13 @@ async function boot() {
     profileSelect.appendChild(opt);
   }
 
+  mountMeters();
   wireUi();
+  applySource();
   renderKnobs();
   renderPads();
   renderPresets();
-  midi.connect();
+  $('midi-status').onclick = () => midi.connect();
 
   // Debug handle for Playwright / console poking.
   window.fpvAudioLab = {
