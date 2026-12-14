@@ -24,12 +24,16 @@ import { buildWorldLayout, riverWidthAt, riverTangentAt } from './world-layout.j
 import { createWaterQuery } from './road-network.js';
 import { gateNormal, isTurnMarker } from './gate-types.js';
 import { terrainStagePose, missedGateCount } from './race-start.js';
+import { alderValley } from './maps-editor/alder-valley.js';
+import { buildRaceCourse } from './maps-editor/send-to-race.js';
+import { buildCustomWorldLayout } from './custom-world.js';
 import { RaceTracker } from './race.js';
 
 initSync({ module: readFileSync(new URL('../../rust/pkg/fpv_physics_bg.wasm', import.meta.url)) });
 
 const sim = new WasmSimulation();
 const terrain = sim.get_terrain();
+const island = { sim, terrain };
 const layout = buildWorldLayout(terrain, sim);
 sim.set_world_colliders(JSON.stringify(layout.colliders));
 
@@ -49,7 +53,7 @@ function clamp(v, lo, hi) {
 }
 
 /**
- * Fly a bundled island course using only stick inputs (Angle mode, aux1=-1,
+ * Fly a course using only stick inputs (Angle mode, aux1=-1,
  * airmode aux2=1) at 50 Hz RC cadence while stepping Rust physics at 1 kHz.
  * Records the exact open-loop stick tape so it can be replayed at any render Hz.
  */
@@ -61,9 +65,7 @@ function flyWithStickInputs({
   missGateIdx = -1,
   renderHz = 60,
   maxTimeS = 38,
-}) {
-  const challenge = BUNDLED_CHALLENGES.find(c => c.id === courseId);
-  const gates = challenge.course.gates;
+}, { sim, terrain, gates = BUNDLED_CHALLENGES.find(c => c.id === courseId).course.gates } = island) {
   sim.set_gates(JSON.stringify(gates.filter(g => !isTurnMarker(g))));
 
   const drone = sim.add_drone(preset);
@@ -485,4 +487,20 @@ describe('island shoreline and settlement placement invariants', () => {
     }
     expect(overlaps).toEqual([]);
   });
+});
+
+it('flies Alder Valley with stick inputs against the exported terrain and infrastructure', () => {
+  const { world, gates } = buildRaceCourse(alderValley());
+  const pilot = new WasmSimulation();
+  try {
+    pilot.set_terrain_from_json(JSON.stringify(world.terrain));
+    const custom = buildCustomWorldLayout(world);
+    pilot.set_world_colliders(JSON.stringify(custom.colliders));
+    const lap = flyWithStickInputs({ cruiseSpeed: 12, maxTimeS: 100 },
+      { sim: pilot, terrain: world.terrain, gates });
+    expect(lap.completed, JSON.stringify({ pos: lap.pos, next: lap.nextGate, crashed: lap.crashed })).toBe(true);
+    expect(lap.lapCount).toBe(1);
+  } finally {
+    pilot.free();
+  }
 });

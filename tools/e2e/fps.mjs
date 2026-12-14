@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url));
 const { chromium } = require('playwright');
 const { preview } = await import(require.resolve('vite'));
+const alder = process.argv[2] === 'alder';
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
   args: process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-gpu'],
@@ -13,9 +14,20 @@ try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
     page.on('pageerror', err => { console.error(err); process.exitCode = 1; });
     await page.addInitScript(() => localStorage.setItem('fpv_tutorial_seen', '1'));
-    await page.goto(server.resolvedUrls.local[0] + '?scene=island');
+    let query = '?scene=island';
+    if (alder) {
+      const { alderValley } = await import('../../frontend/src/maps-editor/alder-valley.js');
+      const { buildRaceCourse } = await import('../../frontend/src/maps-editor/send-to-race.js');
+      const course = buildRaceCourse(alderValley());
+      await page.addInitScript(course => {
+        localStorage.setItem('fpvsim_courses', JSON.stringify({ [course.name]: course }));
+      }, course);
+      query = '?customCourse=' + encodeURIComponent(course.name);
+    }
+    await page.goto(server.resolvedUrls.local[0] + query);
+    if (alder) await page.waitForFunction(() => window.fpvRenderer?.scene.getObjectByName('Generated infrastructure'));
     await page.waitForFunction(() => window.fpvSim && window.fpvRenderer && window.fpvWorldDebug);
-    console.log(browser.version(), await page.evaluate(() => {
+    console.log(query, browser.version(), await page.evaluate(() => {
       const gl = window.fpvRenderer.renderer.getContext();
       return [gl.drawingBufferWidth, gl.drawingBufferHeight,
         gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)];

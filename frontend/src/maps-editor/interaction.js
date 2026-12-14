@@ -47,6 +47,7 @@ let _camera    = null;
 let _terrain   = null;  // THREE.Mesh — the terrain surface
 let _onChanged = null;  // (doc, dirtyBounds?) => void
 let _painting  = false;
+let _onLandPaint = null;
 let _listeners = [];    // { el, type, fn, opts? } for cleanup
 
 // Flatten brush stroke state (captured at pointerdown):
@@ -95,6 +96,7 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
   _camera    = camera;
   _terrain   = terrainMesh;
   _onChanged = onDocChanged;
+  _onLandPaint = opts.onLandPaint ?? null;
   _onCursor  = opts.onCursor ?? null;
   _onOrbitDisable = opts.onOrbitDisable ?? null;
   _onOrbitEnable  = opts.onOrbitEnable  ?? null;
@@ -138,7 +140,7 @@ export function mountInteraction(canvas, doc, scene, terrainMesh, camera, onDocC
     }
 
     _painting = true;
-    _handlePointer(e);
+    _handlePointer(e, null, true);
   }
 
   function onPointerMove(e) {
@@ -388,7 +390,7 @@ function _worldToGrid(pt) {
   return worldToGrid(pt, _doc);
 }
 
-function _handlePointer(e, cachedHit) {
+function _handlePointer(e, cachedHit, first = false) {
   const { tool } = getState();
   if (tool === 'select') return;
   if (!_isUiTarget(e.target)) {
@@ -414,6 +416,13 @@ function _handlePointer(e, cachedHit) {
         const pts = computeScatterPoints(hit.point.x, hit.point.z, scatterRadius, scatterDensity, seed);
         _onScatterPlace(hit.point, pts);
         _painting = false;
+      }
+      return;
+    }
+    if (tool === 'land') {
+      const { col, row } = _worldToGrid(hit.point);
+      if (Math.abs(hit.point.x) <= _doc.width_m / 2 && Math.abs(hit.point.z) <= _doc.height_m / 2) {
+        _onLandPaint?.(col, row, first);
       }
       return;
     }

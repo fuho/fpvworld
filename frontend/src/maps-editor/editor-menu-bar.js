@@ -144,9 +144,11 @@ function buildMenuDef(actions) {
       items: [
         { label: 'New Map',      key: 'Ctrl+N', onClick: () => actions.onNew?.() },
         { label: 'Open / Load',  key: 'Ctrl+O', onClick: () => actions.onOpen?.() },
+        { label: 'Open saved map…', onClick: () => actions.onOpenSaved?.() },
         { separator: true },
         { label: 'Load built-in map ▸ Island World', key: '', onClick: () => actions.onLoadBuiltIn?.('world') },
         { label: 'Load built-in map ▸ Bando',        key: '', onClick: () => actions.onLoadBuiltIn?.('bando') },
+        { label: 'Load built-in map ▸ Alder Valley', key: '', onClick: () => actions.onLoadBuiltIn?.('alder') },
         { label: 'Load built-in map ▸ Canyon',       key: '', onClick: () => actions.onLoadBuiltIn?.('canyon') },
         { separator: true },
         { label: 'Save',        key: 'Ctrl+S', onClick: () => actions.onSave?.() },
@@ -159,12 +161,12 @@ function buildMenuDef(actions) {
     },
 
     // ── EDIT ──────────────────────────────────────────────────────────────────
-    // Undo/redo (not yet implemented) + quick-focus brush controls.
+    // Land-use undo/redo + quick-focus brush controls.
     {
       title: 'Edit',
       items: [
-        { label: 'Undo',         key: 'Ctrl+Z', onClick: () => actions.onUndo?.(),  disabled: true },
-        { label: 'Redo',         key: 'Ctrl+Y', onClick: () => actions.onRedo?.(),  disabled: true },
+        { label: 'Undo land use',         key: 'Ctrl+Z', onClick: () => actions.onUndo?.() },
+        { label: 'Redo land use',         key: 'Ctrl+Y', onClick: () => actions.onRedo?.() },
         { separator: true },
         // These focus the brush sliders in the tool rail so keyboard-only
         // users can reach them without mousing over the rail.
@@ -227,6 +229,7 @@ function buildMenuDef(actions) {
         { label: 'Plateau', key: 'P', onClick: () => actions.onSelectTool?.('plateau') },
         { separator: true },
         { sectionHeader: 'Paint' },
+        { label: 'Land use', key: 'U', onClick: () => actions.onSelectTool?.('land') },
         { label: 'Zone Paint', key: 'Z', onClick: () => actions.onSelectTool?.('zone') },
         // ↓ SCATTER INSERTION POINT
         // { separator: true },
@@ -413,10 +416,18 @@ export function initEditorMenuBar(actions = {}) {
   const onWinKeydown = (e) => {
     // Don't fire shortcuts when typing in inputs
     const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((tag === 'INPUT' && !['checkbox', 'range'].includes(document.activeElement.type)) ||
+        tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     const ctrl = e.ctrlKey || e.metaKey;
 
+    if (ctrl && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) actions.onRedo?.();
+      else actions.onUndo?.();
+      return;
+    }
+    if (ctrl && e.key === 'y') { e.preventDefault(); actions.onRedo?.(); return; }
     if (ctrl && e.key === 'n') { e.preventDefault(); actions.onNew?.();      return; }
     if (ctrl && e.key === 'o') { e.preventDefault(); actions.onOpen?.();     return; }
     if (ctrl && e.key === 's') { e.preventDefault(); actions.onSave?.();     return; }

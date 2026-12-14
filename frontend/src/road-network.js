@@ -206,6 +206,8 @@ export function routeTerrainRoad(start, end, {
   bounds = 240,
   allowBridge = true,
   clearance = 0,
+  blocked = null,
+  bridgeInlets = false,
 } = {}) {
   const [sx, sy] = start;
   const [ex, ey] = end;
@@ -288,7 +290,7 @@ export function routeTerrainRoad(start, end, {
       const [nx, ny] = toWorld(ngx, ngy);
       if (Math.abs(nx) > bounds || Math.abs(ny) > bounds) continue;
       const nk = keyOf(ngx, ngy);
-      if (closed.has(nk)) continue;
+      if (closed.has(nk) || blocked?.(nx, ny)) continue;
 
       const stepDist = gridStep * distMul;
       let edgeCost = stepDist * (distMul > 1.1 ? (1 + gridBias) : 1);
@@ -304,7 +306,7 @@ export function routeTerrainRoad(start, end, {
       if (waterQuery) {
         const w = waterQuery.waterAt(nx, ny);
         if (w.wet) {
-          if (!allowBridge || w.kind !== 'river') continue;
+          if (!allowBridge || (!bridgeInlets && w.kind !== 'river')) continue;
           edgeCost += stepDist * 2.4;
         } else if (clearance && [[clearance, 0], [-clearance, 0], [0, clearance], [0, -clearance]]
           .some(([ox, oy]) => !waterQuery.isDry(nx + ox, ny + oy))) {

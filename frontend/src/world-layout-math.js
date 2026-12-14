@@ -49,12 +49,14 @@ export function range(rng, lo, hi) {
 export function makeGroundHSampler(terrain) {
   const n    = terrain.cols    ?? terrain.samples;   // compat: old builds used samples
   const sp   = terrain.spacing_m;
-  const size = terrain.width_m ?? terrain.size_m;    // square terrain: width=height
+  const size = terrain.width_m ?? terrain.size_m;
   const { heights } = terrain;
   const half = size / 2;
+  const halfH = (terrain.height_m ?? size) / 2;
+  const rows = terrain.rows ?? n;
   return (x, y) => {
     const fx = Math.min(Math.max((x + half) / sp, 0), n - 1.001);
-    const fy = Math.min(Math.max((y + half) / sp, 0), n - 1.001);
+    const fy = Math.min(Math.max((y + halfH) / sp, 0), rows - 1.001);
     const ix = Math.floor(fx), iy = Math.floor(fy);
     const tx = fx - ix, ty = fy - iy;
     const h00 = heights[iy * n + ix],     h10 = heights[iy * n + ix + 1];

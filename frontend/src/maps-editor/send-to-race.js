@@ -181,7 +181,12 @@ export function mapDocToWorldPayload(doc) {
     : [];
 
   if (!terrain && objects.length === 0) return null;
-  return { terrain, objects };
+  return {
+    terrain, objects,
+    ...(doc.infrastructure && { infrastructure: doc.infrastructure }),
+    // Surface cells retain editor order. One character per cell keeps saved courses small.
+    ...(doc.zones?.some(Boolean) && { surfaces: doc.zones.join('') }),
+  };
 }
 
 /**

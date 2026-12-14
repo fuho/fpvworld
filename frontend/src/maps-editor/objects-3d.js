@@ -452,6 +452,8 @@ function _onGizmoPointerUp(e) {
 
 function _onClick(event) {
   if (!_active || !_camera || !_doc) return;
+  const { tool } = getState();
+  if (tool !== 'object' && tool !== 'select') return;
 
   const ndc = ndcFromEvent(event, event.currentTarget ?? event.target);
   _raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), _camera);
@@ -492,7 +494,7 @@ function _onClick(event) {
     ? _raycaster.intersectObjects(terrainTargets, true)
     : [];
 
-  if (terrainHit.length > 0) {
+  if (tool === 'object' && terrainHit.length > 0) {
     const gen = getActiveGenerator();
     if (!gen) return;  // no generator selected
 

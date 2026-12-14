@@ -27,7 +27,7 @@ import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
 import { initOsd, updateOsd } from './osd.js';
 import { areCrashesSuppressed } from './crash-mode.js';
-import { initMinimap, drawMinimap } from './minimap.js';
+import { initMinimap, drawMinimap, setRadarTerrain } from './minimap.js';
 import {
   GhostController,
   newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES,
@@ -194,6 +194,8 @@ let stagingAltitude = null; // absolute height of the current start, including h
 let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let homeCourse;
+let raceWorld = null;
+let restoreHomeWorld;
 let activeCourseGates = [];
 let activeCourseTheme = undefined;
 let activeCourseCategory = 'freefly';
@@ -219,7 +221,7 @@ function installCourse(gates, theme, { category = activeCourseCategory } = {}) {
   renderer.setGateTheme(theme);
   renderer.setGatesVirtual(virtual);
   renderer.setGates(gates);
-  race.setGates(gates, { separateStart: !!raceCourseTiers || gates === homeCourse.gates });
+  race.setGates(gates, { separateStart: !!raceCourseTiers || !!raceWorld?.infrastructure || gates === homeCourse.gates });
   courseViz?.setGates(gates);
   minimapGates = gates;
   _drillRace = null;
@@ -276,6 +278,12 @@ function _endRaceStart() {
   setRaceModeLabel('');
   raceGhostBuffer = null;
   rivalGhost?.stop();
+  if (raceWorld) {
+    restoreHomeWorld();
+    const id = getActiveDroneId();
+    sim.reset_drone(id);
+    setArmed(false);
+  }
   installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
   courseViz?.setVisible(false);
 }
@@ -464,55 +472,73 @@ async function main() {
 
   let activeTerrain = terrain;
   let activeLayoutGroup = layout.group;
-  const baseTerrainJson = JSON.stringify(terrain);
+  const baseTerrainJson = JSON.stringify(sim.get_terrain());
   const baseWorldLayout = {
-    terrain,
+    minimapPad, minimapPois, minimapLakes, minimapRiver,
     group: layout.group,
     colliders: layout.colliders,
     acceptGrass: layout.acceptGrass || null,
     inlandLakes: layout.inlandLakes || [],
   };
-  let isCustomWorldActive = false;
+  restoreHomeWorld = () => _applyWorldForRace(null);
 
-  function _applyWorldForRace(customWorld) {
+  function removeCustomLayout() {
+    if (!raceWorld) return;
+    renderer.scene.remove(activeLayoutGroup);
+    activeLayoutGroup.traverse(o => {
+      o.geometry?.dispose();
+      if (o.material?.vertexColors) o.material.dispose();
+    });
+    raceWorld = null;
+  }
+
+  function _applyWorldForRace(customWorld, firstGate) {
+    // Retry reuses the installed world. Avoid rebuilding the whole valley.
+    if (raceWorld === customWorld) return;
+    if (raceWorld && !customWorld?.terrain) {
+      removeCustomLayout();
+      sim.set_terrain_from_json(baseTerrainJson);
+      activeTerrain = sim.get_terrain();
+      renderer.addTerrain({ ...activeTerrain, sceneId });
+      activeLayoutGroup = baseWorldLayout.group;
+      renderer.scene.add(activeLayoutGroup);
+      renderer.setGrassCarpetMask(baseWorldLayout.acceptGrass);
+      for (const lake of baseWorldLayout.inlandLakes) {
+        if (lake?.group) renderer.scene.add(lake.group);
+      }
+      sim.set_world_colliders(JSON.stringify(baseWorldLayout.colliders));
+      ({ minimapPad, minimapPois, minimapLakes, minimapRiver } = baseWorldLayout);
+      setRadarTerrain(null);
+      renderer.setLinkWorld({ station: { x: 0, y: 0, z: minimapPad.top_m }, colliders: layout.colliders });
+      window.fpvShowcaseColliders = layout.colliders;
+    }
     if (customWorld && (customWorld.terrain || (customWorld.objects && customWorld.objects.length > 0))) {
       // Remove current venue layout & inland lakes before installing custom map
-      if (activeLayoutGroup) renderer.scene.remove(activeLayoutGroup);
+      if (raceWorld) removeCustomLayout();
+      else renderer.scene.remove(activeLayoutGroup);
       for (const lake of baseWorldLayout.inlandLakes) {
         if (lake?.group) renderer.scene.remove(lake.group);
       }
       if (customWorld.terrain && typeof sim.set_terrain_from_json === 'function') {
         sim.set_terrain_from_json(JSON.stringify(customWorld.terrain));
         activeTerrain = sim.get_terrain();
-        renderer.addTerrain({ ...activeTerrain, sceneId: 'custom' });
+        renderer.addTerrain({ ...activeTerrain, sceneId: 'custom', surfaces: customWorld.surfaces });
       }
       const customLayout = buildCustomWorldLayout(customWorld, activeTerrain);
+      renderer.setGrassCarpetMask(customLayout.acceptGrass ?? null);
       activeLayoutGroup = customLayout.group;
       renderer.scene.add(activeLayoutGroup);
       if (typeof sim.set_world_colliders === 'function') {
         sim.set_world_colliders(JSON.stringify(customLayout.colliders));
       }
-      isCustomWorldActive = true;
-      return;
-    }
-    if (isCustomWorldActive) {
-      // Restore original venue terrain & scenery when switching back to a standard course
-      if (activeLayoutGroup) renderer.scene.remove(activeLayoutGroup);
-      if (typeof sim.set_terrain_from_json === 'function') {
-        sim.set_terrain_from_json(baseTerrainJson);
-        activeTerrain = sim.get_terrain();
-        renderer.addTerrain({ ...activeTerrain, sceneId });
-      }
-      activeLayoutGroup = baseWorldLayout.group;
-      renderer.scene.add(activeLayoutGroup);
-      if (baseWorldLayout.acceptGrass) renderer.setGrassCarpetMask(baseWorldLayout.acceptGrass);
-      for (const lake of baseWorldLayout.inlandLakes) {
-        if (lake?.group) renderer.scene.add(lake.group);
-      }
-      if (typeof sim.set_world_colliders === 'function') {
-        sim.set_world_colliders(JSON.stringify(baseWorldLayout.colliders));
-      }
-      isCustomWorldActive = false;
+      raceWorld = customWorld;
+      minimapPad = minimapPois = minimapRiver = null;
+      minimapLakes = activeTerrain.lakes ?? [];
+      setRadarTerrain(activeTerrain, customWorld.infrastructure);
+      const pose = terrainStagePose(firstGate, sim, activeTerrain);
+      const station = pose ? { x: pose.x, y: pose.y, z: pose.z } : { x: 0, y: 0, z: sim.sample_height(0, 0) };
+      renderer.setLinkWorld({ station, colliders: customLayout.colliders });
+      window.fpvShowcaseColliders = customLayout.colliders;
     }
   }
 
@@ -771,7 +797,7 @@ async function main() {
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
   function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null) {
-    _applyWorldForRace(customWorld);
+    _applyWorldForRace(customWorld, gates?.[0]);
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
     raceCourseTheme = theme;
@@ -882,7 +908,7 @@ async function main() {
       setArmed(false);
       // Z-clamp: never spawn below terrain/water surface (mirrors _armRace staging).
       const [rx, ry, rz] = target.position;
-      const sz = Math.max(rz, Math.max(sim.sample_height(rx, ry), terrain.water_level_m) + 0.05);
+      const sz = Math.max(rz, Math.max(sim.sample_height(rx, ry), activeTerrain.water_level_m) + 0.05);
       sim.set_drone_position(aid, rx, ry, sz);
       // Face the drone toward the next gate.
       if (typeof sim.set_drone_yaw === 'function') {
@@ -1207,6 +1233,7 @@ function _tickRace(activeState, activeConfig, now) {
         modeConfig: { ...raceModeConfig },
         tiers: raceCourseTiers,
         theme: raceCourseTheme,
+        world: raceWorld,
       },
     }, () => {
       race.reset();
@@ -1243,6 +1270,7 @@ function _tickRace(activeState, activeConfig, now) {
           modeConfig: { ...raceModeConfig },
           tiers: raceCourseTiers,
           theme: raceCourseTheme,
+          world: raceWorld,
         },
       }, () => {
         race.reset();
@@ -1418,6 +1446,7 @@ function _tickRace(activeState, activeConfig, now) {
           modeConfig: { ...raceModeConfig },
           tiers: raceCourseTiers,
           theme: raceCourseTheme,
+          world: raceWorld,
         };
 
         // Sector splits: pass current-lap splits vs PB splits so the finish

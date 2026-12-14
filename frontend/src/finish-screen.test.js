@@ -309,6 +309,16 @@ describe('action buttons (courseCtx gating)', () => {
     expect(document.body.childNodes.length).toBe(0);
   });
 
+  it('Retry keeps the editor terrain and infrastructure after a crash', () => {
+    window.fpvArmRace = vi.fn();
+    const world = { terrain: {}, infrastructure: {} };
+    const courseCtx = { courseName: 'Valley', gates: [], modeConfig: {}, world };
+    showFinishScreen({ ...baseResult, courseCtx, dnf: true }, vi.fn());
+    const retry = findButtons(document.body.childNodes[0]).find(b => b.textContent === 'Retry this course');
+    retry._fire('click', { stopPropagation() {} });
+    expect(window.fpvArmRace.mock.calls[0][5]).toBe(world);
+  });
+
   it('Next button ends the previous race before opening the picker', () => {
     const onDismiss = vi.fn();
     const openPicker = vi.fn();

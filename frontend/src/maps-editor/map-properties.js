@@ -32,15 +32,17 @@ export function remapHeightfield(oldDoc, newWidth_m, newHeight_m, newSpacing_m) 
   const newRows = Math.round(newHeight_m / newSpacing_m) + 1;
   const newHeights = new Float32Array(newCols * newRows);
   const newZones   = new Uint8Array(newCols * newRows);
+  const newLandUse = new Uint8Array(newCols * newRows);
   const copyC = Math.min(oldDoc.cols, newCols);
   const copyR = Math.min(oldDoc.rows, newRows);
   for (let r = 0; r < copyR; r++) {
     for (let c = 0; c < copyC; c++) {
       newHeights[r * newCols + c] = oldDoc.heights[r * oldDoc.cols + c];
       newZones[r * newCols + c]   = oldDoc.zones[r * oldDoc.cols + c];
+      newLandUse[r * newCols + c] = oldDoc.landUse?.[r * oldDoc.cols + c] ?? 0;
     }
   }
-  return { newCols, newRows, newHeights, newZones };
+  return { newCols, newRows, newHeights, newZones, newLandUse };
 }
 
 // ---------------------------------------------------------------------------
@@ -197,7 +199,7 @@ export function mountMapProperties(container, getDoc, onDocChanged) {
     const newHeight_m  = Math.max(32, Math.min(4096, parseFloat(hInp.value)  || doc.height_m));
     const newSpacing_m = Math.max(0.5, Math.min(16,  parseFloat(sInp.value)  || doc.spacing_m));
 
-    const { newCols, newRows, newHeights, newZones } = remapHeightfield(doc, newWidth_m, newHeight_m, newSpacing_m);
+    const { newCols, newRows, newHeights, newZones, newLandUse } = remapHeightfield(doc, newWidth_m, newHeight_m, newSpacing_m);
 
     doc.width_m   = newWidth_m;
     doc.height_m  = newHeight_m;
@@ -206,6 +208,8 @@ export function mountMapProperties(container, getDoc, onDocChanged) {
     doc.rows      = newRows;
     doc.heights   = newHeights;
     doc.zones     = newZones;
+    doc.landUse   = newLandUse;
+    delete doc.infrastructure;
 
     _updateReadout(doc);
     onDocChanged(doc, true);

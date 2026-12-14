@@ -430,7 +430,8 @@ function _buildOverlay(result, onDismiss) {
       _cleanup(null); // dismiss without calling onDismiss (we're re-arming, not freeing)
       const armRace = typeof window !== 'undefined' && window.fpvArmRace;
       if (armRace) {
-        armRace(courseCtx.courseName, courseCtx.gates, courseCtx.modeConfig, courseCtx.tiers, courseCtx.theme);
+        armRace(courseCtx.courseName, courseCtx.gates, courseCtx.modeConfig, courseCtx.tiers, courseCtx.theme,
+          ...(courseCtx.world ? [courseCtx.world] : []));
       }
     });
     btnDiv.appendChild(retryBtn);

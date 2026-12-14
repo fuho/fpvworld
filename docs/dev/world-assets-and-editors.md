@@ -302,3 +302,39 @@ migration.
 - **Serialisation tax:** candidates that cross the boundary with arrays pay a
   per-call JSON or typed-array copy. For `groundH` (scalar args) this is zero cost.
   For `resample` (array of points) it must be measured before claiming a win.
+
+## Painted land use and Alder Valley
+
+Open /maps/editor.html and choose **File → Load built-in map ▸ Alder Valley**.
+This editable 384 × 288 m example includes a carved river, two villages, a farm,
+a depot and 13 ordered race frames. **File → Send to Race** stores it in My Courses.
+Open /?customCourse=Alder%20Valley on the same origin to fly it.
+
+* Press **U** to paint land use independently of terrain surfaces. On a blank map,
+  try the example layout or paint two separate villages about 25 m in radius.
+  A connected patch becomes a district. Reserve flight corridors between gates.
+* Change seed, road style, density or power, then **Preview**. Use **Tab** to
+  inspect the result in 3D. Apply or discard before saving or flying.
+  Ctrl+Z / Ctrl+Y step through land paint and generated layers only.
+* **Save** and **Open saved map** use browser storage keyed by name. Export
+  JSON for a portable copy. Older maps open with empty land paint. Sculpting,
+  surface changes and resizing invalidate the generated layer. Rebuild after
+  terrain edits or moving manual objects. Check clearances in Test Fly.
+
+The planner uses up to 16 settlement regions and 32 road searches, with dry
+routing first and crossings up to 38 m. A failed connection produces a warning.
+Placement and clearance checks are sampled. Painted water excludes development,
+while the actual water plane depends on elevation. A gate reserves its vicinity,
+not an entire flight leg. Explicitly paint the desired flight path to keep it clear.
+The applied plan stores coordinates alongside the input paint so loading does
+not require planning again. The editor and simulator share infrastructure-layout.js.
+
+After building frontend/dist, run the following from the repository root.
+
+    node tools/e2e/land-use.mjs
+    node tools/e2e/fps.mjs
+    node tools/e2e/fps.mjs alder
+
+The FPS runs use fresh Chromium profiles. Each camera warms up for four seconds,
+then records ten seconds of render intervals. The flyover moves the camera.
+The separate flight-replay.test.js drives real controller inputs against WASM.

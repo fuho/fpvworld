@@ -7,6 +7,7 @@
  */
 
 import * as THREE from 'three';
+import { validInfrastructure, buildInfrastructure } from './infrastructure-layout.js';
 import { placeColliders } from './assets/_kit.js';
 import { generatorFn } from './maps-editor/palette.js';
 import { mergeStaticMeshes } from './world-merge.js';
@@ -25,6 +26,7 @@ export function buildCustomWorldLayout(worldPayload, terrain = null) {
   let placedCount = 0;
 
   const objects = Array.isArray(worldPayload?.objects) ? worldPayload.objects : [];
+  terrain ??= worldPayload?.terrain;
   const ground = terrain ? makeGroundHSampler(terrain) : () => 0;
 
   for (const obj of objects) {
@@ -63,8 +65,26 @@ export function buildCustomWorldLayout(worldPayload, terrain = null) {
     placedCount++;
   }
 
+  const group = mergeStaticMeshes(root);
+  let acceptGrass;
+  if (validInfrastructure(worldPayload?.infrastructure)) {
+    const generated = buildInfrastructure(worldPayload.infrastructure, ground);
+    group.add(generated.group);
+    colliders.push(...generated.colliders);
+    placedCount += worldPayload.infrastructure.sites.length;
+    acceptGrass = generated.acceptGrass;
+  }
+  if (terrain && typeof worldPayload?.surfaces === 'string' &&
+      worldPayload.surfaces.length === terrain.cols * terrain.rows) {
+    const mask = acceptGrass;
+    acceptGrass = (x, y) => {
+      const col = Math.round((x + terrain.width_m / 2) / terrain.spacing_m);
+      const row = Math.round((terrain.height_m / 2 - y) / terrain.spacing_m);
+      return worldPayload.surfaces[row * terrain.cols + col] === '0' && (!mask || mask(x, y));
+    };
+  }
   return {
-    group: mergeStaticMeshes(root),
+    group, acceptGrass,
     colliders,
     placedCount,
   };

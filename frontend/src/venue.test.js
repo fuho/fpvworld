@@ -6,6 +6,9 @@ import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { venueTerrain } from './venue.js';
 import { buildBandoLayout } from './bando-layout.js';
 import { buildCanyonLayout } from './canyon-layout.js';
+import { alderValley } from './maps-editor/alder-valley.js';
+import { buildRaceCourse } from './maps-editor/send-to-race.js';
+import { buildCustomWorldLayout } from './custom-world.js';
 import { buildWorldLayout } from './world-layout.js';
 import { applyGateOrientation, createGateMesh } from './gate-mesh-factory.js';
 import { gateNormal, isTurnMarker } from './gate-types.js';
@@ -39,17 +42,23 @@ function obstacle(shape) {
     line.closestPointToPoint(p, true, new THREE.Vector3()).distanceTo(p) < radius;
 }
 
+// Exercise the same serialized payload that the editor sends to the sim.
+const example = JSON.parse(JSON.stringify(buildRaceCourse(alderValley())));
 for (const [scene, build] of Object.entries({
+  alder: terrain => buildCustomWorldLayout(example.world, terrain),
   island: buildWorldLayout, bando: buildBandoLayout, canyon: buildCanyonLayout,
 })) {
   describe(scene, () => {
     const sim = new WasmSimulation();
-    if (scene !== 'island') sim.set_terrain_from_json(JSON.stringify(venueTerrain(scene)));
+    if (scene !== 'island') {
+      sim.set_terrain_from_json(JSON.stringify(scene === 'alder' ? example.world.terrain : venueTerrain(scene)));
+    }
     const terrain = sim.get_terrain();
     const layout = build(terrain, sim);
     const obstacles = layout.colliders.map(obstacle);
     sim.set_world_colliders(JSON.stringify(layout.colliders));
     const courses = BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map(c => c.course);
+    if (scene === 'alder') courses.push(example);
     if (scene === 'island') courses.push({ name: 'Island Ridge', gates: sim.get_gates() });
 
     for (const { name, gates } of courses) {

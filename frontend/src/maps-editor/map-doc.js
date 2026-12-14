@@ -84,9 +84,10 @@ export function createMap(opts = {}) {
 
   const heights = new Float32Array(count);   // all zeros
   const zones   = new Uint8Array(count);     // all GRASS (0)
+  const landUse = new Uint8Array(count);
   const objects = [];
 
-  return { name, origin, width_m, height_m, spacing_m, cols, rows, heights, zones, water_level_m, objects };
+  return { name, origin, width_m, height_m, spacing_m, cols, rows, heights, zones, landUse, water_level_m, objects };
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +221,9 @@ export function toJSON(doc) {
     heights: Array.from(doc.heights),
     zones:   Array.from(doc.zones),
     objects: doc.objects.map(o => ({ ...o })),
+    ...(doc.landUse?.some(Boolean) && { landUse: Array.from(doc.landUse) }),
+    ...(doc.planning && { planning: { ...doc.planning } }),
+    ...(doc.infrastructure && { infrastructure: doc.infrastructure }),
   };
 }
 
@@ -278,6 +282,12 @@ export function fromJSON(raw) {
   }
   doc.heights.set(raw.heights);
   doc.zones.set(raw.zones ?? new Array(expectedLen).fill(0));
+  if (raw.landUse) {
+    if (raw.landUse.length !== expectedLen) throw new Error('MapDoc: land use length mismatch');
+    doc.landUse.set(raw.landUse);
+  }
+  if (raw.planning) doc.planning = { ...raw.planning };
+  if (raw.infrastructure) doc.infrastructure = raw.infrastructure;
   doc.objects = (raw.objects ?? []).map(o => ({ ...o }));
   return doc;
 }
@@ -287,6 +297,11 @@ export function fromJSON(raw) {
 // ---------------------------------------------------------------------------
 
 const LS_KEY_PREFIX = 'fpvsim.mapdoc.';
+
+export function savedMapNames() {
+  return Object.keys(localStorage).filter(key => key.startsWith(LS_KEY_PREFIX))
+    .map(key => key.slice(LS_KEY_PREFIX.length)).sort((a, b) => a.localeCompare(b));
+}
 
 /**
  * Save a MapDoc to localStorage.

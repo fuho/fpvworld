@@ -91,6 +91,7 @@ export function buildPalette(container) {
   if (_panel) dispose();
 
   _panel = document.createElement('div');
+  _panel.id = 'object-palette';
   _panel.dataset.editorUi = '1';  // hidden during Test Fly with the rest of the chrome
   Object.assign(_panel.style, {
     position: 'absolute',

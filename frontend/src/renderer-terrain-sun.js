@@ -90,7 +90,7 @@ export function createTerrainSun({
   const _sunDirThree = new THREE.Vector3(240, 140, 100).normalize();
 
   // Set by addLaunchPad, consumed by addTerrain.
-  let _launchPad = null;
+  let _launchPad = null, _padMesh = null;
   let _terrainMesh = null;
   let _waterMesh = null;
 
@@ -556,6 +556,7 @@ export function createTerrainSun({
   // heights (index iy * cols + ix, x from -width_m/2, y from -height_m/2).
   // The default generated terrain is always square (cols === rows, width_m === height_m).
   function addTerrain(terrain) {
+    if (_padMesh) _padMesh.visible = terrain.sceneId !== 'custom';
     // Allow hot-swapping terrain at runtime (e.g. launching a Map Editor custom world).
     if (_terrainMesh && typeof scene.remove === 'function') {
       scene.remove(_terrainMesh);
@@ -578,7 +579,8 @@ export function createTerrainSun({
     const spacing = terrain.spacing_m;
     const sizeW = terrain.width_m ?? terrain.size_m;
     const { heights } = terrain;
-    // For the main renderer the terrain is square; use cols/sizeW throughout.
+    const rows = terrain.rows ?? cols;
+    const sizeH = terrain.height_m ?? sizeW;
     const n    = cols;
     const size = sizeW;
     const half = size / 2;
@@ -590,26 +592,29 @@ export function createTerrainSun({
     const foamShoreColor  = new THREE.Color(0xdbe3d8); // delicate coastal surf/foam line
     const sandColor = new THREE.Color(0xc4b287);  // beaches and lake shores
     const canyon = terrain.sceneId === 'canyon';
+    const surfaces = terrain.sceneId === 'custom' && typeof terrain.surfaces === 'string' &&
+      terrain.surfaces.length === rows * cols ? terrain.surfaces : null;
+    const gravelColor = new THREE.Color(0x9b9080);
     const baseColor = new THREE.Color(canyon ? 0xb9a376 : 0x678f42);  // meadows: lush grass green
     const highColor = new THREE.Color(canyon ? 0xa57956 : 0x878c52);  // hilltops: warm highland grass
     const rockColor = new THREE.Color(canyon ? 0xba8964 : 0x7d7a72);  // rim mountains: bare rock
     const slopeColor = new THREE.Color(canyon ? 0x955d44 : 0x8a7351); // steep faces: dirt/rock
 
-    const positions = new Float32Array(n * n * 3);
-    const colors    = new Float32Array(n * n * 3);
-    const uvs       = new Float32Array(n * n * 2);
+    const positions = new Float32Array(n * rows * 3);
+    const colors    = new Float32Array(n * rows * 3);
+    const uvs       = new Float32Array(n * rows * 2);
     const color     = new THREE.Color();
-    for (let iy = 0; iy < n; iy++) {
+    for (let iy = 0; iy < rows; iy++) {
       for (let ix = 0; ix < n; ix++) {
         const i = iy * n + ix;
         const x = ix * spacing - half;
-        const y = iy * spacing - half;
+        const y = iy * spacing - sizeH / 2;
         let h = heights[i];
         // Sink the heightfield under the launch slab (render only): the
         // crisp box is the visible surface there, and coincident plateau
         // triangles would z-fight its top face. The dipped skirt seam is
         // hidden behind the slab's side walls.
-        const pad = _launchPad;
+        const pad = terrain.sceneId === 'custom' ? null : _launchPad;
         if (pad && Math.abs(x) <= pad.half_extent_m && Math.abs(y) <= pad.half_extent_m) {
           h -= 0.15;
         }
@@ -631,7 +636,7 @@ export function createTerrainSun({
         positions[i * 3 + 1] = h;
         positions[i * 3 + 2] = -y;
         uvs[i * 2]     = ix / (n - 1);
-        uvs[i * 2 + 1] = iy / (n - 1);
+        uvs[i * 2 + 1] = iy / (rows - 1);
         // Fixed height bands relative to the water line: turquoise coastal shallows
         // grading to deep seabed under water, delicate foam/sand shore, lush meadows,
         // warm highland crests, and bare rim rock.
@@ -657,6 +662,15 @@ export function createTerrainSun({
         } else {
           color.copy(rockColor);
         }
+        // Editor rows start at the north edge. Water colour is a surface
+        // hint only. The actual water plane follows the physical heightfield.
+        if (surfaces && h >= wl) {
+          const surface = surfaces[(rows - 1 - iy) * cols + ix];
+          if (surface === '1') color.copy(sandColor);
+          if (surface === '2') color.copy(shallowBedColor);
+          if (surface === '3') color.copy(gravelColor);
+          if (surface === '4') color.copy(rockColor);
+        }
         colors[i * 3]     = color.r;
         colors[i * 3 + 1] = color.g;
         colors[i * 3 + 2] = color.b;
@@ -664,7 +678,7 @@ export function createTerrainSun({
     }
 
     const indices = [];
-    for (let iy = 0; iy < n - 1; iy++) {
+    for (let iy = 0; iy < rows - 1; iy++) {
       for (let ix = 0; ix < n - 1; ix++) {
         const a = iy * n + ix;
         const b = a + 1;
@@ -685,7 +699,7 @@ export function createTerrainSun({
     // Slope-based tint: steeper faces shift toward dirt/rock so the hills
     // read as 3D forms instead of a uniform green mass.
     const normals = geo.getAttribute('normal');
-    for (let i = 0; i < n * n; i++) {
+    for (let i = 0; i < n * rows; i++) {
       const steep = Math.min(1, Math.max(0, (1 - normals.getY(i)) * 7));
       color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
       color.lerp(slopeColor, steep * 0.7);
@@ -715,7 +729,7 @@ export function createTerrainSun({
         scene.add(light);
       }
     }
-    if (terrain.sceneId === 'island' && !ROAD_MAT.map) {
+    if ((terrain.sceneId === 'island' || terrain.sceneId === 'custom') && !ROAD_MAT.map) {
       ROAD_MAT.map = LANE_MAT.map = _createSurfaceTexture('asphalt');
       ROAD_MAT.color.set(0x646367);
       LANE_MAT.color.set(0x82786a);
@@ -729,8 +743,9 @@ export function createTerrainSun({
     // Wider repeat (1 tile per ~5.5 m) with 512 px turf/sandstone grain + bump relief gives
     // plush tactile micro-detail at low altitude without visible repetition.
     const repeats = Math.max(1, Math.round(size / (canyon ? 8.5 : 5.5)));
-    if (groundTex) groundTex.repeat.set(repeats, repeats);
-    if (groundBump) groundBump.repeat.set(Math.round(repeats * 1.4), Math.round(repeats * 1.4));
+    const repeatsY = Math.max(1, Math.round(sizeH / (canyon ? 8.5 : 5.5)));
+    if (groundTex) groundTex.repeat.set(repeats, repeatsY);
+    if (groundBump) groundBump.repeat.set(Math.round(repeats * 1.4), Math.round(repeatsY * 1.4));
     const matOpts = { vertexColors: true, map: groundTex };
     if (groundBump) {
       matOpts.bumpMap = groundBump;
@@ -770,7 +785,8 @@ export function createTerrainSun({
       polygonOffsetUnits: -1,
     });
     const water = new THREE.Mesh(waterGeo, waterMat);
-    water.position.y = wl;
+    // Match the editor. A new custom map starts exactly at sea level.
+    water.position.y = terrain.sceneId === 'custom' ? wl - 0.03 : wl;
     water.receiveShadow = true;
     if (waterBump) {
       water.onBeforeRender = () => {
@@ -797,6 +813,8 @@ export function createTerrainSun({
     const mat  = new THREE.MeshLambertMaterial({ color: 0xaba69d, map: concreteTex });
     const slab = new THREE.Mesh(geo, mat);
     slab.position.set(0, pad.top_m - pad.thickness_m / 2, 0);
+    _padMesh = slab;
+    slab.name = 'Launch pad';
     slab.castShadow    = true;
     slab.receiveShadow = true;
     scene.add(slab);
@@ -809,7 +827,7 @@ export function createTerrainSun({
   let _grassCarpet = null;
   let _grassGroundH = null;
   let _grassWaterLevel = -1;
-  let _grassHalfExtent = 195;
+  let _grassHalfExtent = 195, _grassHalfHeight = 195;
   let _grassMaskFn = null;
   let _grassLastCellX = Infinity;
   let _grassLastCellZ = Infinity;
@@ -842,6 +860,7 @@ export function createTerrainSun({
     _grassGroundH = makeGroundHSampler(terrain);
     _grassWaterLevel = terrain.water_level_m ?? -1;
     _grassHalfExtent = (terrain.size_m ?? terrain.width_m ?? 400) / 2 - 4;
+    _grassHalfHeight = terrain.height_m ? terrain.height_m / 2 - 4 : _grassHalfExtent;
     const geo = buildLushGrassGeometry(404, { blades: 10, heightScale: 0.94, spread: 0.30 });
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     // GPU vertex-shader breeze sway: zero CPU cost, bends only upper blade tips
@@ -903,7 +922,7 @@ export function createTerrainSun({
         const d2 = dx * dx + dz * dz;
         if (d2 > r2Max) continue;
         const py = -wz;
-        if (Math.abs(wx) > _grassHalfExtent || Math.abs(py) > _grassHalfExtent) continue;
+        if (Math.abs(wx) > _grassHalfExtent || Math.abs(py) > _grassHalfHeight) continue;
 
         if (_grassMaskFn) {
           if (!_grassMaskFn(wx, py)) continue;
