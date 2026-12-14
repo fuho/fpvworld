@@ -16,7 +16,7 @@ import {
   createFence, createHayBales, createLaunchSignpost, createLighthouse, createMetalGirder,
   createPalmTree, createPallets, createPipeTunnel, createRustedPipe, createSmallBoat,
   createTrafficCones, createWarehouseShell, createWaterTower, createBridge,
-  createAntennaTower, createSmokestack, createCrane,
+  createAntennaTower, createSmokestack, createCrane, createGantryCrane,
 } from '../world-assets.js';
 import { applyGateOrientation, createGateMesh } from '../gate-mesh-factory.js';
 
@@ -37,7 +37,7 @@ const builtIns = {
   traffic_cones: createTrafficCones, perimeter_fence: createFence, lighthouse: createLighthouse,
   dock: createDock, small_boat: createSmallBoat, palm_tree: createPalmTree,
   hay_bales: createHayBales, bridge: createBridge, antenna_tower: createAntennaTower,
-  smokestack: createSmokestack, crane: createCrane,
+  smokestack: createSmokestack, crane: createCrane, gantry_crane: createGantryCrane,
 };
 
 // ---------------------------------------------------------------------------
@@ -61,7 +61,8 @@ const GENERATORS = [
   { id: 'water_tower',   fn: createWaterTower,    label: 'Water Tower'   },
   { id: 'bridge',        fn: createBridge,        label: 'Bridge'        },
   { id: 'smokestack',    fn: createSmokestack,    label: 'Smokestack'    },
-  { id: 'crane',         fn: createCrane,         label: 'Crane'         },
+  { id: 'crane',         fn: createCrane,         label: 'Tower Crane'   },
+  { id: 'gantry_crane',  fn: createGantryCrane,   label: 'Gantry Crane'  },
   { id: 'square_gate',   fn: createSquareGate,    label: 'Square Gate'   },
   { id: 'hoop_gate',     fn: createHoopGate,      label: 'Hoop Gate'     },
   { id: 'flag_pylon',    fn: createFlagPylon,     label: 'Flag Pylon'    },

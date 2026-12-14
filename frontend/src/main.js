@@ -48,6 +48,7 @@ import { RaceTracker } from './race.js';
 import { sceneFromQuery, venueTerrain } from './venue.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { gateShape, isTurnMarker } from './gate-types.js';
+import { loadGateCollisionMode, areGatesVirtual } from './gate-collision-mode.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
   RaceRuleset, missedGateCount, terrainStagePose,
@@ -193,9 +194,30 @@ let stagingAltitude = null; // absolute height of the current start, including h
 let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let homeCourse;
-function installCourse(gates, theme) {
-  _installGateColliders(gates, 'Course');
+let activeCourseGates = [];
+let activeCourseTheme = undefined;
+let activeCourseCategory = 'freefly';
+
+function _resolveCategoryForCourse(courseName, explicitCategory) {
+  if (explicitCategory) return explicitCategory;
+  const match = BUNDLED_CHALLENGES.find(c => c.course?.name === courseName);
+  return match?.category || 'freefly';
+}
+
+function installCourse(gates, theme, { category = activeCourseCategory } = {}) {
+  activeCourseGates = gates || [];
+  activeCourseTheme = theme;
+  activeCourseCategory = category || 'freefly';
+  const virtual = areGatesVirtual(loadGateCollisionMode(), activeCourseCategory);
+  if (virtual) {
+    if (typeof sim?.set_gates === 'function') {
+      try { sim.set_gates('[]'); } catch (e) { console.error('sim.set_gates([]) failed:', e); }
+    }
+  } else {
+    _installGateColliders(gates, 'Course');
+  }
   renderer.setGateTheme(theme);
+  renderer.setGatesVirtual(virtual);
   renderer.setGates(gates);
   race.setGates(gates, { separateStart: !!raceCourseTiers || gates === homeCourse.gates });
   courseViz?.setGates(gates);
@@ -254,7 +276,7 @@ function _endRaceStart() {
   setRaceModeLabel('');
   raceGhostBuffer = null;
   rivalGhost?.stop();
-  installCourse(homeCourse.gates, homeCourse.theme);
+  installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
   courseViz?.setVisible(false);
 }
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
@@ -346,18 +368,33 @@ async function main() {
   const terrain = sim.get_terrain();
   renderer.addLaunchPad(sim.get_launch_pad());
   renderer.addTerrain({ ...terrain, sceneId });
-  homeCourse = BUNDLED_CHALLENGES.find(c => c.scene === sceneId)?.course ??
-    { name: 'Island Ridge', gates: sim.get_gates() };
+  const homeChallenge = BUNDLED_CHALLENGES.find(c => c.scene === sceneId);
+  homeCourse = homeChallenge
+    ? { ...homeChallenge.course, category: homeChallenge.category }
+    : { name: 'Island Ridge', gates: sim.get_gates(), category: 'freefly' };
   const { gates } = homeCourse;
   raceCourseName = homeCourse.name;
-  _installGateColliders(gates, 'Venue');
+  activeCourseGates = gates;
+  activeCourseTheme = homeCourse.theme;
+  activeCourseCategory = homeCourse.category;
+  const initialVirtual = areGatesVirtual(loadGateCollisionMode(), activeCourseCategory);
+  if (initialVirtual) {
+    if (typeof sim?.set_gates === 'function') sim.set_gates('[]');
+  } else {
+    _installGateColliders(gates, 'Venue');
+  }
   renderer.setGateTheme(homeCourse.theme);
+  renderer.setGatesVirtual(initialVirtual);
   renderer.addGates(gates);
+  window.fpvOnGateCollisionModeChange = () => {
+    if (!activeCourseGates?.length) return;
+    installCourse(activeCourseGates, activeCourseTheme, { category: activeCourseCategory });
+  };
   initGateEditor(sim, renderer, edited => {
     if (raceStart) _endRaceStart();
     raceCourseName = 'Editor practice';
     ghost?.setCourseName(raceCourseName);
-    installCourse(edited);
+    installCourse(edited, undefined, { category: 'intermediate' });
   });
   // The gates double as a race course: the loop derives sequential passes from
   // drone position vs gate planes each frame (no gate-pass event on the Rust
@@ -749,7 +786,9 @@ async function main() {
       const config = getDroneConfig(getActiveDroneId());
       return classForDrone(config);
     })();
-    installCourse(gates, theme);
+    const resolvedCategory = _resolveCategoryForCourse(courseName, modeConfig?.category);
+    installCourse(gates, theme, { category: resolvedCategory });
+    const virtualGates = areGatesVirtual(loadGateCollisionMode(), resolvedCategory);
     courseViz?.setVisible(true);
     // Re-seed the PB for THIS course × the current drone (records are per
     // course, so switching courses must not inherit/overwrite another's best).
@@ -797,7 +836,8 @@ async function main() {
       [RaceMode.GATE_RUSH]:   `Gate Rush${penaltySuffix}`,
       [RaceMode.ELIMINATION]: `Elimination${penaltySuffix}`, // FEAT-5
     };
-    setRaceModeLabel(modeLabels[modeConfig.mode] || modeConfig.mode);
+    const gateSuffix = virtualGates ? ' · Virtual Gates' : ' · Solid Gates';
+    setRaceModeLabel((modeLabels[modeConfig.mode] || modeConfig.mode) + gateSuffix);
   }
 
   // Expose course picker so menu-bar / keybindings can open it.

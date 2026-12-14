@@ -3,7 +3,7 @@ import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
   createRocks, createContainer, createCar, createTractor, createExcavator, createBus,
   createGrassField,
-  createWaterTower, createBridge, createPipeTunnel, createStreetlight,
+  createWaterTower, createBridge, createPipeTunnel, createStreetlight, createGantryCrane,
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
   createDock, createSmallBoat, createLighthouse, createPalmTree,
@@ -932,35 +932,20 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       putFence(seed + 200 + side, { length: fLen, height: 2.2 }, ax3, ay3, fYaw);
     }
 
-    // Crane mast: two tall poles with a horizontal beam, no physics needed
-    // beyond the capsule colliders — it's the visual landmark.
-    const mastX = x + c * halfFx * 0.5 - s * (-halfFy * 0.6);
-    const mastY = y + s * halfFx * 0.5 + c * (-halfFy * 0.6);
-    const mastZ = groundH(mastX, mastY);
-    const mastH = 14;
-    const beamLen = 10;
-    const mastMat = new THREE.MeshLambertMaterial({ color: 0xe8c830 }); // safety yellow
-    // Two mast legs.
-    for (const offset of [-1.0, 1.0]) {
-      const mx = mastX + c * offset, mz = mastY + s * offset;
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, mastH, 8), mastMat);
-      mast.position.set(mx, mastZ + mastH / 2, -mz);
-      mast.castShadow = true;
-      root.add(mast);
-      colliders.push({ type: 'capsule', a: [mx, mz, mastZ], b: [mx, mz, mastZ + mastH], radius: 0.14 });
-    }
-    // Horizontal beam at the top.
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(beamLen, 0.22, 0.22), mastMat);
-    beam.position.set(mastX, mastZ + mastH + 0.1, -mastY);
-    beam.rotation.y = yaw;
-    beam.castShadow = true;
-    root.add(beam);
-    // Hanging hook cable.
-    const hkX = mastX, hkY = mastY;
-    const cableMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 5, 6), cableMat);
-    cable.position.set(hkX, mastZ + mastH - 2.5, -hkY);
-    root.add(cable);
+    // Rubber-tyred port container gantry crane (RTG) straddling the 3 container
+    // columns cleanly inside the fenced yard (wheel lanes at ±5.6 m, clear of
+    // containers at ±4.16 m and perimeter fence at ±6.91 m). Use 'sink' so the
+    // open container bay stays hollow, and settle both wheel sills onto grade.
+    const sillDz = Math.min(
+      groundH(x - c * 5.6, y - s * 5.6),
+      groundH(x + c * 5.6, y + s * 5.6),
+    ) - groundH(x, y);
+    put(createGantryCrane(seed + 250, {
+      span: 11.2,
+      height: 14.0,
+      depth: 5.4,
+      spreaderY: 9.6,
+    }), x, y, yaw, 1, 'sink', Math.min(0, sillDz));
   }
 
   // ==== the map ==============================================================
@@ -1173,7 +1158,8 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // --- industry ----------------------------------------------------------------
   depot(2000, 110, 24, 0.05, 4);
-  put(createExcavator(302), 92, 18, 0.75, 1, 'tilt');
+  // Parked excavator on dry apron just east of the container depot fence
+  put(createExcavator(302), 134, 10, -2.1, 1, 'tilt');
   depot(5000, -150, -150, 0.0, 3);
   put(createWaterTower(5020, { height: 16, tankR: 3.2 }), -138, -156, 0, 1, 'pad');
   put(createPipeTunnel(4410, { radius: 1.5, length: 8 }), 68, 94, 1.2);

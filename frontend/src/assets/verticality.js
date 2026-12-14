@@ -5,14 +5,17 @@ import { makeRng, range, threeToPhys, mesh, MAT, hyperboloidR } from './_kit.js'
 
 // Helper: build a thin cylindrical strut between two 3-D world points.
 function makeDiagonalBar(group, from, to, radius, mat) {
-  const dir = new THREE.Vector3().subVectors(to, from);
-  const len = dir.length();
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const len = Math.hypot(dx, dy, dz);
   if (len < 0.01) return;
   const geo = new THREE.CylinderGeometry(radius, radius, len, 5);
   const bar = new THREE.Mesh(geo, mat);
-  const mid = new THREE.Vector3().addVectors(from, to).multiplyScalar(0.5);
-  bar.position.copy(mid);
-  bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  bar.position.set((from.x + to.x) * 0.5, (from.y + to.y) * 0.5, (from.z + to.z) * 0.5);
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(dx / len, dy / len, dz / len),
+  );
+  bar.quaternion.copy(q);
   bar.castShadow = true;
   group.add(bar);
 }
@@ -1081,6 +1084,221 @@ export function createCoolingTower(seed = 1, { height = 18, radius = 5 } = {}) {
     b: threeToPhys(0, height, 0),
     radius: waistR,
   });
+
+  return { group, colliders };
+}
+
+// --- 34. RTG container gantry crane (port / container depot landmark) --------
+
+// Rubber-tyred gantry (RTG) container crane straddling a container stack along
+// local X (`span` = center-to-center wheel sill spacing). Leaves the central
+// container bay completely open below the overhead bridge girder so pilots can
+// fly through the portal or power-loop the girder and suspended spreader bar.
+export function createGantryCrane(seed = 1, {
+  span = 11.2,
+  height = 14.0,
+  depth = 5.4,
+  spreaderY = 9.4,
+} = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const colliders = [];
+
+  // Authentic port RTG livery — terracotta-orange or crane safety yellow
+  const mainHex = rng() < 0.55 ? 0xd96b27 : 0xe0aa24;
+  const trimHex = mainHex === 0xd96b27 ? 0xb5531a : 0xbd8c1a;
+  const mainMat = new THREE.MeshLambertMaterial({ color: mainHex });
+  const trimMat = new THREE.MeshLambertMaterial({ color: trimHex });
+  const darkSteel = new THREE.MeshLambertMaterial({ color: 0x353b42 });
+  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1e2024 });
+  const hubMat = new THREE.MeshLambertMaterial({ color: 0x9aa2aa });
+  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xe6e8eb });
+  const hazardMat = new THREE.MeshLambertMaterial({ color: 0xf2c12e });
+  const cableMat = new THREE.MeshLambertMaterial({ color: 0x2a2e33 });
+
+  const halfS = span / 2;
+  const halfD = depth / 2;
+  const wheelR = 0.62;
+  const sillY = wheelR * 2 + 0.25;
+  const girderH = 1.05;
+  const girderY = height - girderH * 0.5;
+  const overhang = 1.4;
+  const girderLen = span + overhang * 2;
+  const legTopZ = halfD * 0.42;
+  const legBotZ = halfD * 0.84;
+
+  // 1. Twin heavy wheel-bogie sills + 4 dual rubber tyres per side
+  for (const xs of [-1, 1]) {
+    const sx = xs * halfS;
+    // Lower bogie sill beam
+    group.add(mesh(new THREE.BoxGeometry(0.95, 0.68, depth + 0.9), mainMat, sx, sillY, 0));
+    // Yellow/black end bumpers
+    for (const zs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(1.02, 0.34, 0.28), hazardMat,
+        sx, sillY - 0.14, zs * (halfD + 0.52)));
+    }
+    // Two wheel bogie pairs per sill (front + rear, dual tyres each)
+    for (const wz of [-halfD * 0.72, halfD * 0.72]) {
+      // Fork housing connecting sill to axle
+      group.add(mesh(new THREE.BoxGeometry(0.82, 0.72, 0.65), darkSteel, sx, wheelR + 0.36, wz));
+      for (const tx of [-0.26, 0.26]) {
+        const tyre = mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.28, 12), rubberMat,
+          sx + tx, wheelR, wz);
+        tyre.rotation.z = Math.PI / 2;
+        group.add(tyre);
+        const hub = mesh(new THREE.CylinderGeometry(wheelR * 0.44, wheelR * 0.44, 0.30, 8), hubMat,
+          sx + tx, wheelR, wz);
+        hub.rotation.z = Math.PI / 2;
+        group.add(hub);
+      }
+    }
+    // Collider for each bogie sill (full wheel + sill envelope)
+    colliders.push({
+      type: 'box',
+      center: threeToPhys(sx, sillY * 0.55, 0),
+      half: [0.55, (depth + 1.0) / 2, sillY * 0.55],
+      yaw: 0,
+    });
+  }
+
+  // Diesel generator power-pack mounted on the +X bogie sill
+  group.add(mesh(new THREE.BoxGeometry(1.15, 1.35, 2.3), whiteMat, halfS, sillY + 0.98, 0));
+  group.add(mesh(new THREE.BoxGeometry(1.19, 0.55, 0.85), darkSteel, halfS, sillY + 1.15, 0.5));
+  group.add(mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.1, 7), darkSteel,
+    halfS + 0.35, sillY + 2.1, -0.75));
+
+  // 2. Four A-frame box-girder portal legs + horizontal portal tie beams + braces
+  const legBotY = sillY + 0.34;
+  const legTopY = girderY - girderH * 0.45;
+  for (const xs of [-1, 1]) {
+    const sx = xs * halfS;
+    for (const zs of [-1, 1]) {
+      const p0 = new THREE.Vector3(sx, legBotY, zs * legBotZ);
+      const p1 = new THREE.Vector3(sx, legTopY, zs * legTopZ);
+      makeDiagonalBar(group, p0, p1, 0.28, mainMat);
+      colliders.push({
+        type: 'capsule',
+        a: threeToPhys(p0.x, p0.y, p0.z),
+        b: threeToPhys(p1.x, p1.y, p1.z),
+        radius: 0.30,
+      });
+    }
+    // Mid-height & upper horizontal portal tie beams connecting front/back legs
+    for (const frac of [0.36, 0.72]) {
+      const ty = legBotY + (legTopY - legBotY) * frac;
+      const tzHalf = legBotZ + (legTopZ - legBotZ) * frac;
+      group.add(mesh(new THREE.BoxGeometry(0.32, 0.34, tzHalf * 2), trimMat, sx, ty, 0));
+    }
+    // Diagonal K-brace in the upper A-frame bay
+    const midY = legBotY + (legTopY - legBotY) * 0.72;
+    const midZ = legBotZ + (legTopZ - legBotZ) * 0.72;
+    makeDiagonalBar(group,
+      new THREE.Vector3(sx, midY, -midZ),
+      new THREE.Vector3(sx, legTopY, 0),
+      0.11, darkSteel);
+    makeDiagonalBar(group,
+      new THREE.Vector3(sx, midY, midZ),
+      new THREE.Vector3(sx, legTopY, 0),
+      0.11, darkSteel);
+  }
+
+  // Access ladder + safety cage climbing the -X / +Z leg
+  const ladX = -halfS - 0.36;
+  const ladSteps = Math.floor((legTopY - legBotY) / 0.45);
+  for (let i = 0; i < ladSteps; i++) {
+    const f = i / Math.max(1, ladSteps - 1);
+    const ly = legBotY + (legTopY - legBotY) * f;
+    const lz = legBotZ + (legTopZ - legBotZ) * f;
+    group.add(mesh(new THREE.BoxGeometry(0.05, 0.04, 0.42), darkSteel, ladX, ly, lz));
+  }
+
+  // 3. Twin overhead box girders spanning the container yard + top catwalk rails
+  const girderZOff = legTopZ;
+  for (const zs of [-1, 1]) {
+    const gz = zs * girderZOff;
+    group.add(mesh(new THREE.BoxGeometry(girderLen, girderH, 0.56), mainMat, 0, girderY, gz));
+    // Contrast stripe along outer girder web
+    group.add(mesh(new THREE.BoxGeometry(girderLen - 0.1, 0.24, 0.58), whiteMat, 0, girderY + 0.06, gz));
+    // Top steel trolley rail
+    group.add(mesh(new THREE.BoxGeometry(girderLen - 0.4, 0.12, 0.14), darkSteel,
+      0, girderY + girderH * 0.56, gz));
+    // Top walkway safety handrail (posts + top bar)
+    const railZ = gz + zs * 0.30;
+    const railY = girderY + girderH * 0.5 + 0.95;
+    group.add(mesh(new THREE.BoxGeometry(girderLen - 0.4, 0.05, 0.05), darkSteel, 0, railY, railZ));
+    group.add(mesh(new THREE.BoxGeometry(girderLen - 0.4, 0.04, 0.04), darkSteel, 0, railY - 0.45, railZ));
+    for (let p = -3; p <= 3; p++) {
+      group.add(mesh(new THREE.BoxGeometry(0.05, 0.95, 0.05), darkSteel,
+        (p / 3) * (girderLen * 0.46), railY - 0.47, railZ));
+    }
+  }
+  // End tie beams capping the overhanging girders
+  for (const xs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(0.45, girderH * 0.92, girderZOff * 2 + 0.6), trimMat,
+      xs * (girderLen * 0.5 - 0.22), girderY, 0));
+  }
+  // Girder collider (single box across the twin top beams)
+  colliders.push({
+    type: 'box',
+    center: threeToPhys(0, girderY, 0),
+    half: [girderLen / 2, girderZOff + 0.35, girderH / 2],
+    yaw: 0,
+  });
+
+  // Top hoist machinery house + twin red warning beacons
+  group.add(mesh(new THREE.BoxGeometry(3.2, 1.35, girderZOff * 2.1), whiteMat,
+    -halfS * 0.45, girderY + girderH * 0.5 + 0.68, 0));
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2211 });
+  for (const xs of [-1, 1]) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.12, 7, 5), beaconMat);
+    b.position.set(xs * (girderLen * 0.48), girderY + girderH * 0.5 + 1.05, 0);
+    group.add(b);
+  }
+
+  // 4. Travelling trolley + underslung glass operator cab + suspended ISO spreader
+  const trolleyX = range(rng, -span * 0.22, span * 0.22);
+  // Trolley frame riding atop the girders
+  group.add(mesh(new THREE.BoxGeometry(2.4, 0.52, girderZOff * 2 + 0.3), darkSteel,
+    trolleyX, girderY + girderH * 0.5 + 0.28, 0));
+
+  // Slung operator control cab hanging under the trolley
+  const cabY = girderY - girderH * 0.5 - 1.15;
+  const cabZ = girderZOff + 0.65;
+  group.add(mesh(new THREE.BoxGeometry(1.65, 1.55, 1.45), whiteMat, trolleyX, cabY, cabZ));
+  // Dark wrap-around angled observation glass
+  group.add(mesh(new THREE.BoxGeometry(1.70, 0.85, 1.22), MAT.glassDark,
+    trolleyX, cabY - 0.12, cabZ - 0.15));
+  colliders.push({
+    type: 'box',
+    center: threeToPhys(trolleyX, cabY, cabZ),
+    half: [0.85, 0.75, 0.80],
+    yaw: 0,
+  });
+
+  // Suspended telescopic container spreader bar (visually clear high above stacks)
+  const spY = Math.min(girderY - 2.6, Math.max(5.5, spreaderY));
+  const spW = 2.35;
+  const spL = 5.4;
+  // Four hoist wire ropes from trolley drums down to spreader corners
+  const ropeTopY = girderY - girderH * 0.35;
+  const ropeLen = Math.max(0.8, ropeTopY - spY);
+  for (const rx of [-spW * 0.42, spW * 0.42]) {
+    for (const rz of [-spL * 0.38, spL * 0.38]) {
+      group.add(mesh(new THREE.CylinderGeometry(0.028, 0.028, ropeLen, 5), cableMat,
+        trolleyX + rx, spY + ropeLen * 0.5, rz));
+    }
+  }
+  // Spreader main telescopic beam + end twist-lock crossbars
+  group.add(mesh(new THREE.BoxGeometry(0.58, 0.36, spL), hazardMat, trolleyX, spY, 0));
+  for (const zs of [-1, 1]) {
+    group.add(mesh(new THREE.BoxGeometry(spW, 0.34, 0.48), hazardMat,
+      trolleyX, spY, zs * (spL * 0.5 - 0.24)));
+    // Black corner twist-lock flipper guides
+    for (const xs of [-1, 1]) {
+      group.add(mesh(new THREE.BoxGeometry(0.24, 0.42, 0.24), darkSteel,
+        trolleyX + xs * (spW * 0.5 - 0.12), spY - 0.18, zs * (spL * 0.5 - 0.14)));
+    }
+  }
 
   return { group, colliders };
 }

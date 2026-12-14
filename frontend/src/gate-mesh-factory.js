@@ -90,7 +90,19 @@ export function isFinishGate(gate) {
 /// Build the emissive LED material for a fly-through frame in `accent`. Uses
 /// MeshStandardMaterial so the frame still takes a little scene light (reads as a
 /// physical bar) while the emissive term drives the glow/bloom.
-function ledMaterial(accent, { intensity = LED_EMISSIVE_INTENSITY } = {}) {
+function ledMaterial(accent, { intensity = LED_EMISSIVE_INTENSITY, virtual = false } = {}) {
+  if (virtual) {
+    return new THREE.MeshStandardMaterial({
+      color: accent,
+      emissive: accent,
+      emissiveIntensity: intensity * 0.72,
+      metalness: 0.0,
+      roughness: 0.25,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+  }
   return new THREE.MeshStandardMaterial({
     color: accent,
     emissive: accent,
@@ -135,8 +147,8 @@ function squareFrame(radius, tube, mat) {
 /// brighter square. Shares ONE material (so the editor tint still works) plus a
 /// second checker material for the alternating corner nodes — both disposed by
 /// renderer.clearGates's subtree walk.
-function finishGate(radius, tube) {
-  const ledMat = ledMaterial(FINISH_ACCENT, { intensity: FINISH_EMISSIVE_INTENSITY });
+function finishGate(radius, tube, { virtual = false } = {}) {
+  const ledMat = ledMaterial(FINISH_ACCENT, { intensity: FINISH_EMISSIVE_INTENSITY, virtual });
   const frame = squareFrame(radius, tube, ledMat);
 
   // Alternating checker-coloured corner nodes (white / accent) for the classic
@@ -223,34 +235,54 @@ export function createGateMesh(gate, opts = {}) {
     return mesh;
   }
 
+  const virtual = !!opts.virtual;
+
   // The hero finish gate ignores the gradient/theme and uses its own treatment.
   if (isFinishGate(gate)) {
-    const mesh = finishGate(gate.radius_m, gate.tube_radius_m);
+    const mesh = finishGate(gate.radius_m, gate.tube_radius_m, { virtual });
     mesh.userData.accentColor = FINISH_ACCENT;
+    mesh.userData.virtual = virtual;
     return mesh;
   }
 
   const accent = resolveGateAccent(gate, opts);
+  const mat = ledMaterial(accent, { virtual });
   let mesh;
   switch (shape) {
     case 'square':
-      mesh = squareFrame(gate.radius_m, gate.tube_radius_m, ledMaterial(accent));
+      mesh = squareFrame(gate.radius_m, gate.tube_radius_m, mat);
       break;
     case 'tri':
     case 'penta':
-    case 'hexa': {
+    case 'hexa':
+    case 'octa': {
       const sides = POLYGON_SIDES[shape];
-      mesh = new THREE.Mesh(ngonTorus(gate.radius_m, gate.tube_radius_m, sides), ledMaterial(accent));
+      mesh = new THREE.Mesh(ngonTorus(gate.radius_m, gate.tube_radius_m, sides), mat);
+      if (virtual) {
+        const innerHalo = new THREE.Mesh(
+          ngonTorus(gate.radius_m * 0.93, Math.max(0.02, gate.tube_radius_m * 0.35), sides),
+          mat,
+        );
+        mesh.add(innerHalo);
+      }
       break;
     }
     case 'round':
     default: {
       // Round / hoop: the classic smooth torus (also the safe fallback).
       const geo = new THREE.TorusGeometry(gate.radius_m, gate.tube_radius_m, 8, 32);
-      mesh = new THREE.Mesh(geo, ledMaterial(accent));
+      mesh = new THREE.Mesh(geo, mat);
+      if (virtual) {
+        const innerHalo = new THREE.Mesh(
+          new THREE.TorusGeometry(gate.radius_m * 0.93, Math.max(0.02, gate.tube_radius_m * 0.35), 6, 32),
+          mat,
+        );
+        mesh.add(innerHalo);
+      }
       break;
     }
   }
   mesh.userData.accentColor = accent;
+  mesh.userData.virtual = virtual;
   return mesh;
 }

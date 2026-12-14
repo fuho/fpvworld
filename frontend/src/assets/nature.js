@@ -25,30 +25,54 @@ export function createTree(seed = 1, { height = null, pine = false } = {}) {
 
   // Trunk: tapered cylinder with slight lean applied as rotation on the group
   const trunk = mesh(
-    new THREE.CylinderGeometry(trunkR * 0.55, trunkR, crownY, 10),
+    new THREE.CylinderGeometry(trunkR * 0.55, trunkR * 1.12, crownY, 10),
     MAT.bark, 0, crownY / 2, 0,
   );
   trunk.rotation.x = leanX;
   trunk.rotation.z = leanZ;
   group.add(trunk);
 
-  // Exposed root flares at the base — 3–4 radial ridges for drama.
-  const rootCount = 3 + Math.floor(rng() * 2);
-  const rootMat = new THREE.MeshLambertMaterial({ color: 0x5a3a20 });
+  // Organic flared root collar merging the trunk smoothly into the soil
+  // (extends slightly below y = 0 so trunks stay grounded on sloped hills).
+  const rootMat = new THREE.MeshLambertMaterial({ color: 0x5c3e24 });
+  const collarH = Math.max(0.28, trunkR * 2.2);
+  const collarGeo = new THREE.CylinderGeometry(trunkR * 0.98, trunkR * 1.72, collarH, 10, 1);
+  const cv = collarGeo.getAttribute('position');
+  for (let i = 0; i < cv.count; i++) {
+    const x = cv.getX(i), y = cv.getY(i), z = cv.getZ(i);
+    if (y < 0 && x * x + z * z > 1e-6) {
+      const a = Math.atan2(z, x);
+      const lobe = 1 + 0.18 * Math.sin(4 * a + seed) + 0.12 * Math.cos(3 * a - seed * 0.7);
+      cv.setXYZ(i, x * lobe, y, z * lobe);
+    }
+  }
+  collarGeo.computeVertexNormals();
+  group.add(mesh(collarGeo, rootMat, 0, collarH * 0.36, 0));
+
+  // 4–5 smooth, gently arching tapered root spurs curving down into the soil
+  // (no blocky rectangular boxes).
+  const rootCount = 4 + Math.floor(rng() * 2);
+  const spurUp = new THREE.Vector3(0, 1, 0);
+  const addTaperedSpur = (p0, p1, r0, r1) => {
+    const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    const seg = mesh(new THREE.CylinderGeometry(r1, r0, len, 6), rootMat,
+      (p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, (p0.z + p1.z) * 0.5);
+    const q = new THREE.Quaternion().setFromUnitVectors(spurUp, new THREE.Vector3(dx / len, dy / len, dz / len));
+    seg.quaternion.copy(q);
+    group.add(seg);
+  };
   for (let i = 0; i < rootCount; i++) {
-    const a = (i / rootCount) * Math.PI * 2 + rng() * 0.4;
-    const rh = trunkR * range(rng, 1.6, 2.2);
-    const rw = trunkR * range(rng, 0.4, 0.6);
-    const rl = trunkR * range(rng, 2.2, 3.5);
-    const root = mesh(
-      new THREE.BoxGeometry(rw, rh, rl),
-      rootMat,
-      Math.cos(a) * (trunkR + rl * 0.35), rh / 2 - rh * 0.35,
-      Math.sin(a) * (trunkR + rl * 0.35),
-    );
-    root.rotation.y = a;
-    root.rotation.x = 0.18;
-    group.add(root);
+    const a = (i / rootCount) * Math.PI * 2 + range(rng, -0.28, 0.28);
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const reach = trunkR * range(rng, 2.2, 3.2);
+    const rBase = trunkR * range(rng, 0.38, 0.52);
+    const p0 = new THREE.Vector3(ca * trunkR * 0.65, trunkR * range(rng, 0.9, 1.35), sa * trunkR * 0.65);
+    const p1 = new THREE.Vector3(ca * (trunkR * 1.15 + reach * 0.48), trunkR * range(rng, 0.22, 0.42), sa * (trunkR * 1.15 + reach * 0.48));
+    const p2 = new THREE.Vector3(ca * (trunkR + reach), -0.14, sa * (trunkR + reach));
+    addTaperedSpur(p0, p1, rBase, rBase * 0.65);
+    addTaperedSpur(p1, p2, rBase * 0.65, rBase * 0.18);
   }
 
   if (pine) {

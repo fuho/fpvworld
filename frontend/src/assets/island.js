@@ -25,103 +25,190 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
   const trunkR = h * range(rng, 0.028, 0.038);
   const group = new THREE.Group();
 
-  // Trunk: 7 tapered segments with a slight random lean to fake a curved trunk.
-  const segs = 7;
+  // Flared root collar anchoring the palm cleanly into sandy / sloped ground.
+  const barkDark = new THREE.MeshLambertMaterial({ color: 0x67472d });
+  const barkLight = new THREE.MeshLambertMaterial({ color: 0x7b583a });
+  const ringMat = new THREE.MeshLambertMaterial({ color: 0x563922 });
+  group.add(mesh(
+    new THREE.CylinderGeometry(trunkR * 0.98, trunkR * 1.55, trunkR * 1.9, 9),
+    barkDark, 0, trunkR * 0.6, 0,
+  ));
+
+  // Trunk: 8 tapered segments following a graceful quadratic bow curve rather
+  // than a straight stick, with subtle leaf-scar rings at each segment joint.
+  const segs = 8;
   const leanX = range(rng, -0.18, 0.18); // total lean at crown (m per m of height)
   const leanZ = range(rng, -0.12, 0.12);
-  let pY = 0;
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const curveAt = (f) => {
+    const bow = Math.pow(f, 1.55);
+    return new THREE.Vector3(h * bow * leanX, h * f, h * bow * leanZ);
+  };
   for (let i = 0; i < segs; i++) {
     const f0 = i / segs;
     const f1 = (i + 1) / segs;
-    const segH = h * (f1 - f0);
-    const r0 = trunkR * (1 - f0 * 0.42);
-    const r1 = trunkR * (1 - f1 * 0.42);
-    const cxBot = h * f0 * leanX;
-    const czBot = h * f0 * leanZ;
-    const cxTop = h * f1 * leanX;
-    const czTop = h * f1 * leanZ;
-    // Alternate slightly between two bark tones for ring-scar detail
-    const barkColor = i % 2 === 0 ? 0x6b4a2f : 0x7a5535;
-    const barkMat = new THREE.MeshLambertMaterial({ color: barkColor });
-    const seg = mesh(new THREE.CylinderGeometry(r1, r0, segH, 8), barkMat,
-      (cxBot + cxTop) / 2, pY + segH / 2, (czBot + czTop) / 2);
-    // Tilt each segment to align with the lean direction.
-    seg.rotation.x = Math.atan2((czTop - czBot), segH);
-    seg.rotation.z = -Math.atan2((cxTop - cxBot), segH);
-    group.add(seg);
-    pY += segH;
-  }
-
-  // Crown position (tip of lean).
-  const crownX = h * leanX;
-  const crownY = h;
-  const crownZ = h * leanZ;
-
-  // Frond fan: each frond is a real pinnate leaf — an arching midrib spine with
-  // a double row of leaflet blades feathering off it — instead of a single cone
-  // "blob". Each frond is authored flat in a local sub-group at the crown then
-  // rotated outward + drooped, so the leaflets read as distinct fingers.
-  // The crown footprint (max frond reach) is unchanged from the previous cone
-  // version so the canopy silhouette stays within the same envelope.
-  const frondCount = 9 + Math.floor(rng() * 5); // 9–13
-  const frondLen = h * range(rng, 0.48, 0.62);
-  const frondR = frondLen * 0.070; // retained: leaflet/blade scale reference
-  const midribMat = new THREE.MeshLambertMaterial({ color: 0x2a5a1e });
-  // Reused leaflet geometries (two tones), kept small to stay inside frondLen.
-  const leafletGeo = new THREE.BoxGeometry(frondR * 1.6, 0.012, frondLen * 0.16);
-  for (let i = 0; i < frondCount; i++) {
-    const angle = (i / frondCount) * Math.PI * 2 + rng() * 0.4;
-    const droop = range(rng, 0.28, 0.55); // downward tilt
-    const frondMat = rng() < 0.65 ? MAT.leaf : MAT.leafDark;
-
-    // Sub-group authored along local +z (the midrib points "outward"), origin
-    // at the crown. We rotate the whole sub-group to aim it and droop it.
-    const frondGroup = new THREE.Group();
-    frondGroup.position.set(crownX, crownY, crownZ);
-
-    // Arching midrib spine: a thin tapered cylinder laid along +z.
-    const spine = mesh(
-      new THREE.CylinderGeometry(frondR * 0.10, frondR * 0.16, frondLen, 5),
-      midribMat, 0, 0, frondLen * 0.5,
+    const p0 = curveAt(f0);
+    const p1 = curveAt(f1);
+    const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+    const segLen = Math.hypot(dx, dy, dz);
+    const r0 = trunkR * (1 - f0 * 0.44);
+    const r1 = trunkR * (1 - f1 * 0.44);
+    const seg = mesh(
+      new THREE.CylinderGeometry(r1, r0, segLen * 1.03, 8),
+      i % 2 === 0 ? barkDark : barkLight,
+      (p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5, (p0.z + p1.z) * 0.5,
     );
-    spine.rotation.x = Math.PI / 2; // lay the cylinder along z
-    frondGroup.add(spine);
-
-    // Leaflet blades feathering off both sides of the spine, shortening toward
-    // the tip so the frond tapers to a point.
-    const leaflets = 7;
-    for (let l = 1; l <= leaflets; l++) {
-      const t = l / (leaflets + 1);
-      const z = t * frondLen;
-      const taper = 1 - t * 0.7;            // blades shrink toward the tip
-      const sweep = 0.55 + t * 0.35;        // blades sweep back more near tip
-      for (const side of [-1, 1]) {
-        const blade = mesh(leafletGeo, l % 2 === 0 ? MAT.leaf : frondMat, 0, 0, 0);
-        blade.scale.set(taper, 1, taper * 1.1);
-        // Offset out to the side of the spine, angled back and slightly up.
-        blade.position.set(side * frondR * 1.0 * taper, 0, z);
-        blade.rotation.y = -side * sweep;
-        blade.rotation.x = -0.18;            // tilt blade plane up off the spine
-        frondGroup.add(blade);
-      }
+    const qSeg = new THREE.Quaternion().setFromUnitVectors(
+      upAxis,
+      new THREE.Vector3(dx / segLen, dy / segLen, dz / segLen),
+    );
+    seg.quaternion.copy(qSeg);
+    group.add(seg);
+    // Subtle raised leaf-scar collar every other joint
+    if (i > 0 && i < segs - 1) {
+      const collar = mesh(
+        new THREE.CylinderGeometry(r0 * 1.06, r0 * 1.02, 0.06, 8),
+        ringMat, p0.x, p0.y, p0.z,
+      );
+      collar.quaternion.copy(qSeg);
+      group.add(collar);
     }
-
-    // Aim the frond outward (about y) and droop it down (about x of the group).
-    frondGroup.rotation.y = -angle;
-    frondGroup.rotation.x = droop; // nose-down arc
-    group.add(frondGroup);
   }
 
-  // Coconut cluster at the crown base — 2–4 spheres nestled among frond bases
-  const coconutCount = 2 + Math.floor(rng() * 3);
+  // Crown position (tip of curved trunk).
+  const crownPt = curveAt(1);
+  const crownX = crownPt.x;
+  const crownY = crownPt.y;
+  const crownZ = crownPt.z;
+
+  // Fibrous green-brown crownshaft hub right where the frond tiers emerge.
+  const shaftMat = new THREE.MeshLambertMaterial({ color: 0x4f6028 });
+  group.add(mesh(
+    new THREE.CylinderGeometry(trunkR * 0.85, trunkR * 0.62, 0.42, 8),
+    shaftMat, crownX, crownY - 0.08, crownZ,
+  ));
+
+  // Multi-tier naturally arched palm crown (3 botanical tiers):
+  //   - Lower tier: older olive-green fronds arching heavily downward
+  //   - Mid tier: main sweeping canopy fronds rising then cascading gracefully
+  //   - Upper tier: younger bright fronds reaching upward and arching outward
+  const baseFrondLen = h * range(rng, 0.44, 0.56);
+  const midribMat = new THREE.MeshLambertMaterial({ color: 0x356422 });
+  const tierMats = [
+    new THREE.MeshLambertMaterial({ color: 0x466d26 }), // lower older olive
+    new THREE.MeshLambertMaterial({ color: 0x327428 }), // mid rich palm
+    new THREE.MeshLambertMaterial({ color: 0x4b9132 }), // upper fresh bright
+  ];
+  const tierMatsAlt = [
+    new THREE.MeshLambertMaterial({ color: 0x3a6121 }),
+    new THREE.MeshLambertMaterial({ color: 0x2b6622 }),
+    new THREE.MeshLambertMaterial({ color: 0x579c39 }),
+  ];
+
+  // Shared leaflet blade geometry (tapered flat ribbon, scaled per blade along the arch).
+  const bladeGeo = new THREE.BoxGeometry(0.11, 0.016, 0.72);
+  const tiers = [
+    { count: 5, yOff: -0.10, lenMul: 0.92, launch: 0.08, arch: 0.64, matIdx: 0, phase: 0.25 },
+    { count: 7, yOff:  0.02, lenMul: 1.04, launch: 0.42, arch: 0.74, matIdx: 1, phase: 0.00 },
+    { count: 5, yOff:  0.14, lenMul: 0.78, launch: 0.92, arch: 0.66, matIdx: 2, phase: 0.55 },
+  ];
+
+  const ribSegs = 4;
+  for (const tier of tiers) {
+    for (let i = 0; i < tier.count; i++) {
+      const az = ((i + tier.phase) / tier.count) * Math.PI * 2 + range(rng, -0.22, 0.22);
+      const len = baseFrondLen * tier.lenMul * range(rng, 0.88, 1.12);
+      const launch = tier.launch + range(rng, -0.08, 0.08);
+      const arch = tier.arch * range(rng, 0.88, 1.14);
+      const frondGroup = new THREE.Group();
+      frondGroup.position.set(crownX, crownY + tier.yOff, crownZ);
+      frondGroup.rotation.y = -az;
+
+      // Parabolic arch profile in the frond's local (y, z) plane:
+      //   z(t) = L * t (horizontal outward reach with slight foreshortening as tip bends down)
+      //   y(t) = L * (sin(launch) * t - arch * t * t)
+      const ptAt = (t) => new THREE.Vector3(
+        0,
+        len * (Math.sin(launch) * t - arch * t * t),
+        len * (t * (1 - 0.14 * t * t)),
+      );
+
+      // Curved midrib spine (4 connected tapered segments following the arch)
+      for (let s = 0; s < ribSegs; s++) {
+        const a = ptAt(s / ribSegs);
+        const b = ptAt((s + 1) / ribSegs);
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const segL = Math.hypot(dx, dy, dz);
+        const rStart = 0.042 * (1 - (s / ribSegs) * 0.65);
+        const rEnd = 0.042 * (1 - ((s + 1) / ribSegs) * 0.65);
+        const rib = mesh(
+          new THREE.CylinderGeometry(rEnd, rStart, segL * 1.04, 4),
+          midribMat,
+          (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5,
+        );
+        const qRib = new THREE.Quaternion().setFromUnitVectors(
+          upAxis,
+          new THREE.Vector3(dx / segL, dy / segL, dz / segL),
+        );
+        rib.quaternion.copy(qRib);
+        frondGroup.add(rib);
+      }
+
+      // Pinnate leaflets feathering along the arched spine, following the local
+      // curve tangent and drooping in a natural V-fold on both sides.
+      const leaflets = 7;
+      const matA = tierMats[tier.matIdx];
+      const matB = tierMatsAlt[tier.matIdx];
+      for (let l = 1; l <= leaflets; l++) {
+        const t = l / (leaflets + 0.6);
+        const p = ptAt(t);
+        const pNext = ptAt(Math.min(1, t + 0.05));
+        const tangentPitch = Math.atan2(pNext.y - p.y, Math.max(1e-4, pNext.z - p.z));
+        // Leaflets are widest around t = 0.35..0.55 and taper smoothly to the tip
+        const envelope = Math.sin(Math.pow(t, 0.78) * Math.PI);
+        const bladeLen = len * 0.25 * (0.45 + 0.75 * envelope);
+        const bladeW = 0.09 + 0.07 * envelope;
+        const sweep = 0.42 + t * 0.48;
+
+        for (const side of [-1, 1]) {
+          const blade = mesh(bladeGeo, l % 2 === 0 ? matA : matB, 0, 0, 0);
+          blade.scale.set(bladeW / 0.11, 1, bladeLen / 0.72);
+          // Offset outward along the leaflet direction so its base touches the curved rib
+          const outX = side * Math.sin(sweep) * bladeLen * 0.46;
+          const outZ = Math.cos(sweep) * bladeLen * 0.30;
+          const droopY = -bladeLen * (0.14 + 0.22 * t);
+          blade.position.set(p.x + outX, p.y + droopY, p.z + outZ);
+          blade.rotation.order = 'YXZ';
+          blade.rotation.y = side * (Math.PI / 2 - sweep);
+          blade.rotation.x = -tangentPitch + 0.22 + 0.25 * t;
+          blade.rotation.z = -side * (0.34 + 0.22 * t);
+          frondGroup.add(blade);
+        }
+      }
+
+      // Narrow pointed tip blade extending smoothly along the drooping tip tangent
+      const tipP = ptAt(0.96);
+      const tipEnd = ptAt(1.0);
+      const tipPitch = Math.atan2(tipEnd.y - tipP.y, Math.max(1e-4, tipEnd.z - tipP.z));
+      const tipBlade = mesh(bladeGeo, matA, tipEnd.x, tipEnd.y - 0.04, tipEnd.z + 0.08);
+      tipBlade.scale.set(0.75, 1, (len * 0.16) / 0.72);
+      tipBlade.rotation.x = -tipPitch;
+      frondGroup.add(tipBlade);
+
+      group.add(frondGroup);
+    }
+  }
+
+  // Coconut cluster at the crown base — 3–4 spheres nestled under the crownshaft
+  const coconutCount = 3 + Math.floor(rng() * 2);
   const coconutMat = new THREE.MeshLambertMaterial({ color: 0x4a3018 });
   for (let c = 0; c < coconutCount; c++) {
-    const ca = rng() * Math.PI * 2;
-    const cd = trunkR * range(rng, 0.8, 1.4);
+    const ca = (c / coconutCount) * Math.PI * 2 + rng() * 0.5;
+    const cd = trunkR * range(rng, 0.75, 1.25);
     const coconut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 6), coconutMat);
     coconut.position.set(
       crownX + Math.cos(ca) * cd,
-      crownY - 0.12,
+      crownY - 0.22,
       crownZ + Math.sin(ca) * cd,
     );
     coconut.castShadow = true;

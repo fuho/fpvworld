@@ -52,6 +52,7 @@ export const GATE_TYPES = {
   tri:         { scoring: SCORING.FLY_THROUGH, shape: 'tri',     label: 'DRL Triangle Gate' },
   penta:       { scoring: SCORING.FLY_THROUGH, shape: 'penta',   label: 'DRL Pentagon Gate' },
   hexa:        { scoring: SCORING.FLY_THROUGH, shape: 'hexa',    label: 'DRL Hexagon Gate' },
+  octa:        { scoring: SCORING.FLY_THROUGH, shape: 'octa',    label: 'Octagon Gate' },
   finish:      { scoring: SCORING.FLY_THROUGH, shape: 'square',  label: 'LED Finish Gate' },
 
   // ---- Turn markers (no opening; pass on the correct side) ----------------
@@ -150,7 +151,7 @@ export function gateBasis(gate) {
   };
 }
 
-export const POLYGON_SIDES = { tri: 3, penta: 5, hexa: 6 };
+export const POLYGON_SIDES = { tri: 3, penta: 5, hexa: 6, octa: 8 };
 
 export function insideOpening(gate, offset) {
   const { right, up } = gateBasis(gate);

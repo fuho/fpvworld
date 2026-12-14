@@ -50,6 +50,15 @@ function hoop(center, size = 'medium', yaw_rad = 0) {
 }
 
 /**
+ * Build an OCTAGONAL fly-through gate — clean 8-sided racing silhouette
+ * without harsh square corners. Same size presets as gate().
+ */
+function octa(center, size = 'medium', yaw_rad = 0) {
+  const s = GATE_SIZES[size];
+  return { center, yaw_rad, radius_m: s.radius_m, tube_radius_m: s.tube_radius_m, type: 'octa' };
+}
+
+/**
  * Build a FLAG / pylon TURN MARKER — no opening; scored by passing on the
  * correct `side` ('left' | 'right'). yaw_rad (the travel heading past the
  * marker) is filled by withYaw() like any other gate. `radius_m` here is only a
@@ -148,62 +157,62 @@ export const CHALLENGE_CATEGORIES = ['beginner', 'intermediate', 'advanced', 'te
 // Course definitions
 // ---------------------------------------------------------------------------
 
-// Five wide gates around the cove and the rising south shore.
+// Five wide circular hoops around the cove and the rising south shore.
 const shorelineSprint = withYaw([
-  gate([ 55,  15, 6], 'large'),
-  gate([ 40, -10, 6], 'large'),
-  gate([ 15, -35, 6], 'large'),
-  gate([-20, -50, 11], 'large'),
-  gate([-48, -30, 7], 'large'),
+  hoop([ 55,  15, 6], 'large'),
+  hoop([ 40, -10, 6], 'large'),
+  hoop([ 15, -35, 6], 'large'),
+  hoop([-20, -50, 11], 'large'),
+  hoop([-48, -30, 7], 'large'),
 ]);
 
-// Approach past the harbour boathouse, power-loop the stacked pair over the cove pier, and exit along the shore.
+// Approach past the harbour boathouse, power-loop the stacked hoops over the cove pier, and exit along the shore.
 const powerLoopPier = withYaw([
-  gate([ 14,  23, 5.0], 'medium'),
-  gate([ 30,  14.5, 4.5], 'medium'),
-  { ...gate([ 44,  14.5, 3.2], 'medium'), pitch_rad: Math.PI / 4 },
-  { ...gate([ 44,  14.5, 8.2], 'medium'), pitch_rad: Math.PI / 4 }, // directly above G3 — the pier power loop
-  gate([ 30,  -4, 5.2], 'medium'),
-  gate([ 12,   8, 4.8], 'medium'),
+  octa([ 14,  23, 5.0], 'medium'),
+  octa([ 30,  14.5, 4.5], 'medium'),
+  { ...hoop([ 44,  14.5, 3.2], 'medium'), pitch_rad: Math.PI / 4 },
+  { ...hoop([ 44,  14.5, 8.2], 'medium'), pitch_rad: Math.PI / 4 }, // directly above G3 — the pier power loop
+  octa([ 30,  -4, 5.2], 'medium'),
+  octa([ 12,   8, 4.8], 'medium'),
 ]);
 
 // Keep the slalom west of the settlement. A short lateral offset leaves
 // room to turn a 5-inch quad while still lining up with the following gate.
 const technicalSlalom = withBank(withYaw([
-  gate([-38, 63, 10], 'small'), gate([-52, 52, 9], 'small'),
-  gate([-38, 41, 8], 'small'), gate([-48, 30, 7], 'small'),
-  gate([-38, 19, 6], 'small'), gate([-48, 8, 6], 'small'),
-  gate([-38, -3, 5], 'small'), gate([-48, -14, 6], 'small'),
+  octa([-38, 63, 10], 'small'), octa([-52, 52, 9], 'small'),
+  octa([-38, 41, 8], 'small'), octa([-48, 30, 7], 'small'),
+  octa([-38, 19, 6], 'small'), octa([-48, 8, 6], 'small'),
+  octa([-38, -3, 5], 'small'), octa([-48, -14, 6], 'small'),
 ]));
 
 // Clear the town and the power line across the eastern cove.
 const islandCircuit = withYaw([
-  gate([ 55,   0,  6], 'large'),
-  gate([ 34,  43,  8], 'medium'),
-  gate([  0,  55, 10], 'large'),
-  gate([-34,  43,  8], 'medium'),
-  gate([-55,   0,  6], 'large'),
-  gate([-34, -43,  8], 'medium'),
-  gate([  0, -55, 10], 'large'),
-  gate([ 34, -43,  9], 'medium'),
-  gate([ 45, -20,  9], 'medium'),
-  gate([ 55,  20,  8], 'large'),
+  hoop([ 55,   0,  6], 'large'),
+  octa([ 34,  43,  8], 'medium'),
+  hoop([  0,  55, 10], 'large'),
+  octa([-34,  43,  8], 'medium'),
+  hoop([-55,   0,  6], 'large'),
+  octa([-34, -43,  8], 'medium'),
+  hoop([  0, -55, 10], 'large'),
+  octa([ 34, -43,  9], 'medium'),
+  octa([ 45, -20,  9], 'medium'),
+  hoop([ 55,  20,  8], 'large'),
 ]);
 
 // Dive to the shoreline, pull up over the settlement and descend to finish.
 const cliffDive = withYaw([
-  gate([ 40,  20, 25], 'medium'),
-  gate([ 50,   5, 18], 'medium'),
+  hoop([ 40,  20, 25], 'medium'),
+  octa([ 50,   5, 18], 'medium'),
   // Dive gate: pitch the opening DOWN ~30° so it faces the dive line as the
   // course plunges from the ridge to the shore (P6 banked/tilted orientation).
-  { ...gate([ 58, -15, 10], 'medium'), pitch_rad: -Math.PI / 6 },
-  gate([ 50, -35, 10], 'medium'),
+  { ...hoop([ 58, -15, 10], 'medium'), pitch_rad: -Math.PI / 6 },
+  octa([ 50, -35, 10], 'medium'),
   // Banked corner gate: lean ~45° into the hard left turn back toward the
   // headland, the way real MultiGP/DRL venues cant a gate into a corner.
   // Was z=5 but ground is +5.8 m here — raised to z=9 to clear the rise.
-  { ...gate([ 25, -45,  9], 'medium'), roll_rad: Math.PI / 4 },
-  gate([  0,  30, 18], 'medium'),
-  gate([ 27,  36,  8], 'medium'),
+  { ...octa([ 25, -45,  9], 'medium'), roll_rad: Math.PI / 4 },
+  hoop([  0,  30, 18], 'medium'),
+  octa([ 27,  36,  8], 'medium'),
 ]);
 
 /**
@@ -221,14 +230,14 @@ const cliffDive = withYaw([
  * floor (z ~0.5–1 m), the way a real gym whoop course flies.
  */
 const whoopBowlFull = withYaw([
-  gate([ 14,  0, 3], 'small'),   // east lobe, entry
-  gate([ 18, 10, 4], 'small'),
-  gate([ 10, 16, 3], 'small'),
-  gate([  0,  8, 3], 'small'),   // cross toward center
-  gate([-10, 16, 3], 'small'),   // west lobe
-  gate([-18, 10, 4], 'small'),
-  gate([-14,  0, 3], 'small'),
-  gate([  0, -6, 3], 'small'),   // finish back through center
+  hoop([ 14,  0, 3], 'small'),   // east lobe, entry
+  hoop([ 18, 10, 4], 'small'),
+  hoop([ 10, 16, 3], 'small'),
+  hoop([  0,  8, 3], 'small'),   // cross toward center
+  hoop([-10, 16, 3], 'small'),   // west lobe
+  hoop([-18, 10, 4], 'small'),
+  hoop([-14,  0, 3], 'small'),
+  hoop([  0, -6, 3], 'small'),   // finish back through center
 ]);
 // Anchor at the course's XY centroid but z=0, so spacing/extent pull IN toward
 // the course center while altitude shrinks toward the FLOOR — a real whoop gym
@@ -270,11 +279,11 @@ const whoopBowl = withBank(scaleCourseGates(
  * The flags force an S-weave a pilot can FAIL by cutting the inside line.
  */
 const flagChicane = withYaw([
-  gate([   0,  0, 3], 'medium'),
+  hoop([   0,  0, 3], 'medium'),
   flag([ -10, 20, 3], 'left'),
-  gate([ -22, 38, 5], 'medium'),
+  hoop([ -22, 38, 5], 'medium'),
   flag([ -30, 56, 6], 'right'),
-  gate([ -24, 74, 9], 'medium'),
+  hoop([ -24, 74, 9], 'medium'),
 ]);
 
 // ===========================================================================
@@ -424,16 +433,16 @@ const gatesOfHell = withYaw([
 
 // The active course is the sole source of physical and rendered frames.
 const millRun = withYaw([
-  hoop([-3, -17, 3]), gate([-3, -4, 2]), gate([3, 9, 3]),
-  hoop([-2, 21, 4]), gate([-3, 33, 4]), gate([-16, 36, 4]),
-  hoop([-30, 23, 5]), gate([-32, 0, 3]), gate([-33, -22, 4]),
+  hoop([-3, -17, 3]), octa([-3, -4, 2]), octa([3, 9, 3]),
+  hoop([-2, 21, 4]), octa([-3, 33, 4]), octa([-16, 36, 4]),
+  hoop([-30, 23, 5]), octa([-32, 0, 3]), octa([-33, -22, 4]),
   hoop([-20, -35, 4]), typedGate([0, -31, 4], 'finish', 1.6),
 ]);
 
 const ravine = withBank(withYaw(
   [-100, -78, -55, -34, -17, 0, 19, 39, 59, 80, 103].map((y, i) =>
     typedGate([canyonAxis(y), y, 5.4 + 1.45 * Math.sin(y / 13)],
-      i === 10 ? 'finish' : i % 2 ? 'round' : 'square', 1.95)),
+      i === 10 ? 'finish' : i % 2 ? 'round' : 'octa', 1.95)),
 ));
 
 export const BUNDLED_CHALLENGES = [

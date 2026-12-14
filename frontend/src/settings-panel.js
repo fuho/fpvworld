@@ -23,6 +23,12 @@ import {
   loadScale, loadPalette,
   setScale, setPalette,
 } from './a11y.js';
+import {
+  LS_KEY_GATE_COLLISION,
+  GATE_COLLISION_OPTIONS,
+  loadGateCollisionMode,
+  saveGateCollisionMode,
+} from './gate-collision-mode.js';
 
 // The app's persisted-preference keys. Mirrors the constants defined in their
 // owning modules (kept in sync deliberately — see each `owner` note). `prefix`
@@ -66,6 +72,7 @@ export const SETTINGS_SCHEMA = [
   { id: 'renderQualityLock',  kind: 'exact', key: 'fpvsim.renderQualityLock', label: 'Render quality user lock (disables auto-quality)', owner: 'render-quality.js', safe: true },
   // --- Gameplay --------------------------------------------------------------
   { id: 'crashesEnabled', kind: 'exact', key: 'fpvsim.crashesEnabled', label: 'Crashes enabled (off = no-crash mode)', owner: 'crash-mode.js', safe: true },
+  { id: 'gateCollisionMode', kind: 'exact', key: LS_KEY_GATE_COLLISION, label: 'Gate frame collision mode (Auto/Virtual/Physical)', owner: 'gate-collision-mode.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.
@@ -369,8 +376,39 @@ function buildA11ySection() {
   paletteRow.appendChild(paletteLabel);
   paletteRow.appendChild(paletteSelect);
 
+  // --- Gate collision mode select (Auto / Virtual / Physical) ---
+  const gateRow = document.createElement('div');
+  Object.assign(gateRow.style, { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0' });
+
+  const gateLabel = document.createElement('label');
+  gateLabel.style.flex = '1';
+  gateLabel.textContent = 'Gate frames';
+  gateLabel.htmlFor = 'settings-gate-collision';
+
+  const gateSelect = document.createElement('select');
+  gateSelect.id = 'settings-gate-collision';
+  gateSelect.style.cssText = 'background:rgba(28,35,48,0.92);color:#e2e8f0;border:1px solid rgba(148,163,184,0.22);border-radius:5px;padding:3px 6px;font:inherit;cursor:pointer;max-width:190px;';
+  const curGateMode = loadGateCollisionMode();
+  for (const opt of GATE_COLLISION_OPTIONS) {
+    const o = document.createElement('option');
+    o.value = opt.id;
+    o.textContent = opt.label;
+    if (opt.id === curGateMode) o.selected = true;
+    gateSelect.appendChild(o);
+  }
+  gateSelect.addEventListener('change', () => {
+    saveGateCollisionMode(gateSelect.value);
+    if (typeof window !== 'undefined' && typeof window.fpvOnGateCollisionModeChange === 'function') {
+      window.fpvOnGateCollisionModeChange();
+    }
+  });
+
+  gateRow.appendChild(gateLabel);
+  gateRow.appendChild(gateSelect);
+
   wrap.appendChild(scaleRow);
   wrap.appendChild(paletteRow);
+  wrap.appendChild(gateRow);
   return wrap;
 }
 

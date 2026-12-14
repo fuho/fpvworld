@@ -402,13 +402,16 @@ export class Renderer {
     // course loader; undefined means "use the gradient", keeping every existing
     // course backward-compatible.
     const count = gates.length;
+    const virtual = !!this._gatesVirtual;
     gates.forEach((g, index) => {
-      const gate = createGateMesh(g, { index, count, themeColor: this._gateTheme });
+      const gate = createGateMesh(g, {
+        index, count, themeColor: this._gateTheme, virtual,
+      });
       gate.position.set(g.center[0], g.center[2], -g.center[1]);
       // Full orientation (yaw + P6 banked roll/pitch), kept consistent with the
       // scorer's gateNormal. A flat gate reduces to the old rotation.y = yaw.
       applyGateOrientation(gate, g);
-      gate.castShadow = true;
+      gate.castShadow = !virtual;
       this.scene.add(gate);
       this._gateMeshes.push(gate);
     });
@@ -420,6 +423,11 @@ export class Renderer {
   // (re)building them. Per-gate `gate.accent`/`gate.color` still wins over this.
   setGateTheme(color) {
     this._gateTheme = color ?? undefined;
+  }
+
+  // Toggle holographic virtual styling for the next course built via addGates/setGates.
+  setGatesVirtual(virtual) {
+    this._gatesVirtual = !!virtual;
   }
 
   // Drop every tracked gate mesh (editor course swaps). A gate may now be a

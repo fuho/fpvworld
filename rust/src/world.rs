@@ -26,6 +26,7 @@ pub enum GateShape {
     Tri,
     Penta,
     Hexa,
+    Octa,
 }
 
 /// A race gate in the physics frame (x east, y north, z up).
@@ -77,6 +78,7 @@ impl Gate {
             GateShape::Tri => 3,
             GateShape::Penta => 5,
             GateShape::Hexa => 6,
+            GateShape::Octa => 8,
         };
         // Project onto the edge in this angular sector, clamping at its vertices.
         let step = TAU / sides as f64;
@@ -545,7 +547,7 @@ impl World {
                     + tube_radius_m
                     + GATE_GROUND_CLEARANCE_M;
                 Gate {
-                    shape: GateShape::Square,
+                    shape: GateShape::Octa,
                     center: DVec3::new(x, y, z),
                     yaw_rad,
                     pitch_rad: 0.0,

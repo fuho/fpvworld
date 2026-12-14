@@ -21,6 +21,9 @@ import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leade
 import { MEDAL_GLYPH, medalFor } from './training.js';
 import { formatLapTime } from './race.js';
 import { SPEC_CLASSES, classForDrone } from './spec-class.js';
+import {
+  GATE_COLLISION_OPTIONS, loadGateCollisionMode, saveGateCollisionMode, areGatesVirtual,
+} from './gate-collision-mode.js';
 
 let panelEl = null;
 const PANEL_ID = 'course-picker-panel';
@@ -231,6 +234,35 @@ function _specClassHTML() {
   `;
 }
 
+/** Build the gate-collision mode selector HTML (Auto / Virtual / Physical). */
+function _gateCollisionHTML() {
+  const current = loadGateCollisionMode();
+  const options = GATE_COLLISION_OPTIONS.map(o =>
+    `<option value="${o.id}"${o.id === current ? ' selected' : ''}>${o.label}</option>`
+  ).join('');
+  return `
+    <div style="margin-bottom:12px">
+      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">GATE FRAMES (virtual vs solid)</div>
+      <select id="cp-gate-collision" style="width:100%;background:#101030;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:4px;padding:4px 6px;font:inherit">
+        ${options}
+      </select>
+    </div>
+  `;
+}
+
+/** Wire the gate-collision selector so changes persist and live-refresh badges. */
+function _wireGateCollisionSelect(onStart) {
+  const sel = panelEl.querySelector('#cp-gate-collision');
+  if (!sel) return;
+  sel.addEventListener('change', () => {
+    saveGateCollisionMode(sel.value);
+    if (typeof window !== 'undefined' && typeof window.fpvOnGateCollisionModeChange === 'function') {
+      window.fpvOnGateCollisionModeChange();
+    }
+    _render(onStart);
+  });
+}
+
 /** Wire the spec-class selector after a render so _selectedSpecClass stays in sync. */
 function _wireSpecClassSelect() {
   const sel = panelEl.querySelector('#cp-spec-class');
@@ -259,6 +291,7 @@ function _render(onStart) {
   _styleInputs(panelEl);
   _wireRulesetRadios();
   _wireSpecClassSelect();
+  _wireGateCollisionSelect(onStart);
 
   // Wire tab buttons
   panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
@@ -314,6 +347,7 @@ function _renderChallenges(onStart, tabBarHTML) {
   const suggestTiny = _activeDroneIsTiny();
 
   const scene = sceneFromQuery(window.location?.search);
+  const gateMode = loadGateCollisionMode();
   const challengeItems = BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map((c) => {
     const { gold, silver, bronze } = c.tiers;
     const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
@@ -330,12 +364,16 @@ function _renderChallenges(onStart, tabBarHTML) {
     const tinyHint = (suggestTiny && c.id === TINY_COURSE_ID)
       ? `<span style="margin-left:6px;font-size:10px;color:#00e0ff" title="Best for your sub-100 mm drone">★ for whoops</span>`
       : '';
+    const isVirtual = areGatesVirtual(gateMode, c.category);
+    const gateBadge = isVirtual
+      ? `<span style="margin-left:6px;font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(94,234,212,0.14);color:#5eead4;border:1px solid rgba(94,234,212,0.3)" title="Pass-through holographic gates (no frame crash)">VIRTUAL</span>`
+      : `<span style="margin-left:6px;font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(245,158,11,0.14);color:#fbbf24;border:1px solid rgba(245,158,11,0.3)" title="Solid physical gate frames (clipping the rim bounces/crashes)">SOLID</span>`;
     return `
       <div style="padding:6px 0;border-bottom:1px solid #2a2a4a">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
             <span style="font-weight:bold">${c.course.name}</span>
-            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>${tinyHint}
+            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>${gateBadge}${tinyHint}
           </div>
           <div style="display:flex;gap:4px;align-items:center">
             ${ghostBtn}
@@ -360,7 +398,8 @@ function _renderChallenges(onStart, tabBarHTML) {
     </div>
     ${_rulesetHTML()}
     ${_specClassHTML()}
-    <div style="max-height:55vh;overflow-y:auto">
+    ${_gateCollisionHTML()}
+    <div style="max-height:50vh;overflow-y:auto">
       ${challengeItems}
     </div>
     <div style="margin-top:8px">
@@ -380,7 +419,7 @@ function _renderChallenges(onStart, tabBarHTML) {
         onStart(
           challenge.course.name,
           challenge.course.gates,
-          { mode: RaceMode.TIME_TRIAL, laps: 1, ruleset: activeRuleset },
+          { mode: RaceMode.TIME_TRIAL, laps: 1, ruleset: activeRuleset, category: challenge.category },
           challenge.tiers,
           challenge.course.theme, // optional LED accent theme (0xRRGGBB) for gate frames
         );
