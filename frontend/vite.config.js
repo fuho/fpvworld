@@ -1,6 +1,13 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'path';
 
+function serveLibrary(server) {
+  server.middlewares.use((req, _res, next) => {
+    if (/^\/(library|assets)\/?(\?|$)/.test(req.url)) req.url = req.url.replace(/^\/[^?]+/, '/assets.html');
+    next();
+  });
+}
+
 export default defineConfig({
   root: '.',
   plugins: [
@@ -31,14 +38,8 @@ export default defineConfig({
     {
       // Serve the asset library at /assets or /library (the file is assets.html).
       name: 'asset-library-rewrite',
-      configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          if (['/assets', '/assets/', '/library', '/library/'].includes(req.url)) {
-            req.url = '/assets.html';
-          }
-          next();
-        });
-      },
+      configureServer: serveLibrary,
+      configurePreviewServer: serveLibrary,
     },
     {
       // Serve the map editor at /maps/editor (the file is maps/editor.html).

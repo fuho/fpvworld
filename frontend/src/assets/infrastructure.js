@@ -461,8 +461,13 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
     group.add(streak);
   }
 
+  // The tank has a flat underside above the fly-through gap.
+  for (let i = 0; i < 4; i++) {
+    colliders.push({ type: 'cylinder', radius: tankR * (1 - (i + 0.5) / 4),
+      a: [0, 0, height + tankR * i / 8], b: [0, 0, height + tankR * (i + 1) / 8] });
+  }
   colliders.push({
-    type: 'capsule',
+    type: 'cylinder',
     a: [0, 0, height - tankH],
     b: [0, 0, height],
     radius: tankR,
@@ -603,7 +608,7 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4, ground
 // --- 12. pipe tunnel --------------------------------------------------------------
 
 // Open-ended horizontal pipe along local z, big enough to fly through.
-// Collider: a ring of capsules around the bore so the inside stays hollow.
+// The wall and flanges are three hollow cylinders.
 export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -611,7 +616,7 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
 
   // Pipe colour varies slightly — old steel tones
   const pipeColors = [0x7a7f85, 0x6f787e, 0x858a8f, 0x7a8070];
-  const pipeColor = pipeColors[(seed ^ (seed >>> 4)) % pipeColors.length];
+  const pipeColor = pipeColors[((seed ^ (seed >>> 4)) >>> 0) % pipeColors.length];
   const pipeMat = new THREE.MeshLambertMaterial({
     color: pipeColor,
     side: THREE.DoubleSide,
@@ -723,20 +728,12 @@ export function createPipeTunnel(seed = 1, { radius = 1.6, length = 8 } = {}) {
     group.add(drip);
   }
 
-  const colliders = [];
-  const n = 12;
   const cy = radius + wallT;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const x = Math.cos(a) * (radius + wallT / 2);
-    const y = cy + Math.sin(a) * (radius + wallT / 2);
-    colliders.push({
-      type: 'capsule',
-      a: threeToPhys(x, y, -length / 2),
-      b: threeToPhys(x, y, length / 2),
-      radius: (Math.PI * radius) / n,
-    });
-  }
+  const shell = (z, depth, outer) => ({
+    type: 'cylinder', inner_radius: radius, radius: outer,
+    a: threeToPhys(0, cy, z - depth / 2), b: threeToPhys(0, cy, z + depth / 2),
+  });
+  const colliders = [shell(0, length, cy), shell(-length / 2, 0.09, cy + 0.14), shell(length / 2, 0.09, cy + 0.14)];
   return { group, colliders, boreCenterHeight: cy };
 }
 

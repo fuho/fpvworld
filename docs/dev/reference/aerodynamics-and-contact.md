@@ -243,10 +243,11 @@ After impulses: `linear_velocity -= v_tangential · min(GROUND_PLOUGH_PER_S · d
 
 ### Primitive shapes (`ColliderShape`)
 
-Serde-deserialized from the frontend's `world-assets.js` procedural layout (physics frame: x east, y north, z up). Three variants:
+Serde-deserialized from the frontend's `world-assets.js` procedural layout (physics frame: x east, y north, z up). The four variants are listed below.
 
 | Variant | Fields | Notes |
 |---|---|---|
+| `Cylinder` | `a`, `b`, `radius`, optional `inner_radius` | Flat ends at the endpoints, optional open bore |
 | `Capsule` | `a`, `b` ([f64;3]), `radius` | Segment `a..b` with round ends |
 | `Sphere` | `center` ([f64;3]), `radius` | |
 | `Box` | `center` ([f64;3]), `half` ([f64;3]), `yaw` (f64, default 0) | Yaw-only rotation (Z axis) |
@@ -262,6 +263,8 @@ Lookup (`point_hit(p, skin) -> Option<PointHit>`): compute the cell key from `(p
 ### `point_penetration(p, skin) -> Option<PointHit>` (line 67)
 
 **Sphere** (line 69): `depth = radius + skin - |p - center|`. Normal is the push-out direction from center; defaults to `DVec3::Z` if the point is exactly at center.
+
+**Cylinder** uses distances to the closest cap and the outer wall or optional inner wall. Outside a rim, the two distances combine by the Pythagorean theorem. Inside, contact pushes toward the nearest free surface. The bore wall pushes toward the axis.
 
 **Capsule** (line 80): project `p` onto the segment `a..b` (clamped parameter t ∈ [0,1]), find closest point, then identical sphere logic against that closest point.
 

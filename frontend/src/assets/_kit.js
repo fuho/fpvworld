@@ -12,6 +12,7 @@ import * as THREE from 'three';
 //    with position/rotation.y/scale like any object.
 //  - colliders: array of primitive colliders in the *physics* frame
 //    (x east, y north, z up), local to the asset origin. Shapes:
+//      { type: 'cylinder', a: [x,y,z], b: [x,y,z], radius }  // flat ends
 //      { type: 'capsule', a: [x,y,z], b: [x,y,z], radius }
 //      { type: 'sphere',  center: [x,y,z], radius }
 //      { type: 'box',     center: [x,y,z], half: [hx,hy,hz], yaw }
@@ -103,6 +104,9 @@ export function placeColliders(colliders, pos, yaw = 0, scale = 1) {
   ];
   return colliders.map((col) => {
     switch (col.type) {
+      case 'cylinder':
+        return { ...col, a: xf(col.a), b: xf(col.b), radius: col.radius * scale,
+          ...(col.inner_radius && { inner_radius: col.inner_radius * scale }) };
       case 'capsule':
         return { ...col, a: xf(col.a), b: xf(col.b), radius: col.radius * scale };
       case 'sphere':

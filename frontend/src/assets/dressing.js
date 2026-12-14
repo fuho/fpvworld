@@ -6,8 +6,7 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 // --- 34. barrels (cluster of stacked steel oil drums, rust + blue mix) --------
 
 // Standard 200-litre drum: ~0.57 m diameter, ~0.88 m tall. Drums scatter in a
-// loose cluster with occasional second-tier stacking. One vertical capsule per
-// drum so every solid barrel deflects; stacked pair shares one taller capsule.
+// loose cluster with occasional second-tier stacking. One flat-ended cylinder per drum, including stacked pairs.
 export function createBarrels(seed = 1, { count = 5 } = {}) {
   const rng = makeRng(seed);
   // Separate stream for cosmetic wear so adding dents never perturbs the
@@ -130,9 +129,9 @@ export function createBarrels(seed = 1, { count = 5 } = {}) {
     }
 
     colliders.push({
-      type: 'capsule',
-      a: threeToPhys(x, groundY + DR * 0.15, z),
-      b: threeToPhys(x, groundY + DH - DR * 0.15, z),
+      type: 'cylinder',
+      a: threeToPhys(x, groundY, z),
+      b: threeToPhys(x, groundY + DH, z),
       radius: DR,
     });
 

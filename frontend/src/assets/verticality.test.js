@@ -66,9 +66,11 @@ describe('createChimney', () => {
     checkContract(createChimney(1), 'createChimney');
   });
 
-  it('has at least one capsule collider', () => {
+  it('narrows towards the crown and ends flush with the shaft', () => {
     const { colliders } = createChimney(1);
-    expect(colliders.some(c => c.type === 'capsule')).toBe(true);
+    expect(colliders.every(c => c.type === 'cylinder')).toBe(true);
+    expect(colliders[0].radius).toBeGreaterThan(colliders.at(-1).radius);
+    expect(colliders.at(-1).b[2]).toBeCloseTo(14);
   });
 
   it('is deterministic for same seed', () => {
@@ -95,13 +97,10 @@ describe('createSmokestack', () => {
     checkContract(createSmokestack(1), 'createSmokestack');
   });
 
-  it('has a capsule collider reaching full height', () => {
-    const h = 22;
-    const { colliders } = createSmokestack(1, { height: h });
-    const caps = colliders.filter(c => c.type === 'capsule');
-    expect(caps.length).toBeGreaterThan(0);
-    // physics frame z = three.js y; b[2] should be near h
-    expect(caps[0].b[2]).toBeCloseTo(h, 0);
+  it('narrows along the full shaft without a protruding cap', () => {
+    const { colliders } = createSmokestack(1, { height: 22 });
+    expect(colliders.at(-1).b[2]).toBe(22);
+    expect(colliders.at(-1).radius).toBeLessThan(0.8);
   });
 
   it('respects height override', () => {
@@ -184,16 +183,16 @@ describe('createWindTurbine', () => {
     checkContract(createWindTurbine(1), 'createWindTurbine');
   });
 
-  it('has 2 colliders (tower capsule + nacelle box)', () => {
-    const { colliders } = createWindTurbine(1);
-    expect(colliders).toHaveLength(2);
-    expect(colliders[0].type).toBe('capsule');
-    expect(colliders[1].type).toBe('box');
-  });
-
-  it('tower collider radius matches rBase=1.0', () => {
-    const { colliders } = createWindTurbine(1);
-    expect(colliders[0].radius).toBeCloseTo(1.0, 5);
+  it('fits a tapered shaft and box nacelle and separates the three blades', () => {
+    const { group, colliders } = createWindTurbine(1);
+    expect(colliders.at(-1).type).toBe('box');
+    expect(colliders[0].radius).toBeCloseTo(0.95);
+    expect(colliders.at(-2).radius).toBeCloseTo(0.65);
+    const blades = group.children.filter(o => o.geometry?.type === 'ExtrudeGeometry');
+    expect(blades).toHaveLength(3);
+    const axes = blades.map(o => o.localToWorld(o.position.clone().set(0, 0, 1)).sub(o.position));
+    expect(axes[0].dot(axes[1])).toBeCloseTo(-0.5);
+    expect(axes[0].dot(axes[2])).toBeCloseTo(-0.5);
   });
 
   it('is deterministic for same seed', () => {
@@ -212,15 +211,18 @@ describe('createDutchWindmill', () => {
     checkContract(createDutchWindmill(1), 'createDutchWindmill');
   });
 
-  it('has 5 colliders (4 sail arms + tower capsule)', () => {
-    const { colliders } = createDutchWindmill(1);
-    expect(colliders).toHaveLength(5);
-  });
-
-  it('last collider is tower capsule', () => {
-    const { colliders } = createDutchWindmill(1);
-    const last = colliders[colliders.length - 1];
-    expect(last.type).toBe('capsule');
+  it('matches each spar midpoint to the axis of its capsule', () => {
+    const { group, colliders } = createDutchWindmill(1);
+    const spars = group.children.filter(o => o.geometry?.parameters.width === 0.12 && o.geometry.parameters.depth === 0.06);
+    expect(spars).toHaveLength(4);
+    spars.forEach((spar, i) => {
+      const { a, b } = colliders[i];
+      const tip = spar.localToWorld(spar.position.clone().set(0, spar.geometry.parameters.height / 2, 0));
+      expect(tip.x).toBeCloseTo(b[0]);
+      expect(tip.y).toBeCloseTo(b[2]);
+      expect(tip.z).toBeCloseTo(-b[1]);
+      expect(spar.position.y).toBeCloseTo((a[2] + b[2]) / 2);
+    });
   });
 });
 
@@ -233,22 +235,11 @@ describe('createGrainSilo', () => {
     checkContract(createGrainSilo(1), 'createGrainSilo');
   });
 
-  it('has exactly one capsule collider', () => {
-    const { colliders } = createGrainSilo(1);
-    expect(colliders).toHaveLength(1);
-    expect(colliders[0].type).toBe('capsule');
-  });
-
-  it('capsule radius matches the provided radius param', () => {
-    const r = 3.0;
-    const { colliders } = createGrainSilo(1, { radius: r });
-    expect(colliders[0].radius).toBeCloseTo(r, 5);
-  });
-
-  it('collider top (b[2]) is above height (dome adds to height)', () => {
-    const h = 12;
-    const { colliders } = createGrainSilo(1, { height: h });
-    expect(colliders[0].b[2]).toBeGreaterThan(h);
+  it('fits a cylinder and dome to the barrel, with no pill above the apex', () => {
+    const { colliders: [body, dome] } = createGrainSilo(1, { height: 12, radius: 3 });
+    expect(body).toEqual({ type: 'cylinder', a: [0, 0, 0], b: [0, 0, 12], radius: 3 });
+    expect(dome.center).toEqual(body.b);
+    expect(dome.radius).toBeCloseTo(3.12);
   });
 });
 
@@ -261,16 +252,12 @@ describe('createCoolingTower', () => {
     checkContract(createCoolingTower(1), 'createCoolingTower');
   });
 
-  it('has exactly one capsule collider', () => {
+  it('follows the narrower waist between two flared ends', () => {
     const { colliders } = createCoolingTower(1);
-    expect(colliders).toHaveLength(1);
-    expect(colliders[0].type).toBe('capsule');
-  });
-
-  it('collider radius is less than the outer base radius (waist is the collider)', () => {
-    const r = 5;
-    const { colliders } = createCoolingTower(1, { radius: r });
-    expect(colliders[0].radius).toBeLessThan(r);
+    const waist = Math.min(...colliders.map(c => c.radius));
+    expect(waist).toBeLessThan(colliders[0].radius);
+    expect(waist).toBeLessThan(colliders.at(-1).radius);
+    expect(colliders.at(-1).b[2]).toBe(18);
   });
 
   it('has many children (hyperboloid ring stack + columns)', () => {

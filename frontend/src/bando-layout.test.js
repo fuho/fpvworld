@@ -313,10 +313,10 @@ describe('createConcreteColumn', () => {
     expect(asset.colliders.length).toBeGreaterThan(0);
   });
 
-  it('capsule reaches from z=0 to z=height in physics frame', () => {
+  it('cylinder reaches from z=0 to z=height in physics frame', () => {
     const h = 7;
     const asset = createConcreteColumn(1, { height: h });
-    const caps = asset.colliders.filter(c => c.type === 'capsule');
+    const caps = asset.colliders.filter(c => c.type === 'cylinder');
     expect(caps.length).toBeGreaterThan(0);
     // threeToPhys(0, 0, 0) = [0,0,0] and threeToPhys(0, h, 0) = [0,0,h]
     const cap = caps[0];
@@ -366,7 +366,7 @@ describe('createWarehouseShell', () => {
 
   it('all colliders are valid shapes', () => {
     const asset = createWarehouseShell(42);
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of asset.colliders) {
       expect(valid.has(c.type)).toBe(true);
       if (c.type === 'box') {
@@ -427,7 +427,7 @@ describe('buildBandoLayout', () => {
 
   it('all colliders are valid physics shapes', () => {
     const layout = buildBandoLayout();
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of layout.colliders) {
       expect(valid.has(c.type)).toBe(true);
       if (c.type === 'box') {
@@ -435,7 +435,7 @@ describe('buildBandoLayout', () => {
         expect(c.center.length).toBe(3);
         expect(Array.isArray(c.half)).toBe(true);
         expect(c.half.length).toBe(3);
-      } else if (c.type === 'capsule') {
+      } else if (c.type === 'capsule' || c.type === 'cylinder') {
         expect(Array.isArray(c.a)).toBe(true);
         expect(Array.isArray(c.b)).toBe(true);
         expect(typeof c.radius).toBe('number');
@@ -482,7 +482,7 @@ describe('buildCanyonLayout', () => {
 
   it('all colliders have valid shapes', () => {
     const layout = buildCanyonLayout();
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of layout.colliders) {
       expect(valid.has(c.type)).toBe(true);
     }

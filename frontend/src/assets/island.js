@@ -216,14 +216,14 @@ export function createPalmTree(seed = 1, { height = 8 } = {}) {
   }
 
   // Trunk capsule only — fronds fly-through by design.
-  const physBase = threeToPhys(0, 0, 0);
-  const physCrown = threeToPhys(crownX, crownY, crownZ);
-  return {
-    group,
-    colliders: [
-      { type: 'capsule', a: physBase, b: physCrown, radius: trunkR * 1.15 },
-    ],
+  const trunk = f => {
+    const { x, y, z } = curveAt(f);
+    return threeToPhys(x, y, z);
   };
+  const colliders = Array.from({ length: 4 }, (_, i) => ({
+    type: 'capsule', a: trunk(i / 4), b: trunk((i + 1) / 4), radius: trunkR * (1 - (i + 0.5) * 0.11),
+  }));
+  return { group, colliders };
 }
 
 // --- 44. dock (wooden pier on stilts over water) --------------------------------

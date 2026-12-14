@@ -38,6 +38,17 @@ function obstacle(shape) {
   if (shape.type === 'sphere') return p => p.distanceTo(c) < radius;
   const line = new THREE.Line3(c, vec(shape.b));
   bounds.expandByPoint(line.end).expandByScalar(radius);
+  if (shape.type === 'cylinder') {
+    const axis = line.delta(new THREE.Vector3()).normalize();
+    return p => {
+      if (!bounds.containsPoint(p)) return false;
+      const v = p.clone().sub(c);
+      const t = v.dot(axis);
+      const r = v.addScaledVector(axis, -t).length();
+      return Math.hypot(Math.max(-t, t - line.distance(), 0),
+        Math.max(r - shape.radius, (shape.inner_radius ?? 0) - r, 0)) < 0.15;
+    };
+  }
   return p => bounds.containsPoint(p) &&
     line.closestPointToPoint(p, true, new THREE.Vector3()).distanceTo(p) < radius;
 }

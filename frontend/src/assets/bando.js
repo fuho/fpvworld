@@ -170,9 +170,9 @@ export function createConcreteColumn(seed, { height = 5, radius = 0.35 } = {}) {
     group.add(chip);
   }
 
-  // Colliders — unchanged
+  // Flat cap and plinth leave no rounded overhang.
   colliders.push({
-    type: 'capsule',
+    type: 'cylinder',
     a: threeToPhys(0, 0, 0),
     b: threeToPhys(0, height, 0),
     radius,

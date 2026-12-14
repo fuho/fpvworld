@@ -36,6 +36,7 @@ Every generator returns `{ group, colliders }`:
 - **`colliders`** — array of primitive shapes in the **physics frame** (X east, Y
   north, Z up), expressed relative to the asset origin:
   ```js
+  { type: 'cylinder', a: [x,y,z], b: [x,y,z], radius, inner_radius: 0 }
   { type: 'capsule', a: [x,y,z], b: [x,y,z], radius }
   { type: 'sphere',  center: [x,y,z], radius }
   { type: 'box',     center: [x,y,z], half: [hx,hy,hz], yaw }
@@ -43,6 +44,32 @@ Every generator returns `{ group, colliders }`:
 
 All randomness runs through a seeded mulberry32 RNG (exported as `makeRng` from
 `_kit.js`), so an asset instance is fully described by `(generator, seed, params)`.
+
+### Inspecting models
+
+Open `/library` in Vite or `/assets.html` on a static host. Use ↑ and ↓ to
+browse, / to filter, Space to orbit, F to frame, R to re-roll and 0 to reset.
+Model (M) and Colliders (C) are independent. Click a type in the inspector
+to isolate it and click again to restore all shapes. Press I to reopen the inspector.
+The library uses the shared simulator window chrome and a single OrbitControls
+camera. No generator or collision transform changes during automatic orbit.
+
+The catalog marks four fixed previews (wire span, launch signpost, lake surface
+and streetlight). A seeded generator may vary just paint or other details.
+Dimensions are width × height × depth in metres. Each mesh, line or point node
+counts as a component. Instances count the repeated copies of an instanced mesh.
+Triangle and vertex counts include those copies. The preview triangles describe
+the tessellated debug wires. Rust evaluates analytic solids, with no polygon mesh.
+Bounds overhang measures maximum axis-aligned protrusion in metres, so also
+inspect openings and recessed parts with the overlay. Some decorations and
+turbine blades are fly-through. Gates used in races have separate scoring logic.
+
+Choose boxes for rectangular solids, spheres for rounded volumes, capsules for
+beams and cables, and finite cylinders for flat ends. A nonzero `inner_radius`
+makes a cylinder into a pipe. Both endpoints lie at the centres of the flat
+faces. Group primitives to form concave openings and tapered structures.
+When adding a generator, register it in asset-catalog.js and run
+`node tools/e2e/library.mjs` after building the frontend.
 
 ### How colliders reach the Rust sim
 

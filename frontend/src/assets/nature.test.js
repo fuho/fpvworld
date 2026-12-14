@@ -171,11 +171,11 @@ describe('createRocks', () => {
 // --- createHayBales ----------------------------------------------------------
 
 describe('createHayBales', () => {
-  it('returns { group, colliders } with one capsule per bale', () => {
+  it('returns { group, colliders } with one flat-ended cylinder per bale', () => {
     const result = createHayBales(1, { count: 3 });
     expect(result.group).toBeInstanceOf(THREE.Group);
     expect(result.colliders).toHaveLength(3);
-    result.colliders.forEach((c) => expect(c.type).toBe('capsule'));
+    result.colliders.forEach((c) => expect(c.type).toBe('cylinder'));
   });
 
   it('collider radius equals bale radius r (formula preserved)', () => {

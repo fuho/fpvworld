@@ -84,10 +84,11 @@ describe('createSquareGate', () => {
     expect(r.centerHeight).toBeGreaterThan(0);
   });
 
-  it('has at least 6 capsule colliders', () => {
+  it('uses rectangular bars with a clear opening', () => {
     const { colliders } = createSquareGate(1);
-    const caps = colliders.filter(c => c.type === 'capsule');
-    expect(caps.length).toBeGreaterThanOrEqual(6);
+    expect(colliders).toHaveLength(6);
+    expect(colliders.every(c => c.type === 'box')).toBe(true);
+    expect(colliders[2].half[1]).toBeGreaterThan(colliders[2].half[0]);
   });
 
   it('is deterministic for same seed', () => {
@@ -294,10 +295,14 @@ describe('createStartFinishArch', () => {
     expect(() => createStartFinishArch(1, { span: 8, height: 5 })).not.toThrow();
   });
 
-  it('has 2 leg capsule colliders', () => {
-    const { colliders } = createStartFinishArch(1);
-    const caps = colliders.filter(c => c.type === 'capsule');
-    expect(caps.length).toBe(2);
+  it('joins the two legs with a continuous solid upper arc', () => {
+    const { colliders: [left, right, ...arc] } = createStartFinishArch(1);
+    expect(arc[0].a).toEqual(right.b);
+    expect(arc.at(-1).b[0]).toBeCloseTo(left.b[0]);
+    arc.forEach((c, i) => {
+      expect(c.a[2]).toBeGreaterThanOrEqual(left.b[2]);
+      if (i) expect(c.a).toEqual(arc[i - 1].b);
+    });
   });
 
   it('group has many children (rich structure)', () => {

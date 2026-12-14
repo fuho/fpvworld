@@ -249,9 +249,12 @@ describe('createWaterTower', () => {
     expect(r).toHaveProperty('colliders');
   });
 
-  it('has exactly 5 colliders (4 leg capsules + 1 tank capsule)', () => {
+  it('keeps the gap below the flat tank clear of the roof', () => {
     const { colliders } = createWaterTower(1);
-    expect(colliders).toHaveLength(5);
+    expect(colliders.filter(c => c.type === 'capsule')).toHaveLength(4);
+    const tank = colliders.filter(c => c.type === 'cylinder');
+    expect(tank).toHaveLength(5);
+    expect(Math.min(...tank.map(c => c.a[2]))).toBeCloseTo(14 - 3 * 1.1);
   });
 
   it('tank collider has correct physics-frame z extents', () => {
@@ -259,7 +262,7 @@ describe('createWaterTower', () => {
     const { colliders } = createWaterTower(1, { height, tankR });
     const tankCol = colliders[colliders.length - 1];
     const tankH = tankR * 1.1;
-    expect(tankCol.type).toBe('capsule');
+    expect(tankCol.type).toBe('cylinder');
     expect(tankCol.a[2]).toBeCloseTo(height - tankH, 6);
     expect(tankCol.b[2]).toBeCloseTo(height, 6);
     expect(tankCol.radius).toBeCloseTo(tankR, 8);
@@ -325,40 +328,21 @@ describe('createPipeTunnel', () => {
     expect(r).toHaveProperty('boreCenterHeight');
   });
 
-  it('has exactly 12 capsule colliders (ring of n=12)', () => {
-    const { colliders } = createPipeTunnel(1);
-    expect(colliders).toHaveLength(12);
-    for (const col of colliders) {
-      expect(col.type).toBe('capsule');
+  it('keeps the full circular bore clear through the pipe and flanges', () => {
+    const { colliders, boreCenterHeight: cy } = createPipeTunnel(1, { radius: 1.6, length: 8 });
+    expect(cy).toBeCloseTo(1.72);
+    expect(colliders).toHaveLength(3);
+    for (const shape of colliders) {
+      expect(shape.type).toBe('cylinder');
+      expect(shape.inner_radius).toBe(1.6);
+      expect(shape.a[2]).toBe(cy);
+      expect(shape.b[2]).toBe(cy);
+      expect(shape.radius).toBeGreaterThan(shape.inner_radius);
     }
-  });
-
-  it('boreCenterHeight equals radius + wallT', () => {
-    const radius = 1.6, wallT = 0.12;
-    const { boreCenterHeight } = createPipeTunnel(1, { radius });
-    expect(boreCenterHeight).toBeCloseTo(radius + wallT, 8);
-  });
-
-  it('collider capsule radius = Math.PI * radius / n', () => {
-    const radius = 1.6, n = 12;
-    const { colliders } = createPipeTunnel(1, { radius });
-    const expected = (Math.PI * radius) / n;
-    for (const col of colliders) {
-      expect(col.radius).toBeCloseTo(expected, 8);
-    }
-  });
-
-  it('collider endpoints span the full length', () => {
-    const length = 8;
-    const { colliders } = createPipeTunnel(1, { length });
-    // In physics frame: threeToPhys(x, y, z) = [x, -z, y]
-    // pipe runs along three.js z → physics -y; check the spread
-    // a[1] should be +length/2 (= -(-length/2)), b[1] = -length/2
-    for (const col of colliders) {
-      // a is at three.js z = -length/2 → physics y = length/2
-      expect(Math.abs(col.a[1])).toBeCloseTo(length / 2, 6);
-      expect(Math.abs(col.b[1])).toBeCloseTo(length / 2, 6);
-    }
+    expect(colliders[0].a[1]).toBe(4);
+    expect(colliders[0].b[1]).toBe(-4);
+    expect(colliders[1].a[1]).toBeCloseTo(4.045);
+    expect(colliders[2].b[1]).toBeCloseTo(-4.045);
   });
 });
 

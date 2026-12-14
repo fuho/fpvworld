@@ -21,10 +21,12 @@ export function createSquareGate(seed = 1, params = {}) {
   const { inner, bar, radius: o, legH, centerHeight: yC } = squareDimensions(params);
 
   // Materials — frame orange + accent white + emissive accent lights
-  const matFrame = MAT.gate;
+  // Retain the standard orange frame for seed 1. Seed changes livery only.
+  const accent = [0x1cb7f0, 0xff6a00, 0xff3189, 0x91d431][seed & 3];
+  const matFrame = accent === 0xff6a00 ? MAT.gate : new THREE.MeshLambertMaterial({ color: accent });
   const matAlt   = MAT.gateAlt;
   const matLight = new THREE.MeshLambertMaterial({ color: 0xffff88, emissive: 0xffcc00, emissiveIntensity: 1.2 });
-  const matCap   = new THREE.MeshLambertMaterial({ color: 0xcc5500 }); // darker cap/bevel
+  const matCap   = new THREE.MeshLambertMaterial({ color: matFrame.color.clone().multiplyScalar(0.62) }); // darker cap/bevel
   const matNum   = new THREE.MeshLambertMaterial({ color: 0x111111 }); // number plate face
 
   // Thicker frame bars — real structural members
@@ -128,7 +130,8 @@ export function createSquareGate(seed = 1, params = {}) {
   }
 
   const seg = (ax, ay, bx, by) => ({
-    type: 'capsule', a: threeToPhys(ax, ay, 0), b: threeToPhys(bx, by, 0), radius: bar * 0.7,
+    type: 'box', center: threeToPhys((ax + bx) / 2, (ay + by) / 2, 0),
+    half: [(Math.abs(bx - ax) + bar) / 2, barDepth / 2, Math.max(bar, by - ay) / 2], yaw: 0,
   });
   return {
     group,
@@ -762,7 +765,7 @@ export function createSlalomFlag(seed = 1, { height = 3 } = {}) {
 
 // Two plump vertical legs joined by a semicircular inflatable arch tube with
 // a flat banner across the opening. Span and height are outer dimensions.
-// Only the solid legs get colliders — the arch crown and banner are clear.
+// Legs and crown are solid. Fabric is passable.
 export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -842,7 +845,12 @@ export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
   const tubeR = legR * 1.05;
   const archGeo = new THREE.TorusGeometry(archR, tubeR, 14, 32, Math.PI);
   const archMesh = new THREE.Mesh(archGeo, matLeg);
-  archMesh.rotation.z = Math.PI;
+  // Follow the upper half of the opening with short chords.
+  const at = i => threeToPhys(archR * Math.cos(Math.PI * i / 20),
+    height + archR * Math.sin(Math.PI * i / 20), 0);
+  for (let i = 0; i < 20; i++) {
+    colliders.push({ type: 'capsule', a: at(i), b: at(i + 1), radius: tubeR });
+  }
   archMesh.position.set(0, height, 0);
   archMesh.castShadow = true;
   group.add(archMesh);
@@ -851,7 +859,7 @@ export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
   const archSeamGeo = new THREE.TorusGeometry(archR, tubeR * 1.05, 6, 8, Math.PI * 0.1);
   for (let s = 0; s < 6; s++) {
     const sm = new THREE.Mesh(archSeamGeo, matDark);
-    sm.rotation.z = Math.PI - s * Math.PI / 6;
+    sm.rotation.z = (s + 0.2) * Math.PI / 6;
     sm.position.set(0, height, 0);
     group.add(sm);
   }
@@ -859,7 +867,7 @@ export function createStartFinishArch(seed = 1, { span = 6, height = 4 } = {}) {
   // Sponsor logo strip on arch crown top (bright arc)
   const logoStrip = new THREE.TorusGeometry(archR * 1.0, tubeR * 0.35, 6, 16, Math.PI * 0.32);
   const logo = new THREE.Mesh(logoStrip, matBand);
-  logo.rotation.z = Math.PI + Math.PI / 2;
+  logo.rotation.z = Math.PI * 0.34;
   logo.position.set(0, height, 0);
   group.add(logo);
 

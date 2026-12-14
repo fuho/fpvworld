@@ -181,7 +181,7 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
 // --- 25. dive tube (vertical concrete pipe, open bore, dive-in target) ------
 
 // Stood on end, open top and bottom — classic FPV dive challenge.
-// Ring of 12 capsules approximates the wall shell; bore is fully open.
+// A hollow cylinder preserves the interior clearance right through the rim.
 export function createDiveTube(seed = 1, { radius = 1.4, height = 4 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -315,22 +315,8 @@ export function createDiveTube(seed = 1, { radius = 1.4, height = 4 } = {}) {
     group.add(mossRing);
   }
 
-  // Colliders: 12 capsule staves around the wall mid-radius; open top+bottom
-  const colliders = [];
-  const n = 12;
-  const staveR = (Math.PI * outerR) / n;
-  const midR = radius + wallT / 2;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const cx = Math.cos(a) * midR;
-    const cz = Math.sin(a) * midR;
-    colliders.push({
-      type: 'capsule',
-      a: threeToPhys(cx, 0,      cz),
-      b: threeToPhys(cx, height, cz),
-      radius: staveR,
-    });
-  }
-
+  const colliders = [{
+    type: 'cylinder', a: [0, 0, 0], b: [0, 0, height], radius: outerR, inner_radius: radius,
+  }];
   return { group, colliders };
 }

@@ -37,12 +37,13 @@ export function boundingSphere(col) {
         r: Math.hypot(hx, hy, hz),
       };
     }
+    case 'cylinder':
     case 'capsule': {
       const mx = (col.a[0] + col.b[0]) / 2;
       const my = (col.a[1] + col.b[1]) / 2;
       const mz = (col.a[2] + col.b[2]) / 2;
       const halfLen = Math.hypot(col.b[0] - mx, col.b[1] - my, col.b[2] - mz);
-      return { x: mx, y: my, z: mz, r: halfLen + col.radius };
+      return { x: mx, y: my, z: mz, r: col.type === 'cylinder' ? Math.hypot(halfLen, col.radius) : halfLen + col.radius };
     }
     default:
       return null;

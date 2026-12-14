@@ -156,7 +156,7 @@ Applies a new `DroneConfig` to a live drone while preserving position, orientati
 
 ### `set_world_colliders(json: string) → number`
 
-Installs an array of `ColliderShape` (capsule / sphere / box) from the JS world layout. The JSON schema is `[{ type: "Box", center: [x,y,z], half: [hx,hy,hz], yaw: rad }, ...]` etc. (variants are tagged by the enum's Rust serde representation). The count of shapes installed is returned.
+Installs an array of `ColliderShape` (capsule / cylinder / sphere / box) from the JS world layout. The JSON schema is `[{ type: "box", center: [x,y,z], half: [hx,hy,hz], yaw: rad }, ...]` etc. (variants are tagged by the enum's Rust serde representation). The count of shapes installed is returned.
 
 The collider set is stored on `world.colliders` as `Rc<ColliderSet>` and pushed to every already-live drone engine (`simulation.rs:185–189`). Drones added after this call inherit it at spawn. World-collider collision detection runs in `world.resolve_collisions` each `step()`, outside the drone engine itself, so the engine doesn't need its own copy per se — the `Rc` is the same allocation.
 

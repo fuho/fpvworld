@@ -10,7 +10,7 @@
 export function footprintOf(asset) {
   let hx = 0.5, hy = 0.5;
   for (const c of asset.colliders ?? []) {
-    if (c.type === 'capsule') {
+    if (c.type === 'capsule' || c.type === 'cylinder') {
       hx = Math.max(hx, Math.abs(c.a[0]) + c.radius, Math.abs(c.b[0]) + c.radius);
       hy = Math.max(hy, Math.abs(c.a[1]) + c.radius, Math.abs(c.b[1]) + c.radius);
     } else if (c.type === 'sphere') {

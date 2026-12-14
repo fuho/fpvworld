@@ -454,7 +454,7 @@ export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
     }
 
     colliders.push({
-      type: 'capsule',
+      type: 'cylinder',
       a: threeToPhys(x - (w / 2) * cy, g + r, z + (w / 2) * sy),
       b: threeToPhys(x + (w / 2) * cy, g + r, z - (w / 2) * sy),
       radius: r,

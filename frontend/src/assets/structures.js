@@ -427,18 +427,18 @@ export function createBuilding(seed = 1, {
       colliders.push(cap(0, wallH + (y0 + y1) / 2, zs * (d / 2), hw, (y1 - y0) / 2, t / 2));
     }
   }
-  // Roof colliders: capsule rails laid down each slope, so landing on (and
+  // Roof colliders: flat-ended rails laid down each slope, so landing on (and
   // sliding off) the roof follows the actual pitch instead of a flat box.
-  const rails = 4;
+  const rails = 8;
   const railR = (slope / rails) * 0.55;
   for (let i = 0; i <= rails; i++) {
     const f = i / rails;
     const x = (w / 2 + 0.15) * (1 - f);
-    // Axis sunk by the radius so the capsule tops out at the roof plane.
+    // Axis sunk by the radius so the cylinder tops out at the roof plane.
     const y = wallH + roofH * f + 0.08 - railR;
     for (const xs of [-1, 1]) {
       colliders.push({
-        type: 'capsule',
+        type: 'cylinder',
         a: threeToPhys(xs * x, y, -(d / 2 + 0.3)),
         b: threeToPhys(xs * x, y, d / 2 + 0.3),
         radius: railR,

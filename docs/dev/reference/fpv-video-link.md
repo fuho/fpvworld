@@ -60,7 +60,7 @@ Default `occlusionLoss = 0.7`. The loop is capped at `maxColliders = 24` per fra
 
 ### Collider preparation
 
-`boundingSphere(col)` converts a raw physics collider (sphere, box, or capsule) to a `{x, y, z, r}` world-frame sphere. Box half-diagonals are `hypot(hx, hy, hz)`; capsules use half-length plus radius.
+`boundingSphere(col)` converts a raw physics collider (sphere, box, cylinder or capsule) to a `{x, y, z, r}` world-frame sphere. Box half-diagonals are `hypot(hx, hy, hz)`. Capsules use half-length plus radius. Cylinders use the hypotenuse of half-length and outer radius, including hollow pipes.
 
 `prepareColliders(colliders)` pre-bakes the sphere set once at world load so the per-frame loop is allocation-free — `computeSignal` accepts either raw primitives or pre-baked spheres (detected by `c.r !== undefined`). (fpv-signal.js:28-61)
 

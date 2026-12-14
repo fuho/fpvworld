@@ -7,8 +7,15 @@ import { addStrut, addTaperedTower, addGirderTruss } from './_truss.js';
 // --- 26. chimney (tall tapering brick stack, power-loop target) ---------------
 
 // Real industrial chimneys: ~1.2 m base radius tapering to ~0.65 m crown.
-// A single capsule collider tracks the shaft — the open top is deliberately
-// non-colliding so daring pilots can drop through it.
+// Approximate a turned solid with short flat-ended bands. Each radius
+// samples the actual mesh profile at the middle of its height interval.
+function bands(height, count, profile, base = 0) {
+  return Array.from({ length: count }, (_, i) => ({
+    type: 'cylinder', a: [0, 0, base + height * i / count],
+    b: [0, 0, base + height * (i + 1) / count], radius: profile((i + 0.5) / count),
+  }));
+}
+
 export function createChimney(seed = 1, { height = 14 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -108,13 +115,7 @@ export function createChimney(seed = 1, { height = 14 } = {}) {
   beacon.position.set(0, height + 0.15, 0);
   group.add(beacon);
 
-  // Single capsule following the brick shaft; radius split at mid-height so
-  // physics sees a slightly tapered pill without needing a cone collider.
-  const midR = (baseR + topR) / 2 * 0.88;
-  const colliders = [
-    { type: 'capsule', a: threeToPhys(0, 0, 0), b: threeToPhys(0, height, 0), radius: midR },
-  ];
-
+  const colliders = bands(height, 5, t => baseR + (topR - baseR) * t);
   return { group, colliders };
 }
 
@@ -217,15 +218,7 @@ export function createSmokestack(seed = 1, { height = 22, radius = 1.6 } = {}) {
   const capR = topR * 1.18;
   group.add(mesh(new THREE.CylinderGeometry(capR, capR, 0.35, 20), bandMat, 0, height - 0.17, 0));
 
-  // One tall capsule covers the full shaft — crown radius is conservative so
-  // pilots can fly tight lines along the shaft without phantom hits at the top.
-  colliders.push({
-    type: 'capsule',
-    a: threeToPhys(0, 0, 0),
-    b: threeToPhys(0, height, 0),
-    radius: radius,
-  });
-
+  colliders.push(...bands(height, 7, t => radius + (topR - radius) * t));
   return { group, colliders };
 }
 
@@ -550,11 +543,11 @@ export function createWindTurbine(seed = 1, { towerH = 24, blade = 10 } = {}) {
       MAT.metal, acx, nacY + nacH / 2 + 0.55, nacD * 0.47 + acz));
   }
 
-  // Hub: slightly larger, flatter cylinder on the nacelle front face.
+  // Orient the hub axle and nose along the rotor axis.
   const hubR = 0.55, hubZ = towerH + nacH / 2;
-  group.add(mesh(new THREE.CylinderGeometry(hubR, hubR, 0.7, 12), grey, 0, hubZ, -nacD / 2));
-  // Hub nose cone — small tapered cap forward of hub
-  group.add(mesh(new THREE.ConeGeometry(hubR * 0.55, 0.60, 10),
+  group.add(mesh(new THREE.CylinderGeometry(hubR, hubR, 0.7, 12).rotateX(-Math.PI / 2),
+    grey, 0, hubZ, -nacD / 2));
+  group.add(mesh(new THREE.ConeGeometry(hubR * 0.55, 0.60, 10).rotateX(-Math.PI / 2),
     greyDark, 0, hubZ, -nacD / 2 - 0.65));
 
   // Three blades: long tapered extrusions, evenly spaced 120 °.
@@ -590,8 +583,7 @@ export function createWindTurbine(seed = 1, { towerH = 24, blade = 10 } = {}) {
     blade3.castShadow = true;
     // Pivot point is the hub centre; blade extrudes along +Z (local), so rotate
     // the mesh so Z becomes the radial direction.
-    blade3.rotation.z = ang;       // spin around hub axis
-    blade3.rotation.x = Math.PI / 2; // stand blades upright (hub axis = world -Z)
+    blade3.rotation.set(-Math.PI / 2, 0, -ang, 'ZXY');
     blade3.position.copy(hubOffset);
     group.add(blade3);
 
@@ -603,7 +595,7 @@ export function createWindTurbine(seed = 1, { towerH = 24, blade = 10 } = {}) {
       hubZ + Math.cos(ang) * hubR * 0.6,
       -nacD / 2,
     );
-    rootFairing.rotation.z = ang;
+    rootFairing.rotation.z = -ang;
     group.add(rootFairing);
   }
 
@@ -616,8 +608,7 @@ export function createWindTurbine(seed = 1, { towerH = 24, blade = 10 } = {}) {
   return {
     group,
     colliders: [
-      // Tower: capsule from ground to top.
-      { type: 'capsule', a: threeToPhys(0, 0, 0), b: threeToPhys(0, towerH, 0), radius: rBase },
+      ...bands(towerH, 4, t => rBase + (rTop - rBase) * t),
       // Nacelle box: solid housing only, blades left open.
       { type: 'box', center: threeToPhys(0, nacY, nacD * 0.05), half: [nacW / 2, nacD / 2, nacH / 2], yaw: 0 },
     ],
@@ -712,21 +703,20 @@ export function createDutchWindmill(seed = 1, { height = 10 } = {}) {
 
   // Sail hub: cylinder proud of the tower face.
   const hubY   = height + capH * 0.08;   // slightly below cap midpoint
-  const hubZ   = -(topR * 1.05);          // flush against the -z face
-  const hubR   = topR * 0.20;
-  group.add(mesh(
-    new THREE.CylinderGeometry(hubR, hubR, 0.30, 10),
-    MAT.metalDark, 0, hubY, hubZ,
-  ));
+  const hubZ = -(Math.max(galR, baseR) + 0.18);
+  const hubR = topR * 0.20;
+  const axle = new THREE.CylinderGeometry(hubR, hubR, -hubZ + 0.15, 10).rotateX(Math.PI / 2);
+  group.add(mesh(axle, MAT.metalDark, 0, hubY, (hubZ - 0.15) / 2));
 
-  // Four sails at 45-deg intervals. Each sail: a long spar + multiple crossbars
+  // Four sails at right angles. Each sail: a long spar + multiple crossbars
   // with lattice slats for a more detailed look.
   const sailL   = height * range(rng, 0.58, 0.68); // half-length (spoke to tip)
   const sparW   = 0.12;
   const sparD   = 0.06;
+  const phase = range(rng, -0.25, 0.25);
   const latticeH = sailL * 0.18; // crossbar strip height
   for (let i = 0; i < 4; i++) {
-    const ang = (i / 4) * Math.PI * 2 + range(rng, -0.12, 0.12);
+    const ang = (i / 4) * Math.PI * 2 + phase;
     const sx  = Math.cos(ang) * sailL * 0.5;
     const sy  = hubY + Math.sin(ang) * sailL * 0.5;
     // Main spar.
@@ -734,18 +724,18 @@ export function createDutchWindmill(seed = 1, { height = 10 } = {}) {
       new THREE.BoxGeometry(sparW, sailL, sparD),
       MAT.wood, sx, sy, hubZ - 0.05,
     );
-    spar.rotation.z = ang;
+    spar.rotation.z = ang - Math.PI / 2;
     group.add(spar);
     // Five crossbars per sail (more than before).
     for (let j = 1; j <= 5; j++) {
       const f   = j / 6;
-      const bx  = Math.cos(ang) * sailL * (f - 0.5);
-      const by  = hubY + Math.sin(ang) * sailL * (f - 0.5);
+      const bx  = Math.cos(ang) * sailL * f;
+      const by  = hubY + Math.sin(ang) * sailL * f;
       const bar = mesh(
         new THREE.BoxGeometry(latticeH * (1 - f * 0.3), sparW * 0.7, sparD * 0.8),
         MAT.wood, bx, by, hubZ - 0.07,
       );
-      bar.rotation.z = ang;
+      bar.rotation.z = ang - Math.PI / 2;
       group.add(bar);
     }
     // Sail canvas panels — thin flat planes between the crossbars
@@ -753,41 +743,35 @@ export function createDutchWindmill(seed = 1, { height = 10 } = {}) {
       const f0 = (j + 1) / 6;
       const f1 = (j + 2) / 6;
       const fm = (f0 + f1) / 2;
-      const pbx = Math.cos(ang) * sailL * (fm - 0.5);
-      const pby = hubY + Math.sin(ang) * sailL * (fm - 0.5);
+      const pbx = Math.cos(ang) * sailL * fm;
+      const pby = hubY + Math.sin(ang) * sailL * fm;
       const panelW = latticeH * (1 - fm * 0.25) * 0.9;
       const panelH2 = sailL / 6 * 0.85;
       const panel = mesh(
         new THREE.BoxGeometry(panelW, panelH2, 0.015),
         MAT.wall, pbx, pby, hubZ - 0.07,
       );
-      panel.rotation.z = ang;
+      panel.rotation.z = ang - Math.PI / 2;
       group.add(panel);
     }
     // Collider per sail arm (thin capsule from hub to tip).
     const tx = Math.cos(ang) * sailL, ty = Math.sin(ang) * sailL;
     colliders.push({
       type: 'capsule',
-      a: threeToPhys(0, hubY, hubZ),
-      b: threeToPhys(tx, hubY + ty, hubZ),
+      a: threeToPhys(0, hubY, hubZ - 0.05),
+      b: threeToPhys(tx, hubY + ty, hubZ - 0.05),
       radius: 0.09,
     });
   }
 
-  // Tower capsule — the main solid you must clear.
-  colliders.push({
-    type: 'capsule',
-    a: [0, 0, 0],
-    b: [0, 0, height + capH],
-    radius: baseR,
-  });
-
+  colliders.push(...bands(height, 4, t => baseR + (topR - baseR) * t),
+    ...bands(capH, 4, t => topR * (1 - t), height));
   return { group, colliders };
 }
 
 // --- 32. grain silo (tall corrugated metal cylinder + domed cap) ---------------
 
-// One capsule covers the full height; corrugation rings are purely visual.
+// Corrugation rings are purely visual.
 // Real silos: 10–15 m tall, 2–4 m radius — classic vertical challenge.
 export function createGrainSilo(seed = 1, { height = 12, radius = 2.5 } = {}) {
   const rng = makeRng(seed);
@@ -887,9 +871,9 @@ export function createGrainSilo(seed = 1, { height = 12, radius = 2.5 } = {}) {
   // Vent cap umbrella — small flat disk over the vent nub
   group.add(mesh(new THREE.CylinderGeometry(0.30, 0.26, 0.07, 10), siloAccent, 0, height + domeR + 0.45, 0));
 
-  // One capsule: axis runs from ground centre to dome apex.
   const colliders = [
-    { type: 'capsule', a: threeToPhys(0, 0, 0), b: threeToPhys(0, height + domeR, 0), radius },
+    { type: 'cylinder', a: [0, 0, 0], b: [0, 0, height], radius },
+    { type: 'sphere', center: [0, 0, height], radius: domeR },
   ];
   return { group, colliders };
 }
@@ -898,8 +882,7 @@ export function createGrainSilo(seed = 1, { height = 12, radius = 2.5 } = {}) {
 
 // Classic nuclear/industrial hyperbolic tower. Shell is a stack of thin
 // CylinderGeometry rings whose radii follow a hyperboloid profile, giving
-// the characteristic waist. One capsule collider covers the full height —
-// keep the interior open so pilots can thread the top.
+// the characteristic waist. The mesh has a closed crown and base.
 export function createCoolingTower(seed = 1, { height = 18, radius = 5 } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
@@ -989,15 +972,7 @@ export function createCoolingTower(seed = 1, { height = 18, radius = 5 } = {}) {
     group.add(b);
   }
 
-  // Single capsule: spine runs ground to top, radius = waist for minimal
-  // invisible wall while still blocking the concrete shell.
-  colliders.push({
-    type: 'capsule',
-    a: threeToPhys(0, 0, 0),
-    b: threeToPhys(0, height, 0),
-    radius: waistR,
-  });
-
+  colliders.push(...bands(height, 12, hyperR));
   return { group, colliders };
 }
 

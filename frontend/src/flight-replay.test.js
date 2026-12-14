@@ -388,7 +388,7 @@ describe('island shoreline and settlement placement invariants', () => {
   });
 
   it('keeps tree trunks and upright poles clear of through roads', () => {
-    const obstacles = layout.colliders.filter(c => c.type === 'capsule' &&
+    const obstacles = layout.colliders.filter(c => (c.type === 'capsule' || c.type === 'cylinder') &&
       Math.hypot(c.a[0] - c.b[0], c.a[1] - c.b[1]) < 0.1 && Math.abs(c.b[2] - c.a[2]) > 1.4);
     const blocked = [];
     for (const { dryRuns, width } of roads) {
