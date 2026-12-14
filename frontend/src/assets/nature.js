@@ -387,7 +387,7 @@ export function createGrassField(seed = 1, {
 
 // Round bales: chunky, knee-height, perfect low-proximity slalom and soft
 // visual language for fields. Lying on their side, axis along local x.
-export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
+export function createHayBales(seed = 1, { count = 3, groundAt = null, accept = null } = {}) {
   const rng = makeRng(seed);
   const gAt = groundAt ?? (() => 0);
   const group = new THREE.Group();
@@ -409,6 +409,10 @@ export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
     // Bale body — cylinder laid on its side along local X, then rotated by yaw around Y.
     // Note: in Three.js, rotating local (dx, 0, 0) by +yaw around Y moves it to (dx*cos(yaw), 0, -dx*sin(yaw)).
     const hayColor = hayColors[Math.floor(rng() * hayColors.length)];
+    const twineCount = 2 + Math.floor(rng() * 3);
+    const bindColor = bindColors[Math.floor(rng() * bindColors.length)];
+    // Consume every seed draw even if the site fails, keeping later bales stable.
+    if (accept && !accept(x, -z)) continue;
     const hayMat = new THREE.MeshLambertMaterial({ color: hayColor });
     const bale = mesh(new THREE.CylinderGeometry(r, r, w, 18), hayMat, x, g + r, z);
     bale.rotation.order = 'YXZ';
@@ -418,10 +422,7 @@ export function createHayBales(seed = 1, { count = 3, groundAt = null } = {}) {
 
     // Baling twine rings — TorusGeometry lies in XY (normal along Z); rotating around Y
     // by (yaw + PI/2) wraps each ring cleanly around the bale's rotated cylinder axis.
-    const twineCount = 2 + Math.floor(rng() * 3);
-    const twineMat = new THREE.MeshLambertMaterial({
-      color: bindColors[Math.floor(rng() * bindColors.length)],
-    });
+    const twineMat = new THREE.MeshLambertMaterial({ color: bindColor });
     for (let t = 0; t < twineCount; t++) {
       const tOff = ((t + 0.5) / twineCount - 0.5) * w * 0.82;
       const twine = mesh(

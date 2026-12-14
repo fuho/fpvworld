@@ -1,3 +1,4 @@
+import { computeRacingLine } from './racing-line.js';
 import { gradeRoads } from './road-grade.js';
 import * as THREE from 'three';
 import {
@@ -71,6 +72,25 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   } else if (terrain) {
     groundH = makeGroundHSampler(terrain);
   }
+
+  // Reserve the home racing line before planting trees on newly available
+  // plots. Check whole segments so long legs have no sampling holes.
+  const guide = computeRacingLine(simRef?.get_gates?.(), {}, { closed: false })?.positions;
+  function guideHeight(x, y, clearance) {
+    if (!guide) return Infinity;
+    let height = Infinity;
+    for (let i = 3; i < guide.length; i += 3) {
+      const px = x - guide[i - 3], py = y - guide[i - 2];
+      const dx = guide[i] - guide[i - 3], dy = guide[i + 1] - guide[i - 2];
+      const t = Math.min(1, Math.max(0, (px * dx + py * dy) / (dx * dx + dy * dy || 1)));
+      if ((px - dx * t) ** 2 + (py - dy * t) ** 2 < clearance ** 2) {
+        height = Math.min(height, guide[i - 1] + t * (guide[i + 2] - guide[i - 1]));
+      }
+    }
+    return height;
+  }
+
+  const clearOfGuide = (x, y) => guideHeight(x, y, 2.5) === Infinity;
 
   // ==== placement =============================================================
 
@@ -210,8 +230,16 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const putGrass = (seed, opts, px, py) => patches.push({ seed, ...opts, px, py });
   const putRocks = (seed, opts, px, py) =>
     putDraped((groundAt) => createRocks(seed, { ...opts, groundAt }), px, py, 0);
-  const putBales = (seed, opts, px, py, yaw = 0) =>
-    putDraped((groundAt) => createHayBales(seed, { ...opts, groundAt }), px, py, yaw);
+  function putBales(seed, opts, px, py, yaw = 0) {
+    // A row can extend well beyond its seed plot onto a bank or a cut face.
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const accept = (u, v) => {
+      const x = px + u * c - v * s, y = py + u * s + v * c;
+      const hs = footprintHeights(x, y, yaw, 1, { hx: 1, hy: 1 });
+      return Math.max(...hs) - Math.min(...hs) < 0.45 && !nearRoad(x, y, 4) && drySite(x, y, yaw, 1, 1);
+    };
+    return putDraped(groundAt => createHayBales(seed, { ...opts, groundAt, accept }), px, py, yaw);
+  }
 
   // Flattest spot within searchR of (x, y): hamlets and depots snap to it so
   // hand-authored coordinates never straddle a hillside.
@@ -579,7 +607,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       // Trees behind the building (away from the lane).
       for (let k = 0; k < treeSpecs.length; k++) {
         const [[tx2, ty2], tyaw, tscale] = treeSpecs[k];
-        if (!besideRoad(tx2, ty2, 1) || !water.isDry(tx2, ty2, 0.15)) continue;
+        if (!clearOfGuide(tx2, ty2) || !besideRoad(tx2, ty2, 1) || !water.isDry(tx2, ty2, 0.15)) continue;
         if (lakes.some(l => Math.hypot(tx2 - l.cx, ty2 - l.cy) < l.radius + 3)) continue;
         put(createTree(seed * 7 + i * 3 + k), tx2, ty2, tyaw, tscale);
       }
@@ -630,7 +658,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const a = i * 2.39996; // golden angle
       const rr = Math.sqrt(u) * r;
       const tx = x + Math.cos(a) * rr, ty = y + Math.sin(a) * rr;
-      if (nearRoad(tx, ty, 3.4) || !water.isDry(tx, ty)) continue;
+      if (!clearOfGuide(tx, ty) || nearRoad(tx, ty, 3.4) || !water.isDry(tx, ty)) continue;
       put(createTree(seed + i), tx, ty, u * 6, 0.7 + ((i * 0.382) % 1) * 0.8);
     }
     putRocks(seed + 500, { count: 3 + (seed % 3) }, x + r * 0.4, y - r * 0.3);
@@ -865,7 +893,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const H3000 = hamlet(3000, -170, 30, 0.4);
   const H3020 = hamlet(3020, -90, 170, -0.6);
   const H3040 = hamlet(3040, 40, 170, 0.2);
-  const H3060 = hamlet(3060, 170, 150, 0.9);
+  const H3060 = hamlet(3060, 124, 120, -0.15); // Low shelf below the northeast ridge.
   const H3080 = hamlet(3080, 170, 20, -0.4);
   const H3100 = hamlet(3100, 100, -160, 0.6);
   const H3120 = hamlet(3120, -10, -170, -0.2);
@@ -887,7 +915,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const northRoad = road([H800, H3020, H3040, H3060]);
   road([depotFork, H3080]);
   road([H840, H3120, orchard, [-90, -166], H880]);
-  road([H880, [-145, -147], [-166, -109], H3140, H3000, H800]);
+  road([H880, [-141, -138], [-166, -109], H3140, H3000, H800]);
   road([southeast, H3100]);
   road([H3040, H860]);
 
@@ -903,6 +931,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     return { lane: true, width: 3.5, dryRuns: [v.lane], bridges: [] };
   });
   const roadTerrain = gradeRoads(terrain, [...roads, ...lanes], {
+    ceilingAt: (x, y) => guideHeight(x, y, 7) - 0.9,
     protectedAt: (x, y) => (Math.abs(x) < 6 && Math.abs(y) < 6) || !water.isDry(x, y),
   });
   if (roadTerrain && roadTerrain !== terrain) groundH = makeGroundHSampler(roadTerrain);
@@ -922,7 +951,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       if (!nearRoad(rx, ry, 6)) putRocks(1700 + i, { count: 2, maxR: 0.8 }, rx, ry);
       if (i % 12 === 4) {
         const x = px - nx * (w / 2 + 3.5), y = py - ny * (w / 2 + 3.5);
-        if (!nearRoad(x, y, 4) && water.isDry(x, y)) put(createTree(1800 + i), x, y, i * 0.7, 0.85 + (i % 5) * 0.1);
+        if (clearOfGuide(x, y) && !nearRoad(x, y, 4) && water.isDry(x, y)) put(createTree(1800 + i), x, y, i * 0.7, 0.85 + (i % 5) * 0.1);
       }
     }
   }

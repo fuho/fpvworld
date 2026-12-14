@@ -171,6 +171,12 @@ describe('createRocks', () => {
 // --- createHayBales ----------------------------------------------------------
 
 describe('createHayBales', () => {
+  it('omits rejected sites without moving later bales or their colliders', () => {
+    const all = createHayBales(1, { count: 4 });
+    const filtered = createHayBales(1, { count: 4, accept: x => x > 1 });
+    expect(filtered.colliders).toEqual(all.colliders.slice(1));
+    expect(filtered.group.children.every(o => o.position.x > 1)).toBe(true);
+  });
   it('returns { group, colliders } with one flat-ended cylinder per bale', () => {
     const result = createHayBales(1, { count: 3 });
     expect(result.group).toBeInstanceOf(THREE.Group);

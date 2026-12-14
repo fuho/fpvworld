@@ -9,7 +9,7 @@ export const PAVEMENT = 0.07;
 
 // Couple nearby runs at junctions. Without this a minor road could end
 // several metres above the through route after cutting through a ridge.
-function profiles(roads, ground) {
+function profiles(roads, ground, ceilingAt) {
   const edges = [], nodes = [], cells = new Map(), paths = [];
   const key = (i, j) => i * 65536 + j;
   for (const road of roads) {
@@ -22,7 +22,10 @@ function profiles(roads, ground) {
         const z = deck ? deck.deckTop - PAVEMENT : ground(x, y);
         // Village lanes anchor the longitudinal profile to local plots.
         const anchor = road.lane && Math.abs(i - pts.length / 2) <= 1;
-        const p = { x, y, z, path, low: anchor ? z : Infinity, high: anchor ? z : -Infinity, min: deck ? z : -Infinity, max: deck ? z : Infinity };
+        const p = {
+          x, y, z, path, low: anchor ? z : Infinity, high: anchor ? z : -Infinity,
+          min: deck ? z : -Infinity, max: deck ? z : ceilingAt?.(x, y) ?? Infinity,
+        };
         const a = path.at(-1);
         if (a) edges.push([a, p, Math.hypot(x - a.x, y - a.y) * MAX_GRADE]);
         const cx = Math.floor(x / 5), cy = Math.floor(y / 5);
@@ -90,14 +93,14 @@ function profiles(roads, ground) {
   return paths;
 }
 
-export function gradeRoads(terrain, roads, { northFirst = false, protectedAt = null } = {}) {
+export function gradeRoads(terrain, roads, { northFirst = false, protectedAt = null, ceilingAt = null } = {}) {
   if (!roads?.length || !terrain?.heights) return terrain;
   const { cols, rows, spacing_m: sp, width_m, height_m, water_level_m: water } = terrain;
   if (!cols || !rows || !sp || terrain.heights.length !== rows * cols) return terrain;
   const source = terrain.heights, heights = source.slice();
   const hx = width_m / 2, hy = height_m / 2, sign = northFirst ? -1 : 1;
   const sample = makeGroundHSampler(terrain);
-  const runs = profiles(roads, (x, y) => sample(x, sign * y));
+  const runs = profiles(roads, (x, y) => sample(x, sign * y), ceilingAt);
   const nearest = new Float32Array(source.length).fill(Infinity);
 
   for (const { path, width } of runs) {

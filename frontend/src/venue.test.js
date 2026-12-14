@@ -64,8 +64,9 @@ for (const [scene, build] of Object.entries({
     if (scene !== 'island') {
       sim.set_terrain_from_json(JSON.stringify(scene === 'alder' ? example.world.terrain : venueTerrain(scene)));
     }
+    const layout = build(sim.get_terrain(), sim);
+    if (layout.roadTerrain) sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
     const terrain = sim.get_terrain();
-    const layout = build(terrain, sim);
     const obstacles = layout.colliders.map(obstacle);
     sim.set_world_colliders(JSON.stringify(layout.colliders));
     const courses = BUNDLED_CHALLENGES.filter(c => (c.scene ?? 'island') === scene).map(c => c.course);

@@ -432,7 +432,7 @@ async function boot() {
   // across contact-sheet runs.
   renderer.setSunDate(new Date(2026, 5, 21, 13, 30, 0));
 
-  const layout = buildWorldLayout(sim.get_terrain());
+  const layout = buildWorldLayout(sim.get_terrain(), sim);
   sim.set_terrain_from_json(JSON.stringify(layout.roadTerrain));
   renderer.addTerrain(sim.get_terrain());
   renderer.scene.add(layout.group);
