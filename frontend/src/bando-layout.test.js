@@ -33,8 +33,9 @@ vi.mock('three', () => {
 
   // Geometry stub: constructable, has the attributes/methods bando needs
   class FakeGeometry {
-    constructor() {
+    constructor(width, height, depth) {
       this.index = null;
+      this.parameters = { width, height, depth };
       // Provide a position attribute with 24 vertices (enough for any geometry)
       this.attributes = { position: new FakeBufferAttribute(24) };
     }
@@ -375,6 +376,34 @@ describe('createWarehouseShell', () => {
         expect(c.half.every(h => h >= 0)).toBe(true);
       }
     }
+  });
+
+  it('splits end-wall cladding strips and soot decals around both doorway openings', () => {
+    const w = 40, d = 60, wallH = 8;
+    const { group } = createWarehouseShell(42, { w, d, wallH, roofH: 0 });
+    const frontOpenW = w * 0.5;
+    const frontOpenH = wallH;
+    const backOpenW = w * 0.3;
+    const backOpenH = wallH * 0.7;
+
+    const overlapsDoor = (m, doorZ, openW, openH) => {
+      const p = m.geometry?.parameters;
+      if (!p || typeof p.width !== 'number' || typeof p.height !== 'number' || typeof p.depth !== 'number') return false;
+      // Only consider thin end-wall meshes located on/near the doorway plane.
+      if (Math.abs(m.position.z - doorZ) > 0.35 || p.depth > 0.6) return false;
+      const xMin = m.position.x - p.width / 2;
+      const xMax = m.position.x + p.width / 2;
+      const yMin = m.position.y - p.height / 2;
+      const yMax = m.position.y + p.height / 2;
+      const inX = xMax > -openW / 2 + 0.01 && xMin < openW / 2 - 0.01;
+      const inY = yMin < openH - 0.01 && yMax > 0.01;
+      return inX && inY;
+    };
+
+    const frontBlockers = group.children.filter(m => overlapsDoor(m, -d / 2, frontOpenW, frontOpenH));
+    const backBlockers = group.children.filter(m => overlapsDoor(m, +d / 2, backOpenW, backOpenH));
+    expect(frontBlockers).toEqual([]);
+    expect(backBlockers).toEqual([]);
   });
 });
 

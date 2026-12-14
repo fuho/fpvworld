@@ -15,9 +15,9 @@ export const LS_KEY_GATE_COLLISION = 'fpvsim.gateCollisionMode';
 export const GATE_COLLISION_MODES = ['auto', 'virtual', 'physical'];
 
 export const GATE_COLLISION_OPTIONS = [
-  { id: 'auto',     label: 'Auto (Virtual on Beginner, Solid on Intermediate+)' },
-  { id: 'virtual',  label: 'Virtual (Pass-through on all courses)' },
-  { id: 'physical', label: 'Physical (Solid frame collisions on all courses)' },
+  { id: 'auto',     label: 'Auto — Virtual (Beginner), Solid (Int+)' },
+  { id: 'virtual',  label: 'Virtual — Pass-through on all courses' },
+  { id: 'physical', label: 'Physical — Solid frames on all courses' },
 ];
 
 function getStorage(storage) {

@@ -13,7 +13,8 @@
 // training.js is already in the main bundle (statically imported by flight-actions.js
 // and main.js), so a direct import here is safe — no circular dependency.
 import { startTraining } from './training.js';
-import { detectInputMode } from './input.js';
+import { detectInputMode, getDetectedGamepadName } from './input.js';
+import { isWindowOpen } from './window-chrome.js';
 
 // Pure helpers live in tutorial-logic.js (no DOM, no Three.js). Imported for
 // local use and re-exported so existing importers that go through tutorial.js
@@ -150,10 +151,23 @@ export function toggleTutorial() {
 // into the tutorial: the pilot can choose "Free Flight" (dismiss → fly) or
 // "Learn to Fly" (→ start the hover drill). The tutorial slide-show is still
 // reachable via the Help menu at any time.
-export function maybeShowFirstRun() {
-  if (hasSeenTutorial()) return false;
-  _showLandingCard(detectInputMode());
+//
+// Suppressed/deferred (without marking seen) when another modal (such as the
+// Course Picker requested via ?courses=1) is already open or requested.
+export function maybeShowFirstRun({ suppress = false } = {}) {
+  if (suppress || hasSeenTutorial()) return false;
+  if (isWindowOpen('course-picker-panel')) return false;
+  try {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').has('courses')) {
+      return false;
+    }
+  } catch { /* ignore */ }
+  _showLandingCard(detectInputMode(), getDetectedGamepadName());
   return true;
+}
+
+export function closeLandingCard() {
+  _closeLandingCard();
 }
 
 // ---------------------------------------------------------------------------
@@ -162,14 +176,16 @@ export function maybeShowFirstRun() {
 
 let _landingEl = null;
 
-function _showLandingCard(inputMode = 'keyboard') {
+function _showLandingCard(inputMode = 'keyboard', radioName = null) {
   _injectLandingStyles();
   const el = document.createElement('div');
   el.id = 'landing-card-overlay';
   const isKeyboard = inputMode !== 'gamepad';
   const subText = isKeyboard
     ? 'No radio needed — keyboard controls work out of the box!'
-    : 'Radio detected — how do you want to start?';
+    : (radioName
+      ? `Radio detected (${escapeHtml(radioName)}) — how do you want to start?`
+      : 'Radio detected — how do you want to start?');
   const keyboardHint = isKeyboard
     ? `<div class="lc-keyboard-hint">
         <kbd class="lc-kbd">W/S</kbd> throttle &nbsp;·&nbsp;
@@ -177,7 +193,10 @@ function _showLandingCard(inputMode = 'keyboard') {
         <kbd class="lc-kbd">A/D</kbd> yaw &nbsp;·&nbsp;
         <kbd class="lc-kbd">Space</kbd> arm
       </div>`
-    : '';
+    : `<div class="lc-keyboard-hint">
+        Keyboard also works anytime:
+        <kbd class="lc-kbd">W/S</kbd> throttle · <kbd class="lc-kbd">Arrows</kbd> pitch/roll · <kbd class="lc-kbd">Space</kbd> arm
+      </div>`;
   el.innerHTML = `
     <div class="lc-card" role="dialog" aria-modal="true" aria-label="Welcome">
       <div class="lc-logo">FPV SIM</div>

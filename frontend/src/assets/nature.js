@@ -217,14 +217,25 @@ export function createTree(seed = 1, { height = null, pine = false } = {}) {
 
 // --- 5. rock cluster ---------------------------------------------------------
 
-export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null } = {}) {
+export function createRocks(seed = 1, {
+  count = 4, maxR = 0.9, groundAt = null, moss = true, palette = 'temperate',
+} = {}) {
   const rng = makeRng(seed);
   const gAt = groundAt ?? (() => 0);
   const group = new THREE.Group();
   const colliders = [];
 
-  // Size variation categories — small pebbles + large boulders for drama
-  const sizeCategories = [0.25, 0.45, 0.75, 1.0, 1.4];
+  const rockPalette = palette === 'desert'
+    ? [
+      0xa66341, 0x9c5b3b, 0xb26d48,  // red-ochre sandstone
+      0x8e5236, 0xba7c55, 0x966044,  // warm canyon clay
+      0x844e34, 0xad704c, 0x9e6748,  // sun-baked terracotta
+    ]
+    : [
+      0x7a8a70, 0x7e8d74, 0x768670,  // mossy green-grey variants
+      0x9a9080, 0x9e9482, 0x988c78,  // warm tan variants
+      0x8d8a83, 0x8a8880, 0x909088,  // neutral grey variants
+    ];
 
   for (let i = 0; i < count; i++) {
     // Biased toward varied sizes — favour at least one large rock
@@ -257,12 +268,7 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
     const z = range(rng, -1, 1) * maxR * spread;
     const g = gAt(x, -z);
 
-    // Per-rock colour variation — mossy vs bare vs wet — pick from a palette
-    const rockPalette = [
-      0x7a8a70, 0x7e8d74, 0x768670,  // mossy green-grey variants
-      0x9a9080, 0x9e9482, 0x988c78,  // warm tan variants
-      0x8d8a83, 0x8a8880, 0x909088,  // neutral grey variants
-    ];
+    // Per-rock colour variation from the selected biome palette
     const rockColor = rockPalette[Math.floor(rng() * rockPalette.length)];
     const rockMat = new THREE.MeshLambertMaterial({
       color: rockColor,
@@ -275,8 +281,8 @@ export function createRocks(seed = 1, { count = 4, maxR = 0.9, groundAt = null }
     rock.rotation.z = range(rng, -0.1, 0.1);
     group.add(rock);
 
-    // Moss patches on top of larger rocks — thin ellipsoid cap for organic feel
-    if (r > maxR * 0.55 && rng() > 0.45) {
+    // Moss patches on top of larger rocks — omitted in arid/desert biomes
+    if (moss && r > maxR * 0.55 && rng() > 0.45) {
       const mossPalette = [0x4a7030, 0x3d6028, 0x527838, 0x456830];
       const mossColor = mossPalette[Math.floor(rng() * mossPalette.length)];
       const mossMat = new THREE.MeshLambertMaterial({ color: mossColor });

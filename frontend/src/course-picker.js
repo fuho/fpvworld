@@ -136,12 +136,16 @@ const MODE_OPTIONS = [
  *                            "Start" button.
  */
 export function showCoursePicker(onStart) {
+  // Never stack the Course Picker on top of the first-run landing card.
+  const landing = typeof document !== 'undefined' ? document.getElementById('landing-card-overlay') : null;
+  if (landing && landing.parentNode) landing.parentNode.removeChild(landing);
+
   if (!panelEl) _buildPanel();
 
   registerWindow(panelEl, {
     id: PANEL_ID,
     title: 'Select Course',
-    defaultSize: { width: 300 },
+    defaultSize: { width: 396 },
     // NOTE: do NOT set onClose: hideCoursePicker here. window-chrome's setOpen
     // fires onClose when the window closes, and hideCoursePicker calls
     // closeWindow → setOpen(false) → onClose → … infinite recursion
@@ -176,17 +180,19 @@ function _buildPanel() {
     top: '50%',
     left: '50%',
     transform: 'translate(-50%, -50%)',
-    width: '316px',
+    width: '396px',
     padding: '16px 18px',
-    background: 'rgba(16, 20, 28, 0.94)',
+    background: 'rgba(16, 20, 28, 0.96)',
     backdropFilter: 'blur(12px)',
-    border: '1px solid rgba(148, 163, 184, 0.20)',
+    border: '1px solid rgba(148, 163, 184, 0.22)',
     borderRadius: '12px',
-    boxShadow: '0 12px 36px rgba(0, 0, 0, 0.5)',
-    font: '12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+    boxShadow: '0 14px 40px rgba(0, 0, 0, 0.55)',
+    font: '12px var(--ui-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)',
     color: '#e2e8f0',
     zIndex: '8000',
     pointerEvents: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
   });
   const overlay = document.getElementById('ui-overlay') || document.body;
   overlay.appendChild(panelEl);
@@ -196,16 +202,16 @@ function _buildPanel() {
 function _rulesetHTML() {
   const s = (v) => v === activeRuleset ? ' checked' : '';
   return `
-    <div style="margin-bottom:12px">
-      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">MISSED GATE RULE</div>
+    <div style="margin-bottom:10px">
+      <div style="color:#94a3b8;font-size:10.5px;letter-spacing:0.1em;margin-bottom:4px">MISSED GATE RULE</div>
       <label style="display:block;padding:2px 0;cursor:pointer">
         <input type="radio" name="cp-ruleset" value="${RaceRuleset.STRICT}"${s(RaceRuleset.STRICT)}
-          style="accent-color:#00e0ff;margin-right:6px">
+          style="accent-color:#5eead4;margin-right:6px">
         Strict — backtrack to clear missed gates
       </label>
       <label style="display:block;padding:2px 0;cursor:pointer">
         <input type="radio" name="cp-ruleset" value="${RaceRuleset.PLUS_5S}"${s(RaceRuleset.PLUS_5S)}
-          style="accent-color:#00e0ff;margin-right:6px">
+          style="accent-color:#5eead4;margin-right:6px">
         +5s per missed gate (MultiGP style)
       </label>
     </div>
@@ -225,9 +231,9 @@ function _specClassHTML() {
     `<option value="${c}"${c === _selectedSpecClass ? ' selected' : ''}>${c === 'All' ? 'All classes' : c}</option>`
   ).join('');
   return `
-    <div style="margin-bottom:12px">
-      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">SPEC CLASS (leaderboard filter)</div>
-      <select id="cp-spec-class" style="width:100%;background:#101030;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:4px;padding:4px 6px;font:inherit">
+    <div style="margin-bottom:10px">
+      <div style="color:#94a3b8;font-size:10.5px;letter-spacing:0.1em;margin-bottom:4px">SPEC CLASS (leaderboard filter)</div>
+      <select id="cp-spec-class" style="width:100%">
         ${options}
       </select>
     </div>
@@ -241,9 +247,9 @@ function _gateCollisionHTML() {
     `<option value="${o.id}"${o.id === current ? ' selected' : ''}>${o.label}</option>`
   ).join('');
   return `
-    <div style="margin-bottom:12px">
-      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">GATE FRAMES (virtual vs solid)</div>
-      <select id="cp-gate-collision" style="width:100%;background:#101030;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:4px;padding:4px 6px;font:inherit">
+    <div style="margin-bottom:10px">
+      <div style="color:#94a3b8;font-size:10.5px;letter-spacing:0.1em;margin-bottom:4px">GATE FRAMES (virtual vs solid)</div>
+      <select id="cp-gate-collision" style="width:100%">
         ${options}
       </select>
     </div>
@@ -388,21 +394,21 @@ function _renderChallenges(onStart, tabBarHTML) {
   }).join('');
 
   panelEl.innerHTML = `
-    <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
+    <div style="font-weight:600;font-size:13px;margin-bottom:10px;letter-spacing:0.1em;color:#f1f5f9">
       SELECT COURSE · ${scene.toUpperCase()}
     </div>
     ${tabBarHTML}
-    <div style="display:flex;gap:12px;margin:6px 0 12px">
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:4px 0 10px">
       ${['island', 'bando', 'canyon'].filter(id => id !== scene).map(id =>
-        `<a style="color:#8edfff" href="?scene=${id}&amp;courses=1">Switch to ${id}</a>`).join('')}
+        `<a style="color:#5eead4;text-decoration:none;font-size:11.5px" href="?scene=${id}&amp;courses=1">Switch to ${id}</a>`).join('')}
     </div>
     ${_rulesetHTML()}
     ${_specClassHTML()}
     ${_gateCollisionHTML()}
-    <div style="max-height:50vh;overflow-y:auto">
+    <div id="cp-challenge-list" style="max-height:42vh;overflow-y:auto;padding-right:6px;padding-bottom:10px;border-top:1px solid rgba(148,163,184,0.16);border-bottom:1px solid rgba(148,163,184,0.16)">
       ${challengeItems}
     </div>
-    <div style="margin-top:8px">
+    <div style="margin-top:10px;display:flex;justify-content:flex-end">
       <button id="cp-cancel">Close</button>
     </div>
   `;
@@ -608,14 +614,15 @@ function _renderEmpty(tabBarHTML, onStart) {
   // to fire _render twice and double-invoke loadLeaderboard/loadCourses.
 }
 
-/** Apply shared input/button/select styles (matches gate-editor.js look). */
+/** Apply shared input/button/select styles (aligned with app-chrome.css). */
 function _styleInputs(root) {
   for (const b of root.querySelectorAll('button')) {
+    const isTabActive = b.style.borderColor && b.style.color;
     Object.assign(b.style, {
-      background: '#22224a',
-      color: '#cfe3ff',
-      border: '1px solid #3a3a6a',
-      borderRadius: '4px',
+      background: isTabActive ? 'rgba(94, 234, 212, 0.14)' : 'rgba(28, 35, 48, 0.92)',
+      color: isTabActive ? '#5eead4' : '#e2e8f0',
+      border: isTabActive ? '1px solid rgba(94, 234, 212, 0.48)' : '1px solid rgba(148, 163, 184, 0.24)',
+      borderRadius: '6px',
       margin: '2px 0',
       padding: '5px 12px',
       cursor: 'pointer',
@@ -624,12 +631,16 @@ function _styleInputs(root) {
   }
   for (const el of root.querySelectorAll('input[type="text"], select')) {
     Object.assign(el.style, {
-      background: '#101030',
-      color: '#cfe3ff',
-      border: '1px solid #3a3a6a',
-      borderRadius: '4px',
-      padding: '4px 6px',
+      background: 'rgba(15, 23, 36, 0.94)',
+      color: '#e2e8f0',
+      border: '1px solid rgba(148, 163, 184, 0.28)',
+      borderRadius: '6px',
+      padding: '5px 26px 5px 8px',
       font: 'inherit',
+      textOverflow: 'ellipsis',
+      overflow: 'hidden',
+      whiteSpace: 'nowrap',
+      boxSizing: 'border-box',
     });
   }
 }

@@ -355,15 +355,38 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   }
 
   // ------ wall cladding seam strips — proud exterior bands (no Z-fighting) ------
+  // Split around the front/back doorway openings so strips never cut across a
+  // fly-through aperture; bands above the back lintel span the full width.
   const cladMat = new THREE.MeshLambertMaterial({ color: 0x8a8882, flatShading: true });
   const cladBands = 2;
+  const bandH = 0.12;
+  const endDoors = [
+    { zs: -1, openW: frontOpenW, openH: frontOpenH },
+    { zs:  1, openW: backOpenW,  openH: backOpenH },
+  ];
   for (let cb = 0; cb < cladBands; cb++) {
     const cy = wallH * ((cb + 1) / (cladBands + 1));
-    for (const zs of [-1, 1]) {
-      group.add(mesh(
-        new THREE.BoxGeometry(w - 0.04, 0.12, 0.03),
-        cladMat, 0, cy, zs * (d / 2 + t / 2 + 0.015),
-      ));
+    for (const { zs, openW, openH } of endDoors) {
+      const zPos = zs * (d / 2 + t / 2 + 0.015);
+      if (cy - bandH / 2 >= openH) {
+        group.add(mesh(
+          new THREE.BoxGeometry(w - 0.04, bandH, 0.03),
+          cladMat, 0, cy, zPos,
+        ));
+      } else {
+        const segW = (w - openW) / 2 - 0.02;
+        if (segW > 0.05) {
+          const cx = openW / 2 + segW / 2;
+          group.add(mesh(
+            new THREE.BoxGeometry(segW, bandH, 0.03),
+            cladMat, -cx, cy, zPos,
+          ));
+          group.add(mesh(
+            new THREE.BoxGeometry(segW, bandH, 0.03),
+            cladMat, +cx, cy, zPos,
+          ));
+        }
+      }
     }
   }
 
@@ -391,14 +414,25 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   }
 
   // ------ soot scorch & grime washes near the door openings --------------
-  // Smoke staining above the front/back fly-throughs reads as bando fire damage.
-  for (const zs of [-1, 1]) {
+  // Smoke staining on solid piers / lintel around the front/back fly-throughs.
+  for (const { zs, openW, openH } of endDoors) {
     const grimeBlobs = 2 + Math.floor(rng() * 3);
     for (let gb = 0; gb < grimeBlobs; gb++) {
-      const gx = range(rng, -w * 0.4, w * 0.4);
+      let gx = range(rng, -w * 0.4, w * 0.4);
       const gy = range(rng, wallH * 0.4, wallH * 0.95);
       const gw = range(rng, 1.0, 3.0);
       const gh = range(rng, 0.8, 2.2);
+      // Keep soot decals off the open doorway void so none float in mid-air.
+      if (gy - gh / 2 < openH && Math.abs(gx) - gw / 2 < openW / 2) {
+        const side = gx < 0 ? -1 : 1;
+        const maxPier = w / 2 - gw / 2 - 0.1;
+        const minPier = openW / 2 + gw / 2 + 0.1;
+        if (minPier <= maxPier) {
+          gx = side * Math.min(maxPier, Math.max(minPier, Math.abs(gx)));
+        } else {
+          continue;
+        }
+      }
       group.add(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
         gb % 2 === 0 ? matSoot : matGrime,
         gx, gy, zs * (d / 2 - t / 2 - 0.012)));

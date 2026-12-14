@@ -15,6 +15,7 @@ import { onUiRefresh } from './ui-bus.js';
 import { getDrillSequenceStatus } from './training.js';
 import { loadProfile } from './player-profile.js';
 import { getCampaignStatus, loadCampaignData } from './campaign.js';
+import { getWeatherPresetName } from './weather.js';
 
 // action -> first keyboard code that fires it (for the key hint shown per item).
 const ACTION_KEY = {};
@@ -255,6 +256,44 @@ function closeAll() {
   document.querySelectorAll('#menu-bar .menu-group.active').forEach((b) => b.classList.remove('active'));
 }
 
+// Quick solar time-of-day presets for one-click cycling on the top bar.
+const QUICK_SUN_PRESETS = [
+  { label: 'Afternoon', utcHour: 15.5 },
+  { label: 'Golden',    utcHour: 19.6 },
+  { label: 'Night',     utcHour: 2.0 },
+  { label: 'Dawn',      utcHour: 7.9 },
+  { label: 'Morning',   utcHour: 10.5 },
+  { label: 'Noon',      utcHour: 13.7 },
+];
+let _quickSunIdx = 0;
+
+function cycleQuickSun() {
+  _quickSunIdx = (_quickSunIdx + 1) % QUICK_SUN_PRESETS.length;
+  const preset = QUICK_SUN_PRESETS[_quickSunIdx];
+  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  if (r && typeof r.setSunDate === 'function') {
+    const base = r.getSunDate?.() ?? new Date();
+    const d = new Date(base);
+    d.setUTCHours(Math.floor(preset.utcHour), Math.round((preset.utcHour % 1) * 60), 0, 0);
+    r.setSunDate(d);
+  }
+  return preset.label;
+}
+
+function sunLabelFromRenderer() {
+  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  const d = r?.getSunDate?.();
+  if (!d) return QUICK_SUN_PRESETS[_quickSunIdx].label;
+  const h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  let best = QUICK_SUN_PRESETS[0];
+  let bestDiff = Infinity;
+  for (const p of QUICK_SUN_PRESETS) {
+    const diff = Math.min(Math.abs(h - p.utcHour), 24 - Math.abs(h - p.utcHour));
+    if (diff < bestDiff) { bestDiff = diff; best = p; }
+  }
+  return best.label;
+}
+
 // Build the bar and attach it to <body>. Idempotent (HMR-safe).
 export function initMenuBar() {
   if (document.getElementById('menu-bar')) return;
@@ -303,7 +342,7 @@ export function initMenuBar() {
         // document-level closeAll listener from firing, so we call it explicitly).
         closeAll();
         // The effect lands on the next frame; refresh the ✓ shortly after.
-        setTimeout(() => refreshChecks(dropdown), 80);
+        setTimeout(() => { refreshChecks(dropdown); refreshQuickPills(); }, 80);
       });
       dropdown.appendChild(row);
     }
@@ -329,15 +368,66 @@ export function initMenuBar() {
     bar.appendChild(dropdown);
   }
 
+  // Right-aligned quick pills: 1-click access to FPV video link, time-of-day, and weather.
+  const quick = document.createElement('div');
+  quick.id = 'menu-quick-controls';
+
+  const makePill = (id, title, onClick) => {
+    const b = document.createElement('button');
+    b.id = id;
+    b.className = 'menu-quick-pill';
+    b.title = title;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeAll();
+      onClick();
+      setTimeout(refreshQuickPills, 60);
+    });
+    quick.appendChild(b);
+    return b;
+  };
+
+  const pillLink = makePill(
+    'quick-fpv-link',
+    'Cycle FPV video link mode (X): Off / Digital / Analog',
+    () => triggerAction('cycleFpvFilter'),
+  );
+  const pillSun = makePill(
+    'quick-sun-preset',
+    'Cycle time of day preset (Afternoon / Golden / Night / Dawn / Morning / Noon)',
+    () => { cycleQuickSun(); },
+  );
+  const pillWeather = makePill(
+    'quick-weather-preset',
+    'Cycle weather preset (Clear / Hazy / Overcast / Light Rain / Storm / Sea Fog)',
+    () => triggerAction('cycleWeather'),
+  );
+
+  function refreshQuickPills() {
+    const mode = window.fpvRenderer?.getFpvFilterMode?.() || 'none';
+    const linkLabel = mode === 'none' ? 'Clean' : mode[0].toUpperCase() + mode.slice(1);
+    pillLink.textContent = `VTX: ${linkLabel}`;
+    pillLink.classList.toggle('active', mode !== 'none');
+
+    pillSun.textContent = `Sun: ${sunLabelFromRenderer()}`;
+    const wx = getWeatherPresetName();
+    pillWeather.textContent = `Wx: ${wx}`;
+    pillWeather.classList.toggle('active', wx !== 'Clear');
+  }
+
   bar.appendChild(inner);
+  bar.appendChild(quick);
   document.body.appendChild(bar);
+  refreshQuickPills();
+  setTimeout(refreshQuickPills, 400);
   document.addEventListener('click', closeAll);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
 
-  // Keep an open dropdown's checkmarks live when state is toggled from a hotkey
-  // or TX switch (not just a click on the row itself).
+  // Keep an open dropdown's checkmarks and quick pills live when state is toggled
+  // from a hotkey or TX switch (not just a click on the row itself).
   onUiRefresh(() => {
     const open = document.querySelector('#menu-bar .menu-dropdown.open');
     if (open) refreshChecks(open);
+    refreshQuickPills();
   });
 }

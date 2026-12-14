@@ -59,7 +59,7 @@ export function canyonObjects(terrain) {
   ];
   for (const { px, py, seed, count, maxR } of rocks) {
     const x = canyonAxis(py) + Math.sign(px) * 13;
-    put('rocks', seed, { count, maxR }, x, py);
+    put('rocks', seed, { count, maxR, moss: false, palette: 'desert' }, x, py);
   }
 
   // A second line of firs marks the cliff rims and silhouettes the bends.
@@ -90,8 +90,9 @@ export function canyonObjects(terrain) {
   // Rim landmarks framing the canyon skyline for long-range orientation & dives
   put('antenna_tower', 3200, { height: 22 }, canyonAxis(-62) - 24, -62, 0.3);
   put('water_tower', 3201, { height: 14, tankR: 2.8 }, canyonAxis(64) + 24, 64, 0);
-  put('excavator', 3202, {}, canyonAxis(-22) - 18, -22, 0.8);
-  put('car', 3203, {}, canyonAxis(46) + 18, 46, -0.4);
+  // Park heavy equipment & service car on flat canyon-floor turnouts (slope < 4 deg)
+  put('excavator', 3202, {}, canyonAxis(-20) - 5.5, -20, 0.7);
+  put('car', 3203, {}, canyonAxis(66) - 6.2, 66, -0.2);
 
   return objects;
 }

@@ -470,6 +470,13 @@ export function getWeatherWindSpeed() {
   return state.windSpeed;
 }
 
+/// Human-readable name of the active weather preset (or 'Custom').
+export function getWeatherPresetName() {
+  return state.presetIndex >= 0 && PRESETS[state.presetIndex]
+    ? PRESETS[state.presetIndex].name
+    : 'Custom';
+}
+
 // Step to the next preset (I key or a mapped TX switch).  Returns its name so
 // the caller can flash a banner.
 export function cycleWeather() {

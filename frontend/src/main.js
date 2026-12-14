@@ -989,8 +989,9 @@ async function main() {
   if (loadingEl) loadingEl.style.display = 'none';
 
   // First-ever visit: pop the onboarding guide once (localStorage flag); later
-  // visits stay quiet (reopen via the 'tutorial' role / TX switch).
-  maybeShowFirstRun();
+  // visits stay quiet (reopen via the 'tutorial' role / TX switch). Defer if
+  // the course picker was explicitly requested via ?courses=1 so modals never stack.
+  maybeShowFirstRun({ suppress: query.has('courses') });
 
   // --- Restore previously-open tool panels ----------------------------------
   // Each toggle panel saves its open/closed state via persistOpen: true. Panels

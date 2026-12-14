@@ -89,6 +89,38 @@
 .mi-check { color: var(--ui-accent); text-align: center; font-weight: 600; }
 .mi-key { color: var(--ui-text-muted); font-family: var(--ui-font-mono); font-size: 10.5px; }
 .mi-value { color: var(--ui-sky); font-size: 10.5px; text-align: right; white-space: nowrap; }
+#menu-quick-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+.menu-quick-pill {
+  background: rgba(28, 35, 48, 0.78);
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  color: var(--ui-text-muted);
+  font-family: var(--ui-font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  height: 19px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.menu-quick-pill:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  border-color: var(--ui-border-strong);
+}
+.menu-quick-pill.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  border-color: var(--ui-border-strong);
+}
 body.hud-hidden #menu-bar { display: none; }
 /* --- Window chrome (window-chrome.js wraps panels + HUD windows) --------- */
 #window-layer {

@@ -95,6 +95,27 @@ describe('detectInputMode', () => {
       writable: true,
     });
   });
+
+  it('returns "keyboard" for phantom HID stubs with empty id or < 2 axes', () => {
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        getGamepads: () => [
+          { connected: true, id: '', axes: [0, 0, 0, 0] },
+          { connected: true, id: 'phantom-hid', axes: [] },
+          { connected: false, id: 'Radiomaster Pocket', axes: [0, 0, 0, 0] },
+        ],
+      },
+      configurable: true,
+      writable: true,
+    });
+    expect(detectInputMode()).toBe('keyboard');
+    Object.defineProperty(globalThis, 'navigator', {
+      value: origNav,
+      configurable: true,
+      writable: true,
+    });
+  });
 });
 
 // A chainable element stub rich enough for the controller-panel / window-chrome

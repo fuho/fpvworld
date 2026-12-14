@@ -65,22 +65,44 @@ export const KEY_MAP = {
 };
 
 /**
- * Detect the current input mode. Returns 'gamepad' if any gamepad is currently
- * connected and reporting, 'keyboard' otherwise.
+ * Return the first genuinely connected gamepad (non-empty id, connected === true,
+ * and at least 2 axes when axes metadata is present), or null if none.
+ */
+function findConnectedGamepad() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
+      const gpads = navigator.getGamepads();
+      for (const gp of gpads) {
+        if (!gp || gp.connected !== true) continue;
+        const id = typeof gp.id === 'string' ? gp.id.trim() : '';
+        if (!id) continue;
+        // Ignore phantom/non-controller HID stubs with < 2 axes when axes is exposed.
+        if (gp.axes !== undefined && gp.axes.length < 2) continue;
+        return gp;
+      }
+    }
+  } catch (_) { /* API unavailable */ }
+  return null;
+}
+
+/**
+ * Detect the current input mode. Returns 'gamepad' if a real gamepad/radio is
+ * currently connected and reporting, 'keyboard' otherwise.
  * Safe to call from any context — falls back gracefully if the Gamepad API
  * is unavailable (test environment, older browser).
  * Not in the hot readInput path.
  */
 export function detectInputMode() {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
-      const gpads = navigator.getGamepads();
-      for (const gp of gpads) {
-        if (gp && gp.connected) return 'gamepad';
-      }
-    }
-  } catch (_) { /* API unavailable */ }
-  return 'keyboard';
+  return findConnectedGamepad() ? 'gamepad' : 'keyboard';
+}
+
+/**
+ * Return a short human-readable name for the connected radio/gamepad, or null.
+ */
+export function getDetectedGamepadName() {
+  const gp = findConnectedGamepad();
+  if (!gp) return null;
+  return gp.id.replace(/\s*\(Vendor:.*$/i, '').trim() || gp.id.trim();
 }
 
 // Actions injected by the menu bar / UI (not the keyboard). Merged into the

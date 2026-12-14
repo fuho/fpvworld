@@ -166,6 +166,20 @@ describe('createRocks', () => {
       }
     });
   });
+
+  it('supports desert palette without green moss caps', () => {
+    const { group, colliders } = createRocks(1000, { count: 6, maxR: 2.5, moss: false, palette: 'desert' });
+    expect(colliders).toHaveLength(6);
+    const meshes = [];
+    group.traverse((obj) => { if (obj.isMesh) meshes.push(obj); });
+    for (const m of meshes) {
+      // No hemisphere moss SphereGeometries and no green-dominant materials
+      expect(m.geometry.type).not.toBe('SphereGeometry');
+      const { r, g, b } = m.material.color;
+      expect(r).toBeGreaterThan(g);
+      expect(r).toBeGreaterThan(b);
+    }
+  });
 });
 
 // --- createHayBales ----------------------------------------------------------
