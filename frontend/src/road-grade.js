@@ -49,14 +49,17 @@ function profiles(roads, ground) {
   // Propagate bridge constraints separately so a deck never gets averaged down.
   for (const p of nodes) p.lo = p.hi = p.z;
   function relax(a, b, d) {
+    // Bridge approaches can run beside a lane for several metres. For
+    // fixed deck heights use actual distance even across those links.
+    const span = a.path === b.path ? d : Math.hypot(a.x - b.x, a.y - b.y) * MAX_GRADE;
     if (b.lo <= a.lo + d && b.hi >= a.hi - d && b.low <= a.low + d &&
-        b.high >= a.high - d && b.min >= a.min - d && b.max <= a.max + d) return false;
+        b.high >= a.high - d && b.min >= a.min - span && b.max <= a.max + span) return false;
     b.lo = Math.min(b.lo, a.lo + d);
     b.hi = Math.max(b.hi, a.hi - d);
     b.low = Math.min(b.low, a.low + d);
     b.high = Math.max(b.high, a.high - d);
-    b.min = Math.max(b.min, a.min - d);
-    b.max = Math.min(b.max, a.max + d);
+    b.min = Math.max(b.min, a.min - span);
+    b.max = Math.min(b.max, a.max + span);
     return true;
   }
   let changed = true;

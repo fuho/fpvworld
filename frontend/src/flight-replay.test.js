@@ -347,6 +347,7 @@ describe('island shoreline and settlement placement invariants', () => {
     expect(bridges.length).toBeGreaterThan(0);
     const wet = [];
     let maxTurn = 0;
+    const crossfalls = [];
     for (const road of roads) {
       expect(road.blocked, JSON.stringify(road.hubs)).toBeFalsy();
       const { dryRuns, width } = road;
@@ -356,11 +357,18 @@ describe('island shoreline and settlement placement invariants', () => {
         expect(dryRuns[i + 1][0]).toEqual(b.exit);
         expect(b.zBase + b.deckH + 0.4).toBeCloseTo(b.deckTop);
         expect(b.deckTop - b.waterZ).toBeGreaterThan(1.4);
+        // The last grid cell may include water. One section inland the
+        // physical road must already support the bridge approach.
+        for (const pt of [dryRuns[i].at(-2), dryRuns[i + 1][1]]) {
+          expect(Math.abs(sim.sample_height(...pt) + 0.07 - b.deckTop)).toBeLessThan(0.35);
+        }
       }
       for (const run of dryRuns) {
         let previous;
         for (const [i, [x, y]] of run.entries()) {
           const [tx, ty] = riverTangentAt(run, i);
+          const edge = d => sim.sample_height(x - ty * d, y + tx * d);
+          crossfalls.push(Math.abs(edge(width / 2) - edge(-width / 2)) / width);
           for (const offset of [-width / 2 - 1.2, -width / 2, 0, width / 2, width / 2 + 1.2]) {
             if (!water.isDry(x - ty * offset, y + tx * offset)) wet.push([x, y, offset]);
           }
@@ -372,6 +380,9 @@ describe('island shoreline and settlement placement invariants', () => {
       }
     }
     expect(wet).toEqual([]);
+    crossfalls.sort((a, b) => a - b);
+    expect(crossfalls[Math.floor(crossfalls.length * 0.95)]).toBeLessThan(0.02);
+    expect(crossfalls.filter(v => v > 0.1).length).toBeLessThan(6);
     expect(maxTurn * 180 / Math.PI).toBeLessThan(12);
     expect(villages).toHaveLength(16);
     for (const { hub, houses, heading, length } of villages) {
