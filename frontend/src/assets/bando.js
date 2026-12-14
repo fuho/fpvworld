@@ -364,27 +364,28 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
     { zs: -1, openW: frontOpenW, openH: frontOpenH },
     { zs:  1, openW: backOpenW,  openH: backOpenH },
   ];
+  const noShadow = (m) => { m.castShadow = false; (m.userData ||= {}).noCastShadow = true; return m; };
   for (let cb = 0; cb < cladBands; cb++) {
     const cy = wallH * ((cb + 1) / (cladBands + 1));
     for (const { zs, openW, openH } of endDoors) {
       const zPos = zs * (d / 2 + t / 2 + 0.015);
       if (cy - bandH / 2 >= openH) {
-        group.add(mesh(
+        group.add(noShadow(mesh(
           new THREE.BoxGeometry(w - 0.04, bandH, 0.03),
           cladMat, 0, cy, zPos,
-        ));
+        )));
       } else {
         const segW = (w - openW) / 2 - 0.02;
         if (segW > 0.05) {
           const cx = openW / 2 + segW / 2;
-          group.add(mesh(
+          group.add(noShadow(mesh(
             new THREE.BoxGeometry(segW, bandH, 0.03),
             cladMat, -cx, cy, zPos,
-          ));
-          group.add(mesh(
+          )));
+          group.add(noShadow(mesh(
             new THREE.BoxGeometry(segW, bandH, 0.03),
             cladMat, +cx, cy, zPos,
-          ));
+          )));
         }
       }
     }
@@ -404,10 +405,10 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
     for (let s = 0; s < strokes; s++) {
       const sw = range(rng, 0.6, 2.2);
       const sh = range(rng, 0.4, 1.4);
-      const decal = mesh(new THREE.BoxGeometry(0.02, sh, sw), gm,
+      const decal = noShadow(mesh(new THREE.BoxGeometry(0.02, sh, sw), gm,
         tx - xs * (t / 2 + 0.012),
         ty + range(rng, -0.6, 0.6),
-        tz + range(rng, -0.8, 0.8));
+        tz + range(rng, -0.8, 0.8)));
       decal.rotation.x = range(rng, -0.25, 0.25);
       group.add(decal);
     }
@@ -433,9 +434,9 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
           continue;
         }
       }
-      group.add(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
+      group.add(noShadow(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
         gb % 2 === 0 ? matSoot : matGrime,
-        gx, gy, zs * (d / 2 - t / 2 - 0.012)));
+        gx, gy, zs * (d / 2 - t / 2 - 0.012))));
     }
   }
 
@@ -447,8 +448,8 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
     const mz = range(rng, -d / 2 + 1, d / 2 - 1);
     const mw = range(rng, 0.8, 2.5);
     const mh = range(rng, 0.4, 1.2);
-    group.add(mesh(new THREE.BoxGeometry(0.02, mh, mw), matMoss,
-      mx, range(rng, mh / 2, 1.6), mz));
+    group.add(noShadow(mesh(new THREE.BoxGeometry(0.02, mh, mw), matMoss,
+      mx, range(rng, mh / 2, 1.6), mz)));
   }
 
   return { group, colliders };
@@ -603,10 +604,42 @@ function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, sk
   for (let i = 1; i < ribCount; i++) {
     const rz2 = -d / 2 + i * ribStep;
     if (rz2 > rz - skipD / 2 - 0.2 && rz2 < rz + skipD / 2 + 0.2) continue;
-    group.add(mesh(
+    const rib = mesh(
       new THREE.BoxGeometry(w - t * 1.4, ribH, 0.14),
       matConcreteRoof, 0, wallH + t + ribH / 2 + 0.004, rz2,
-    ));
+    );
+    rib.castShadow = false;
+    (rib.userData ||= {}).noCastShadow = true;
+    group.add(rib);
+  }
+
+  // Raised skylight curb framing the 8×8 roof collapse hole (sits strictly outside
+  // the opening so the dive shaft remains 100% clear) + longitudinal ceiling purlins.
+  const curbT = 0.28, curbH = 0.42;
+  const curbY = wallH + t + curbH / 2 + 0.004;
+  group.add(mesh(new THREE.BoxGeometry(skipW + curbT * 2, curbH, curbT), matConcreteWall, rx, curbY, z2 - curbT / 2));
+  group.add(mesh(new THREE.BoxGeometry(skipW + curbT * 2, curbH, curbT), matConcreteWall, rx, curbY, z3 + curbT / 2));
+  group.add(mesh(new THREE.BoxGeometry(curbT, curbH, skipD), matConcreteWall, x2 - curbT / 2, curbY, rz));
+  group.add(mesh(new THREE.BoxGeometry(curbT, curbH, skipD), matConcreteWall, x3 + curbT / 2, curbY, rz));
+
+  // Longitudinal steel roof purlins tucked beneath the roof slab for interior depth
+  const purlinH = 0.22, purlinW = 0.16;
+  const purlinY = wallH - purlinH / 2 - 0.02;
+  for (const frac of [-0.34, -0.17, 0.17, 0.34]) {
+    const px = w * frac;
+    const crossesHole = px > x2 - 0.25 && px < x3 + 0.25;
+    if (!crossesHole) {
+      group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, d - t * 1.2), matGirder, px, purlinY, 0));
+    } else {
+      if (z2 > z1 + 0.4) {
+        const len = z2 - (z1 + t * 0.6);
+        group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, len), matGirder, px, purlinY, z1 + t * 0.6 + len / 2));
+      }
+      if (z4 > z3 + 0.4) {
+        const len = (z4 - t * 0.6) - z3;
+        group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, len), matGirder, px, purlinY, z3 + len / 2));
+      }
+    }
   }
 
   // Exposed rebar at the collapse hole edges — short bent stubs

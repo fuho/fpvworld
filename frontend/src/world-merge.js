@@ -27,7 +27,8 @@ export function mergeStaticMeshes(root, { cellSize = 0 } = {}) {
       const m = o.material;
       const spatial = cellSize > 0 && m.isMeshLambertMaterial &&
         !m.transparent && !m.map && !m.vertexColors && !m.polygonOffset &&
-        !m.flatShading && m.side === THREE.FrontSide && m.emissive.getHex() === 0;
+        m.side === THREE.FrontSide && m.emissive.getHex() === 0;
+      const noCast = o.userData?.noCastShadow === true;
       const world = o.matrixWorld?.elements;
       const tintKey = spatial
         ? `cell:${Math.floor(world[12] / cellSize)},${Math.floor(world[14] / cellSize)}`
@@ -38,7 +39,7 @@ export function mergeStaticMeshes(root, { cellSize = 0 } = {}) {
       const key = [m.type, tintKey, m.transparent, m.opacity, m.side, m.flatShading,
         m.map?.uuid, m.vertexColors, m.emissive?.getHexString?.(), m.emissiveIntensity,
         m.roughness, m.metalness, m.alphaTest, m.depthWrite, m.polygonOffset,
-        m.polygonOffsetFactor, m.polygonOffsetUnits].join('|');
+        m.polygonOffsetFactor, m.polygonOffsetUnits, noCast].join('|');
       let bucket = buckets.get(key);
       if (!bucket) {
         const material = spatial ? m.clone() : m;
@@ -46,7 +47,7 @@ export function mergeStaticMeshes(root, { cellSize = 0 } = {}) {
           material.color.set(0xffffff);
           material.vertexColors = true;
         }
-        bucket = { material, geos: [] };
+        bucket = { material, geos: [], castShadow: !noCast };
         buckets.set(key, bucket);
       }
       // Retain shared vertices in the coloured batches. Give triangle soups
@@ -87,9 +88,9 @@ export function mergeStaticMeshes(root, { cellSize = 0 } = {}) {
   visit(root);
 
   const merged = new THREE.Group();
-  for (const { material, geos } of buckets.values()) {
+  for (const { material, geos, castShadow } of buckets.values()) {
     const mesh = new THREE.Mesh(mergeGeometries(geos, false), material);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     merged.add(mesh);

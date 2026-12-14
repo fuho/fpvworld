@@ -21,6 +21,7 @@ import { buildLushGrassGeometry } from './assets/nature.js';
 import { makeGroundHSampler } from './world-layout-math.js';
 import { ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, PLINTH_MAT } from './world-materials.js';
 import { sunPosition } from './sun-position.js';
+import { canyonAxis } from './venue.js';
 
 // ---------------------------------------------------------------------------
 // Module-level constants (moved from Renderer static fields)
@@ -50,6 +51,10 @@ const _SKY_ZENITH_DAY        = new THREE.Color(0x3b7bc4);
 const _SKY_ZENITH_EMBER      = new THREE.Color(0x28365c);
 const _SKY_ZENITH_NIGHT      = new THREE.Color(0x040714);
 const _SKY_ZENITH_TMP        = new THREE.Color();
+const _DESERT_HORIZON_DAY    = new THREE.Color(0xdcc2a4);
+const _DESERT_HORIZON_NIGHT  = new THREE.Color(0x16141e);
+const _DESERT_ZENITH_DAY     = new THREE.Color(0x2f6cb0);
+const _DESERT_TMP            = new THREE.Color();
 
 // ---------------------------------------------------------------------------
 // Factory
@@ -93,8 +98,10 @@ export function createTerrainSun({
   let _launchPad = null, _padMesh = null;
   let _terrainMesh = null;
   let _waterMesh = null;
+  let _distantSkirtMesh = null;
+  let _sceneId = 'island';
 
-  // ---- Atmospheric Sky Dome (gradient + sun disc + horizon glow) -----------
+  // ---- Atmospheric Sky Dome (Rayleigh/Mie gradient + cirrus wisps + horizon mist) ----
   // Pre-allocated uniforms so setSunDate() stays 0-allocation per call.
   let _skyDome = null;
   let _skyUniforms = null;
@@ -106,6 +113,7 @@ export function createTerrainSun({
       uSunDir:       { value: _sunDirThree.clone() },
       uWarmth:       { value: 0.15 },
       uDayness:      { value: 1.0 },
+      uDesert:       { value: 0.0 },
     };
     const skyMat = new THREE.ShaderMaterial({
       uniforms: _skyUniforms,
@@ -126,28 +134,67 @@ export function createTerrainSun({
         uniform vec3 uSunDir;
         uniform float uWarmth;
         uniform float uDayness;
+        uniform float uDesert;
         varying vec3 vWorldDir;
+
+        float cloudNoise(vec2 p) {
+          float n = 0.0;
+          n += 0.50 * sin(p.x * 1.15 + sin(p.y * 0.85)) * cos(p.y * 1.05 - cos(p.x * 0.65));
+          n += 0.30 * sin(p.x * 2.4 - p.y * 1.9 + 1.2);
+          n += 0.20 * cos(p.x * 4.7 + p.y * 3.8 + 0.5);
+          return n * 0.5 + 0.5;
+        }
+
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
-          // Smooth atmospheric gradient from horizon haze up to deep sky zenith
-          float grad = pow(h, 0.58);
+          // Smooth atmospheric Rayleigh gradient from horizon haze up to deep sky zenith
+          float grad = pow(h, 0.52);
           vec3 col = mix(uHorizonColor, uZenithColor, grad);
-          // Soft horizon atmospheric glow near sunset/sunrise
-          float horizonBand = exp(-abs(dir.y) * 9.5);
-          col = mix(col, uSunColor, horizonBand * uWarmth * 0.32 * uDayness);
-          // Forward-scattering solar aureole + soft sun disc
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float halo = pow(sunDot, 12.0) * 0.24 * uDayness;
-          float core = smoothstep(0.9984, 0.9994, sunDot) * 1.15 * uDayness;
-          col += uSunColor * (halo + core);
+
+          // Subtle wispy cirrus cloud / high-altitude haze band synced to sun tint
+          if (dir.y > 0.03) {
+            vec2 skyUV = dir.xz / (dir.y + 0.26);
+            float c1 = cloudNoise(skyUV * 1.15 + vec2(0.4, -0.7));
+            float c2 = cloudNoise(skyUV * 2.65 + vec2(-1.3, 0.9));
+            float wisp = smoothstep(0.56, 0.86, c1 * 0.65 + c2 * 0.35);
+            float bandMask = smoothstep(0.04, 0.22, dir.y) * smoothstep(0.88, 0.25, dir.y);
+            vec3 cloudCol = mix(vec3(0.95, 0.97, 1.0), uSunColor, 0.28 + uWarmth * 0.45);
+            float cloudAlpha = wisp * bandMask * (0.22 - uDesert * 0.09) * uDayness;
+            col = mix(col, cloudCol, cloudAlpha);
+          }
+
+          // Warm solar-azimuth horizon glow + Mie forward scattering
+          vec3 sunN = normalize(uSunDir);
+          float sunDot = max(dot(dir, sunN), 0.0);
+          float horizonBand = exp(-abs(dir.y) * 10.5);
+          float sunAzBias = 0.45 + 0.55 * pow(sunDot, 2.0);
+          col = mix(col, mix(uHorizonColor, uSunColor, 0.55), horizonBand * uWarmth * 0.34 * uDayness * sunAzBias);
+
+          float halo = (pow(sunDot, 8.0) * 0.14 + pow(sunDot, 42.0) * 0.24) * uDayness;
+          float core = smoothstep(0.9985, 0.9994, sunDot) * 1.10 * uDayness;
+          col += uSunColor * (halo + core) * smoothstep(-0.02, 0.06, dir.y);
+
+          // Guarantee exact match with distance fog color right at & below the horizon
+          // so the ocean or distant desert floor melts seamlessly into the sky.
+          float seamFade = smoothstep(0.0, 0.075, dir.y);
+          col = mix(uHorizonColor, col, seamFade);
+
           gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
     });
-    _skyDome = new THREE.Mesh(new THREE.SphereGeometry(960, 24, 16), skyMat);
+    _skyDome = new THREE.Mesh(new THREE.SphereGeometry(960, 32, 20), skyMat);
+    _skyDome.name = 'AtmosphericSkyDome';
     _skyDome.frustumCulled = false;
     _skyDome.renderOrder = -10;
+    _skyDome.onBeforeRender = (_r, _s, cam) => {
+      if (cam?.position) _skyDome.position.set(cam.position.x, cam.position.y, cam.position.z);
+      // Keep sky horizon locked to live scene.fog.color (which weather.js may tint).
+      if (scene.fog?.color) _skyUniforms.uHorizonColor.value.copy(scene.fog.color);
+    };
     scene.add(_skyDome);
   }
 
@@ -244,12 +291,13 @@ export function createTerrainSun({
           img.data[i + 1] = Math.min(255, v * 1.00);
           img.data[i + 2] = Math.min(255, v * 0.96);
         } else if (kind === 'canyon') {
-          // Sedimentary red-rock sandstone bands + desert grit
-          const strata = Math.sin(ny * Math.PI * 16 + low * 2.2) * 18;
-          const v = 166 + low * 38 + mid * 24 + grain * 26 + strata;
-          img.data[i]     = Math.min(255, Math.max(0, v * 1.08));
+          // Isotropic multi-octave desert sandstone grain & weathered mineral mottling
+          // (no parallel UV striping — geological strata are applied by elevation).
+          const mottle = (low - 0.5) * 44 + (mid - 0.5) * 30;
+          const v = 188 + mottle + (grain - 0.5) * 28;
+          img.data[i]     = Math.min(255, Math.max(0, v * 1.06));
           img.data[i + 1] = Math.min(255, Math.max(0, v * 0.96));
-          img.data[i + 2] = Math.min(255, Math.max(0, v * 0.86));
+          img.data[i + 2] = Math.min(255, Math.max(0, v * 0.87));
         } else {
           // Ground luminance detail (multiplies terrain vertex colours)
           const v = 168 + low * 44 + mid * 24 + grain * 28;
@@ -302,22 +350,36 @@ export function createTerrainSun({
         ctx.beginPath(); ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2); ctx.fill();
       }
     } else if (kind === 'canyon') {
-      // Sedimentary fracture lines & desert pebbles for close-up canyon speed cues
-      ctx.strokeStyle = 'rgba(72, 38, 22, 0.16)';
-      ctx.lineWidth = 1.4;
-      for (let i = 0; i < 24; i++) {
-        const py = rng() * size;
+      // Organic desert sandstone mineral blotches, varied hairline cracks, & fine gravel
+      for (let i = 0; i < 140; i++) {
+        const r = 4 + rng() * 18;
+        ctx.fillStyle = rng() > 0.5
+          ? `rgba(110, 58, 34, ${0.03 + rng() * 0.05})`
+          : `rgba(226, 186, 142, ${0.03 + rng() * 0.05})`;
         ctx.beginPath();
-        ctx.moveTo(0, py);
-        for (let x = 32; x <= size; x += 32) {
-          ctx.lineTo(x, py + (rng() - 0.5) * 6);
+        ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(72, 38, 22, 0.11)';
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 14; i++) {
+        let px = rng() * size, py = rng() * size;
+        const baseAng = rng() * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        for (let s = 0; s < 5; s++) {
+          const a = baseAng + (rng() - 0.5) * 1.1;
+          const step = 12 + rng() * 24;
+          px += Math.cos(a) * step;
+          py += Math.sin(a) * step;
+          ctx.lineTo(px, py);
         }
         ctx.stroke();
       }
-      for (let i = 0; i < 520; i++) {
-        const r = 1 + rng() * 3.0;
+      for (let i = 0; i < 640; i++) {
+        const r = 0.8 + rng() * 2.8;
         const dark = rng() > 0.45;
-        ctx.fillStyle = dark ? 'rgba(62, 36, 22, 0.12)' : 'rgba(222, 184, 140, 0.10)';
+        ctx.fillStyle = dark ? 'rgba(68, 40, 24, 0.11)' : 'rgba(226, 190, 148, 0.10)';
         ctx.beginPath();
         ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2);
         ctx.fill();
@@ -519,6 +581,12 @@ export function createTerrainSun({
     const sky   = elevationDeg < 0
       ? night.lerp(ember, t(-10, 0, elevationDeg) * 0.7)
       : ember.lerp(day, t(0, 18, elevationDeg));
+    // For arid Canyon, warm the horizon haze toward sunlit desert dust so
+    // distant sandstone mesas dissolve naturally into atmospheric warmth.
+    if (_sceneId === 'canyon') {
+      const desertHaze = _DESERT_TMP.copy(_DESERT_HORIZON_NIGHT).lerp(_DESERT_HORIZON_DAY, dayness);
+      sky.lerp(desertHaze, 0.58);
+    }
     // Copy into the existing scene.background Color (do NOT replace the
     // reference: scene.background would then point to a static scratch field
     // that gets re-seeded on every call, corrupting the colour on the next tick).
@@ -531,7 +599,7 @@ export function createTerrainSun({
       _skyUniforms.uHorizonColor.value.copy(sky);
       const zNight = _SKY_ZENITH_NIGHT.set(0x040714);
       const zEmber = _SKY_ZENITH_EMBER.set(0x28365c);
-      const zDay   = _SKY_ZENITH_DAY.set(0x3b7bc4);
+      const zDay   = _SKY_ZENITH_DAY.set(_sceneId === 'canyon' ? _DESERT_ZENITH_DAY.getHex() : 0x3b7bc4);
       const zenith = elevationDeg < 0
         ? _SKY_ZENITH_TMP.copy(zNight).lerp(zEmber, t(-10, 0, elevationDeg) * 0.65)
         : _SKY_ZENITH_TMP.copy(zEmber).lerp(zDay, t(0, 22, elevationDeg));
@@ -540,6 +608,7 @@ export function createTerrainSun({
       _skyUniforms.uSunDir.value.copy(_sunDirThree);
       _skyUniforms.uWarmth.value = warmth;
       _skyUniforms.uDayness.value = dayness;
+      _skyUniforms.uDesert.value = _sceneId === 'canyon' ? 1.0 : 0.0;
     }
   }
 
@@ -556,7 +625,8 @@ export function createTerrainSun({
   // heights (index iy * cols + ix, x from -width_m/2, y from -height_m/2).
   // The default generated terrain is always square (cols === rows, width_m === height_m).
   function addTerrain(terrain) {
-    if (_padMesh) _padMesh.visible = terrain.sceneId !== 'custom';
+    _sceneId = terrain.sceneId ?? 'island';
+    if (_padMesh) _padMesh.visible = _sceneId !== 'custom';
     // Allow hot-swapping terrain at runtime (e.g. launching a Map Editor custom world).
     if (_terrainMesh && typeof scene.remove === 'function') {
       scene.remove(_terrainMesh);
@@ -567,6 +637,11 @@ export function createTerrainSun({
       scene.remove(_waterMesh);
       _waterMesh.geometry?.dispose?.();
       _waterMesh = null;
+    }
+    if (_distantSkirtMesh && typeof scene.remove === 'function') {
+      scene.remove(_distantSkirtMesh);
+      _distantSkirtMesh.geometry?.dispose?.();
+      _distantSkirtMesh = null;
     }
     if (_grassCarpet && typeof scene.remove === 'function') {
       scene.remove(_grassCarpet);
@@ -699,16 +774,57 @@ export function createTerrainSun({
     // Slope-based tint: steeper faces shift toward dirt/rock so the hills
     // read as 3D forms instead of a uniform green mass.
     const normals = geo.getAttribute('normal');
+    const creekDryColor  = new THREE.Color(0xcab289); // sunlit sandy arroyo bank
+    const creekDampColor = new THREE.Color(0x88765e); // damp pebble wash centerline
+    const concreteColor  = new THREE.Color(0x9e9b94);
+    const gravelVerge    = new THREE.Color(0x8a8272);
+    const drivewayColor  = new THREE.Color(0x6d6a64);
     for (let i = 0; i < n * rows; i++) {
       const steep = Math.min(1, Math.max(0, (1 - normals.getY(i)) * 7));
       color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
       color.lerp(slopeColor, steep * 0.7);
       const x = positions[i * 3], h = positions[i * 3 + 1], z = positions[i * 3 + 2];
       if (canyon) {
-        const layer = h + Math.sin(z * 0.08) + 0.5 * Math.sin(x * 0.23);
-        color.multiplyScalar(1 + 0.16 * Math.sin(layer * 1.8) + 0.1 * Math.cos(layer * 0.68));
-      } else if (terrain.sceneId === 'bando' && Math.abs(x) <= 56 && Math.abs(z) <= 46) {
-        color.set(0xa6a39d);
+        // Multi-octave organic sandstone rock variation + gentle elevation strata
+        // concentrated on steeper cliff faces (avoids harsh repetitive stripes).
+        const warp = 1.4 * Math.sin(z * 0.055 + x * 0.04) + 0.8 * Math.cos(x * 0.11 - z * 0.09);
+        const strata = (0.075 * Math.sin((h + warp) * 0.95) + 0.045 * Math.cos((h - warp * 0.6) * 0.42)) * (0.35 + 0.65 * steep);
+        const mottle = 0.065 * Math.sin(x * 0.08 + z * 0.06) + 0.045 * Math.cos(x * 0.19 - z * 0.15);
+        color.multiplyScalar(1 + strata + mottle);
+
+        // Subtle dry/shallow meandering creekbed wash along canyonAxis
+        const py = -z;
+        const wander = 1.1 * Math.sin(py * 0.09) + 0.55 * Math.cos(py * 0.21);
+        const distAxis = Math.abs(x - (canyonAxis(py) + wander));
+        if (distAxis < 5.0 && steep < 0.45 && h > wl + 0.4) {
+          const bankT = Math.max(0, 1 - distAxis / 5.0);
+          const channelT = Math.max(0, 1 - distAxis / 1.9);
+          color.lerp(creekDryColor, bankT * 0.48 * (1 - steep));
+          color.lerp(creekDampColor, channelT * 0.55 * (1 - steep));
+        }
+      } else if (terrain.sceneId === 'bando') {
+        // Soften the stark concrete pad perimeter into a feathered gravel/dirt verge
+        // plus a weathered access driveway heading south-east across the hills.
+        const padDist = Math.max(Math.abs(x) - 51, Math.abs(z) - 41);
+        const edgeNoise = 1.6 * Math.sin(x * 0.14 + z * 0.11) + 0.9 * Math.cos(x * 0.27 - z * 0.19);
+        const driveDist = Math.abs(x - (10.5 + 3.2 * Math.sin((z - 42) * 0.035)));
+        if (padDist <= 0) {
+          color.copy(concreteColor);
+          const blotch = 0.04 * Math.sin(x * 0.13 + z * 0.17) + 0.03 * Math.cos(x * 0.31 - z * 0.23);
+          color.multiplyScalar(1 + blotch);
+        } else if (z > 40 && z < 142 && driveDist < 5.5) {
+          const tRoad = Math.max(0, 1 - Math.max(0, driveDist - 3.2) / 2.3);
+          color.lerp(gravelVerge, tRoad * 0.65);
+          if (driveDist < 3.5) color.lerp(drivewayColor, 0.78);
+        } else if (padDist < 8 + edgeNoise) {
+          const tPad = Math.max(0, Math.min(1, padDist / Math.max(2, 8 + edgeNoise)));
+          const mixCol = _DESERT_TMP.copy(concreteColor).lerp(gravelVerge, Math.min(1, tPad * 1.4));
+          color.lerp(mixCol, 1 - tPad);
+        } else {
+          const macro = 0.08 * Math.sin(x * 0.09 + z * 0.07) + 0.06 * Math.cos(x * 0.05 - z * 0.11);
+          const mid = 0.06 * Math.sin(x * 0.37 + z * 0.29) + 0.05 * Math.cos(x * 0.29 - z * 0.57);
+          color.multiplyScalar(1 + macro + mid);
+        }
       } else {
         // Non-axis-aligned multi-scale organic breakup to hide ground tile repetition.
         const macro = 0.08 * Math.sin(x * 0.09 + z * 0.07) + 0.06 * Math.cos(x * 0.05 - z * 0.11);
@@ -764,38 +880,89 @@ export function createTerrainSun({
       _initGrassCarpet(terrain);
     }
 
-    // Sea/lake surface: one huge plane at the water line with subtle ripple normals
-    // and restrained specular highlights that stay consistent with sunLight & fog.
-    const waterGeo = new THREE.PlaneGeometry(6000, 6000);
-    waterGeo.rotateX(-Math.PI / 2);
-    const waterBump = _createWaterBumpTexture();
-    const waterMat = new THREE.MeshPhongMaterial({
-      color: 0x1e608a,
-      specular: new THREE.Color(0x6e8fa8),
-      shininess: 38,
-      bumpMap: waterBump,
-      bumpScale: 0.13,
-      transparent: true,
-      opacity: 0.76,
-      // Bias the surface toward the camera in depth so the shallows (terrain
-      // sitting just under the water line) don't z-fight and shimmer when the
-      // drone is high and moving.
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const water = new THREE.Mesh(waterGeo, waterMat);
-    // Match the editor. A new custom map starts exactly at sea level.
-    water.position.y = terrain.sceneId === 'custom' ? wl - 0.03 : wl;
-    water.receiveShadow = true;
-    if (waterBump) {
-      water.onBeforeRender = () => {
-        const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
-        waterBump.offset.set((t * 0.014) % 1, (t * 0.009) % 1);
-      };
+    // Distant horizon plane: ocean water for Island/Custom maps, warm desert
+    // mesa plain + distant sandstone ridge skirt for Canyon, and rolling valley
+    // countryside skirt for Bando so neither inland venue floats in blue ocean.
+    if (canyon) {
+      const desertPlaneGeo = new THREE.PlaneGeometry(6000, 6000);
+      desertPlaneGeo.rotateX(-Math.PI / 2);
+      const desertMat = new THREE.MeshLambertMaterial({ color: 0xb3774f });
+      const desertFloor = new THREE.Mesh(desertPlaneGeo, desertMat);
+      desertFloor.position.y = wl;
+      desertFloor.receiveShadow = true;
+      _waterMesh = desertFloor;
+      scene.add(desertFloor);
+
+      // Distant low-poly mesa/butte silhouette ring fading smoothly into desert haze
+      if (typeof THREE.CylinderGeometry === 'function') {
+        const segs = 72;
+        const skirtGeo = new THREE.CylinderGeometry(420, 490, 48, segs, 2, true);
+        const sp = skirtGeo.getAttribute('position');
+        for (let i = 0; i < sp.count; i++) {
+          const vx = sp.getX(i), vy = sp.getY(i), vz = sp.getZ(i);
+          if (vy > 0) {
+            const a = Math.atan2(vz, vx);
+            // Stepped mesa profiles along the distant horizon
+            const ridge = 14 * Math.sin(a * 5 + 0.7) + 10 * Math.cos(a * 11 - 0.4) + 6 * Math.sin(a * 19 + 1.5);
+            const flatTop = Math.max(-10, Math.min(22, Math.round(ridge / 7) * 7));
+            sp.setY(i, 12 + flatTop);
+          } else {
+            sp.setY(i, wl - 8);
+          }
+        }
+        skirtGeo.computeVertexNormals();
+        const skirtMat = new THREE.MeshLambertMaterial({ color: 0xb07550, side: THREE.DoubleSide });
+        _distantSkirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+        _distantSkirtMesh.castShadow = false;
+        _distantSkirtMesh.receiveShadow = false;
+        scene.add(_distantSkirtMesh);
+      }
+      if (_sunDate) setSunDate(_sunDate);
+    } else if (terrain.sceneId === 'bando') {
+      const valleyGeo = new THREE.PlaneGeometry(6000, 6000);
+      valleyGeo.rotateX(-Math.PI / 2);
+      const valleyMat = new THREE.MeshLambertMaterial({ color: 0x5c6e44 });
+      const valleyFloor = new THREE.Mesh(valleyGeo, valleyMat);
+      valleyFloor.position.y = -11.5;
+      valleyFloor.receiveShadow = true;
+      _waterMesh = valleyFloor;
+      scene.add(valleyFloor);
+      if (_sunDate) setSunDate(_sunDate);
+    } else {
+      // Sea/lake surface: one huge plane at the water line with subtle ripple normals
+      // and restrained specular highlights that stay consistent with sunLight & fog.
+      const waterGeo = new THREE.PlaneGeometry(6000, 6000);
+      waterGeo.rotateX(-Math.PI / 2);
+      const waterBump = _createWaterBumpTexture();
+      const waterMat = new THREE.MeshPhongMaterial({
+        color: 0x1e608a,
+        specular: new THREE.Color(0x6e8fa8),
+        shininess: 38,
+        bumpMap: waterBump,
+        bumpScale: 0.13,
+        transparent: true,
+        opacity: 0.76,
+        // Bias the surface toward the camera in depth so the shallows (terrain
+        // sitting just under the water line) don't z-fight and shimmer when the
+        // drone is high and moving.
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const water = new THREE.Mesh(waterGeo, waterMat);
+      // Match the editor. A new custom map starts exactly at sea level.
+      water.position.y = terrain.sceneId === 'custom' ? wl - 0.03 : wl;
+      water.receiveShadow = true;
+      if (waterBump) {
+        water.onBeforeRender = () => {
+          const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+          waterBump.offset.set((t * 0.014) % 1, (t * 0.009) % 1);
+        };
+      }
+      _waterMesh = water;
+      scene.add(water);
+      if (_sunDate) setSunDate(_sunDate);
     }
-    _waterMesh = water;
-    scene.add(water);
   }
 
   // Concrete launch slab at the origin, serialized from the physics world as
@@ -829,6 +996,7 @@ export function createTerrainSun({
   let _grassWaterLevel = -1;
   let _grassHalfExtent = 195, _grassHalfHeight = 195;
   let _grassMaskFn = null;
+  let _grassCarpetBaseCount = 0;
   let _grassLastCellX = Infinity;
   let _grassLastCellZ = Infinity;
 
@@ -881,13 +1049,21 @@ export function createTerrainSun({
     };
     _grassCarpet = new THREE.InstancedMesh(geo, mat, GRASS_MAX_INSTANCES);
     _grassCarpet.count = 0;
+    _grassCarpetBaseCount = 0;
     _grassCarpet.receiveShadow = true;
     _grassCarpet.castShadow = false;
     _grassCarpet.frustumCulled = false;
+    // Skip drawing sub-pixel grass blades from high aerial cameras (> 65 m above ground).
+    _grassCarpet.onBeforeRender = (_r, _s, cam) => {
+      if (!cam?.position) return;
+      const gH = _grassGroundH ? _grassGroundH(cam.position.x, -cam.position.z) : 0;
+      const agl = cam.position.y - Math.max(gH, _grassWaterLevel);
+      _grassCarpet.count = agl > 65 ? 0 : _grassCarpetBaseCount;
+    };
     scene.add(_grassCarpet);
     _grassLastCellX = Infinity;
     _grassLastCellZ = Infinity;
-    updateGrassCarpet(0, 0);
+    updateGrassCarpet(0, 0, 2);
   }
 
   function setGrassCarpetMask(acceptFn) {
@@ -896,10 +1072,18 @@ export function createTerrainSun({
     _grassLastCellZ = Infinity;
   }
 
-  function updateGrassCarpet(camX, camZ) {
-    if (_skyDome) _skyDome.position.set(camX, 0, camZ);
+  function updateGrassCarpet(camX, camZ, camY = null) {
+    if (_skyDome) _skyDome.position.set(camX, camY ?? 0, camZ);
     _grassWindUniform.value = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
     if (!_grassCarpet || !_grassGroundH) return;
+    if (camY !== null) {
+      const agl = camY - Math.max(_grassGroundH(camX, -camZ), _grassWaterLevel);
+      if (agl > 65) {
+        _grassCarpet.visible = false;
+        return;
+      }
+      _grassCarpet.visible = true;
+    }
     const qx = Math.round(camX / GRASS_CELL_QUANT_M) * GRASS_CELL_QUANT_M;
     const qz = Math.round(camZ / GRASS_CELL_QUANT_M) * GRASS_CELL_QUANT_M;
     if (qx === _grassLastCellX && qz === _grassLastCellZ) return;
@@ -957,6 +1141,7 @@ export function createTerrainSun({
         count++;
       }
     }
+    _grassCarpetBaseCount = count;
     _grassCarpet.count = count;
     _grassCarpet.instanceMatrix.needsUpdate = true;
     if (_grassCarpet.instanceColor) _grassCarpet.instanceColor.needsUpdate = true;

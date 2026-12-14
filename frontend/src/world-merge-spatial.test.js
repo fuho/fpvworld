@@ -60,3 +60,46 @@ it('preserves userData.noMerge animated subtrees and multi-material meshes', () 
   expect(pivot.children).toHaveLength(1);
   expect(pivot.position.x).toBeCloseTo(12);
 });
+
+it('batches opaque flatShading Lambert meshes by cell while keeping flatShading intact', () => {
+  const root = new THREE.Group();
+  const rockA = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshLambertMaterial({ color: 0xa66341, flatShading: true }),
+  );
+  const rockB = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(1, 1),
+    new THREE.MeshLambertMaterial({ color: 0x8e5236, flatShading: true }),
+  );
+  const smooth = new THREE.Mesh(
+    new THREE.BoxGeometry(),
+    new THREE.MeshLambertMaterial({ color: 0x3f7a2e, flatShading: false }),
+  );
+  root.add(rockA, rockB, smooth);
+
+  const result = mergeStaticMeshes(root, { cellSize: 64 });
+  // Two batches in the same cell: one flatShading=true (rockA + rockB), one flatShading=false (smooth).
+  expect(result.children).toHaveLength(2);
+  const flatBatch = result.children.find(m => m.material.flatShading === true);
+  const smoothBatch = result.children.find(m => m.material.flatShading === false);
+  expect(flatBatch).toBeTruthy();
+  expect(smoothBatch).toBeTruthy();
+  expect(flatBatch.material.vertexColors).toBe(true);
+  expect(flatBatch.material.color.getHex()).toBe(0xffffff);
+  expect(flatBatch.geometry.attributes.position.count).toBe(
+    rockA.geometry.attributes.position.count + rockB.geometry.attributes.position.count,
+  );
+});
+
+it('separates userData.noCastShadow meshes into non-shadow-casting batches', () => {
+  const root = new THREE.Group();
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x999999 }));
+  const paint = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0xffb521 }));
+  paint.userData.noCastShadow = true;
+  root.add(wall, paint);
+
+  const result = mergeStaticMeshes(root, { cellSize: 64 });
+  expect(result.children).toHaveLength(2);
+  expect(result.children.filter(m => m.castShadow)).toHaveLength(1);
+  expect(result.children.filter(m => !m.castShadow)).toHaveLength(1);
+});

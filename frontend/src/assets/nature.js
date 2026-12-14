@@ -383,7 +383,19 @@ export function createGrassField(seed = 1, {
     grass.setColorAt(placed++, palette[Math.floor(rng() * palette.length)]);
   }
   grass.count = placed;
+  grass.castShadow = false;
   grass.receiveShadow = true;
+  // Cull distant grass patches cleanly beyond ~85–100 m (pilot-height stays lush,
+  // high aerial / far-shoreline views skip hundreds of thousands of sub-pixel tufts).
+  const maxDistSq = Math.max(85, radius + 72) ** 2;
+  (grass.userData ||= {}).grassCullDistSq = maxDistSq;
+  grass.onBeforeRender = (_r, _s, cam) => {
+    if (!cam?.position) return;
+    const dx = cam.position.x - grass.position.x;
+    const dy = cam.position.y - grass.position.y;
+    const dz = cam.position.z - grass.position.z;
+    grass.count = (dx * dx + dy * dy + dz * dz) > maxDistSq ? 0 : placed;
+  };
   const group = new THREE.Group();
   group.add(grass);
   return { group, colliders: [] };

@@ -108,6 +108,9 @@ export class SkyDome {
     this._dome.renderOrder = -1000;
     // Dome should always follow the camera — ignore frustum culling.
     this._dome.frustumCulled = false;
+    // Avoid duplicating the sky sphere when renderer-terrain-sun already mounts AtmosphericSkyDome.
+    this._hasPrimarySky = !!this._scene.getObjectByName?.('AtmosphericSkyDome');
+    if (this._hasPrimarySky) this._dome.visible = false;
     this._scene.add(this._dome);
 
     // Cloud puffs: 5 groups, each 3 merged spheroids at different altitudes.
@@ -149,7 +152,7 @@ export class SkyDome {
   get visible() { return this._visible; }
   set visible(v) {
     this._visible = v;
-    this._dome.visible = v;
+    this._dome.visible = v && !this._hasPrimarySky;
     // Cloud visibility is also gated by weather.cloud > 0.1 inside update().
     if (!v) this._cloudGroup.visible = false;
   }

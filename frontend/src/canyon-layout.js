@@ -32,5 +32,9 @@ export function buildCanyonLayout(terrain = null) {
     root.add(asset.group);
     colliders.push(...placeColliders(asset.colliders, [x, y, z], yaw, scale));
   }
-  return { group: mergeStaticMeshes(root), colliders, debug: { colliderCount: colliders.length } };
+  return {
+    group: mergeStaticMeshes(root, { cellSize: 80 }),
+    colliders,
+    debug: { colliderCount: colliders.length },
+  };
 }

@@ -129,6 +129,21 @@ describe('createGrassField', () => {
   it('works with count=0 without throwing', () => {
     expect(() => createGrassField(1, { count: 0, radius: 5 })).not.toThrow();
   });
+
+  it('never casts shadows and culls distant tufts via onBeforeRender', () => {
+    const { group } = createGrassField(3, { count: 30, radius: 10 });
+    const inst = group.children.find(c => c.isInstancedMesh);
+    expect(inst).toBeTruthy();
+    expect(inst.castShadow).toBe(false);
+    const fullCount = inst.count;
+    expect(fullCount).toBeGreaterThan(0);
+    // Distant aerial camera (> 150 m away): culls to 0 triangles
+    inst.onBeforeRender(null, null, { position: { x: 0, y: 145, z: 220 } });
+    expect(inst.count).toBe(0);
+    // Pilot-height nearby camera: restores full tuft count
+    inst.onBeforeRender(null, null, { position: { x: 10, y: 4, z: 12 } });
+    expect(inst.count).toBe(fullCount);
+  });
 });
 
 // --- createRocks -------------------------------------------------------------

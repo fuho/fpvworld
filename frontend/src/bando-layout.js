@@ -3,7 +3,8 @@ import {
   createContainer, createFence, createBarrels,
   createPallets, createDumpster, createTrafficCones, createBandoWall,
   createFlagPylon, createSmokestack, createCrane, createExcavator,
-  createBus, createCar, createPipeTunnel, placeColliders,
+  createBus, createCar, createPipeTunnel, createTree, createRocks,
+  createPowerPole, createBush, placeColliders,
 } from './world-assets.js';
 import {
   createConcreteColumn, createMetalGirder, createWarehouseShell,
@@ -11,6 +12,7 @@ import {
 } from './assets/bando.js';
 import { mesh } from './assets/_kit.js';
 import { mergeStaticMeshes } from './world-merge.js';
+import { makeGroundHSampler } from './world-layout-math.js';
 
 // Flat industrial bando scene — abandoned warehouse complex on a dead-flat
 // concrete slab. No terrain heightmap; everything sits at z = 0.
@@ -21,9 +23,17 @@ import { mergeStaticMeshes } from './world-merge.js';
 // ---------------------------------------------------------------------------
 // Build the bando world layout.
 // ---------------------------------------------------------------------------
-export function buildBandoLayout(_terrain = null) {
+export function buildBandoLayout(terrain = null) {
   const root = new THREE.Group();
   const colliders = [];
+  const ground = terrain ? makeGroundHSampler(terrain) : () => 0;
+
+  // Helper for flat floor decals/stripes & ceiling strip lamps that shouldn't cast shadows.
+  function noShadow(m) {
+    m.castShadow = false;
+    (m.userData ||= {}).noCastShadow = true;
+    return m;
+  }
 
   // Place an asset at physics position (px east, py north, z up).
   // three.js frame: Y-up, x east, z = -py (south).
@@ -53,17 +63,17 @@ export function buildBandoLayout(_terrain = null) {
   const lamp = new THREE.MeshBasicMaterial({ color: 0xfff5dc });
   const seam = new THREE.MeshLambertMaterial({ color: 0x686663 });
   // Saw cuts in the concrete and a safety lane through the loading doors
-  // (stagger X/Z strips by 2mm in Y so crossings never Z-fight).
+  // (stagger X/Z strips by 2mm in Y so crossings never Z-fight; noCastShadow).
   for (let x = -18; x <= 18; x += 6) {
-    root.add(mesh(new THREE.BoxGeometry(0.028, 0.005, 60), seam, x, 0.004, 0));
+    root.add(noShadow(mesh(new THREE.BoxGeometry(0.028, 0.005, 60), seam, x, 0.004, 0)));
   }
   for (let y = -30; y <= 30; y += 6) {
-    root.add(mesh(new THREE.BoxGeometry(40, 0.005, 0.028), seam, 0, 0.007, -y));
+    root.add(noShadow(mesh(new THREE.BoxGeometry(40, 0.005, 0.028), seam, 0, 0.007, -y)));
   }
   for (const side of [-1, 1]) {
-    root.add(mesh(new THREE.BoxGeometry(0.16, 0.006, 64), yellow, side * 6.5, 0.012, 0));
+    root.add(noShadow(mesh(new THREE.BoxGeometry(0.16, 0.006, 64), yellow, side * 6.5, 0.012, 0)));
     for (let y = -27; y <= 27; y += 9) {
-      root.add(mesh(new THREE.BoxGeometry(12, 0.006, 0.12), yellow, side * 13.5, 0.015, -y));
+      root.add(noShadow(mesh(new THREE.BoxGeometry(12, 0.006, 0.12), yellow, side * 13.5, 0.015, -y)));
     }
   }
   for (const [i, y] of colPYs.entries()) {
@@ -76,7 +86,7 @@ export function buildBandoLayout(_terrain = null) {
           j % 2 ? black : yellow, 0, 0.2 + j * 0.23, 0));
       }
       put(col, side * 10, y);
-      root.add(mesh(new THREE.BoxGeometry(3.2, 0.075, 0.25), lamp, side * 5, 8.46, -y));
+      root.add(noShadow(mesh(new THREE.BoxGeometry(3.2, 0.075, 0.25), lamp, side * 5, 8.46, -y)));
     }
   }
 
@@ -215,10 +225,78 @@ export function buildBandoLayout(_terrain = null) {
   put(createFlagPylon(103, { height: 5 }),  45, -35, 0, 0);
 
   // -------------------------------------------------------------------------
+  // Surrounding hills & access driveway outside the perimeter fence
+  // (strictly outside |px| <= 55 && |py| <= 45 so interior & Mill Run stay clear)
+  // -------------------------------------------------------------------------
+  const putHill = (asset, px, py, yaw = 0, scale = 1) => {
+    put(asset, px, py, ground(px, py), yaw, scale);
+  };
+
+  // South-east access driveway entrance pillars, roadside utility poles, & yard staging
+  putHill(createConcreteColumn(410, { height: 2.8, radius: 0.32 }),  5.8, -43.5, 0);
+  putHill(createConcreteColumn(411, { height: 2.8, radius: 0.32 }), 15.2, -43.5, 0);
+  for (let i = 0; i < 4; i++) {
+    const py = -54 - i * 22;
+    const px = 17.5 + 3.2 * Math.sin((-py - 42) * 0.035);
+    putHill(createPowerPole(420 + i, { height: 9.5 }), px, py, Math.PI / 2);
+  }
+  // Low scrub bushes softening the fence corners outside the compound
+  const scrubSpots = [
+    [-55, 42], [-54, -42], [55, 42], [54, -42],
+    [-56, 2], [56, -6], [-18, 45], [22, 45], [-26, -45], [34, -45],
+  ];
+  scrubSpots.forEach(([sx, sy], idx) => putHill(createBush(450 + idx), sx, sy, idx * 0.9, 1.15));
+  putHill(createBarrels(430, { count: 4 }), 3.2, -48, 0.4);
+  putHill(createCar(431), 19.5, -48, 0.25);
+  putHill(createContainer(432), -58, -14, Math.PI / 2);
+  putHill(createDumpster(433), -57, 16, 0.3);
+
+  // Perimeter tree groves & scrub framing the rolling hills around the compound
+  const hillGroves = [
+    { cx: -78, cy:  48, count: 9, radius: 22, seedBase: 500, pine: true },
+    { cx:  82, cy:  54, count: 9, radius: 22, seedBase: 540, pine: false },
+    { cx: -86, cy: -38, count: 8, radius: 20, seedBase: 580, pine: false },
+    { cx:  84, cy: -52, count: 8, radius: 20, seedBase: 620, pine: true },
+    { cx:   0, cy:  78, count: 9, radius: 26, seedBase: 660, pine: true },
+    { cx: -46, cy: -82, count: 7, radius: 18, seedBase: 700, pine: false },
+  ];
+  for (const g of hillGroves) {
+    for (let i = 0; i < g.count; i++) {
+      const a = i * 2.39996;
+      const r = Math.sqrt((i + 0.5) / g.count) * g.radius;
+      const px = g.cx + Math.cos(a) * r;
+      const py = g.cy + Math.sin(a) * r;
+      // Keep well outside fence pad and off the south-east driveway corridor
+      if (Math.abs(px) < 59 && Math.abs(py) < 49) continue;
+      if (py < -40 && Math.abs(px - 11) < 10) continue;
+      const isPine = g.pine ? (i % 4 !== 0) : (i % 3 === 0);
+      const scale = 0.85 + (i % 3) * 0.16;
+      putHill(createTree(g.seedBase + i, { pine: isPine }), px, py, a * 0.5, scale);
+    }
+  }
+
+  // Scattered hillside boulders outside the fence
+  const hillRocks = [
+    [-66,  32, 740, 4, 1.8],
+    [ 68,  18, 741, 4, 2.0],
+    [-68, -28, 742, 3, 1.6],
+    [ 66, -24, 743, 4, 1.9],
+    [-22,  64, 744, 4, 2.1],
+    [ 28,  66, 745, 3, 1.7],
+    [-24, -64, 746, 4, 1.8],
+    [ 44, -66, 747, 3, 1.6],
+  ];
+  for (const [px, py, seed, count, maxR] of hillRocks) {
+    const z0 = ground(px, py);
+    const groundAt = (dx, dy) => ground(px + dx, py + dy) - z0;
+    put(createRocks(seed, { count, maxR, groundAt }), px, py, z0, 0);
+  }
+
+  // -------------------------------------------------------------------------
   // Return
   // -------------------------------------------------------------------------
   return {
-    group: mergeStaticMeshes(root),
+    group: mergeStaticMeshes(root, { cellSize: 80 }),
     colliders,
     debug: { colliderCount: colliders.length },
   };

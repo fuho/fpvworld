@@ -1462,7 +1462,11 @@ export class Renderer {
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
     if (this.activeCamera) {
-      this._terrainSun.updateGrassCarpet?.(this.activeCamera.position.x, this.activeCamera.position.z);
+      this._terrainSun.updateGrassCarpet?.(
+        this.activeCamera.position.x,
+        this.activeCamera.position.z,
+        this.activeCamera.position.y,
+      );
     }
 
     const w = this._vw();
