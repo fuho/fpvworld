@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { makeRng, range, threeToPhys, mesh, MAT, catenaryY } from './_kit.js';
+import { addTaperedTower, addGirderTruss } from './_truss.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers — do NOT export (keep the public API surface unchanged)
@@ -367,51 +368,36 @@ export function createWaterTower(seed = 1, { height = 14, tankR = 3 } = {}) {
   const tankY = height - tankH / 2;
   const colliders = [];
 
-  // Legs
+  // Splayed 4-leg lattice tower — legs, horizontal ties, X-braces, gussets,
+  // and physics capsules all share the exact same baseQuad → topQuad nodes.
+  const legH = height - tankH;
+  const braceMat = new THREE.MeshLambertMaterial({ color: 0x5a6570 });
+  const baseQuad = [];
+  const topQuad = [];
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const x = Math.cos(a) * legSpread, z = Math.sin(a) * legSpread;
-    const leg = mesh(new THREE.CylinderGeometry(legR, legR, height - tankH, 8), MAT.metalDark,
-      x * 0.9, (height - tankH) / 2, z * 0.9);
-    leg.lookAt(new THREE.Vector3(x * 0.5, height - tankH, z * 0.5));
-    leg.rotateX(Math.PI / 2);
-    group.add(leg);
+    const bx = Math.cos(a) * legSpread, bz = Math.sin(a) * legSpread;
+    const tx = Math.cos(a) * legSpread * 0.62, tz = Math.sin(a) * legSpread * 0.62;
+    baseQuad.push([bx, 0, bz]);
+    topQuad.push([tx, legH, tz]);
     colliders.push({
       type: 'capsule',
-      a: threeToPhys(x, 0, z),
-      b: threeToPhys(x * 0.6, height - tankH, z * 0.6),
+      a: threeToPhys(bx, 0, bz),
+      b: threeToPhys(tx, legH, tz),
       radius: legR,
     });
   }
-
-  // Cross bracing between legs — X-pattern at two heights
-  const braceMat = new THREE.MeshLambertMaterial({ color: 0x5a6570 });
-  for (let i = 0; i < 4; i++) {
-    const a0 = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const a1 = ((i + 1) / 4) * Math.PI * 2 + Math.PI / 4;
-    for (const hf of [0.25, 0.6]) {
-      const hy = (height - tankH) * hf;
-      const x0 = Math.cos(a0) * legSpread * (1 - hf * 0.4) * 0.9;
-      const z0 = Math.sin(a0) * legSpread * (1 - hf * 0.4) * 0.9;
-      const x1 = Math.cos(a1) * legSpread * (1 - hf * 0.4) * 0.9;
-      const z1 = Math.sin(a1) * legSpread * (1 - hf * 0.4) * 0.9;
-      const bLen = Math.hypot(x1 - x0, z1 - z0);
-      const brace = mesh(new THREE.BoxGeometry(0.07, 0.07, bLen), braceMat,
-        (x0 + x1) / 2, hy, (z0 + z1) / 2);
-      brace.rotation.y = Math.atan2(x1 - x0, z1 - z0);
-      group.add(brace);
-    }
-  }
-
-  // Gusset plates at the top of each leg (where legs meet the tank base ring)
-  const gussetMat = new THREE.MeshLambertMaterial({ color: 0x4a5560 });
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const gx = Math.cos(a) * legSpread * 0.5;
-    const gz = Math.sin(a) * legSpread * 0.5;
-    const gy = height - tankH;
-    group.add(mesh(new THREE.BoxGeometry(0.22, 0.22, 0.06), gussetMat, gx, gy, gz));
-  }
+  addTaperedTower(group, baseQuad, topQuad, {
+    bays: 3,
+    legRadius: legR,
+    braceRadius: 0.036,
+    tieRadius: 0.048,
+    legMat: MAT.metalDark,
+    braceMat,
+    pattern: 'x',
+    gussetSize: 0.22,
+    includeBaseTie: false,
+  });
 
   // Tank body — more cylinder segments for rounder silhouette
   const tankMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a6 });
@@ -525,33 +511,30 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4, ground
     }
   }
 
-  // Under-deck steel girder truss on each side — tucked cleanly beneath deckH
-  // with bottom chord and web diagonals so tall bridges never have floating struts.
+  // Under-deck 3D steel girder truss built via shared node-to-node truss system
+  // (every chord, vertical, Warren web diagonal, and bottom lateral tie is
+  // welded directly from joint to joint between the two concrete piers).
+  const pillarW = 0.85;
   const trussH = Math.min(1.5, Math.max(0.65, deckH * 0.28));
   const trussPanels = Math.max(4, Math.round(span / 2.6));
-  const panelW = span / trussPanels;
   const trussMat = new THREE.MeshLambertMaterial({ color: 0x6c747c });
-  const diagLen = Math.hypot(panelW, trussH);
-  const diagAngle = Math.atan2(panelW, trussH);
-  for (const zs of [-1, 1]) {
-    const rz = zs * (width / 2 - 0.16);
-    // Lower steel chord beam running between the two concrete piers
-    group.add(mesh(new THREE.BoxGeometry(span - 0.8, 0.14, 0.14), trussMat,
-      0, deckH - trussH, rz));
-    // Vertical stiffener posts + alternating Pratt/Warren diagonals
-    for (let t = 0; t < trussPanels; t++) {
-      const x0 = -span / 2 + t * panelW;
-      const tx = x0 + panelW * 0.5;
-      if (t > 0) {
-        group.add(mesh(new THREE.BoxGeometry(0.10, trussH, 0.10), trussMat,
-          x0, deckH - trussH * 0.5, rz));
-      }
-      const diag = mesh(new THREE.BoxGeometry(0.09, diagLen, 0.09), trussMat,
-        tx, deckH - trussH * 0.5, rz);
-      diag.rotation.z = t % 2 === 0 ? diagAngle : -diagAngle;
-      group.add(diag);
-    }
-  }
+  addGirderTruss(group, {
+    xStart: -(span / 2 - pillarW * 0.5),
+    xEnd: span / 2 - pillarW * 0.5,
+    yTop: deckH,
+    depth: trussH,
+    width: Math.max(0.8, width - 0.34),
+    panels: trussPanels,
+    chordRadius: 0.07,
+    webRadius: 0.048,
+    chordMat: trussMat,
+    webMat: trussMat,
+    triangular: false,
+    includeTopChords: true,
+    includeBottomLateral: true,
+    verticals: true,
+    gussetSize: 0.16,
+  });
 
   // Bolt rows on the truss chords — adds mechanical thickness/realism
   const boltMat = new THREE.MeshLambertMaterial({ color: 0x404448 });
@@ -579,7 +562,6 @@ export function createBridge(seed = 1, { span = 14, deckH = 4, width = 4, ground
   }
 
   // Pillars — extend down into sloped terrain if groundAt dips below origin
-  const pillarW = 0.85;
   const pillarMat = new THREE.MeshLambertMaterial({ color: 0xb0a898 });
   for (const xs of [-1, 1]) {
     const px = xs * (span / 2 - pillarW / 2);

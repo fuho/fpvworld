@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import {
+  createWaterQuery, routeTerrainRoad, smoothRoadSpline, splitRoadAtWater, offsetShoulderPath,
+} from './road-network.js';
+import {
   createTree, createBuilding, createPowerPole, createWireSpan, createFence,
   createRocks, createContainer, createCar, createTractor, createExcavator, createBus,
   createGrassField,
@@ -14,7 +17,6 @@ import {
   findWaterfalls, WATERFALL_DROP_THRESHOLD_M,
 } from './rivers.js';
 import {
-  drapeOffset,
   ROAD_MAT, LANE_MAT, ROAD_SHOULDER_MAT, ROAD_MARK_MAT, ROAD_EDGE_MAT, RIVER_MAT, PLINTH_MAT,
 } from './world-materials.js';
 import { mergeStaticMeshes } from './world-merge.js';
@@ -211,7 +213,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   // Flattest spot within searchR of (x, y): hamlets and depots snap to it so
   // hand-authored coordinates never straddle a hillside.
-  function flatSpot(x, y, searchR = 14, footR = 9) {
+  function flatSpot(x, y, searchR = 14, footR = 9, accepts = null) {
     let bx = x, by = y, best = Infinity;
     for (let dx = -searchR; dx <= searchR; dx += 4.5) {
       for (let dy = -searchR; dy <= searchR; dy += 4.5) {
@@ -223,11 +225,11 @@ export function buildWorldLayout(terrain = null, simRef = null) {
           hi = Math.max(hi, h);
         }
         if (lo < waterLevel + 0.3) continue; // never settle in a lake
-        const score = hi - lo;
-        if (score < best) { best = score; bx = cx; by = cy; }
+        const score = hi - lo + (accepts ? Math.hypot(dx, dy) * 0.06 : 0);
+        if (score < best && (!accepts || accepts(cx, cy))) { best = score; bx = cx; by = cy; }
       }
     }
-    return [bx, by];
+    return accepts && !Number.isFinite(best) ? null : [bx, by];
   }
 
   // ==== river: traced downhill through the real valleys ======================
@@ -415,27 +417,60 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     }
   }
 
-  // ==== roads: polylines with miters and automatic river bridges =============
+  // The visible shoreline extends two metres past the physics disk.
+  const lakes = (terrain?.lakes ?? []).map(l => ({
+    cx: l.cx, cy: l.cy, radius: l.radius_m + 2, surfaceZ: l.surface_z,
+  }));
+  const water = createWaterQuery({ groundH, waterLevel, lakes, river, riverWidthAt: widthAt });
+  const roads = [], bridgesPlaced = [], polesPlaced = [], machines = [], villages = [];
+  const nearRoad = (x, y, radius) => roadSamples.some(({ px, py }) =>
+    (x - px) ** 2 + (y - py) ** 2 < radius * radius);
+
+  // Sample a rotated footprint including its interior and both edges.
+  function drySite(x, y, yaw, hx, hy) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const nx = Math.ceil(hx), ny = Math.ceil(hy);
+    for (let i = -nx; i <= nx; i++) {
+      for (let j = -ny; j <= ny; j++) {
+        const a = i * hx / nx, b = j * hy / ny;
+        if (!water.isDry(x + a * c - b * s, y + a * s + b * c, 0.18)) return false;
+      }
+    }
+    return true;
+  }
+
+  function excavator(seed, x, y, yaw) {
+    const hx = 1.4, hy = 5; // include the bucket beyond the last boom collider
+    if (!drySite(x, y, yaw, hx, hy)) return;
+    put(createExcavator(seed), x, y, yaw, 1, 'tilt');
+    machines.push({ x, y, yaw, hx, hy });
+  }
 
   // One continuous terrain-draped ribbon along `pts`; cross-sections every
   // ~3 m, vertex heights sampled per-point so the strip hugs the ground.
   // Asphalt roads sample 3 points across their width (left, center, right) so
   // convex terrain humps never poke through, and emit weathered gravel shoulders.
-  function ribbonAlong(pts, width, mat, lift = 0.07) {
+  function ribbonAlong(pts, width, mat, lift = 0.07, grade = groundH, startDeck, endDeck) {
     if (pts.length < 2) return;
     const asphalt = mat === ROAD_MAT || mat === LANE_MAT;
     if (asphalt) {
       const pos = [], idx = [], uv = [];
+      // Square the final cross-section to the deck. A normal computed
+      // from the curved approach alone leaves a wedge missing at one edge.
+      function tangent(i) {
+        const deck = i === 0 ? startDeck : i === pts.length - 1 ? endDeck : null;
+        return deck ? [Math.cos(deck.yaw), Math.sin(deck.yaw)] : riverTangent(pts, i);
+      }
       const offsets = [-width / 2, 0, width / 2];
       for (let i = 0; i < pts.length; i++) {
         const [px, py] = pts[i];
         roadSamples.push({ px, py, clearance: (width / 2 + 1.0) ** 2 });
-        const [tx, ty] = riverTangent(pts, i);
+        const [tx, ty] = tangent(i);
         const nx = -ty, ny = tx;
         for (const sShift of offsets) {
           const vx = px + nx * sShift, vy = py + ny * sShift;
           uv.push(vx / 4, vy / 4);
-          pos.push(vx, groundH(vx, vy) + lift, -vy);
+          pos.push(vx, grade(vx, vy) + lift, -vy);
         }
         if (i > 0) {
           const b = i * 3;
@@ -460,7 +495,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
         const sPos = [], sIdx = [], sUv = [];
         for (let i = 0; i < pts.length; i++) {
           const [px, py] = pts[i];
-          const [tx, ty] = riverTangent(pts, i);
+          const [tx, ty] = tangent(i);
           const nx = -ty, ny = tx;
           const inner = (width / 2 - 0.08) * side;
           const wobble = 0.18 * Math.sin(px * 0.27 + py * 0.19);
@@ -470,7 +505,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
           for (const [off, lf] of [[aOff, aLift], [bOff, bLift]]) {
             const vx = px + nx * off, vy = py + ny * off;
             sUv.push(vx / 4, vy / 4);
-            sPos.push(vx, groundH(vx, vy) + lf, -vy);
+            // The outer verge falls to terrain, forming a solid embankment
+            // instead of a floating sheet along a raised bridge approach.
+            sPos.push(vx, (off === outer ? groundH : grade)(vx, vy) + lf, -vy);
           }
           if (i > 0) {
             const b = i * 2;
@@ -496,7 +533,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const nx = -ty, ny = tx;
       for (const sShift of [-width / 2, width / 2]) {
         const vx = px + nx * sShift, vy = py + ny * sShift;
-        pos.push(vx, groundH(vx, vy) + lift, -vy);
+        pos.push(vx, grade(vx, vy) + lift, -vy);
       }
       if (i > 0) {
         const b = i * 2;
@@ -515,7 +552,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // Road markings: yellow centre-line dashes + white edge stripes along `pts`.
   // Dashes are separate thin quads so they survive the static-mesh merge.
   // `dashLen` and `gapLen` in metres; stripes are continuous thin ribbons.
-  function roadMarkings(pts, roadWidth = 4) {
+  function roadMarkings(pts, roadWidth = 4, grade = groundH) {
     if (pts.length < 2) return;
     const markLift = 0.09; // just above the asphalt
     const edgeW = 0.18;    // white edge stripe width
@@ -531,7 +568,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
         const nx = -ty, ny = tx;
         return [px + nx * edgeOffset, py + ny * edgeOffset];
       });
-      ribbonAlong(sidePts, edgeW, ROAD_EDGE_MAT, markLift);
+      ribbonAlong(sidePts, edgeW, ROAD_EDGE_MAT, markLift, grade);
     }
 
     // Centre-line dashes: walk the pts arc-length and emit short quads.
@@ -561,7 +598,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
             const nx = -ty, ny = tx;
             for (const sShift of [-dashW / 2, dashW / 2]) {
               const vx = px + nx * sShift, vy = py + ny * sShift;
-              dashPos.push(vx, groundH(vx, vy) + markLift + 0.005, -vy);
+              dashPos.push(vx, grade(vx, vy) + markLift + 0.005, -vy);
             }
           }
           dashIdx.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx + 2, baseIdx + 3, baseIdx + 1);
@@ -588,72 +625,74 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   }
 
 
-  // Index of the river point nearest to (x, y), with its distance.
-  function nearestRiverPoint(x, y) {
-    if (!river) return { i: -1, d: Infinity };
-    let bi = -1, bd = Infinity;
-    for (let i = 0; i < river.pts.length; i++) {
-      const d = Math.hypot(river.pts[i][0] - x, river.pts[i][1] - y);
-      if (d < bd) { bd = d; bi = i; }
+  // Route between fixed junctions. A* chooses the intermediate controls,
+  // then a single spline carries the tangent through each intermediate hub.
+  function road(hubs, width = 4) {
+    let plan = { blocked: true, dryRuns: [], bridges: [] };
+    for (const gridStep of [8, 5]) {
+      const controls = [hubs[0]];
+      for (let i = 1; i < hubs.length; i++) {
+        const path = routeTerrainRoad(hubs[i - 1], hubs[i], {
+          groundH, waterQuery: water, style: 0.32, gridStep, clearance: 5,
+        });
+        if (!path.length) { controls.length = 0; break; }
+        controls.push(...path.slice(1));
+      }
+      if (!controls.length) continue;
+      const pts = smoothRoadSpline(controls, { stepM: 1.3 });
+      plan = splitRoadAtWater(pts, water, { groundH, halfWidth: width / 2 + 1.2 });
+      if (!plan.blocked) break;
     }
-    return { i: bi, d: bd };
+    roads.push({ hubs, width, ...plan });
+    return plan.dryRuns.flat();
   }
 
-  let bridgeSeed = 50;
-  const bridgesPlaced = [];
-  // A road: draped ribbon along the waypoints; wherever it crosses the
-  // river, the ribbon is cut and a bridge spans the gap, deck meeting the
-  // road grade on both banks.
-  function road(waypoints, width = 4) {
-    const pts = resample(waypoints, 3);
-    const runs = [];
-    let run = [];
-    let i = 0;
-    while (i < pts.length) {
-      const [px, py] = pts[i];
-      const near = nearestRiverPoint(px, py);
-      const rw = near.i >= 0 ? widthAt(near.i, river.pts.length) : 0;
-      const gap = rw / 2 + 5;
-      if (near.d < gap && groundH(px, py) < river.zs[near.i] + 1.0) {
-        // Entering a crossing: finish the current run, find the far side.
-        if (run.length > 1) runs.push(run);
-        const entry = Math.max(0, run.length ? i - 1 : i);
-        let j = i;
-        while (j < pts.length) {
-          const n2 = nearestRiverPoint(pts[j][0], pts[j][1]);
-          const g2 = (n2.i >= 0 ? widthAt(n2.i, river.pts.length) : 0) / 2 + 5;
-          if (n2.d >= g2 || groundH(pts[j][0], pts[j][1]) >= river.zs[n2.i] + 1.0) break;
-          j++;
-        }
-        if (j < pts.length) {
-          const [ax, ay] = pts[entry], [bx, by] = pts[Math.min(j, pts.length - 1)];
-          const cx = (ax + bx) / 2, cy = (ay + by) / 2;
-          const span = Math.hypot(bx - ax, by - ay) + 3;
-          const yaw = Math.atan2(by - ay, bx - ax);
-          const waterZ = river.zs[nearestRiverPoint(cx, cy).i];
-          const deckTop = Math.max(groundH(ax, ay), groundH(bx, by), waterZ + 1.4) + 0.15;
-          const zBase = waterZ - 0.6;
-          const deckH = Math.max(1.2, deckTop - zBase - 0.4);
-          const b = createBridge(bridgeSeed++, { span, deckH, width: width + 1 });
-          b.group.position.set(cx, zBase, -cy);
-          b.group.rotation.y = yaw;
-          root.add(b.group);
-          colliders.push(...placeColliders(b.colliders, [cx, cy, zBase], yaw, 1));
-          bridgesPlaced.push({ x: cx, y: cy, span, deckH, deckTop });
-        }
-        run = [];
-        i = j + 1;
-      } else {
-        run.push(pts[i]);
-        i++;
-      }
+  function drawRoad({ bridges, dryRuns, width }, junctions) {
+    for (const bridge of bridges) {
+      const { cx, cy, yaw, zBase, span, deckH } = bridge;
+      const b = createBridge(50 + bridgesPlaced.length, {
+        span, deckH, width: width + 1, groundAt: groundAtFor(cx, cy, yaw, zBase),
+      });
+      b.group.position.set(cx, zBase, -cy);
+      b.group.rotation.y = yaw;
+      root.add(b.group);
+      colliders.push(...placeColliders(b.colliders, [cx, cy, zBase], yaw, 1));
+      bridgesPlaced.push({ ...bridge, x: cx, y: cy });
     }
-    if (run.length > 1) runs.push(run);
-    for (const r of runs) {
-      ribbonAlong(r, width, ROAD_MAT);
-      // Leave space for cross traffic at the junction.
-      const paint = r.filter(([x, y]) => Math.hypot(x - junction[0], y - junction[1]) > 5);
-      roadMarkings(paint, width);
+    for (const [i, run] of dryRuns.entries()) {
+      // Bring pavement, paint and verges up to exactly the same deck height.
+      const ramps = [bridges[i - 1], bridges[i]].filter(Boolean);
+      // A curved approach can swing back beside a bridge. Limit the rise to
+      // the near bank, with distance measured out from the deck end.
+      const grade = (x, y) => {
+        const h = groundH(x, y);
+        let z = h;
+        for (const bridge of ramps) {
+          const { yaw, deckTop } = bridge;
+          const [ax, ay] = bridge === bridges[i] ? bridge.entry : bridge.exit;
+          if (Math.hypot(x - ax, y - ay) > 14) continue;
+          const along = Math.abs((x - ax) * Math.cos(yaw) + (y - ay) * Math.sin(yaw));
+          const t = Math.min(1, along / 12);
+          z = Math.max(z, h + (deckTop - 0.07 - h) * (1 - t * t * (3 - 2 * t)));
+        }
+        return z;
+      };
+      ribbonAlong(run, width, ROAD_MAT, 0.07, grade, bridges[i - 1], bridges[i]);
+      // Split paint at each junction. Filtering the points would draw
+      // a straight chord across the gap when the markings resume.
+      let paint = [];
+      for (const point of run) {
+        if (junctions.some(hub => {
+          const radius = hub === junction ? 7.5 : 4;
+          return (point[0] - hub[0]) ** 2 + (point[1] - hub[1]) ** 2 < radius ** 2;
+        })) {
+          roadMarkings(paint, width, grade);
+          paint = [];
+        } else {
+          paint.push(point);
+        }
+      }
+      roadMarkings(paint, width, grade);
     }
   }
 
@@ -661,6 +700,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
 
   function powerRun(pts) {
     let prevArmX = null, prevArmY = null;
+    polesPlaced.push(...pts);
     const poles = pts.map(([x, y], i) => {
       const pa = pts[Math.max(0, i - 1)];
       const pb = pts[Math.min(pts.length - 1, i + 1)];
@@ -704,15 +744,28 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // Houses orient their doorway toward the lane on both sides.
   // `heading` should roughly match the road that serves it.
   function hamlet(seed, hx, hy, heading = 0) {
-    [hx, hy] = flatSpot(hx, hy);
     const rng = makeRng(seed);
-    const laneL = 34 + rng() * 16; // slightly longer so more houses fit
+    const length = 34 + rng() * 16;
+    const fits = (x, y) => drySite(x, y, heading, length / 2, 2.6);
+    const hub = flatSpot(hx, hy, 14, 9, fits) ?? flatSpot(hx, hy, 32, 9, fits);
+    if (!hub) return [hx, hy];
+    villages.push({ seed, hub, heading, length, houses: [], rng });
+    return hub;
+  }
+
+  function furnishVillage({ seed, hub: [hx, hy], heading, length: laneL, houses, rng }) {
     const c = Math.cos(heading), s = Math.sin(heading);
     // Lane-local -> world coords. t in [-0.5, 0.5], offset = lateral metres.
     const lanePt = (t, offset = 0) => [
       hx + c * laneL * t - s * offset,
       hy + s * laneL * t + c * offset,
     ];
+
+    // Only the through roads constrain plots on this lane. Buildings should
+    // face the local street, leaving space at the junction at its centre.
+    const approaches = roadSamples.filter(r => Math.hypot(r.px - hx, r.py - hy) < laneL);
+    const besideRoad = (x, y, radius) => approaches.every(({ px, py }) =>
+      (x - px) ** 2 + (y - py) ** 2 >= (radius + 2.5) ** 2);
 
     // Lane surface — slightly wider than before so two cars can pass.
     ribbonAlong(resample([lanePt(-0.5), lanePt(0.5)], 3), 3.5, LANE_MAT);
@@ -722,14 +775,14 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     for (let li = 0; li < lightPositions.length; li++) {
       const lSide = li % 2 === 0 ? 1 : -1;
       const [lx2, ly2] = lanePt(lightPositions[li], lSide * 2.5);
-      if (groundH(lx2, ly2) < waterLevel + 0.25) continue;
+      if (!besideRoad(lx2, ly2, 0.5) || !water.isDry(lx2, ly2, 0.15)) continue;
       put(createStreetlight(seed + 400 + li), lx2, ly2, heading + Math.PI / 2);
     }
 
     // Houses: 3-5 per village, alternating sides, varied setback + spacing
     // so the street feels organic while strictly avoiding overlapping footprints.
     const placed = []; // { x, y, r } collision-free placement ledger
-    const fitsClear = (x, y, r) => placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r);
+    const fitsClear = (x, y, r) => besideRoad(x, y, r) && placed.every((p) => Math.hypot(x - p.x, y - p.y) >= r + p.r);
     const n = 3 + Math.floor(rng() * 3);
     const positions = [];
     // Build t-positions with gentle jitter, guaranteed separated along the lane.
@@ -740,22 +793,33 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     }
 
     for (let i = 0; i < n; i++) {
-      const t = positions[i];
-      // Strict side alternation keeps consecutive houses on opposite sides of the lane.
-      const side = i % 2 === 0 ? 1 : -1;
+      const preferred = i % 2 === 0 ? 1 : -1;
       const big = rng() < 0.25;
-      // Door faces the lane: heading +π for side>0, heading for side<0.
-      const houseYaw = side > 0 ? heading + Math.PI : heading;
       const bldW = big ? 7.2 + rng() * 1.4 : 4.5 + rng() * 2.5;
       const bldD = big ? 8.4 + rng() * 1.8 : 5.0 + rng() * 3.0;
       const wallH = big ? 3.5 : 2.8 + rng() * 0.6;
       const roofH = big ? 2.0 : 1.4 + rng() * 0.6;
       // Setback always clears the 3.5m lane + parked-car shoulder (2.8m + 1.2m).
       const setback = Math.max(6.2, bldD / 2 + 4.4) + rng() * 2.4;
-      const [bx, by] = lanePt(t, side * setback);
-      const bldR = Math.hypot(bldW / 2 + 0.5, bldD / 2 + 0.5);
-      const fhs = footprintHeights(bx, by, houseYaw, 1, { hx: bldW / 2, hy: bldD / 2 });
-      const loH = Math.min(...fhs), hiH = Math.max(...fhs);
+      const bldR = Math.hypot(bldW / 2 + 1.25, bldD / 2 + 1.25);
+      // Try the opposite frontage and neighbouring plots before giving up
+      // on a steep or flooded lot. Keep every driveway off through traffic.
+      function chooseLot() {
+        for (const t of [positions[i], -0.42, 0.42, -0.22, 0.22, 0]) {
+          for (const side of [preferred, -preferred]) {
+            const [bx, by] = lanePt(t, side * setback);
+            if (!fitsClear(bx, by, bldR)) continue;
+            const houseYaw = side > 0 ? heading + Math.PI : heading;
+            const heights = footprintHeights(bx, by, houseYaw, 1, { hx: bldW / 2, hy: bldD / 2 });
+            if (Math.max(...heights) - Math.min(...heights) > 2 ||
+              !drySite(bx, by, houseYaw, bldW / 2, bldD / 2)) continue;
+            return { t, side, bx, by, houseYaw };
+          }
+        }
+      }
+      const lot = chooseLot();
+      if (!lot) continue;
+      const { t, side, bx, by, houseYaw } = lot;
       const fenceExtra = rng() * 2;
       const sideExtra = rng() * 2.5;
       const treeCnt = 2 + Math.floor(rng() * 2);
@@ -767,9 +831,8 @@ export function buildWorldLayout(terrain = null, simRef = null) {
           0.8 + rng() * 0.5,
         ]);
       }
-      // Never place a house in water, perched on a cliff, or overlapping another structure.
-      if (loH < waterLevel + 0.25 || hiH - loH > 2.0 || !fitsClear(bx, by, bldR)) continue;
       putBuilding(seed + i, { w: bldW, d: bldD, wallH, roofH }, bx, by, houseYaw, 1);
+      houses.push([bx, by]);
       placed.push({ x: bx, y: by, r: bldR });
 
       // Yard fence: front gate posts along the lane side, side fence closing
@@ -791,7 +854,8 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       // Trees behind the building (away from the lane).
       for (let k = 0; k < treeSpecs.length; k++) {
         const [[tx2, ty2], tyaw, tscale] = treeSpecs[k];
-        if (groundH(tx2, ty2) < waterLevel + 0.25) continue;
+        if (!besideRoad(tx2, ty2, 1) || !water.isDry(tx2, ty2, 0.15)) continue;
+        if (lakes.some(l => Math.hypot(tx2 - l.cx, ty2 - l.cy) < l.radius + 3)) continue;
         put(createTree(seed * 7 + i * 3 + k), tx2, ty2, tyaw, tscale);
       }
     }
@@ -802,7 +866,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const tCar = range(rng, -0.3, 0.3);
       const jitter = range(rng, -0.2, 0.2);
       const [cx2, cy2] = lanePt(tCar, (ci % 2 === 0 ? 1 : -1) * 2.5);
-      if (groundH(cx2, cy2) < waterLevel + 0.25 || !fitsClear(cx2, cy2, 3.1)) continue;
+      if (!drySite(cx2, cy2, heading, 2.4, 1) || !fitsClear(cx2, cy2, 3.1)) continue;
       put(createCar(seed + 3 + ci), cx2, cy2, heading + Math.PI / 2 + jitter, 1, 'tilt');
       placed.push({ x: cx2, y: cy2, r: 3.1 });
     }
@@ -810,7 +874,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     // Optional bale cluster for a farm flavour.
     if (rng() < 0.45) {
       const [bx2, by2] = lanePt(0.55, -(positions[0] > 0 ? 1 : -1) * (10 + rng() * 4));
-      if (groundH(bx2, by2) >= waterLevel + 0.3 && fitsClear(bx2, by2, 4.0)) {
+      if (drySite(bx2, by2, heading, 3, 3) && fitsClear(bx2, by2, 4.0)) {
         putBales(seed + 8, { count: 3 + Math.floor(rng() * 3) }, bx2, by2, heading + rng());
         placed.push({ x: bx2, y: by2, r: 4.0 });
       }
@@ -823,7 +887,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const tankR = 2 + rng();
       const [wx, wy] = lanePt(0.62, twSide * (11 + rng() * 3));
       const twR = tankR + 2.2;
-      if (groundH(wx, wy) >= waterLevel + 0.35 && fitsClear(wx, wy, twR)) {
+      if (drySite(wx, wy, 0, twR, twR) && fitsClear(wx, wy, twR)) {
         put(createWaterTower(seed + 4, { height: twH, tankR }), wx, wy, 0, 1, 'pad');
         placed.push({ x: wx, y: wy, r: twR });
       }
@@ -840,7 +904,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
       const a = i * 2.39996; // golden angle
       const rr = Math.sqrt(u) * r;
       const tx = x + Math.cos(a) * rr, ty = y + Math.sin(a) * rr;
-      if (groundH(tx, ty) < waterLevel + 0.2) continue; // no trees in lakes
+      if (nearRoad(tx, ty, 3.4) || !water.isDry(tx, ty)) continue;
       put(createTree(seed + i), tx, ty, u * 6, 0.7 + ((i * 0.382) % 1) * 0.8);
     }
     putRocks(seed + 500, { count: 3 + (seed % 3) }, x + r * 0.4, y - r * 0.3);
@@ -959,7 +1023,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // East workshop/cottage (limestone + dark slate): doorway faces WEST toward the yard.
   putBuilding(14, { w: 5.4, d: 6.8, wallH: 2.85, roofH: 1.55 }, S[0] + 12.2, S[1] + 5.5, Math.PI / 2);
   // North fly-through barn (ochre + terracotta): set east of the NW road bend so both doors are clear.
-  putBuilding(15, { w: 8.0, d: 9.2, wallH: 3.5, roofH: 1.9, backDoor: true }, S[0] + 2.5, S[1] + 17.5, Math.PI);
+  putBuilding(15, { w: 8.0, d: 9.2, wallH: 3.5, roofH: 1.9, backDoor: true }, S[0] + 6, S[1] + 18.5, Math.PI);
   // Pair of shipping containers sited side-by-side with a clean 1.1m aisle (well clear of boathouse).
   put(createContainer(3), S[0] + 12.0, S[1] - 5.2, 0.08, 1, 'tilt');
   put(createContainer(4), S[0] + 15.6, S[1] - 5.2, -0.04, 1, 'tilt');
@@ -970,7 +1034,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // Coastal shuttle bus parked at the village west pullover (clear of lane, yard fence & buildings).
   put(createBus(101), S[0] - 11.5, S[1] - 6.8, -1.52, 1, 'tilt');
   // Tracked digger working beside the yard containers (clear of road, containers & boathouse).
-  put(createExcavator(301), S[0] + 19.8, S[1] + 1.0, 2.35, 1, 'tilt');
+  excavator(301, S[0] + 21, S[1] + 13, 2.35);
   // Small yard props giving scale & speed cues at pilot height.
   put(createBarrels(71, { count: 3 }), S[0] + 8.5, S[1] + 12.0, 0.4);
   put(createPallets(72, { stack: 3 }), S[0] + 11.0, S[1] + 1.5, 0.15);
@@ -1063,14 +1127,14 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   });
 
   // --- hamlets (lane heading roughly matches the serving road) -------------
-  const A = hamlet(31, 95, -60, 0.8);          // east, across the river
+  const A = hamlet(31, 91, -54, 1.3);          // east, across the river
   const B = hamlet(41, -80, -50, 0.4);         // south-west farmstead
   put(createPipeTunnel(45, { radius: 1.7, length: 9 }), B[0] - 16, B[1] - 8, 1.0);
-  const H800 = hamlet(800, -120, 90, -0.1);
+  const H800 = hamlet(800, -135, 85, 1.35);
   const H820 = hamlet(820, -40, 140, 0.5);
   const H840 = hamlet(840, 30, -120, -0.3);
-  const _H860 = hamlet(860, 130, 80, 0.8);
-  const H880 = hamlet(880, -150, -130, 0.2);
+  const H860 = hamlet(860, 130, 80, 0.8);
+  const H880 = hamlet(880, -116, -163, 0.45);
   const H920 = hamlet(920, 145, -105, -0.5);
   const H3000 = hamlet(3000, -170, 30, 0.4);
   const H3020 = hamlet(3020, -90, 170, -0.6);
@@ -1079,31 +1143,41 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   const H3080 = hamlet(3080, 170, 20, -0.4);
   const H3100 = hamlet(3100, 100, -160, 0.6);
   const H3120 = hamlet(3120, -10, -170, -0.2);
-  const H3140 = hamlet(3140, -170, -60, 0.3);
+  const H3140 = hamlet(3140, -170, -55, 0.5);
 
   // --- road network: connected polylines, bridges appear at river crossings -
   // Junction south of the yard. The east road follows the dry side
   // of the cove before turning towards the depot.
   const junction = [S[0], S[1] - 9];
-  road([junction, [20, 10], [28, -6], [54, -16], [72, -35], A]);
-  road([junction, [-40, -10], B]);                            // south-west road
-  road([junction, [S[0], S[1] + 8], [-40, 100], H800]);                         // to NW hamlet
-  road([[-40, 100], H820]);                                               // spur north
-  road([junction, [24, -60], H840]);                              // south road
-  road([A, [120, 40], [130, 72]]);                                        // east riverside road
-  road([B, [-140, -120], H880]);                                          // far SW
-  road([[24, -60], [70, -90], [130, -100], H920]);                        // long south crossing
-  road([H800, [-90, 162], H3020, [-40, 168], [36, 168], H3040, [130, 150], H3060]); // north ring
-  road([[130, 72], [164, 24], H3080]);                                    // east spur
-  road([H840, [-6, -164], H3120, [-90, -150], H880]);                     // south ring
-  road([H880, [-164, -64], H3140, [-166, 24], H3000]);                    // west ring
-  road([[130, -100], H3100]);                                             // SE spur
-  road([[36, 168], [82, 114], [130, 80]]);                                // north river crossing
+  const north = [-40, 100], south = [24, -60], southeast = [114, -93];
+  const orchard = [-63, -164], depotFork = [137, 35];
+  const eastRoad = road([junction, [17, 9], [28, -6], A]);
+  road([junction, B, orchard]);
+  road([junction, [S[0], S[1] + 8], [0, 49], north, H800]);
+  road([north, H820]);
+  const southRoad = road([junction, south, H840]);
+  road([A, [108, -75], [137, -64], depotFork, H860]);
+  road([south, southeast, H920]);
+  const northRoad = road([H800, H3020, H3040, H3060]);
+  road([depotFork, H3080]);
+  road([H840, H3120, orchard, [-90, -166], H880]);
+  road([H880, [-145, -147], [-166, -109], H3140, H3000, H800]);
+  road([southeast, H3100]);
+  road([H3040, H860]);
 
-  // Power lines follow the main east road (inland shoulder) and the south road.
-  powerRun([[13.5, 29.0], [19.5, 11.0], [31.0, -4.0], [55.0, -12.0]]);
-  powerRun([[2, 20], [10, -20], [18, -55], [24, -85]]);
-  powerRun([[-36, 160], [0, 164], [34, 164], [64, 140], [78, 116]]);
+  const junctions = [junction, north, south, southeast, orchard, depotFork, ...villages.map(v => v.hub)];
+  for (const plan of roads) drawRoad(plan, junctions);
+
+  // Reserve through roads before laying out village plots and utility runs.
+  for (const village of villages) furnishVillage(village);
+  function shoulder(pts, side, spacingM) {
+    return offsetShoulderPath(pts, { offsetM: 4.5, spacingM, side, waterQuery: water })
+      .filter(([x, y]) => Math.hypot(x, y) > 17 && !nearRoad(x, y, 3) &&
+        !villages.some(({ hub }) => Math.hypot(x - hub[0], y - hub[1]) < 15));
+  }
+  for (const path of [eastRoad, southRoad, northRoad]) {
+    powerRun(shoulder(path, path === eastRoad ? 1 : -1, 25));
+  }
 
   // --- distant practice markers (kept clear of active courses & never fake race gates) ---
   for (let i = 0; i < 6; i++) put(createFlagPylon(1900 + i), 14 + i * 2, -64 - i * 8);
@@ -1137,7 +1211,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   southBales.forEach(([bx, by, byaw], i) => putBales(1600 + i, { count: 5 }, bx, by, byaw));
   // Agricultural tractors working the pastures and orchard (cleanly inside pasture fences).
   put(createTractor(201), -14, -34.5, 0.55, 1, 'tilt');
-  put(createTractor(202), -72, -78, 0.20, 1, 'tilt');
+  put(createTractor(202), -66, -78, 0.20, 1, 'tilt');
   put(createTractor(203), 86, 108, -0.8, 1, 'tilt');
   putFence(1650, { length: 30 }, -24, -24, -0.2);
   putFence(1651, { length: 26 }, -20, -52, -0.2);
@@ -1159,22 +1233,14 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   // --- industry ----------------------------------------------------------------
   depot(2000, 110, 24, 0.05, 4);
   // Parked excavator on dry apron just east of the container depot fence
-  put(createExcavator(302), 134, 10, -2.1, 1, 'tilt');
+  excavator(302, 134, 10, -2.1);
   depot(5000, -150, -150, 0.0, 3);
   put(createWaterTower(5020, { height: 16, tankR: 3.2 }), -138, -156, 0, 1, 'pad');
   put(createPipeTunnel(4410, { radius: 1.5, length: 8 }), 68, 94, 1.2);
 
   // Streetlights along the dry inland shoulder of the main east road.
-  const eastLights = [
-    [13.0, 18.0, 0.45],
-    [21.5, 5.5, 0.95],
-    [36.5, -13.0, 0.35],
-    [52.0, -20.0, 0.40],
-  ];
-  eastLights.forEach(([lx, ly, lyaw], i) => {
-    if (groundH(lx, ly) >= waterLevel + 0.3) {
-      put(createStreetlight(2100 + i), lx, ly, lyaw);
-    }
+  shoulder(eastRoad, -1, 18).forEach(([x, y], i) => {
+    put(createStreetlight(2100 + i), x, y, 0);
   });
 
   // Rock fields in the hills (map corners).
@@ -1185,9 +1251,9 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   }
 
   // Vehicles parked along the ring road (kept clear of hamlet footprints).
-  const carSpots = [[-35, 92, 1.3], [60, 166, 0.1], [156, 112, -0.7], [12, -140, 0.4], [-120, -100, 2.2], [90, -40, 1.0]];
+  const carSpots = [[-35, 92, 1.3], [60, 159, 1.45], [156, 112, -0.7], [17, -140, 0.85], [-120, -100, 2.2], [90, -40, 1.0]];
   carSpots.forEach(([cx, cy, cyaw], i) => put(createCar(4900 + i), cx, cy, cyaw, 1, 'tilt'));
-  put(createBus(102), 52, 169, Math.PI / 2 + 0.04, 1, 'tilt');
+  put(createBus(102), 52, 173, Math.PI / 2 - 0.18, 1, 'tilt');
 
   // Grass everywhere there's a hamlet-less gap (cheap: instanced, no colliders).
   for (let i = 0; i < 6; i++) {
@@ -1195,39 +1261,28 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     putGrass(5100 + i, { count: 600, radius: 28 }, -140 + u * 280, -120 + i * 48);
   }
 
+  // Reserve the whole rendered channel, including reaches between samples.
+  const riverBank = river?.pts.map(([x, y], i) => ({
+    x, y, radius2: (widthAt(i, river.pts.length) * 0.5 + 1.6) ** 2,
+  })) ?? [];
+  function onRiver(x, y) {
+    return riverBank.some(p => (x - p.x) ** 2 + (y - p.y) ** 2 < p.radius2);
+  }
+
   // Delay instancing until all the roads and lanes are known.
   for (const { seed, count, radius, px, py } of patches) {
-    const roads = roadSamples.filter(r => Math.hypot(px - r.px, py - r.py) < radius + 6);
+    const nearbyRoads = roadSamples.filter(r => Math.hypot(px - r.px, py - r.py) < radius + 6);
     function accept(dx, dy) {
       const x = px + dx, y = py + dy;
       if (Math.max(Math.abs(x), Math.abs(y)) < 6 || groundH(x, y) < waterLevel + 0.15) return false;
-      if (terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2) ** 2)) return false;
-      return !roads.some(r => (x - r.px) ** 2 + (y - r.py) ** 2 < r.clearance);
+      if (onRiver(x, y) || terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2) ** 2)) return false;
+      return !nearbyRoads.some(r => (x - r.px) ** 2 + (y - r.py) ** 2 < r.clearance);
     }
     putDraped(groundAt => createGrassField(seed, { count: count * 2, radius, groundAt, accept }), px, py);
   }
 
-  // ==== inland lake (phase 1: one mountain lake) ================================
-  // A real terrain basin at physics (-96, -108) dips to ~0.08 m, surrounded by
-  // ground rising to 0.5–2 m on all sides.  The lake surface sits at 0.33 m —
-  // 0.25 m above the basin floor — to give the mesh a clean geometric gap with
-  // the terrain and avoid z-fighting.  The visual disk is slightly larger than
-  // the physics LakeRegion radius (14 m) so the water laps the shore naturally.
-  // Splash / crash detection is handled by the Rust LakeRegion — no colliders
-  // are added here.  The lake mesh is NOT merged into the static bucket because
-  // its transparent material must render after the opaque terrain.
-  // Data-driven so adding a lake is a single array entry. Each lake's visual
-  // mesh radius is 2 m wider than its Rust LakeRegion physics disk for a natural
-  // shoreline. These meshes are collected separately (not merged into the static
-  // bucket): their transparent material must render after the opaque terrain, so
-  // the scene assembler attaches them after mergeStaticMeshes.
-  // Physics (cx, cy, surfaceZ) -> three (cx, surfaceZ, -cy).
-  const LAKE_DEFS = [
-    { cx: -96, cy: -108, surfaceZ: 0.33, radius: 16 }, // SW coastal — physics disk 14 m
-    { cx: 30,  cy: 120,  surfaceZ: 0.61, radius: 14 }, // north-interior basin — disk 12 m
-    { cx: 150, cy: 104,  surfaceZ: 2.86, radius: 12 }, // east highland lake — disk 10 m
-  ];
-  const inlandLakes = LAKE_DEFS.map(({ cx, cy, surfaceZ, radius }) => {
+  // Keep transparent lake surfaces separate from the opaque mesh merge.
+  const inlandLakes = lakes.map(({ cx, cy, surfaceZ, radius }) => {
     const surface = createLakeSurface({ cx, cy, surfaceZ, radius, segments: 64 });
     surface.group.position.set(cx, surfaceZ, -cy);
     return surface;
@@ -1284,7 +1339,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     if (Math.max(Math.abs(x), Math.abs(y)) < 6.0) return false;
     const h = groundH(x, y);
     if (h < waterLevel + 0.35 || h > 36) return false;
-    if (terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2.2) ** 2)) return false;
+    if (onRiver(x, y) || terrain?.lakes?.some(l => (x - l.cx) ** 2 + (y - l.cy) ** 2 < (l.radius_m + 2.2) ** 2)) return false;
     const k = `${Math.floor(x / GRASS_CELL)},${Math.floor(y / GRASS_CELL)}`;
     const rList = roadGrid.get(k);
     if (rList) {
@@ -1315,6 +1370,10 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     riverSegments,
     // Waterfall points for minimap display: [{x, y, dropM}].
     waterfalls,
-    debug: { river: river ? { pts: river.pts, zs: river.zs } : null, bridges: bridgesPlaced },
+    debug: {
+      river: river ? { pts: river.pts, zs: river.zs } : null,
+      bridges: bridgesPlaced, roads, poles: polesPlaced, machines,
+      villages: villages.map(({ rng: _rng, ...v }) => v),
+    },
   };
 }

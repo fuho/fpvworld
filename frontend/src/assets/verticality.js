@@ -2,23 +2,7 @@
 
 import * as THREE from 'three';
 import { makeRng, range, threeToPhys, mesh, MAT, hyperboloidR } from './_kit.js';
-
-// Helper: build a thin cylindrical strut between two 3-D world points.
-function makeDiagonalBar(group, from, to, radius, mat) {
-  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
-  const len = Math.hypot(dx, dy, dz);
-  if (len < 0.01) return;
-  const geo = new THREE.CylinderGeometry(radius, radius, len, 5);
-  const bar = new THREE.Mesh(geo, mat);
-  bar.position.set((from.x + to.x) * 0.5, (from.y + to.y) * 0.5, (from.z + to.z) * 0.5);
-  const q = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    new THREE.Vector3(dx / len, dy / len, dz / len),
-  );
-  bar.quaternion.copy(q);
-  bar.castShadow = true;
-  group.add(bar);
-}
+import { addStrut, addTaperedTower, addGirderTruss } from './_truss.js';
 
 // --- 26. chimney (tall tapering brick stack, power-loop target) ---------------
 
@@ -259,19 +243,18 @@ export function createAntennaTower(seed = 1, { height = 20 } = {}) {
   const baseHalf = height * 0.065;               // half-width at ground (tapers to top)
   const topHalf  = height * 0.018;
 
-  // Corner legs: four capsules, one per leg, full height
+  // Tapered 4-leg lattice tower via shared node-to-node truss system —
+  // legs, horizontal perimeter ties, X-braces, and physics capsules all share
+  // the exact same baseQuad → topQuad corner nodes.
+  const baseQuad = [];
+  const topQuad = [];
+  const legR = range(rng, 0.055, 0.065);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const bx = Math.cos(a) * baseHalf, bz = Math.sin(a) * baseHalf;
     const tx = Math.cos(a) * topHalf,  tz = Math.sin(a) * topHalf;
-    const legR = range(rng, 0.055, 0.065);
-    const geo = new THREE.CylinderGeometry(legR * 0.7, legR, height, 6);
-    const leg = mesh(geo, MAT.metalDark,
-      (bx + tx) / 2, height / 2, (bz + tz) / 2);
-    // Tilt leg inward to follow the taper
-    leg.lookAt(new THREE.Vector3(tx, height, tz));
-    leg.rotateX(Math.PI / 2);
-    group.add(leg);
+    baseQuad.push([bx, 0, bz]);
+    topQuad.push([tx, height, tz]);
     colliders.push({
       type: 'capsule',
       a: threeToPhys(bx, 0, bz),
@@ -279,51 +262,16 @@ export function createAntennaTower(seed = 1, { height = 20 } = {}) {
       radius: legR,
     });
   }
-
-  // Per-face X-bracing between every pair of consecutive section levels,
-  // plus a horizontal ring plate at each level boundary.
-  // Corner angles: π/4, 3π/4, 5π/4, 7π/4  (indices 0-3)
-  const cornerAngles = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
-  for (let s = 0; s < sections; s++) {
-    const t0 = s / sections;
-    const t1 = (s + 1) / sections;
-    const h0 = height * t0;
-    const h1 = height * t1;
-    const hw0 = baseHalf + (topHalf - baseHalf) * t0;
-    const hw1 = baseHalf + (topHalf - baseHalf) * t1;
-
-    // Corner world positions at each level
-    const corners0 = cornerAngles.map(a => new THREE.Vector3(Math.cos(a) * hw0, h0, Math.sin(a) * hw0));
-    const corners1 = cornerAngles.map(a => new THREE.Vector3(Math.cos(a) * hw1, h1, Math.sin(a) * hw1));
-
-    // X-brace each of the 4 faces (face i connects corner i → corner (i+1)%4)
-    for (let f = 0; f < 4; f++) {
-      const n = (f + 1) % 4;
-      // Bar 1: corner[f] at h0 → corner[n] at h1
-      makeDiagonalBar(group, corners0[f], corners1[n], 0.025, MAT.metalDark);
-      // Bar 2: corner[n] at h0 → corner[f] at h1
-      makeDiagonalBar(group, corners0[n], corners1[f], 0.025, MAT.metalDark);
-    }
-
-    // Horizontal ring plate at the top of each section (rotate into XZ, align square corners)
-    const ringPlate = mesh(
-      new THREE.TorusGeometry(hw1 * Math.SQRT2, 0.025, 4, 4),
-      MAT.metalDark, 0, h1, 0,
-    );
-    ringPlate.rotation.x = Math.PI / 2;
-    ringPlate.rotation.z = Math.PI / 4;
-    group.add(ringPlate);
-  }
-  // Ring plate at ground level (base)
-  {
-    const ringPlate = mesh(
-      new THREE.TorusGeometry(baseHalf * Math.SQRT2, 0.025, 4, 4),
-      MAT.metalDark, 0, 0, 0,
-    );
-    ringPlate.rotation.x = Math.PI / 2;
-    ringPlate.rotation.z = Math.PI / 4;
-    group.add(ringPlate);
-  }
+  addTaperedTower(group, baseQuad, topQuad, {
+    bays: Math.max(2, sections),
+    legRadius: legR,
+    braceRadius: 0.025,
+    tieRadius: 0.030,
+    legMat: MAT.metalDark,
+    braceMat: MAT.metalDark,
+    pattern: 'x',
+    includeBaseTie: true,
+  });
 
   // Mid-tower access platform (service walkway at ~40 % height)
   const platFrac = 0.4;
@@ -415,45 +363,25 @@ export function createCrane(seed = 1, { mastH = 18, jib = 12 } = {}) {
   const yellow = new THREE.MeshLambertMaterial({ color: 0xf5c518 });
   const yellowDark = new THREE.MeshLambertMaterial({ color: 0xd4a810 });
 
-  // Mast — true lattice: 4 corner tubes + X-brace on all 4 faces per section
+  // Mast — true 4-leg lattice via shared node-to-node truss system
   const mastOffset = mastW * 0.4;
-  const mastCornerOffsets = [
-    [ mastOffset,  mastOffset],
-    [-mastOffset,  mastOffset],
-    [-mastOffset, -mastOffset],
-    [ mastOffset, -mastOffset],
+  const mastBaseQuad = [
+    [ mastOffset, 0,  mastOffset],
+    [-mastOffset, 0,  mastOffset],
+    [-mastOffset, 0, -mastOffset],
+    [ mastOffset, 0, -mastOffset],
   ];
-  // 4 corner legs (full mast height)
-  for (const [cx, cz] of mastCornerOffsets) {
-    group.add(mesh(
-      new THREE.CylinderGeometry(0.06, 0.07, mastH, 6),
-      yellow, cx, mastH / 2, cz,
-    ));
-  }
-  // X-brace on each of the 4 faces, every 1.8 m section
-  const mastSections = Math.ceil(mastH / 1.8);
-  for (let s = 0; s < mastSections; s++) {
-    const y0 = s * (mastH / mastSections);
-    const y1 = (s + 1) * (mastH / mastSections);
-    // Face 0: corners 0→1  (front, +z)
-    // Face 1: corners 1→2  (left,  -x)
-    // Face 2: corners 2→3  (back,  -z)
-    // Face 3: corners 3→0  (right, +x)
-    for (let f = 0; f < 4; f++) {
-      const [ax, az] = mastCornerOffsets[f];
-      const [bx, bz] = mastCornerOffsets[(f + 1) % 4];
-      const A0 = new THREE.Vector3(ax, y0, az);
-      const A1 = new THREE.Vector3(ax, y1, az);
-      const B0 = new THREE.Vector3(bx, y0, bz);
-      const B1 = new THREE.Vector3(bx, y1, bz);
-      makeDiagonalBar(group, A0, B1, 0.028, MAT.metalDark);
-      makeDiagonalBar(group, B0, A1, 0.028, MAT.metalDark);
-    }
-    // Horizontal ring at top of each section
-    if (s > 0) {
-      group.add(mesh(new THREE.BoxGeometry(mastW + 0.06, 0.06, mastW + 0.06), MAT.metalDark, 0, y0, 0));
-    }
-  }
+  const mastTopQuad = mastBaseQuad.map(([x, , z]) => [x, mastH, z]);
+  addTaperedTower(group, mastBaseQuad, mastTopQuad, {
+    bays: Math.ceil(mastH / 1.8),
+    legRadius: 0.065,
+    braceRadius: 0.028,
+    tieRadius: 0.036,
+    legMat: yellow,
+    braceMat: MAT.metalDark,
+    pattern: 'x',
+    includeBaseTie: true,
+  });
 
   // Mast access ladder along one face
   const mastRungGeo = new THREE.CylinderGeometry(0.022, 0.022, mastW * 0.7, 5);
@@ -488,57 +416,41 @@ export function createCrane(seed = 1, { mastH = 18, jib = 12 } = {}) {
   group.add(mesh(new THREE.BoxGeometry(0.06, cabH * 1.1, 0.06),
     MAT.metalDark, mastW * 1.0, mastH + cabH * 0.5, -(mastW * 0.9)));
 
-  // Jib extending in +x from top of cab — open truss (top chord + bottom chord + bracing).
+  // Jib & counter-jib — true 3D triangular-section truss (1 apex chord + 2 lower
+  // trolley rails + welded diagonals + bottom cross-ties) via shared truss system.
   const jibY = mastH + cabH + jibH / 2;
-  const jibChordR = 0.05;
-  // Top chord
-  group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellow, jib / 2, jibY + jibH * 0.35, 0));
-  // Bottom chord
-  group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellow, jib / 2, jibY - jibH * 0.35, 0));
-  // Side rails (two thin flanges)
-  for (const zOff of [-jibH * 0.35, jibH * 0.35]) {
-    group.add(mesh(new THREE.BoxGeometry(jib, jibH * 0.25, jibH * 0.25), yellowDark, jib / 2, jibY, zOff));
-  }
-  // Vertical + diagonal braces every ~1.5 m
-  const jibPanels = Math.ceil(jib / 1.5);
-  for (let p = 0; p <= jibPanels; p++) {
-    const bx = (p / jibPanels) * jib;
-    const topPt   = new THREE.Vector3(bx, jibY + jibH * 0.35,  0);
-    const botPt   = new THREE.Vector3(bx, jibY - jibH * 0.35,  0);
-    makeDiagonalBar(group, topPt, botPt, jibChordR, yellowDark);
-    if (p < jibPanels) {
-      const bx2 = ((p + 1) / jibPanels) * jib;
-      makeDiagonalBar(group, topPt, botPt.clone().setX(bx2), jibChordR * 0.8, yellowDark);
-    }
-  }
-
-  // Counter-jib extending in -x — open truss
-  const cjibX = -counterJib / 2;
-  // Top chord
-  group.add(mesh(new THREE.BoxGeometry(counterJib, jibH * 0.25, jibH * 0.25), yellow, cjibX, jibY + jibH * 0.35, 0));
-  // Bottom chord
-  group.add(mesh(new THREE.BoxGeometry(counterJib, jibH * 0.25, jibH * 0.25), yellow, cjibX, jibY - jibH * 0.35, 0));
-  // Braces
-  const cjibPanels = Math.ceil(counterJib / 1.5);
-  for (let p = 0; p <= cjibPanels; p++) {
-    const bx = -(p / cjibPanels) * counterJib;
-    const topPt = new THREE.Vector3(bx, jibY + jibH * 0.35, 0);
-    const botPt = new THREE.Vector3(bx, jibY - jibH * 0.35, 0);
-    makeDiagonalBar(group, topPt, botPt, jibChordR, yellowDark);
-    if (p < cjibPanels) {
-      const bx2 = -((p + 1) / cjibPanels) * counterJib;
-      makeDiagonalBar(group, topPt, botPt.clone().setX(bx2), jibChordR * 0.8, yellowDark);
-    }
-  }
+  const jibTopY = jibY + jibH * 0.42;
+  addGirderTruss(group, {
+    xStart: -counterJib,
+    xEnd: jib,
+    yTop: jibTopY,
+    depth: jibH * 0.85,
+    width: jibH * 0.9,
+    panels: Math.ceil((jib + counterJib) / 1.5),
+    chordRadius: 0.055,
+    webRadius: 0.032,
+    chordMat: yellow,
+    webMat: yellowDark,
+    triangular: true,
+    includeTopChords: true,
+    includeBottomLateral: true,
+    verticals: true,
+  });
   // Counter-weight block at tip of counter-jib.
   group.add(mesh(new THREE.BoxGeometry(jibH * 1.5, jibH * 2.0, jibH * 1.5), MAT.metalDark,
     -counterJib + jibH, jibY - jibH * 0.5, 0));
 
-  // Jib head peak — triangular apex brace at mast-jib junction
-  group.add(mesh(
-    new THREE.CylinderGeometry(0.04, 0.04, jibH * 2.8, 4),
-    yellowDark, 0, jibY + jibH * 1.0, 0,
-  ));
+  // Cat-head A-frame apex peak + tension pendant guy-bars anchored to jib & counter-jib
+  const apexPt = [0, jibTopY + jibH * 2.6, 0];
+  for (const [bx, bz] of [
+    [-mastOffset, -mastOffset], [mastOffset, -mastOffset],
+    [-mastOffset,  mastOffset], [mastOffset,  mastOffset],
+  ]) {
+    addStrut(group, [bx, jibY - jibH * 0.4, bz], apexPt, { radius: 0.045, mat: yellow });
+  }
+  addStrut(group, apexPt, [jib * 0.72, jibTopY, 0], { radius: 0.032, mat: MAT.metalDark });
+  addStrut(group, apexPt, [jib * 0.36, jibTopY, 0], { radius: 0.028, mat: MAT.metalDark });
+  addStrut(group, apexPt, [-counterJib * 0.82, jibTopY, 0], { radius: 0.034, mat: MAT.metalDark });
 
   // Trolley on the jib (visual only — no collider, fly-through gap).
   const trolleyX = range(rng, jib * 0.3, jib * 0.75);
@@ -560,6 +472,7 @@ export function createCrane(seed = 1, { mastH = 18, jib = 12 } = {}) {
   group.add(haz);
 
   // Colliders: mast, jib, counter-jib only. Physics frame: threeToPhys(x,y,z)->[x,-z,y].
+  const cjibX = -counterJib / 2;
   colliders.push(
     // Mast box (x east, y north, z up in physics).
     { type: 'box', center: threeToPhys(0, mastH / 2, 0), half: [mastW / 2, mastW / 2, mastH / 2], yaw: 0 },
@@ -1173,13 +1086,13 @@ export function createGantryCrane(seed = 1, {
   for (const xs of [-1, 1]) {
     const sx = xs * halfS;
     for (const zs of [-1, 1]) {
-      const p0 = new THREE.Vector3(sx, legBotY, zs * legBotZ);
-      const p1 = new THREE.Vector3(sx, legTopY, zs * legTopZ);
-      makeDiagonalBar(group, p0, p1, 0.28, mainMat);
+      const p0 = [sx, legBotY, zs * legBotZ];
+      const p1 = [sx, legTopY, zs * legTopZ];
+      addStrut(group, p0, p1, { radius: 0.28, mat: mainMat });
       colliders.push({
         type: 'capsule',
-        a: threeToPhys(p0.x, p0.y, p0.z),
-        b: threeToPhys(p1.x, p1.y, p1.z),
+        a: threeToPhys(p0[0], p0[1], p0[2]),
+        b: threeToPhys(p1[0], p1[1], p1[2]),
         radius: 0.30,
       });
     }
@@ -1187,19 +1100,13 @@ export function createGantryCrane(seed = 1, {
     for (const frac of [0.36, 0.72]) {
       const ty = legBotY + (legTopY - legBotY) * frac;
       const tzHalf = legBotZ + (legTopZ - legBotZ) * frac;
-      group.add(mesh(new THREE.BoxGeometry(0.32, 0.34, tzHalf * 2), trimMat, sx, ty, 0));
+      addStrut(group, [sx, ty, -tzHalf], [sx, ty, tzHalf], { radius: 0.16, mat: trimMat, square: true });
     }
     // Diagonal K-brace in the upper A-frame bay
     const midY = legBotY + (legTopY - legBotY) * 0.72;
     const midZ = legBotZ + (legTopZ - legBotZ) * 0.72;
-    makeDiagonalBar(group,
-      new THREE.Vector3(sx, midY, -midZ),
-      new THREE.Vector3(sx, legTopY, 0),
-      0.11, darkSteel);
-    makeDiagonalBar(group,
-      new THREE.Vector3(sx, midY, midZ),
-      new THREE.Vector3(sx, legTopY, 0),
-      0.11, darkSteel);
+    addStrut(group, [sx, midY, -midZ], [sx, legTopY, 0], { radius: 0.11, mat: darkSteel });
+    addStrut(group, [sx, midY,  midZ], [sx, legTopY, 0], { radius: 0.11, mat: darkSteel });
   }
 
   // Access ladder + safety cage climbing the -X / +Z leg

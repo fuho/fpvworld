@@ -20,7 +20,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { initSync, WasmSimulation } from '../../rust/pkg/fpv_physics.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { buildWorldLayout } from './world-layout.js';
+import { buildWorldLayout, riverWidthAt, riverTangentAt } from './world-layout.js';
+import { createWaterQuery } from './road-network.js';
 import { gateNormal, isTurnMarker } from './gate-types.js';
 import { terrainStagePose, missedGateCount } from './race-start.js';
 import { RaceTracker } from './race.js';
@@ -311,7 +312,7 @@ describe('input-driven collision-enabled flight replays', () => {
     const missed = flyWithStickInputs({
       courseId: 'shoreline-sprint', cruiseSpeed: 12, maxTilt: 0.65, missGateIdx: 2, maxTimeS: 26,
     });
-    expect(missed.crashed).toBe(false);
+    expect(missed.crashed, JSON.stringify(missed.pos)).toBe(false);
     expect(missed.completed).toBe(false);
     expect(missed.lapCount).toBe(0);
     // Passed G1 (0) and G2 (1), blocked waiting for G3 (index 2); crossing G4 (3) would skip 1 gate.
@@ -332,6 +333,71 @@ describe('input-driven collision-enabled flight replays', () => {
 
 describe('island shoreline and settlement placement invariants', () => {
   const wl = terrain.water_level_m;
+
+  const { roads, bridges, river, villages, machines, poles } = layout.debug;
+  const water = createWaterQuery({
+    groundH: (x, y) => sim.sample_height(x, y), waterLevel: wl, river, riverWidthAt,
+    lakes: terrain.lakes.map(l => ({ ...l, radius: l.radius_m + 2 })),
+  });
+
+  it('connects dry village lanes to smooth roads and continuous bridge decks', () => {
+    expect(bridges.length).toBeGreaterThan(0);
+    const wet = [];
+    let maxTurn = 0;
+    for (const road of roads) {
+      expect(road.blocked, JSON.stringify(road.hubs)).toBeFalsy();
+      const { dryRuns, width } = road;
+      expect(dryRuns).toHaveLength(road.bridges.length + 1);
+      for (const [i, b] of road.bridges.entries()) {
+        expect(dryRuns[i].at(-1)).toEqual(b.entry);
+        expect(dryRuns[i + 1][0]).toEqual(b.exit);
+        expect(b.zBase + b.deckH + 0.4).toBeCloseTo(b.deckTop);
+        expect(b.deckTop - b.waterZ).toBeGreaterThan(1.4);
+      }
+      for (const run of dryRuns) {
+        let previous;
+        for (const [i, [x, y]] of run.entries()) {
+          const [tx, ty] = riverTangentAt(run, i);
+          for (const offset of [-width / 2 - 1.2, -width / 2, 0, width / 2, width / 2 + 1.2]) {
+            if (!water.isDry(x - ty * offset, y + tx * offset)) wet.push([x, y, offset]);
+          }
+          if (!i) continue;
+          const angle = Math.atan2(y - run[i - 1][1], x - run[i - 1][0]);
+          if (i > 1) maxTurn = Math.max(maxTurn, Math.acos(Math.cos(angle - previous)));
+          previous = angle;
+        }
+      }
+    }
+    expect(wet).toEqual([]);
+    expect(maxTurn * 180 / Math.PI).toBeLessThan(12);
+    expect(villages).toHaveLength(16);
+    for (const { hub, houses, heading, length } of villages) {
+      expect(houses.length).toBeGreaterThan(0);
+      expect(roads.some(r => r.dryRuns.some(run => run.some(([x, y]) =>
+        Math.hypot(x - hub[0], y - hub[1]) < 0.01)))).toBe(true);
+      for (let t = -length / 2; t <= length / 2; t += 1) {
+        for (const offset of [-2.6, 0, 2.6]) {
+          const c = Math.cos(heading), s = Math.sin(heading);
+          if (!water.isDry(hub[0] + t * c - offset * s, hub[1] + t * s + offset * c)) wet.push(hub);
+        }
+      }
+    }
+    expect(wet).toEqual([]);
+  });
+
+  it('keeps both diggers, their buckets and roadside poles on dry ground', () => {
+    expect(machines).toHaveLength(2);
+    for (const { x, y, yaw, hx, hy } of machines) {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const dx of [-hx, 0, hx]) {
+        for (let dy = -hy; dy <= hy; dy += 0.5) {
+          expect(water.isDry(x + dx * c - dy * s, y + dx * s + dy * c)).toBe(true);
+        }
+      }
+    }
+    expect(poles.length).toBeGreaterThan(0);
+    expect(poles.every(([x, y]) => water.isDry(x, y))).toBe(true);
+  });
 
   it('grounds the headland lighthouse on dry rock and pier pilings into the solid seabed', () => {
     expect(sim.sample_height(74.5, -26.5)).toBeGreaterThanOrEqual(wl + 0.5);
