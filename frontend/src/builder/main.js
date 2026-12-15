@@ -67,7 +67,7 @@ export function init(opts = {}) {
 
   // -- Scene --
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x050709);
+  scene.background = new THREE.Color(0x0a0e14);
 
   // -- Camera --
   const w = container.clientWidth || window.innerWidth;
@@ -97,7 +97,7 @@ export function init(opts = {}) {
   raycaster = new THREE.Raycaster();
 
   // -- Ground grid (reference only — not pickable, drone-scale: 20cm cells) --
-  const grid = new THREE.GridHelper(0.5, 10, 0xf0a519, 0x2a2f38);
+  const grid = new THREE.GridHelper(0.5, 10, 0x5eead4, 0x263142);
   scene.add(grid);
 
   // -- Lights --

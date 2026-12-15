@@ -2,13 +2,13 @@
 // challenge course. Parallel to leaderboard.js / course-store.js.
 // No top-level window/DOM access — safe to import in headless tests.
 
-import { medalFor, MEDAL_GLYPH } from './training.js';
+import { medalFor, MEDAL_GLYPH } from './training-medals.js';
 
 const STORAGE_KEY = 'fpvsim_player_profile_v1';
 
 // Entry shape:
 //   { key: string, label: string, bestMs: number, medal: string|null, timestamp: number }
-// key is either drill id ('hover_hold_1') or challenge course id ('shoreline-sprint')
+// key is either drill id ('hover_hold_1') or challenge name ('Shoreline Sprint')
 
 function emptyProfile() {
   return { records: {} };

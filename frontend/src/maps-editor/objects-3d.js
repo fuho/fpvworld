@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { createOrbitRig, pick, createTransformGizmo, ndcFromEvent } from '../edit-core/edit-core.js';
 import { addObject, removeObject, updateObject } from './map-doc.js';
+import { makeGroundHSampler } from '../world-layout-math.js';
 import { getActiveGenerator, generatorFn } from './palette.js';
 import { apply3d, save3d } from './camera-memory.js';
 import { getState } from './editor-state.js';
@@ -451,6 +452,8 @@ function _onGizmoPointerUp(e) {
 
 function _onClick(event) {
   if (!_active || !_camera || !_doc) return;
+  const { tool } = getState();
+  if (tool !== 'object' && tool !== 'select') return;
 
   const ndc = ndcFromEvent(event, event.currentTarget ?? event.target);
   _raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), _camera);
@@ -491,7 +494,7 @@ function _onClick(event) {
     ? _raycaster.intersectObjects(terrainTargets, true)
     : [];
 
-  if (terrainHit.length > 0) {
+  if (tool === 'object' && terrainHit.length > 0) {
     const gen = getActiveGenerator();
     if (!gen) return;  // no generator selected
 
@@ -545,8 +548,17 @@ function _onKeyDown(event) {
 
 function _spawnGroup(docIndex, generatorFn, position, scene = _scene) {
   let obj;
+  let shapes = [];
   try {
-    const result = generatorFn(docIndex);  // seed = docIndex for reproducibility
+    const record = _doc.objects[docIndex];
+    const params = { ...record.params };
+    if (record.generator === 'rocks') {
+      const ground = makeGroundHSampler(_doc);
+      const base = ground(record.x, -record.y);
+      params.groundAt = (dx, dy) => ground(record.x + dx, -record.y - dy) - base;
+    }
+    const result = generatorFn(record.seed, params);
+    shapes = result?.colliders ?? [];
     // World-asset generators return { group, colliders }; unwrap to the Object3D.
     obj = (result && result.isObject3D) ? result : result?.group;
     if (!obj) throw new Error('generator returned no Object3D');
@@ -563,6 +575,7 @@ function _spawnGroup(docIndex, generatorFn, position, scene = _scene) {
   group.add(obj);
   group.position.copy(position);
   group.userData.docIndex = docIndex;
+  group.userData.localColliders = shapes;
 
   // Mark all descendants for hit-testing
   group.traverse(child => { child.userData.docIndex = docIndex; });

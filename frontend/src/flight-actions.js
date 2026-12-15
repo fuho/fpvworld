@@ -43,12 +43,15 @@ import { toggleAudioMaster } from './audio-master.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
+import { DRILL_STAGES } from './training-eval.js';
 import { startTraining, stopTraining } from './training.js';
 import { showPlayerProfile } from './player-profile.js';
+import { showCampaignScreen } from './campaign-screen.js';
 import { triggerCineCapture } from './cine-director.js';
 import { toggleRqPresetPanel, updateFpsBadge, cycleRenderPreset, lockAutoQuality, setAutoQualityEnabled, tickAutoQuality } from './render-quality.js';
 import { getPerf } from './perf-meter.js';
 import { toggleFeatureFlagsPanel } from './feature-flags-panel.js';
+import { getActiveRaceStart } from './race-start.js';
 
 // Download the active drone's blackbox session (L key). Sessions run
 // arm-to-disarm; the file loads in Betaflight Blackbox Explorer.
@@ -99,20 +102,58 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleArm) {
     if (!isArmed()) {
-      setArmed(true);
-      sim.arm_drone(activeDroneId);
-      enableMotorAudio(); // the arm keypress is the user gesture audio needs
-      enableAmbientAudio(); // same gesture brings the island soundscape up
-      enableWindAudio();    // and the drone-body airflow rush
-      // After an AFK reload the mode switch can read a stale 0; we're holding
-      // Acro/airmode-on until it's flipped. Tell the pilot so the held mode
-      // isn't a surprise.
-      if (mapping?.auxNeedsSync()) {
-        flashBanner('aux-sync', 'Flip your mode switch to sync flight mode');
+      // The first successful arm starts the staging hold. Later attempts
+      // respect the race lock, including disqualification.
+      const raceStart = getActiveRaceStart();
+      const raceArmBlocked = !!raceStart && !raceStart.canArm() && !raceStart.isStaging;
+      if (loopState.paused) {
+        flashBanner('arm-paused', 'Resume the simulation before arming');
+      } else if (ctx.throttle > 0.05) {
+        flashBanner('arm-throttle', 'Lower throttle to zero, then arm again');
+      } else if (raceArmBlocked) {
+        flashBanner('race-armlock', raceStart.dq ? 'DISQUALIFIED — cannot arm' : 'Wait for the ARM command');
+      } else {
+        // Drive the sim FIRST, then mirror JS state only on success. If
+        // arm_drone() throws (e.g. the active drone was removed this frame),
+        // the old order left `armed` true and the three audio engines enabled
+        // for a craft the sim never armed — a JS↔sim desync that masked the
+        // real (disarmed) state and would block the next arm press. The sim
+        // failure is swallowed+logged so it can't abort the rest of the frame's
+        // actions (this handler has no outer try/catch).
+        let armedOk = false;
+        try {
+          sim.arm_drone(activeDroneId);
+          armedOk = true;
+        } catch (e) {
+          console.error('Arm failed:', e);
+        }
+        if (armedOk) {
+          setArmed(true);
+          // Only start the countdown after a successful sim arm.
+          if (raceStart && raceStart.isStaging) {
+            raceStart.armNow(loopState.flightMs ?? performance.now()); // "ARM NOW": Armed phase + hold/tone
+          }
+          enableMotorAudio(); // the arm keypress is the user gesture audio needs
+          enableAmbientAudio(); // same gesture brings the island soundscape up
+          enableWindAudio();    // and the drone-body airflow rush
+          // After an AFK reload the mode switch can read a stale 0; we're holding
+          // Acro/airmode-on until it's flipped. Tell the pilot so the held mode
+          // isn't a surprise.
+          if (mapping?.auxNeedsSync()) {
+            flashBanner('aux-sync', 'Flip your mode switch to sync flight mode');
+          }
+        }
       }
     } else {
-      setArmed(false);
-      sim.disarm_drone(activeDroneId);
+      // Same ordering for disarm: only clear JS armed state once the sim has
+      // actually disarmed, so a throw can't leave JS "disarmed" over a still-
+      // armed sim craft.
+      try {
+        sim.disarm_drone(activeDroneId);
+        setArmed(false);
+      } catch (e) {
+        console.error('Disarm failed:', e);
+      }
     }
   }
 
@@ -213,7 +254,24 @@ export function handleActions(mergedActions, ctx) {
     flashBanner('trajectory-predict', `Trajectory: ${loopState.predict ? 'ON' : 'OFF'}`);
   }
 
-  if (mergedActions.reset) {
+  if (mergedActions.toggleRacingLine) {
+    // Optimal racing-line overlay. The flag flips here; the loop (main.js)
+    // owns the actual (re)compute so it can recompute only on drone/course
+    // change, not every frame. `_racingLineDirty` forces a rebuild next tick.
+    loopState.racingLine = !loopState.racingLine;
+    loopState._racingLineDirty = true;
+    if (!loopState.racingLine) renderer.setRacingLine(null);
+    const hasCourse = race && race.gates && race.gates.length >= 2;
+    flashBanner(
+      'racing-line',
+      loopState.racingLine
+        ? (hasCourse ? 'Racing line: ON' : 'Racing line: ON (no course gates)')
+        : 'Racing line: OFF',
+    );
+  }
+
+  if (mergedActions.reset && ctx.reset) ctx.reset();
+  else if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, spawnZ());
     setArmed(false);
@@ -288,6 +346,14 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleMinimap) {
     flashBanner('minimap', `Radar: ${toggleMinimap() ? 'ON' : 'OFF'}`);
+  }
+
+  // Race-course guide overlay (gate numbers / next-gate highlight / arrow).
+  // Owned by main.js and exposed on window.fpvCourseViz; toggled here so it
+  // flows through the same hotkey/menu/TX path as every other overlay.
+  if (mergedActions.toggleCourseViz) {
+    const viz = (typeof window !== 'undefined') ? window.fpvCourseViz : null;
+    if (viz) flashBanner('course-viz', `Course guide: ${viz.toggle() ? 'ON' : 'OFF'}`);
   }
 
   // Cinematic/spectator cameras: jump into cine mode if elsewhere, else cycle
@@ -368,8 +434,6 @@ export function handleActions(mergedActions, ctx) {
     toggleTutorial();
   }
 
-  // '?' opens the help overlay via its own keydown listener; this serves a TX
-  // switch mapped to the 'help' role.
   if (mergedActions.toggleHelp) {
     toggleHelp();
   }
@@ -394,7 +458,29 @@ export function handleActions(mergedActions, ctx) {
 
   // Restart the lap timer; keeps the standing best lap (ctx.race).
   if (mergedActions.raceReset && race) {
-    race.reset();
+    if (ctx.resetLap) ctx.resetLap(); else race.reset();
+  }
+
+  // Rewind to just before the last passed gate, facing the next gate.
+  // Race progress (nextGate, splits, lapStartMs) is PRESERVED — the pilot
+  // simply gets a second attempt at the section they just flew. Delegates
+  // the actual teleport to window.fpvRewindToGate which is wired in main.js
+  // after sim + race + terrain are all initialised.
+  if (mergedActions.rewindToGate) {
+    if (typeof window !== 'undefined' && typeof window.fpvRewindToGate === 'function') {
+      window.fpvRewindToGate();
+    }
+  }
+
+  // Quick-restart: re-stage at the start line facing gate 0, zero the timer,
+  // disarm (Staging). The pilot must press arm to begin the Armed phase
+  // (random hold + tone) exactly as on the initial arm. No menu navigation.
+  // Delegates the actual teleport + RaceStart rebuild to window.fpvQuickRestartRace
+  // which is wired in main.js after sim + race + terrain are all initialised.
+  if (mergedActions.quickRestartRace) {
+    if (typeof window !== 'undefined' && typeof window.fpvQuickRestartRace === 'function') {
+      window.fpvQuickRestartRace();
+    }
   }
 
   // Open the course picker (E key): delegates to window.fpvOpenCoursePicker
@@ -436,27 +522,9 @@ export function handleActions(mergedActions, ctx) {
   }
 
   // --- Training mode ---------------------------------------------------------
-  // startTraining begins stage 0 (hover-hold). The update tick is handled in
-  // main.js's game loop via updateTraining(). stopTraining tears it down.
-  if (mergedActions.startTraining) {
-    startTraining(0);
-    flashBanner('training', 'Training: hover hold — keep the drone in the target zone!');
-  }
-  if (mergedActions.startTraining0) {
-    startTraining(0);
-    flashBanner('training', 'Drill: Hover Hold');
-  }
-  if (mergedActions.startTraining1) {
-    startTraining(1);
-    flashBanner('training', 'Drill: Hover Hold — Precision');
-  }
-  if (mergedActions.startTraining2) {
-    startTraining(2);
-    flashBanner('training', 'Drill: Gate Sprint');
-  }
-  if (mergedActions.startTraining3) {
-    startTraining(3);
-    flashBanner('training', 'Drill: Speed Burst');
+  if (mergedActions.startTraining) startTraining(0);
+  for (let i = 0; i < DRILL_STAGES.length; i++) {
+    if (mergedActions[`startTraining${i}`]) startTraining(i);
   }
 
   if (mergedActions.stopTraining) {
@@ -466,6 +534,10 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.togglePlayerProfile) {
     showPlayerProfile();
+  }
+
+  if (mergedActions.toggleCampaign) {
+    showCampaignScreen();
   }
 
   if (mergedActions.toggleFeatureFlags) {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   DRILL_STAGES,
   EvalType,
@@ -1033,5 +1033,238 @@ describe('resultLineText', () => {
       { elapsedMs: 30000 },
     );
     expect(text).not.toContain('NaN');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BUG-3 regression: startTraining dismisses #landing-card-overlay
+//
+// Root cause: the first-run landing card (tutorial.js) is rendered at z-index
+// 210 with pointer-events:auto and inset:0 (full viewport).  The training
+// overlay sits at z-index 180, so the landing card silently intercepts every
+// click including the "▶ Start" button — the drill never begins.
+//
+// Fix: _buildOverlay() in training.js removes #landing-card-overlay from the
+// DOM (and writes fpv_tutorial_seen to localStorage) before appending the
+// training overlay, so the Start button is always the top hit-target.
+// ---------------------------------------------------------------------------
+
+describe('BUG-3 regression: startTraining dismisses #landing-card-overlay', () => {
+  // --------------------------------------------------------------------------
+  // Minimal DOM stub — supports exactly what training.js / _buildOverlay needs:
+  //   document.createElement, getElementById, body (appendChild target)
+  //   element: id, style, innerHTML, textContent, querySelector,
+  //            querySelectorAll, addEventListener, appendChild, removeChild,
+  //            parentNode, isConnected
+  // --------------------------------------------------------------------------
+  // Make a stub DOM element.  querySelector / querySelectorAll return a harmless
+  // "sink" element so that _buildOverlay can call .textContent = ... and
+  // .addEventListener(...) without crashing — these aren't what BUG-3 tests
+  // need to verify.  The tests only check parent-child mounting relationships.
+  //
+  // Updated for BUG-5: registerWindow (window-chrome.js) calls
+  // bodyEl.classList.add('win-body') and win.classList.toggle(...) — the stub
+  // elements must carry a minimal classList shim to avoid TypeError.
+  function makeSinkEl(tag) {
+    const _classes = new Set();
+    const _styleProps = {};
+    const styleProxy = new Proxy(_styleProps, {
+      get(t, k) {
+        if (k === 'removeProperty') return (p) => { delete t[p]; };
+        return t[k];
+      },
+      set(t, k, v) { t[k] = v; return true; },
+    });
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      style: styleProxy,
+      innerHTML: '',
+      dataset: {},
+      _text: '',
+      childNodes: [],
+      parentNode: null,
+      _listeners: {},
+      // Minimal classList shim — add/remove/toggle/contains only.
+      classList: {
+        add: (...cls) => { for (const c of cls) _classes.add(c); },
+        remove: (...cls) => { for (const c of cls) _classes.delete(c); },
+        toggle: (cls, force) => {
+          if (force === true) { _classes.add(cls); return true; }
+          if (force === false) { _classes.delete(cls); return false; }
+          if (_classes.has(cls)) { _classes.delete(cls); return false; }
+          _classes.add(cls); return true;
+        },
+        contains: (cls) => _classes.has(cls),
+      },
+    };
+    Object.defineProperty(el, 'textContent', {
+      get() { return this._text; },
+      set(v) { this._text = (v == null) ? '' : String(v); },
+    });
+    Object.defineProperty(el, 'isConnected', {
+      get() { return !!this.parentNode; },
+    });
+    el.appendChild = (child) => { child.parentNode = el; el.childNodes.push(child); return child; };
+    el.removeChild = (child) => {
+      const i = el.childNodes.indexOf(child);
+      if (i >= 0) el.childNodes.splice(i, 1);
+      child.parentNode = null;
+      return child;
+    };
+    el.addEventListener = () => {};
+    el.removeEventListener = () => {};
+    // querySelector always returns a harmless sink so _buildOverlay's
+    // .textContent = ... and .addEventListener() calls never throw.
+    el.querySelector = (_sel) => makeSinkEl('div');
+    el.querySelectorAll = (_sel) => [];
+    el.setPointerCapture = () => {};
+    el.releasePointerCapture = () => {};
+    return el;
+  }
+
+  function makeEl(tag) { return makeSinkEl(tag); }
+
+  // Map from id → element for getElementById.
+  let byId;
+
+  // Snapshot globals to restore after each test.
+  const _origDocument = global.document;
+  const _origWindow = global.window;
+  const _origLocalStorage = global.localStorage;
+  const _origRaf = global.requestAnimationFrame;
+
+  function installDom() {
+    byId = new Map();
+
+    // createElement returns elements that auto-register in byId when appendChild
+    // is called on a parent, so getElementById works for dynamically-created elements.
+    function makeTrackedEl(tag) {
+      const el = makeEl(tag);
+      // Override appendChild to auto-register children by id.
+      const _origAppend = el.appendChild.bind(el);
+      el.appendChild = (child) => {
+        const r = _origAppend(child);
+        if (child && child.id) byId.set(child.id, child);
+        return r;
+      };
+      return el;
+    }
+
+    const body = makeTrackedEl('body');
+    body.id = 'body';
+    const head = makeTrackedEl('head');
+
+    global.document = {
+      createElement: (tag) => makeTrackedEl(tag),
+      getElementById: (id) => byId.get(id) || null,
+      body,
+      head,
+    };
+
+    // Window stub — extended for BUG-5: window-chrome.js reads window.localStorage
+    // (at module-load), window.__fpvWindows (registry), and window.innerWidth
+    // (applyDefaultPos cascade), and calls requestAnimationFrame (defaultPos.center).
+    // A no-op localStorage stub prevents TypeError when saveState is called.
+    const stubStorage = {
+      _store: {},
+      getItem(k) { return k in this._store ? this._store[k] : null; },
+      setItem(k, v) { this._store[k] = v; },
+      removeItem(k) { delete this._store[k]; },
+    };
+    global.window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      __fpvWindows: new Map(),
+      localStorage: stubStorage,
+      innerWidth: 1280,
+      innerHeight: 800,
+      requestAnimationFrame: () => {},
+    };
+    // window-chrome uses bare `requestAnimationFrame` (not window.rAF) for the
+    // center-pos raf callback — provide it as a no-op global as well.
+    global.requestAnimationFrame = () => {};
+  }
+
+  function installLandingCard() {
+    // Create a fake #landing-card-overlay already mounted to body.
+    // document.body.appendChild auto-registers it in byId.
+    const lc = document.createElement('div');
+    lc.id = 'landing-card-overlay';
+    lc.style.zIndex = '210';
+    document.body.appendChild(lc);
+    return lc;
+  }
+
+  let startTraining;
+  let stopTraining;
+
+  beforeEach(async () => {
+    installDom();
+    vi.resetModules();
+    const mod = await import('./training.js');
+    startTraining = mod.startTraining;
+    stopTraining = mod.stopTraining;
+  });
+
+  afterEach(() => {
+    try { stopTraining(); } catch { /* ignore */ }
+    global.document = _origDocument;
+    global.window = _origWindow;
+    global.localStorage = _origLocalStorage;
+    global.requestAnimationFrame = _origRaf;
+  });
+
+  it('removes #landing-card-overlay from DOM when starting a drill', () => {
+    const lc = installLandingCard();
+
+    // Landing card should be mounted before we call startTraining.
+    expect(lc.parentNode).not.toBeNull();
+
+    startTraining(0);
+
+    // After startTraining the landing card node must be detached from the DOM.
+    expect(lc.parentNode).toBeNull();
+  });
+
+  it('writes fpv_tutorial_seen to localStorage when dismissing the landing card', () => {
+    const store = {};
+    const mockStorage = {
+      getItem: vi.fn((k) => (k in store ? store[k] : null)),
+      setItem: vi.fn((k, v) => { store[k] = v; }),
+      removeItem: vi.fn((k) => { delete store[k]; }),
+      clear: vi.fn(() => { for (const k of Object.keys(store)) delete store[k]; }),
+    };
+    global.localStorage = mockStorage;
+
+    installLandingCard();
+    startTraining(0);
+
+    expect(mockStorage.setItem).toHaveBeenCalledWith('fpv_tutorial_seen', '1');
+  });
+
+  it('does NOT throw when there is no landing card in the DOM', () => {
+    // No landing card installed — startTraining should work cleanly.
+    expect(() => startTraining(0)).not.toThrow();
+  });
+
+  it('Start button is the topmost hit-target (no landing-card overlay covering it)', () => {
+    // Verify that after startTraining the training panel is mounted (inside the
+    // window-chrome .app-window wrapper) and the landing card is gone —
+    // simulating the pointer-events race that was BUG-3.
+    // BUG-5 note: the panel is now #training-panel (wrapped in window-chrome),
+    // not the old bare #training-overlay.
+    installLandingCard();
+    startTraining(0);
+
+    const panel = document.getElementById('training-panel');
+    expect(panel).not.toBeNull();
+    // The panel must be mounted somewhere in the DOM (parentNode set by
+    // registerWindow → layer().appendChild(win), which appended to body in stub).
+    expect(panel.parentNode).not.toBeNull();
+
+    // Landing card is detached — would no longer intercept pointer events.
+    const lc = byId.get('landing-card-overlay');
+    expect(lc?.parentNode).toBeNull();
   });
 });

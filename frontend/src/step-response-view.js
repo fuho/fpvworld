@@ -108,7 +108,11 @@ function getAxisCache(ai) {
 
 export function toggleStepResponseView(ctxArg) {
   visible = !visible;
-  context = ctxArg;
+  // Only adopt a new frame source when one is actually supplied. A bare toggle
+  // (e.g. the close idiom, or a hotkey with no args) must NOT clobber a good
+  // context with undefined — otherwise the next reopen sees no getFrames and
+  // wrongly renders "No recorded session". Mirrors spectral-view.js.
+  if (ctxArg && ctxArg.getFrames) context = ctxArg;
   if (!visible) {
     closeWindow('step-response-view');
     return;
@@ -127,7 +131,11 @@ function ensurePanel() {
   if (panelEl) return;
   panelEl = document.createElement('div');
   panelEl.id = 'step-response-view';
-  document.getElementById('right-stack').appendChild(panelEl);
+  // Fall back to <body> when the right-stack host is absent (e.g. boot order or
+  // a trimmed DOM in tests) instead of throwing on a null appendChild.
+  // Mirrors spectral-view.js's guarded host lookup.
+  const stack = document.getElementById('right-stack');
+  (stack || document.body).appendChild(panelEl);
   registerWindow(panelEl, {
     id: 'step-response-view',
     title: 'Step Response',

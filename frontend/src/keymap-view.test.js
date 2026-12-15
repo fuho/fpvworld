@@ -4,9 +4,8 @@ import {
   saveCustomBindings,
   mergeBindings,
   getActionForCode,
-  shouldToggleKeymap,
-  shouldCloseKeymap,
-} from './keymap-view.js';
+  actionForEvent, keyLabel, canAssign, changeBinding, resetBindings, loadBindings,
+} from './keyboard-bindings.js';
 
 // Stub storage compatible with the Web Storage API
 function makeStorage(initial = {}) {
@@ -129,50 +128,63 @@ describe('getActionForCode', () => {
   });
 });
 
-// Helper: make a minimal KeyboardEvent-like object.
-function makeKeyEvent({ key, code = '', tagName = null, target = null }) {
-  const t = target ?? (tagName ? { tagName } : { tagName: 'BODY' });
-  return { key, code, target: t };
-}
+describe('live keyboard assignments', () => {
+  beforeEach(() => resetBindings(makeStorage()));
 
-describe('shouldToggleKeymap', () => {
-  it('returns true for "?" key on a non-input element', () => {
-    expect(shouldToggleKeymap(makeKeyEvent({ key: '?' }))).toBe(true);
+  it('resolves ? to help, without opening the unshifted Slash panel', () => {
+    expect(actionForEvent({ key: '?', code: 'Slash' })).toBe('toggleHelp');
+    expect(actionForEvent({ key: '/', code: 'Slash' })).toBe('toggleSpectralView');
+    expect(actionForEvent({ key: 'k', code: 'KeyK' })).toBe('toggleKeymapView');
   });
 
-  it('returns true for Slash key (unshifted "/")', () => {
-    expect(shouldToggleKeymap(makeKeyEvent({ key: '/', code: 'Slash' }))).toBe(true);
+  it('recognises a question mark on a different physical layout', () => {
+    expect(actionForEvent({ key: '?', code: 'Comma' })).toBe('toggleHelp');
+    expect(actionForEvent({ key: ',', code: 'Comma' })).toBe('screenshot');
   });
 
-  it('returns false when typing in a foreign INPUT element', () => {
-    const inputEl = { tagName: 'INPUT' };
-    expect(shouldToggleKeymap(makeKeyEvent({ key: '?', target: inputEl }))).toBe(false);
+  it('moves an action off its old key across reload, including the displayed hint', () => {
+    const store = makeStorage();
+    changeBinding('toggleArm', 'F2', store);
+    expect(actionForEvent({ code: 'F2' })).toBe('toggleArm');
+    expect(actionForEvent({ code: 'Space' })).toBeUndefined();
+    resetBindings(makeStorage());
+    loadBindings({}, store);
+    expect(keyLabel('toggleArm')).toBe('F2');
+    expect(actionForEvent({ code: 'Space' })).toBeUndefined();
   });
 
-  it('returns true for "?" when target is the keymap search box itself', () => {
-    const searchEl = { tagName: 'INPUT' };
-    expect(shouldToggleKeymap(makeKeyEvent({ key: '?', target: searchEl }), searchEl)).toBe(true);
+  it('resolves a conflict without leaving a stale key label', () => {
+    const store = makeStorage();
+    changeBinding('toggleArm', 'KeyJ', store);
+    expect(keyLabel('cycleTune')).toBe('');
+    expect(keyLabel('toggleArm')).toBe('J');
+    changeBinding('toggleArm', 'KeyL', store);
+    expect(keyLabel('cycleTune')).toBe('J');
+    expect(keyLabel('toggleArm')).toBe('L');
+    resetBindings(store);
+    expect(keyLabel('toggleArm')).toBe('Space');
+    expect(keyLabel('downloadBlackbox')).toBe('L');
   });
 
-  it('returns false for unrelated keys', () => {
-    expect(shouldToggleKeymap(makeKeyEvent({ key: 'a' }))).toBe(false);
-    expect(shouldToggleKeymap(makeKeyEvent({ key: 'Escape' }))).toBe(false);
-    expect(shouldToggleKeymap(makeKeyEvent({ key: 'k' }))).toBe(false);
+  it('includes menu-only commands when assigned', () => {
+    const store = makeStorage();
+    changeBinding('toggleGateEditor', 'KeyZ', store);
+    loadBindings({ gateEditor: 'toggleGateEditor' }, store);
+    expect(actionForEvent({ code: 'KeyZ' })).toBe('toggleGateEditor');
   });
 
-  it('returns false for "/" with a non-Slash code (numpad or macro)', () => {
-    expect(shouldToggleKeymap(makeKeyEvent({ key: '/', code: 'NumpadDivide' }))).toBe(false);
-  });
-});
-
-describe('shouldCloseKeymap', () => {
-  it('returns true for Escape key', () => {
-    expect(shouldCloseKeymap(makeKeyEvent({ key: 'Escape' }))).toBe(true);
+  it('ignores malformed and obsolete stored assignments', () => {
+    const store = makeStorage();
+    saveCustomBindings({ Space: 'bad', KeyW: 'toggleArm', Escape: 'toggleArm', KeyR: 45 }, store);
+    loadBindings({}, store);
+    expect(keyLabel('toggleArm')).toBe('Space');
+    expect(keyLabel('reset')).toBe('R');
   });
 
-  it('returns false for other keys', () => {
-    expect(shouldCloseKeymap(makeKeyEvent({ key: '?' }))).toBe(false);
-    expect(shouldCloseKeymap(makeKeyEvent({ key: 'Enter' }))).toBe(false);
-    expect(shouldCloseKeymap(makeKeyEvent({ key: 'k' }))).toBe(false);
-  });
+  it.each(['Escape', 'KeyW', 'KeyA', 'ArrowUp', 'Tab', 'ShiftRight', 'MetaLeft', 'Unidentified', ''])(
+    'reserves %s for flight axes or browser navigation', code => {
+      expect(canAssign(code)).toBe(false);
+      expect(changeBinding('toggleArm', code, makeStorage())).toBe(false);
+    },
+  );
 });

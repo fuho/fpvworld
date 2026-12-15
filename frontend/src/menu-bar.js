@@ -2,7 +2,9 @@
 // action flag the keyboard does, routed through input.js triggerAction() so it
 // flows through the normal handleActions path (full ctx, no duplicate wiring).
 // This is the "dock" that frees the keyboard from needing a hotkey per panel.
-import { triggerAction, KEY_MAP } from './input.js';
+import { triggerAction } from './input.js';
+import { keyLabel } from './keyboard-bindings.js';
+export { prettyKey } from './keyboard-bindings.js';
 import { isWindowOpen } from './window-chrome.js';
 import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
 import { toggleFullscreen, isFullscreen } from './fullscreen.js';
@@ -12,26 +14,11 @@ import { isWindAudioEnabled } from './wind-audio.js';
 import { isAudioMasterMuted } from './audio-master.js';
 import { isPhotoMode } from './photo-mode.js';
 import { onUiRefresh } from './ui-bus.js';
+import { DRILL_STAGES } from './training-eval.js';
 import { getDrillSequenceStatus } from './training.js';
 import { loadProfile } from './player-profile.js';
-
-// action -> first keyboard code that fires it (for the key hint shown per item).
-const ACTION_KEY = {};
-for (const [code, action] of Object.entries(KEY_MAP)) {
-  if (!(action in ACTION_KEY)) ACTION_KEY[action] = code;
-}
-
-// Render a KeyboardEvent.code as the glyph a pilot sees on the key.
-export function prettyKey(code) {
-  if (!code) return '';
-  const punct = {
-    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
-    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-',
-    Equal: '=', Backquote: '`', Space: 'Space',
-  };
-  if (punct[code]) return punct[code];
-  return code.replace(/^Key/, '').replace(/^Digit/, '');
-}
+import { getCampaignStatus, loadCampaignData } from './campaign.js';
+import { getWeatherPresetName } from './weather.js';
 
 const hudHidden = () => document.body.classList.contains('hud-hidden');
 
@@ -52,7 +39,7 @@ const predictionLabel = () => {
 
 // Drill progression badge — shown in the `info` column of Train menu items.
 // Loads the player profile from localStorage on each call (dropdown-open frequency).
-// Returns a short string: '✓' (completed), 'NEXT' (next in sequence), '🔒' (locked).
+// Returns a short string: '✓' (completed), 'NEXT' (next in sequence), or blank for other practice drills.
 // Guard: if localStorage is not available (headless / SSR), returns ''.
 function _drillBadge(index) {
   try {
@@ -64,7 +51,22 @@ function _drillBadge(index) {
     if (!entry) return '';
     if (entry.status === 'completed') return '✓';
     if (entry.status === 'next')      return 'NEXT';
-    return '🔒';
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+// Campaign progress badge — shown in the info column of the campaign menu item.
+// Returns a compact summary like "3/12" completed stages.
+function _campaignBadge() {
+  try {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+    const profile = loadProfile(ls);
+    const data = loadCampaignData(ls);
+    const statuses = getCampaignStatus(profile, data);
+    const done = statuses.filter(s => s.status === 'completed').length;
+    return `${done}/${statuses.length}`;
   } catch {
     return '';
   }
@@ -83,6 +85,7 @@ export const MENU = [
     { label: 'Radar / minimap', action: 'toggleMinimap', active: () => isWindowOpen('minimap') },
     { label: 'FPV filter', action: 'cycleFpvFilter', info: fpvFilterLabel },
     { label: 'Trajectory predict', action: 'cyclePrediction', info: predictionLabel },
+    { label: 'Optimal racing line', action: 'toggleRacingLine', active: () => !!window.fpvLoopState?.racingLine },
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
     { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },
@@ -94,6 +97,9 @@ export const MENU = [
     { label: 'Status (top-right)', action: 'toggleStatusWindow', active: () => isWindowOpen('right-stack') },
     { label: 'Battery / power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
     { label: 'Race HUD', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
+    { label: 'Freestyle flow HUD',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleFlow?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleFlow?.isEnabled?.()) },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
@@ -122,14 +128,17 @@ export const MENU = [
     // These items use onClick only (no action/href); the menu renderer handles them
     // in the same branch as toggleFullscreen (onClick before triggerAction check).
     { label: 'Scene: Island',
-      onClick: () => { window.location.href = '?scene=island'; },
+      onClick: () => { window.fpvChangeVenue?.('island'); },
       active: () => (new URLSearchParams(window.location.search).get('scene') ?? 'island') === 'island' },
     { label: 'Scene: Warehouse Bando',
-      onClick: () => { window.location.href = '?scene=bando'; },
+      onClick: () => { window.fpvChangeVenue?.('bando'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'bando' },
     { label: 'Scene: Forest Canyon',
-      onClick: () => { window.location.href = '?scene=canyon'; },
+      onClick: () => { window.fpvChangeVenue?.('canyon'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
+    { label: 'Scene: Alder Valley',
+      onClick: () => { window.fpvChangeVenue?.('alder'); },
+      active: () => new URLSearchParams(window.location.search).get('scene') === 'alder' },
   ] },
   { title: 'Audio', items: [
     // "M" — the master kill switch over every engine (checked while muted).
@@ -143,11 +152,41 @@ export const MENU = [
   ] },
   { title: 'Race', items: [
     { label: 'Select course & mode…', action: 'openCoursePicker' },
+    { label: 'Course guide (gate numbers / path)', action: 'toggleCourseViz',
+      active: () => (typeof window !== 'undefined' && !!window.fpvCourseViz?.visible) },
+    { label: 'Restart race', action: 'quickRestartRace' },
+    { label: 'Leave race', onClick: () => window.fpvLeaveRace?.() },
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
+    // P8 rival-ghost share/load. onClick avoids a ROLE_ACTIONS entry (same
+    // pattern as P11 Freestyle Trickline). active() lights up while rival is live.
+    { label: 'Ghost: share my run (copy to clipboard)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.shareMyRun(); } },
+    { label: 'Ghost: load rival ghost…',
+      onClick: () => {
+        if (typeof window !== 'undefined' && window.fpvRival) {
+          const blob = window.prompt('Paste rival ghost blob:');
+          if (blob && blob.trim()) window.fpvRival.loadRivalGhost(blob.trim());
+        }
+      },
+      active: () => (typeof window !== 'undefined' && !!window.fpvRival?.playing) },
+    { label: 'Ghost: load pro-line ghost',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.loadCuratedGhost(); } },
+    { label: 'Ghost: remove rival',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.stopRival(); } },
     { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Cinematic capture (last flight)', action: 'cineCapture' },
+    // Freestyle venue line & Trickline (P11). onClick avoids a ROLE_ACTIONS
+    // entry; active() lights up while a run is live.
+    { label: 'Freestyle venue line (demo + goal)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleLine?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleLine?.isActive?.()) },
+    { label: 'Freestyle Trickline (scored run)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyle?.isActive?.()) },
+    { label: 'Freestyle: cine capture run',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.captureRun(); } },
     { label: 'Screenshot', action: 'screenshot' },
     { label: 'Record clip', action: 'toggleClipRecording' },
   ] },
@@ -156,17 +195,23 @@ export const MENU = [
     { label: 'Reset drone', action: 'reset' },
     { label: 'Fix drone (recharge + props)', action: 'fix' },
     { label: 'God mode', action: 'toggleGodMode' },
+    // Crashes (DEFAULT OFF = no-crash mode): when off, a hard contact won't pop
+    // the crash overlay / DNF a race / fail a drill — flight just continues.
+    // Check = crashes ENABLED (opt-in to today's behavior).
+    { label: 'Crashes', onClick: () => { if (typeof window !== 'undefined') window.fpvCrashMode?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvCrashMode?.isEnabled?.()) },
     { label: 'Turtle mode', action: 'toggleTurtleMode' },
     { label: 'Flight mode', action: 'cycleFlightMode' },
     { label: 'Airmode', action: 'toggleAirmode' },
   ] },
   { title: 'Train', items: [
-    // Drill items: `info` shows live progression badge (NEXT / ✓ / 🔒).
-    // Badge is computed on dropdown open so it always reflects current career state.
-    { label: 'Drill: Hover Hold',               action: 'startTraining0', info: () => _drillBadge(0) },
-    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1', info: () => _drillBadge(1) },
-    { label: 'Drill: Gate Sprint',              action: 'startTraining2', info: () => _drillBadge(2) },
-    { label: 'Drill: Speed Burst',              action: 'startTraining3', info: () => _drillBadge(3) },
+    // Campaign — ordered unlock ladder over drills + challenges.
+    { label: 'Azores Circuit (campaign)',        action: 'toggleCampaign', info: _campaignBadge,
+      active: () => !!document.getElementById('campaign-screen-panel') },
+    // The menu always offers direct practice. The guided ladder tracks progression.
+    ...DRILL_STAGES.map(({ title }, i) => ({
+      label: `Drill: ${title}`, action: `startTraining${i}`, info: () => _drillBadge(i),
+    })),
     { label: 'Stop training',                   action: 'stopTraining' },
   ] },
   { title: 'Help', items: [
@@ -176,6 +221,9 @@ export const MENU = [
     // Standalone tool pages — open in a new tab so the sim keeps running.
     { label: 'Asset library', href: '/library' },
     { label: 'Audio lab', href: '/audiolab' },
+    { label: 'Filter lab', href: '/filterlab' },
+    { label: 'Map editor', href: '/maps/editor' },
+    { label: '3D builder', href: '/builder' },
   ] },
 ];
 
@@ -185,6 +233,7 @@ function safeStr(fn) { try { return String(fn() ?? ''); } catch { return ''; } }
 function refreshChecks(dropdown) {
   for (const row of dropdown.querySelectorAll('.menu-item')) {
     const item = row._item;
+    if (item.action) row.querySelector('.mi-key').textContent = keyLabel(item.action);
     row.querySelector('.mi-check').textContent = item.active && safe(item.active) ? '✓' : '';
     const val = row.querySelector('.mi-value');
     if (val) val.textContent = item.info ? safeStr(item.info) : '';
@@ -196,8 +245,46 @@ function closeAll() {
   document.querySelectorAll('#menu-bar .menu-group.active').forEach((b) => b.classList.remove('active'));
 }
 
+// Quick solar time-of-day presets for one-click cycling on the top bar.
+const QUICK_SUN_PRESETS = [
+  { label: 'Afternoon', utcHour: 15.5 },
+  { label: 'Golden',    utcHour: 19.6 },
+  { label: 'Night',     utcHour: 2.0 },
+  { label: 'Dawn',      utcHour: 7.9 },
+  { label: 'Morning',   utcHour: 10.5 },
+  { label: 'Noon',      utcHour: 13.7 },
+];
+let _quickSunIdx = 0;
+
+function cycleQuickSun() {
+  _quickSunIdx = (_quickSunIdx + 1) % QUICK_SUN_PRESETS.length;
+  const preset = QUICK_SUN_PRESETS[_quickSunIdx];
+  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  if (r && typeof r.setSunDate === 'function') {
+    const base = r.getSunDate?.() ?? new Date();
+    const d = new Date(base);
+    d.setUTCHours(Math.floor(preset.utcHour), Math.round((preset.utcHour % 1) * 60), 0, 0);
+    r.setSunDate(d);
+  }
+  return preset.label;
+}
+
+function sunLabelFromRenderer() {
+  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  const d = r?.getSunDate?.();
+  if (!d) return QUICK_SUN_PRESETS[_quickSunIdx].label;
+  const h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  let best = QUICK_SUN_PRESETS[0];
+  let bestDiff = Infinity;
+  for (const p of QUICK_SUN_PRESETS) {
+    const diff = Math.min(Math.abs(h - p.utcHour), 24 - Math.abs(h - p.utcHour));
+    if (diff < bestDiff) { bestDiff = diff; best = p; }
+  }
+  return best.label;
+}
+
 // Build the bar and attach it to <body>. Idempotent (HMR-safe).
-export function initMenuBar() {
+export function initMenuBar(openMenu) {
   if (document.getElementById('menu-bar')) return;
   const bar = document.createElement('div');
   bar.id = 'menu-bar';
@@ -207,6 +294,13 @@ export function initMenuBar() {
   // creating a clipping context that hides the absolutely-positioned submenus.
   const inner = document.createElement('div');
   inner.id = 'menu-bar-inner';
+
+  const fly = document.createElement('button');
+  fly.id = 'menu-fly';
+  fly.textContent = 'Fly';
+  fly.title = 'Flight menu (Esc)';
+  fly.addEventListener('click', () => { closeAll(); openMenu?.(); });
+  inner.appendChild(fly);
 
   for (const group of MENU) {
     const wrap = document.createElement('div');
@@ -231,7 +325,7 @@ export function initMenuBar() {
       row.querySelector('.mi-label').textContent = item.label;
       // Link items show a ↗ glyph; action items show their first key.
       row.querySelector('.mi-key').textContent =
-        item.href ? '↗' : prettyKey(ACTION_KEY[item.action]);
+        item.href ? '↗' : keyLabel(item.action);
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         // href opens a standalone tool page in a new tab; onClick runs in-gesture
@@ -244,7 +338,7 @@ export function initMenuBar() {
         // document-level closeAll listener from firing, so we call it explicitly).
         closeAll();
         // The effect lands on the next frame; refresh the ✓ shortly after.
-        setTimeout(() => refreshChecks(dropdown), 80);
+        setTimeout(() => { refreshChecks(dropdown); refreshQuickPills(); }, 80);
       });
       dropdown.appendChild(row);
     }
@@ -270,15 +364,66 @@ export function initMenuBar() {
     bar.appendChild(dropdown);
   }
 
+  // Right-aligned quick pills: 1-click access to FPV video link, time-of-day, and weather.
+  const quick = document.createElement('div');
+  quick.id = 'menu-quick-controls';
+
+  const makePill = (id, title, onClick) => {
+    const b = document.createElement('button');
+    b.id = id;
+    b.className = 'menu-quick-pill';
+    b.title = title;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeAll();
+      onClick();
+      setTimeout(refreshQuickPills, 60);
+    });
+    quick.appendChild(b);
+    return b;
+  };
+
+  const pillLink = makePill(
+    'quick-fpv-link',
+    'Cycle FPV video link mode (X): Off / Digital / Analog',
+    () => triggerAction('cycleFpvFilter'),
+  );
+  const pillSun = makePill(
+    'quick-sun-preset',
+    'Cycle time of day preset (Afternoon / Golden / Night / Dawn / Morning / Noon)',
+    () => { cycleQuickSun(); },
+  );
+  const pillWeather = makePill(
+    'quick-weather-preset',
+    'Cycle weather preset (Clear / Hazy / Overcast / Light Rain / Storm / Sea Fog)',
+    () => triggerAction('cycleWeather'),
+  );
+
+  function refreshQuickPills() {
+    const mode = window.fpvRenderer?.getFpvFilterMode?.() || 'none';
+    const linkLabel = mode === 'none' ? 'Clean' : mode[0].toUpperCase() + mode.slice(1);
+    pillLink.textContent = `VTX: ${linkLabel}`;
+    pillLink.classList.toggle('active', mode !== 'none');
+
+    pillSun.textContent = `Sun: ${sunLabelFromRenderer()}`;
+    const wx = getWeatherPresetName();
+    pillWeather.textContent = `Wx: ${wx}`;
+    pillWeather.classList.toggle('active', wx !== 'Clear');
+  }
+
   bar.appendChild(inner);
+  bar.appendChild(quick);
   document.body.appendChild(bar);
+  refreshQuickPills();
+  setTimeout(refreshQuickPills, 400);
   document.addEventListener('click', closeAll);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
 
-  // Keep an open dropdown's checkmarks live when state is toggled from a hotkey
-  // or TX switch (not just a click on the row itself).
+  // Keep an open dropdown's checkmarks and quick pills live when state is toggled
+  // from a hotkey or TX switch (not just a click on the row itself).
   onUiRefresh(() => {
     const open = document.querySelector('#menu-bar .menu-dropdown.open');
     if (open) refreshChecks(open);
+    refreshQuickPills();
   });
 }

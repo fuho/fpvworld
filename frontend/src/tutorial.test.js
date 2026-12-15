@@ -5,6 +5,7 @@ import {
   stepProgress,
   hasSeenTutorial,
   markTutorialSeen,
+  maybeShowFirstRun,
 } from './tutorial.js';
 
 describe('_showLandingCard / detectInputMode branching', () => {
@@ -19,6 +20,10 @@ describe('_showLandingCard / detectInputMode branching', () => {
     const store = {};
     const storage = { getItem: () => null, setItem: (k, v) => { store[k] = v; } };
     expect(hasSeenTutorial(storage)).toBe(false);
+  });
+
+  it('maybeShowFirstRun defers (returns false) when suppressed by another modal', () => {
+    expect(maybeShowFirstRun({ suppress: true })).toBe(false);
   });
 });
 

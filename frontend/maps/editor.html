@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FPV Map Editor</title>
+  <link rel="icon" href="/fpv.svg" type="image/svg+xml">
   <style>
     :root {
       --bg: #0d0f12;
@@ -46,6 +47,11 @@
     #viewport {
       flex: 1; position: relative; overflow: hidden; background: #050709;
     }
+    #saved-maps { margin: auto; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
+    #saved-maps::backdrop { background: #050709ad; }
+    #saved-maps select { display: block; margin: 14px 0; width: min(320px, 70vw); }
+    #saved-maps button { margin-top: 14px; }
+    #land-guide { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; font: bold 10px monospace; }
     #viewport canvas { display: block; width: 100%; height: 100%; }
     #sidebar {
       width: 240px; background: var(--panel); border-left: 1px solid var(--border);
@@ -59,9 +65,55 @@
       padding: 4px 14px; background: var(--panel); border-top: 1px solid var(--border);
       color: var(--dim); font-size: 11px; display: flex; gap: 16px; flex-shrink: 0;
     }
+    #sidebar { width: 272px; flex-shrink: 0; }
+    #map-panel { display: flex; flex-direction: column; gap: 8px; }
+    #sidebar [hidden] { display: none; }
+    .map-tabs, .land-actions, #land-brushes { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .map-tabs { position: sticky; top: -10px; background: var(--panel); padding: 9px 0; z-index: 1; }
+    .map-tabs button { border: 0; padding: 8px; font-size: 12px; }
+    .map-tabs [aria-pressed=true] { background: #193930; color: var(--accent); }
+    #land-panel { font-size: 12px; line-height: 1.5; }
+    #land-panel h2 { font-size: 15px; color: #f1f5fa; }
+    #land-panel h3 { font-size: 12px; padding-top: 12px; border-top: 1px solid var(--border); margin-top: 13px; color: #edf1f5; }
+    #land-panel p { color: #9ea9b4; margin: 5px 0 12px; }
+    #land-panel button { padding: 8px 5px; }
+    #land-panel button:disabled { opacity: .42; cursor: default; border-color: var(--border); }
+    #land-brushes button { text-align: left; font-size: 11px; display: flex; align-items: center; gap: 6px; }
+    #land-brushes button::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--swatch); flex-shrink: 0; }
+    #land-brushes [aria-pressed=true] { border-color: var(--swatch); color: var(--swatch); }
+    #land-panel label { display: flex; align-items: center; justify-content: space-between; margin: 9px 0 3px; }
+    #land-panel .check { justify-content: flex-start; gap: 7px; }
+    #land-panel input { accent-color: var(--accent); }
+    #land-panel input[type=number] { border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); color: var(--text); font: inherit; width: 92px; padding: 5px; }
+    #land-panel output { color: var(--accent); }
+    #land-panel input[type=range], #land-panel select, #land-sample, #land-remove { width: 100%; }
+    #land-apply:enabled { background: var(--accent); color: #07140f; font-weight: bold; }
+    #land-summary { padding: 9px; margin: 8px 0; background: #0e1116; border-radius: 4px; white-space: pre-line; font-size: 11px; }
+    #land-preview:enabled { color: var(--accent); border-color: #266c57; }
+    .land-actions, #land-sample, #land-remove { margin-top: 10px; }
+    #land-sample { color: #a8c7e9; }
+    #viewport.planning #object-palette { display: none !important; }
+    #viewport.planning #tool-rail { max-width: 76px; }
+    #viewport.planning #tool-rail > .land-hide { display: none !important; }
+    #viewport.planning #tool-rail > button[data-tool-id] { width: 100%; }
+    #land-panel h2 { display: flex; align-items: center; justify-content: space-between; }
+    #land-panel #land-view { font-size: 11px; padding: 4px 7px; font-weight: normal; }
+    #land-brushes button { min-height: 35px; }
+    #land-brushes button[data-land="5"] { font-size: 10px; }
+    #land-panel { scroll-margin: 48px; }
+    #tool-rail { max-height: calc(100% - 16px); overflow: auto; scrollbar-width: thin; }
+    #tool-rail > * { flex-shrink: 0; }
+    @media (max-width: 870px) { #sidebar { width: 240px; } #land-brushes button { font-size: 10px; } }
   </style>
 </head>
 <body>
+  <dialog id="saved-maps" aria-label="Open saved map">
+    <form method="dialog">
+      <label>Saved in this browser<select></select></label>
+      <small>Opening a map replaces unsaved edits.</small><br>
+      <button value="open" class="active">Open</button> <button value="cancel">Cancel</button>
+    </form>
+  </dialog>
   <header>
     <h1>FPV MAP EDITOR</h1>
     <div class="spacer"></div>
@@ -82,8 +134,45 @@
   </div>
 
   <main>
-    <div id="viewport"></div>
+    <div id="viewport"><svg id="land-guide" aria-hidden="true"></svg></div>
     <div id="sidebar" data-editor-ui="1">
+      <nav class="map-tabs" aria-label="Editor panels">
+        <button id="map-tab" aria-pressed="true">Map</button>
+        <button id="land-tab" aria-pressed="false" title="Land use (U)">Land use</button>
+      </nav>
+      <section id="land-panel" hidden>
+        <h2>Land use <button id="land-view" title="Switch view (Tab)">3D view</button></h2>
+        <p>Paint districts, then preview the roads and buildings.</p>
+        <div id="land-brushes"></div>
+        <label for="land-radius">Brush radius <output id="land-metres"></output></label>
+        <input id="land-radius" type="range" min="1" max="32" value="14">
+        <label class="check"><input id="land-overlay" type="checkbox" checked> Show painted areas</label>
+        <label class="check" hidden><input id="land-route" type="checkbox" checked> Race route in 2D</label>
+        <h3>Infrastructure</h3>
+        <label for="land-seed">Seed <input id="land-seed" type="number" min="0" max="65535" value="42"></label>
+        <label for="land-style">Road style</label>
+        <select id="land-style">
+          <option value="0.25">Follow terrain</option>
+          <option value="0.6">Balanced</option>
+          <option value="1">Straighter roads</option>
+        </select>
+        <label for="land-density">Density <output id="land-factor"></output></label>
+        <input id="land-density" type="range" min="0.5" max="2" value="1" step="0.25">
+        <label class="check"><input id="land-power" type="checkbox" checked> Roadside power lines</label>
+        <div class="land-actions">
+          <button id="land-preview">Preview</button><button id="land-apply" disabled>Apply</button>
+        </div>
+        <div id="land-summary" role="status"></div>
+        <div class="land-actions">
+          <button id="land-undo" title="Undo land use (Ctrl+Z)">↶ Undo</button>
+          <button id="land-redo" title="Redo land use (Ctrl+Y)">↷ Redo</button>
+        </div>
+        <p class="hint">Sculpting terrain or changing surfaces clears the generated layer. Your painted areas stay editable.</p>
+        <button id="land-remove" hidden>Remove generated layer</button>
+        <button id="land-sample">Try an example layout</button>
+        <p>Keep flight corridors clear of generated objects. Hand-placed objects stay editable.</p>
+      </section>
+      <section id="map-panel">
       <div class="panel-title">Map Properties</div>
       <div id="map-props">Loading...</div>
       <div class="panel-title" style="margin-top:8px">Procedural Generation</div>
@@ -92,6 +181,7 @@
       <div id="object-outliner"></div>
       <div class="panel-title" style="margin-top:8px">Selected Object</div>
       <div id="object-props">—</div>
+      </section>
     </div>
   </main>
 

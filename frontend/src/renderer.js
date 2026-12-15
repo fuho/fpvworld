@@ -28,6 +28,7 @@ import {
   formatAspect,
 } from './fpv-camera-helpers.js';
 import { createDroneRoster } from './drone-roster.js';
+import { createGateMesh, applyGateOrientation } from './gate-mesh-factory.js';
 import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 import { updateSpvCamera } from './spv-camera-helpers.js';
 
@@ -74,6 +75,43 @@ export function projectVelToScreen(
   return [cl(right.dot(v3)), cl(up.dot(v3))];
 }
 
+// Pure helper: turn a clip-space-projected point into the race HUD's off-screen
+// chevron geometry. Given the camera-projected normalized device coords
+// (ndcX/ndcY in [-1,1], with z<1 in front of the camera when w>0) and whether
+// the point is behind the camera, decide whether it's on-screen and, if not,
+// where to clamp the chevron on the viewport edge and which way it points.
+//
+//   ndcX, ndcY — projected NDC. ndcY follows GL convention (+1 = top).
+//   behind     — true when the point is behind the camera (w <= 0 / z > 1).
+// Returns { onScreen, edgeX, edgeY, angleRad } where edgeX/edgeY are in screen
+// fractions [0,1] (0,0 = top-left) clamped to a small inset, and angleRad is the
+// chevron's rotation (0 = pointing right, CSS/screen convention, +y down).
+export function gateChevronFromNdc(ndcX, ndcY, behind, inset = 0.06) {
+  // Direction in screen space (+x right, +y DOWN). NDC +y is up, so flip y.
+  let dx = ndcX;
+  let dy = -ndcY;
+  if (behind) {
+    // Behind the camera the projection mirrors through the origin; the true
+    // bearing is the opposite of the projected one. Force off-screen.
+    dx = -dx;
+    dy = -dy;
+  }
+  const onScreen = !behind && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
+  const angleRad = Math.atan2(dy, dx);
+  // Clamp the direction ray to the inset viewport rectangle [inset,1-inset].
+  // Scale so the ray just touches the nearest edge.
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  const half = 0.5 - inset; // distance from center to the inset edge (fraction)
+  let t = Infinity;
+  if (ax > 1e-6) t = Math.min(t, half / ax);
+  if (ay > 1e-6) t = Math.min(t, half / ay);
+  if (!Number.isFinite(t)) t = 0;
+  const edgeX = 0.5 + dx * t;
+  const edgeY = 0.5 + dy * t;
+  return { onScreen, edgeX, edgeY, angleRad };
+}
+
 export class Renderer {
   // Re-exported from renderer-terrain-sun.js for back-compat (tests + callers
   // that reference Renderer.SUN_SHADOW_RANGE_M or Renderer._SUN_WARM_WHITE etc.).
@@ -95,7 +133,7 @@ export class Renderer {
 
   constructor(canvas) {
     this.canvas = canvas;
-    // Logarithmic depth: the FPV camera spans a brutal range — a 3 mm near
+    // Logarithmic depth: the FPV camera spans a brutal range — a ≤3 mm near
     // plane (so the drone's own props render right at the lens) out to a 1.2 km
     // far plane. A linear depth buffer packs almost all its precision into the
     // first few centimetres, so at altitude a distant surface like the sea
@@ -128,6 +166,9 @@ export class Renderer {
     // Gate meshes in course order; owned by addGates/clearGates so the gate
     // editor can swap the course or highlight a selection.
     this._gateMeshes = [];
+    // Optional per-course LED accent theme (0xRRGGBB) for gate frames; set via
+    // setGateTheme() from the course loader. undefined ⇒ per-gate hue gradient.
+    this._gateTheme = undefined;
 
     this.activeDroneId = 0;
 
@@ -168,6 +209,9 @@ export class Renderer {
     this._tmpRight = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
+    // Scratch for projectGateToScreen (next-gate off-screen chevron); reused so
+    // the per-frame race-HUD projection allocates nothing on the hot path.
+    this._tmpProj = new THREE.Vector3();
 
     this._setupScene();
     this._setupCameras();
@@ -185,6 +229,7 @@ export class Renderer {
 
     this._debugView = createDebugView(document.getElementById('debug-canvas'));
     this._setupTrajectoryRibbon();
+    this._setupRacingLineRibbon();
 
     // Post-processing pipeline for the cine-cam view. All effects are off by
     // default; the render-quality panel (sky.js) drives setPostOptions().
@@ -274,7 +319,7 @@ export class Renderer {
       rendererCapabilities: this.renderer.capabilities,
     });
 
-    this._addWorldAxes();
+    if (new URLSearchParams(globalThis.location?.search).has('axes')) this._addWorldAxes();
   }
 
   // ---------------------------------------------------------------------------
@@ -294,6 +339,7 @@ export class Renderer {
 
   // The terrain mesh is displaced from the physics heightfield.
   addTerrain(terrain) { return this._terrainSun.addTerrain(terrain); }
+  setGrassCarpetMask(fn) { return this._terrainSun.setGrassCarpetMask?.(fn); }
 
   _addWorldAxes() {
     const axisLength = 5;
@@ -339,28 +385,65 @@ export class Renderer {
   }
 
   // Gates come from the physics world (single source of truth), serialized
-  // as { center: [x, y, z], yaw_rad, radius_m, tube_radius_m } in the physics
-  // frame. An unrotated torus already matches yaw_rad = 0 (ring in the
-  // physics x-z plane); physics yaw about z maps to three rotation about y.
+  // as { center: [x, y, z], yaw_rad, radius_m, tube_radius_m, type, side } in
+  // the physics frame. An unrotated torus already matches yaw_rad = 0 (ring in
+  // the physics x-z plane); physics yaw about z maps to three rotation about y.
+  //
+  // The gate TYPE drives the silhouette (gate-types.js): fly-through gates draw
+  // their frame (round=torus, square/finish=square tube frame, tri/penta/hexa=
+  // an N-gon torus), while turn markers (flag/pylon) draw a vertical pole +
+  // flag panel with NO opening. Every mesh is the gate's primary object pushed
+  // to _gateMeshes (course-viz / editor index by it), so the per-gate mesh
+  // count stays 1:1 with the gate list and existing callers are unaffected.
   addGates(gates) {
-    for (const g of gates) {
-      const gateGeo = new THREE.TorusGeometry(g.radius_m, g.tube_radius_m, 8, 32);
-      const gateMat = new THREE.MeshLambertMaterial({ color: 0xff4444 });
-      const gate = new THREE.Mesh(gateGeo, gateMat);
+    // Pass course-order index/count + the optional course theme colour so the
+    // gate factory can resolve each gate's LED accent (per-gate colour > theme >
+    // order gradient > default). _gateTheme is set by setGateTheme() from the
+    // course loader; undefined means "use the gradient", keeping every existing
+    // course backward-compatible.
+    const count = gates.length;
+    const virtual = !!this._gatesVirtual;
+    gates.forEach((g, index) => {
+      const gate = createGateMesh(g, {
+        index, count, themeColor: this._gateTheme, virtual,
+      });
       gate.position.set(g.center[0], g.center[2], -g.center[1]);
-      gate.rotation.y = g.yaw_rad;
-      gate.castShadow = true;
+      // Full orientation (yaw + P6 banked roll/pitch), kept consistent with the
+      // scorer's gateNormal. A flat gate reduces to the old rotation.y = yaw.
+      applyGateOrientation(gate, g);
+      gate.castShadow = !virtual;
       this.scene.add(gate);
       this._gateMeshes.push(gate);
-    }
+    });
   }
 
-  // Drop every tracked gate mesh (editor course swaps).
+  // Set the LED accent THEME for the next course built via addGates/setGates: a
+  // 0xRRGGBB int (or any THREE.Color input), or null/undefined to fall back to
+  // the per-gate hue gradient. Does not rebuild existing gates; call before
+  // (re)building them. Per-gate `gate.accent`/`gate.color` still wins over this.
+  setGateTheme(color) {
+    this._gateTheme = color ?? undefined;
+  }
+
+  // Toggle holographic virtual styling for the next course built via addGates/setGates.
+  setGatesVirtual(virtual) {
+    this._gatesVirtual = !!virtual;
+  }
+
+  // Drop every tracked gate mesh (editor course swaps). A gate may now be a
+  // small hierarchy (square frame bars, flag pole + panel), so dispose every
+  // mesh in the subtree; materials are shared per gate, so de-dupe disposals.
   clearGates() {
     for (const gate of this._gateMeshes) {
       this.scene.remove(gate);
-      gate.geometry.dispose();
-      gate.material.dispose();
+      const seenMats = new Set();
+      gate.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material && !seenMats.has(obj.material)) {
+          seenMats.add(obj.material);
+          obj.material.dispose();
+        }
+      });
     }
     this._gateMeshes.length = 0;
   }
@@ -630,6 +713,187 @@ export class Renderer {
     ribbon.visible = true;
   }
 
+  // Racing-line overlay ribbon. Same preallocated-strip approach as the
+  // trajectory ribbon, but it's a horizontal band laid along the optimal line
+  // through the gates (no per-sample attitude — the band lies flat, width set
+  // by the craft scale) and its color is supplied per point by racing-line.js
+  // (brake=blue / hold=white / accelerate=red). Reusing the trajectory ribbon's
+  // mesh layout keeps a single proven path-ribbon implementation.
+  _setupRacingLineRibbon() {
+    const MAX_S = this._trajMaxSamples; // share the longest-horizon ceiling
+    const geo = new THREE.BufferGeometry();
+    const pos = new THREE.BufferAttribute(new Float32Array(MAX_S * 2 * 3), 3);
+    const col = new THREE.BufferAttribute(new Float32Array(MAX_S * 2 * 3), 3);
+    pos.setUsage(THREE.DynamicDrawUsage);
+    col.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', pos);
+    geo.setAttribute('color', col);
+    const idx = new Uint32Array((MAX_S - 1) * 6);
+    for (let i = 0; i < MAX_S - 1; i++) {
+      const a = 2 * i;
+      idx.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], i * 6);
+    }
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.setDrawRange(0, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false, // a planning overlay: read it through gates/props
+    });
+    this.racingLine = new THREE.Mesh(geo, mat);
+    this.racingLine.frustumCulled = false;
+    this.racingLine.visible = false;
+    this.racingLine.renderOrder = 1;
+    this.scene.add(this.racingLine);
+
+    // Pooled directional chevrons riding the racing-line ribbon, mirroring the
+    // trajectory ribbon's chevron pool (same arrow shape + reuse-by-index +
+    // hide-the-tail pattern). The racing line carries no per-sample attitude,
+    // so each chevron is built from a frame derived purely from the path
+    // geometry: nose down-track (tangent), the ribbon's flat width axis, and a
+    // roll proportional to the local turn so the arrow banks where the line
+    // banks. Spaced by arc length (~0.5 m) so spacing reads in metres, not
+    // sample count, on the variable-density spline.
+    this.racingChevrons = [];
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 1);
+    shape.lineTo(-0.55, -0.5);
+    shape.lineTo(0, -0.15);
+    shape.lineTo(0.55, -0.5);
+    shape.closePath();
+    const chevGeo = new THREE.ShapeGeometry(shape);
+    for (let i = 0; i < 256; i++) {
+      const m = new THREE.Mesh(
+        chevGeo,
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      m.visible = false;
+      m.renderOrder = 2;
+      this.scene.add(m);
+      this.racingChevrons.push(m);
+    }
+
+    this._racingTmp = {
+      cur: new THREE.Vector3(),
+      nxt: new THREE.Vector3(),
+      right: new THREE.Vector3(),
+      up: new THREE.Vector3(0, 1, 0),
+      // scratch for chevron orientation so the per-frame update never allocates
+      tan: new THREE.Vector3(),
+      side: new THREE.Vector3(),
+      normal: new THREE.Vector3(),
+      mat3: new THREE.Matrix4(),
+      q: new THREE.Quaternion(),
+      roll: new THREE.Quaternion(),
+      color: new THREE.Color(),
+    };
+  }
+
+  // Draw (or hide) the optimal racing line. `positions` and `colors` are flat
+  // stride-3 arrays in the PHYSICS frame (x east, y north, z up) as produced by
+  // racing-line.js computeRacingLine(); pass null/empty to hide. The band is
+  // widened sideways (perpendicular to the path, in the horizontal plane) and
+  // lifted a hair off the terrain like the trajectory ribbon.
+  setRacingLine(positions, colors) {
+    const ribbon = this.racingLine;
+    const count = positions ? positions.length / 3 : 0;
+    if (!positions || count < 2) {
+      ribbon.visible = false;
+      for (const c of this.racingChevrons) c.visible = false;
+      return;
+    }
+    const n = Math.min(count, this._trajMaxSamples);
+    const { cur, nxt, right, up, tan, side, normal, mat3, q, roll, color } = this._racingTmp;
+    const pos = ribbon.geometry.getAttribute('position');
+    const col = ribbon.geometry.getAttribute('color');
+    const wb = this.droneConfigs?.get(this.activeDroneId)?.frame?.wheelbase_m ?? 0.1;
+    const half = Math.max(wb * 1.5, 0.15); // a touch wider than the craft
+
+    // Chevrons are dropped by accumulated arc length so they land ~every 0.5 m
+    // regardless of the spline's variable sample density. We reuse the pool by
+    // index and hide the unused tail, exactly like the trajectory ribbon.
+    const chevEveryM = 0.5;
+    const chevScale = Math.max(half * 1.4, 0.2);
+    let arc = 0;
+    let nextChevAt = chevEveryM; // skip the very first sample
+    let chevrons = 0;
+
+    for (let k = 0; k < n; k++) {
+      const o = k * 3;
+      // Physics (x,y,z) -> three (x, z, -y); +0.02 lift avoids z-fighting.
+      cur.set(positions[o], positions[o + 2] + 0.02, -positions[o + 1]);
+      // Keep the finish aligned with the final segment on point-to-point routes.
+      const o2 = (k === n - 1 ? k - 1 : k + 1) * 3;
+      nxt.set(positions[o2], positions[o2 + 2] + 0.02, -positions[o2 + 1]);
+      right.subVectors(nxt, cur);
+      if (k === n - 1) right.negate();
+      const segLen = right.length();
+      if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
+      // Band lies flat: width axis = tangent x up (horizontal, perpendicular).
+      right.cross(up);
+      if (right.lengthSq() < 1e-9) right.set(1, 0, 0);
+      right.normalize().multiplyScalar(half);
+      pos.setXYZ(2 * k, cur.x - right.x, cur.y - right.y, cur.z - right.z);
+      pos.setXYZ(2 * k + 1, cur.x + right.x, cur.y + right.y, cur.z + right.z);
+      const r = colors ? colors[o] : 1;
+      const g = colors ? colors[o + 1] : 1;
+      const b = colors ? colors[o + 2] : 1;
+      col.setXYZ(2 * k, r, g, b);
+      col.setXYZ(2 * k + 1, r, g, b);
+
+      // Drop a directional chevron each time we've walked ~0.5 m of arc length.
+      arc += segLen;
+      while (arc >= nextChevAt && chevrons < this.racingChevrons.length && k < n - 1) {
+        nextChevAt += chevEveryM;
+        const c = this.racingChevrons[chevrons++];
+        // Down-track tangent (three frame); the chevron arrow is authored
+        // nose-+Y with its face normal +Z.
+        tan.subVectors(nxt, cur);
+        if (tan.lengthSq() < 1e-9) tan.set(1, 0, 0);
+        tan.normalize();
+        // Ribbon-plane width axis (tangent x up) and the up-facing arrow normal.
+        side.copy(tan).cross(up);
+        if (side.lengthSq() < 1e-9) side.set(1, 0, 0);
+        side.normalize();
+        normal.copy(side).cross(tan).normalize();
+        // Bank: lean the arrow about its tangent in proportion to the local
+        // turn, so it banks into corners the way the line itself banks. The
+        // turn (and its left/right sign) is the vertical component of
+        // prevTangent x currentTangent; a hairpin is capped to a believable
+        // lean so it still reads as flow rather than spinning flat.
+        const op = ((k + n - 1) % count) * 3;
+        // previous tangent (prev -> cur) in the three frame
+        const ptx = cur.x - positions[op];
+        const ptz = cur.z - -positions[op + 1];
+        const pmag = Math.hypot(ptx, ptz) || 1;
+        // y-up component of (prevTan x curTan), normalised — sin(turn angle)
+        const turnSin = (ptx * tan.z - ptz * tan.x) / pmag;
+        const bank = THREE.MathUtils.clamp(turnSin * 2.0, -0.7, 0.7);
+        mat3.makeBasis(side, tan, normal);
+        q.setFromRotationMatrix(mat3);
+        roll.setFromAxisAngle(tan, bank);
+        c.quaternion.copy(roll).multiply(q);
+        c.position.copy(cur);
+        c.scale.setScalar(chevScale);
+        c.material.color.copy(color.setRGB(r, g, b));
+        c.visible = true;
+      }
+    }
+    for (let i = chevrons; i < this.racingChevrons.length; i++) this.racingChevrons[i].visible = false;
+
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    ribbon.geometry.setDrawRange(0, (n - 1) * 6);
+    ribbon.visible = true;
+  }
+
   cycleFpvFilter() {
     return this.fpvFilter.cycle();
   }
@@ -705,13 +969,35 @@ export class Renderer {
     );
   }
 
+  // Project a PHYSICS-frame point (x east, y north, z up) onto the active
+  // camera and return the off-screen-chevron geometry for the race HUD's
+  // next-gate direction indicator. Returns gateChevronFromNdc()'s shape, or
+  // null if no active camera. Allocation-free (reuses instance scratch).
+  projectGateToScreen(centerPhys) {
+    const cam = this.activeCamera;
+    if (!cam) return null;
+    // physics (x,y,z) -> three (x, z, -y), matching addGates/physToThree.
+    const p = this._tmpProj.set(centerPhys[0], centerPhys[2], -centerPhys[1]);
+    // project() returns NDC in [-1,1]; for points behind the camera the
+    // perspective divide flips sign and pushes z outside [-1,1], so detect it.
+    p.project(cam);
+    const behind = p.z > 1 || p.z < -1;
+    return gateChevronFromNdc(p.x, p.y, behind);
+  }
+
   switchCamera() {
     this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
-    this.cameraMode = this.cameraOrder[this.cameraIndex];
-    this.activeCamera = this.cameras[this.cameraMode];
-    this.orbitControls.enabled = this.cameraMode === 'global';
-    // Re-arm the cine cam so it snaps onto the drone instead of sailing in.
-    if (this.cameraMode === 'cine') this.cineCam.reset();
+    return this.setCameraMode(this.cameraOrder[this.cameraIndex]);
+  }
+
+  setCameraMode(mode) {
+    const idx = this.cameraOrder.indexOf(mode);
+    if (idx < 0) return this.cameraMode;
+    this.cameraIndex = idx;
+    this.cameraMode = mode;
+    this.activeCamera = this.cameras[mode];
+    this.orbitControls.enabled = mode === 'global';
+    if (mode === 'cine') this.cineCam.reset();
     return this.cameraMode;
   }
 
@@ -928,6 +1214,15 @@ export class Renderer {
     if (opts.shadows != null) {
       const sz = opts.shadows;
       this.renderer.shadowMap.enabled = sz > 0;
+      if (sz <= 0) {
+        // Shadows off: free the live shadow-map textures instead of leaving
+        // them allocated on the GPU. (Disabling shadowMap.enabled stops them
+        // being used but does NOT release the existing render targets.)
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.wideSunLight.shadow.map?.dispose();
+        this.wideSunLight.shadow.map = null;
+      }
       if (sz > 0) {
         this.sunLight.shadow.mapSize.width = sz;
         this.sunLight.shadow.mapSize.height = sz;
@@ -957,8 +1252,8 @@ export class Renderer {
 
   // Commanded camera tilt for the ACTIVE drone (the radio's live adjustment);
   // each drone keeps its own angle, seeded from its config's angle_deg.
-  setCameraAngle(degrees) {
-    const mesh = this.droneMeshes.get(this.activeDroneId);
+  setCameraAngle(degrees, id = this.activeDroneId) {
+    const mesh = this.droneMeshes.get(id);
     if (mesh) mesh.userData.targetCameraAngle = Math.max(-10, Math.min(50, degrees));
   }
 
@@ -1026,6 +1321,16 @@ export class Renderer {
   removeGhostDrone()                         { return this._roster.removeGhostDrone(); }
   updateGhostPose(pose)                      { return this._roster.updateGhostPose(pose); }
   hasGhost()                                 { return this._roster.hasGhost(); }
+  // Coach ghost — optimal racing-line ghost (amber, distinct from PB ghost).
+  addCoachGhost(srcId, opacity, tint)        { return this._roster.addCoachGhost(srcId, opacity, tint); }
+  removeCoachGhost()                         { return this._roster.removeCoachGhost(); }
+  updateCoachPose(pose)                      { return this._roster.updateCoachPose(pose); }
+  hasCoach()                                 { return this._roster.hasCoach(); }
+  // Rival ghost — P8 shared-run ghost (magenta, distinct from PB/coach ghosts).
+  addRivalGhost(srcId, opacity, tint)        { return this._roster.addRivalGhost(srcId, opacity, tint); }
+  removeRivalGhost()                         { return this._roster.removeRivalGhost(); }
+  updateRivalPose(pose)                      { return this._roster.updateRivalPose(pose); }
+  hasRival()                                 { return this._roster.hasRival(); }
 
   updateDrone(id, state, config) {
     const mesh = this.droneMeshes.get(id);
@@ -1034,8 +1339,9 @@ export class Renderer {
     // The active drone's raw physics state feeds the video-link signal model.
     if (id === this.activeDroneId) this._activeState = state;
 
-    const groundOffset = mesh.userData.groundOffset || 0;
-    mesh.position.set(state.position.x, state.position.z + groundOffset, -state.position.y);
+    // Contact already supports the centre of mass above the surface. Adding a
+    // second resting height here floats the craft and pushes the lens into roofs.
+    mesh.position.set(state.position.x, state.position.z, -state.position.y);
     physicsQuatToThree(state.orientation, mesh.quaternion);
 
     // Prop spin + blade/blur crossfade, for every drone in view.
@@ -1162,6 +1468,11 @@ export class Renderer {
 
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
+    if (this.activeCamera) {
+      // The FPV camera is parented to the gimbal. Its local position is zero.
+      const eye = this.activeCamera.getWorldPosition(this._tmpA);
+      this._terrainSun.updateGrassCarpet?.(eye.x, eye.z, eye.y);
+    }
 
     const w = this._vw();
     const h = this._vh();

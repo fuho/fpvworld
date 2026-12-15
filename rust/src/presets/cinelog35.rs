@@ -8,15 +8,15 @@ pub fn create_cinelog35_config() -> DroneConfig {
     let arm_length = 0.071;
     let angle_45 = std::f64::consts::FRAC_PI_4;
 
-    // GEPRC SPEEDX2 2105.5 2650KV: 21 g (official spec sheet via DRONES.md §2).
+    // GEPRC SPEEDX2 2105.5 2650KV: 21 g (official spec sheet via docs/research/drones.md §2).
     // max_thrust 9.081 N / motor from cinelog35_v2.json fit against the GF D76
-    // @ 24 V bench row (926 g ≈ 9.081 N; DRONES.md §3 — closest published
+    // @ 24 V bench row (926 g ≈ 9.081 N; docs/research/drones.md §3 — closest published
     // 6S row for this motor; HQ DT90 stock combo loads slightly more but has no
     // published table, so D76 is the conservative anchor).
     // resistance_ohm 0.1567 Ω: effective value fitted by tools/fit_motor_bench.py
     // from the same bench table; produces ~30 ms rotor time constant and
     // ~21 A hover-throttle current per motor, consistent with spec-sheet
-    // 65 mΩ internal + lead/contact drop (DRONES.md §2).
+    // 65 mΩ internal + lead/contact drop (docs/research/drones.md §2).
     let motors = vec![
         MotorConfig {
             kv: 2650.0,
@@ -65,7 +65,7 @@ pub fn create_cinelog35_config() -> DroneConfig {
         frame: FrameConfig {
             wheelbase_m: 0.142,
             arm_length_m: arm_length,
-            // GEP-CL35 V2 frame kit: 133.7 g (DRONES.md §1).
+            // GEP-CL35 V2 frame kit: 133.7 g (docs/research/drones.md §1).
             weight_g: 133.7,
         },
         motors,
@@ -89,16 +89,28 @@ pub fn create_cinelog35_config() -> DroneConfig {
             response_time: 0.004,
             braking: 0.0,
         },
-        // Analog variant AUW: 263.8 g dry (DRONES.md §1) + 226 g Tattu
-        // R-Line 6S 1300 mAh 95C (DRONES.md §1 battery table) ≈ 490 g.
+        // Analog variant AUW: 263.8 g dry (docs/research/drones.md §1) + 226 g Tattu
+        // R-Line 6S 1300 mAh 95C (docs/research/drones.md §1 battery table) ≈ 490 g.
         total_mass_g: 490.0,
         drag_coefficient: 1.0,
         cross_sectional_area: 0.005,
-        // Ducted cinewhoop: draggy edge-on; top-down kept at the old scalar.
-        drag_areas_m2: Some([0.003, 0.003, 0.005]),
+        // Per-axis effective drag areas [edge-on x, edge-on y, axial/vertical z], m².
+        // Cd is folded in (model drag_coefficient = 1.0), so these are lumped Cd·A.
+        // z (axial/climb) calibrated from the real craft, NOT the old bare scalar:
+        //   top-down silhouette ≈ 0.0233 m² — MEASURED from a photogrammetry mesh of
+        //   the actual craft (203.55 mm square footprint, four ducts + frame; only 56%
+        //   of the box fills, the rest is the inter-duct gaps) — times an effective
+        //   axial Cd ≈ 2.6 (a climbing ducted quad adds recirculation + momentum drag
+        //   well beyond a simple bluff-body Cd) → ≈ 0.06 m². Full-throttle climb settles at
+        //   ~21.6 m/s, matching the sister-craft GPS envelope (6S 3.5" ducted whoops
+        //   top out well under their ~120-150 km/h horizontal speed; climb is lower
+        //   still). Was 0.005 → an unphysical 43.5 m/s (≈156 km/h) climb. Edge-on x/y
+        //   left untouched so horizontal speed/feel is unchanged; drag ∝ v² so hover
+        //   and punch-out are unaffected (only the high-speed top end is reined in).
+        drag_areas_m2: Some([0.003, 0.003, 0.06]),
         // FC stack + digital VTX.
         avionics_power_w: 6.0,
-        // With real DRONES.md motor specs (9.081 N/motor, 0.1567 Ω) the
+        // With real docs/research/drones.md motor specs (9.081 N/motor, 0.1567 Ω) the
         // roll/pitch loop gain is ~457k deg/s² per mix unit — ~7.4× higher
         // than the old toy preset (62k) because thrust scales up 7.57× while
         // MOI barely changes (0.331 → 0.340 kg·m²).  Gains rescaled so
@@ -141,7 +153,7 @@ mod tests {
         assert_eq!(config.frame.wheelbase_m, 0.142);
         assert_eq!(config.motors.len(), 4);
         assert_eq!(config.battery.cell_count, 6);
-        // 490 g AUW: Analog 263.8 g dry + 226 g Tattu 95C 6S 1300 mAh (DRONES.md §1).
+        // 490 g AUW: Analog 263.8 g dry + 226 g Tattu 95C 6S 1300 mAh (docs/research/drones.md §1).
         assert_eq!(config.total_mass_g, 490.0);
     }
 }

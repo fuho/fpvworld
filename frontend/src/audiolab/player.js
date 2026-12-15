@@ -7,16 +7,34 @@
 /// duty * (terminal voltage * kv).
 export function blackboxToLog(parsed, kv, fileName) {
   const n = parsed.time_s.length;
-  const rpm = parsed.rpm.map((a) => Float64Array.from(a));
+  const t0 = n > 0 ? parsed.time_s[0] : 0;
+  const time = new Float64Array(n);
+  for (let i = 0; i < n; i++) time[i] = Math.max(0, parsed.time_s[i] - t0);
   const target = [0, 1, 2, 3].map((m) => {
     const t = new Float64Array(n);
     for (let i = 0; i < n; i++) t[i] = parsed.duty[m][i] * parsed.vbat_v[i] * kv;
     return t;
   });
+  // Real Betaflight logs without bidirectional DShot / RPM debug arrive with
+  // zero rpm[]; synthesize smoothed actual RPM from duty * vbat * kv so any
+  // standard .bfl/.bbl log plays back audibly with realistic motor inertia.
+  const hasLoggedRpm = parsed.rpm.some((arr) => arr.some((v) => v > 100));
+  const rpm = hasLoggedRpm
+    ? parsed.rpm.map((a) => Float64Array.from(a))
+    : [0, 1, 2, 3].map((m) => {
+        const out = new Float64Array(n);
+        let cur = target[m][0] ?? 0;
+        for (let i = 0; i < n; i++) {
+          const dt = i > 0 ? Math.max(0.0001, Math.min(0.05, time[i] - time[i - 1])) : 0.001;
+          cur += (target[m][i] - cur) * Math.min(1, dt / 0.032);
+          out[i] = cur;
+        }
+        return out;
+      });
   return {
     name: fileName || 'blackbox',
     craftName: parsed.craft_name,
-    time: Float64Array.from(parsed.time_s),
+    time,
     rpm,
     target,
     vbat: Float64Array.from(parsed.vbat_v),

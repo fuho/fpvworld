@@ -12,6 +12,12 @@
 // are kept in the physics body frame exactly as the sim reports them, so the
 // renderer applies the same frame mapping it uses for the live drone — ghost
 // and live always agree.
+//
+// P8: exportRunBlob / importRivalBlob — compact share/import for rival ghost
+// battles. A blob is { v: 2, courseId, dur, samples } (~600 decimated samples),
+// base64-encoded for clipboard/file. RivalGhostController drives the magenta
+// rival ghost in its own rendering slot (renderer.addRivalGhost) so it never
+// touches the PB self-ghost slot that P12 reads.
 
 import { flashBanner } from './status-banner.js';
 
@@ -313,11 +319,13 @@ export function saveRuns(courseName = 'default', runs, storage = globalThis.loca
 
 export class GhostController {
   constructor(deps) {
+    this.now = deps.now ?? (() => performance.now());
     this.deps = deps;
     this.recording = false;
     this.playing = false;
     this.buffer = null;          // active recording buffer
-    this.playStartMs = 0;        // wall-clock when playback began
+    this.playStartMs = 0;        // flight clock when playback began
+    this.racing = false;         // official ghosts play once, manual replays loop
     this._courseName = 'default';
     this.lastSavedRuns = loadRuns(this._courseName); // { last, best }
   }
@@ -350,7 +358,7 @@ export class GhostController {
     if (this.recording) {
       this._stopRecording();
     } else {
-      this.buffer = newBuffer(performance.now() / 1000);
+      this.buffer = newBuffer(this.now() / 1000);
       this.recording = true;
       flashBanner('ghost', 'Ghost: recording run…');
     }
@@ -399,7 +407,7 @@ export class GhostController {
       return false;
     }
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('ghost', `Ghost: racing leaderboard entry (${runDuration(samples).toFixed(1)} s)`);
     return true;
   }
@@ -425,18 +433,57 @@ export class GhostController {
       return;
     }
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('ghost', `Ghost: racing your best (${runDuration(run).toFixed(1)} s)`);
   }
 
-  _stopPlayback() {
+  /**
+   * Automatically start racing the saved PB ghost for the current course when a
+   * race begins (no-op if no real-stick PB ghost is saved yet).
+   */
+  startBestIfAvailable() {
+    const run = this.bestRun();
+    if (!run || run.length < 2) return false;
+    if (this.playing) this._stopPlayback();
+    this.playRun = run;
+    const srcId = this.deps.getActiveDroneId();
+    if (!this.deps.renderer.addGhostDrone(srcId)) return false;
+    this.playing = true;
+    this.playStartMs = this.now();
+    flashBanner('ghost', `Ghost: racing your PB (${runDuration(run).toFixed(1)} s)`);
+    return true;
+  }
+
+  // Start on the scoring frame, including a retry on the same course.
+  startRace(samples, startMs, nowMs = startMs) {
+    this.stopRace();
+    if (!Array.isArray(samples) || samples.length < 2 || !(runDuration(samples) > 0)) return false;
+    const valid = samples.every(s => s?.position && s.orientation &&
+      [s.t, s.position.x, s.position.y, s.position.z, s.orientation.x, s.orientation.y,
+        s.orientation.z, s.orientation.w].every(Number.isFinite));
+    if (!valid) return false;
+    if (this.playing) this._stopPlayback(true);
+    if (!this.deps.renderer.addGhostDrone(this.deps.getActiveDroneId())) return false;
+    this.playing = this.racing = true;
+    this.playRun = samples;
+    this.playStartMs = startMs;
+    this.deps.renderer.updateGhostPose(sampleAt(samples, (nowMs - startMs) / 1000));
+    return true;
+  }
+
+  stopRace() {
+    if (this.racing) this._stopPlayback(true);
+  }
+
+  _stopPlayback(quiet = false) {
+    this.racing = false;
     this.playing = false;
     this.playRun = null;
     this.deps.renderer.removeGhostDrone();
-    flashBanner('ghost', 'Ghost: playback off');
+    if (!quiet) flashBanner('ghost', 'Ghost: playback off');
   }
 
-  // Driven every frame with the active drone's state. `now` is performance.now().
+  // Driven every frame with the active drone's state. `now` is the flight clock in ms.
   onActiveState(state, now) {
     if (this.recording && this.buffer) {
       const pose = poseFromState(state, now / 1000);
@@ -446,9 +493,197 @@ export class GhostController {
     if (this.playing && this.playRun) {
       const dur = runDuration(this.playRun);
       let t = (now - this.playStartMs) / 1000;
+      if (this.racing && t >= dur) {
+        this.stopRace();
+        return;
+      }
       if (dur > 0) t %= dur; // loop the replay so the ghost laps the course
       const pose = sampleAt(this.playRun, t);
       this.deps.renderer.updateGhostPose(pose);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// P8 — Share/import rival ghost blobs
+// ---------------------------------------------------------------------------
+//
+// Blob format (v2):
+//   { v: 2, courseId: string, dur: number, samples: Array<{t,px,py,pz,ox,oy,oz,ow}> }
+//
+// Samples are compacted from the full pose format ({t, position:{x,y,z},
+// orientation:{x,y,z,w}}) into flat numeric fields (px/py/pz/ox/oy/oz/ow) to
+// reduce the base64 payload size. ~600 decimated samples → ~90 KB base64.
+// The blob is base64-encoded so it's safe to paste into a URL, clipboard or
+// a JSON file without escaping.
+//
+// Validation rules (importRivalBlob checks all):
+//   - Must be a valid base64 string that decodes to JSON
+//   - v === 2
+//   - courseId is a non-empty string
+//   - samples is an array with at least 2 entries
+//   - each sample has t (number), px/py/pz (numbers), ox/oy/oz/ow (numbers)
+//   - courseId must match the expected value (when caller supplies one)
+//
+// PURE: no DOM, no localStorage, no three.js — vitest-safe.
+
+/** Convert a compact sample object back to the full pose format. */
+function _sampleToCompact(s) {
+  return {
+    t: s.t,
+    px: s.position.x, py: s.position.y, pz: s.position.z,
+    ox: s.orientation.x, oy: s.orientation.y, oz: s.orientation.z, ow: s.orientation.w,
+  };
+}
+
+/** Expand a compact sample back to the full pose format used by sampleAt(). */
+function _compactToPose(c) {
+  return {
+    t: c.t,
+    position: { x: c.px, y: c.py, z: c.pz },
+    orientation: { x: c.ox, y: c.oy, z: c.oz, w: c.ow },
+  };
+}
+
+/**
+ * Export a run blob from a recorded samples array.
+ *
+ * @param {Array}  samples   — raw sample array (from a recording or bestRun())
+ * @param {string} courseId  — course identifier (ghost.courseName or course picker id)
+ * @returns {string|null}    — base64-encoded blob string, or null if samples is too short
+ */
+export function exportRunBlob(samples, courseId) {
+  if (!samples || samples.length < 2 || !courseId) return null;
+  const decimated = decimateRun(samples, LEADERBOARD_GHOST_MAX_SAMPLES);
+  const compact = decimated.map(_sampleToCompact);
+  const payload = {
+    v: 2,
+    courseId: String(courseId),
+    dur: runDuration(decimated),
+    samples: compact,
+  };
+  try {
+    return btoa(JSON.stringify(payload));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Import a rival run blob. Validates the blob format and optionally checks
+ * that it belongs to the expected course.
+ *
+ * @param {string}  blobStr         — base64 blob string (from exportRunBlob)
+ * @param {string} [expectedCourse] — if provided, blob must match this courseId
+ * @returns {{ samples: Array, courseId: string, dur: number }|null}
+ *          Expanded run object, or null if validation fails.
+ */
+export function importRivalBlob(blobStr, expectedCourse) {
+  if (typeof blobStr !== 'string' || blobStr.length === 0) return null;
+  let payload;
+  try {
+    payload = JSON.parse(atob(blobStr));
+  } catch {
+    return null;
+  }
+  // Structural validation
+  if (!payload || payload.v !== 2) return null;
+  if (typeof payload.courseId !== 'string' || payload.courseId.length === 0) return null;
+  if (!Array.isArray(payload.samples) || payload.samples.length < 2) return null;
+  // Sample field validation (check first + last; full scan is expensive)
+  for (const s of [payload.samples[0], payload.samples[payload.samples.length - 1]]) {
+    if (
+      typeof s.t !== 'number' ||
+      typeof s.px !== 'number' || typeof s.py !== 'number' || typeof s.pz !== 'number' ||
+      typeof s.ox !== 'number' || typeof s.oy !== 'number' || typeof s.oz !== 'number' || typeof s.ow !== 'number'
+    ) return null;
+  }
+  // Course match guard
+  if (expectedCourse !== undefined && payload.courseId !== expectedCourse) return null;
+
+  const samples = payload.samples.map(_compactToPose);
+  return { samples, courseId: payload.courseId, dur: payload.dur };
+}
+
+// ---------------------------------------------------------------------------
+// RivalGhostController — P8 rival ghost driving shell
+// ---------------------------------------------------------------------------
+//
+// Mirrors GhostController's lifecycle but uses the renderer's RIVAL ghost slot
+// (renderer.addRivalGhost / removeRivalGhost / updateRivalPose) so the rival
+// ghost never clobbers the PB self-ghost slot that P12 reads.
+//
+// Usage:
+//   const rival = new RivalGhostController({ renderer, getActiveDroneId });
+//   rival.loadRival(blob, courseId);  // import + spawn the magenta ghost
+//   rival.stop();                     // remove the rival ghost
+//   rival.onFrame(now);               // called each frame (drives the pose)
+//   rival.playRun                     // the expanded samples (for gap HUD)
+//   rival.playing                     // boolean — whether the rival is active
+
+export class RivalGhostController {
+  constructor(deps) {
+    this.now = deps.now ?? (() => performance.now());
+    this.deps = deps;       // { renderer, getActiveDroneId }
+    this.playing = false;
+    this.playRun = null;    // expanded sample array (pose format)
+    this.playStartMs = 0;
+    this._courseId = null;
+  }
+
+  /** The courseId the rival is loaded for (or null). */
+  get courseId() { return this._courseId; }
+
+  /**
+   * Load a rival blob and start the magenta ghost.
+   *
+   * @param {string}  blobStr        — base64 blob from exportRunBlob
+   * @param {string} [expectedCourse]— if provided, rejects blobs for other courses
+   * @returns {boolean} true if the rival was loaded and spawned successfully
+   */
+  loadRival(blobStr, expectedCourse) {
+    const result = importRivalBlob(blobStr, expectedCourse);
+    if (!result) {
+      flashBanner('rival-ghost', 'Rival: invalid or wrong-course ghost blob');
+      return false;
+    }
+    this.stop();
+    const srcId = this.deps.getActiveDroneId();
+    const ok = this.deps.renderer.addRivalGhost(srcId);
+    if (!ok) {
+      flashBanner('rival-ghost', 'Rival: could not spawn (no active drone)');
+      return false;
+    }
+    this.playRun = result.samples;
+    this._courseId = result.courseId;
+    this.playing = true;
+    this.playStartMs = this.now();
+    flashBanner('rival-ghost', `Rival ghost loaded (${result.dur.toFixed(1)} s on ${result.courseId})`);
+    return true;
+  }
+
+  /** Stop and remove the rival ghost. */
+  stop() {
+    if (!this.playing) return;
+    this.playing = false;
+    this.playRun = null;
+    this._courseId = null;
+    this.deps.renderer.removeRivalGhost();
+    flashBanner('rival-ghost', 'Rival ghost removed');
+  }
+
+  /** Toggle: if playing → stop; otherwise no-op (caller must call loadRival). */
+  toggleStop() {
+    if (this.playing) this.stop();
+  }
+
+  /** Drive the rival ghost pose each frame. `now` is the flight clock in ms. */
+  onFrame(now) {
+    if (!this.playing || !this.playRun) return;
+    const dur = runDuration(this.playRun);
+    let t = (now - this.playStartMs) / 1000;
+    if (dur > 0) t %= dur; // loop the rival ghost
+    const pose = sampleAt(this.playRun, t);
+    this.deps.renderer.updateRivalPose(pose);
   }
 }

@@ -9,6 +9,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { bodyBoxHeight, buildDroneMesh } from './drone-mesh-factory.js';
+import { bodyBoxLength } from './drone-mesh-helpers.js';
+import { applyFpvProjection } from './fpv-camera-helpers.js';
 
 // ---------------------------------------------------------------------------
 // Minimal drone config fixture (mirrors nazgul5_v3.json structure)
@@ -181,9 +183,13 @@ describe('buildDroneMesh', () => {
     expect(group.userData.coneMesh).toBeInstanceOf(THREE.Mesh);
   });
 
-  it('userData.groundOffset is positive', () => {
+  it('the lens sits inside the top contact surface without an extra resting lift', () => {
     const group = buildDroneMesh(NAZGUL5_CONFIG, 1.0, 1280, 720);
-    expect(group.userData.groundOffset).toBeGreaterThan(0);
+    const { fpvCamera } = group.userData;
+    const lens = fpvCamera.getWorldPosition(new THREE.Vector3());
+    expect(lens.z).toBeGreaterThan(0);
+    expect(lens.z + fpvCamera.userData.lensClearance).toBeCloseTo(bodyBoxHeight(NAZGUL5_CONFIG) / 2, 8);
+    expect(group.userData).not.toHaveProperty('groundOffset');
   });
 
   it('userData.targetCameraAngle equals currentCameraAngle at build time', () => {
@@ -212,10 +218,34 @@ describe('buildDroneMesh', () => {
     }
   });
 
-  it('scales geometry by renderScale (larger scale => larger groundOffset)', () => {
+  it('keeps every clip corner clear of walls and ceilings across tilt and in-flight FOV edits', () => {
+    const short = { ...NAZGUL5_CONFIG, drag_areas_m2: [0.002, 0.02, 0.01] };
+    for (const cfg of [NAZGUL5_CONFIG, MINIMAL_CONFIG, short]) {
+      const { gimbal, fpvCamera: cam } = buildDroneMesh(cfg, 1, 1280, 720).userData;
+      for (const fov of [70, 120, 171, 178]) {
+        cam.userData.fovDeg = fov;
+        applyFpvProjection(cam, 1280, 720);
+        expect(cam.near).toBeGreaterThan(0);
+        for (const tilt of [-10, 0, 30, 50]) {
+          gimbal.rotation.x = THREE.MathUtils.degToRad(tilt);
+          gimbal.updateMatrixWorld(true);
+          for (const x of [-1, 1]) for (const y of [-1, 1]) {
+            const p = new THREE.Vector3(x, y, -1).unproject(cam);
+            expect(Math.abs(p.x)).toBeLessThan(cfg.frame.wheelbase_m * 0.15);
+            expect(Math.abs(p.y)).toBeLessThan(bodyBoxLength(cfg) / 2);
+            expect(Math.abs(p.z)).toBeLessThan(bodyBoxHeight(cfg) / 2);
+          }
+        }
+      }
+    }
+  });
+
+  it('scales the camera mount and its clearance with renderScale', () => {
     const g1 = buildDroneMesh(NAZGUL5_CONFIG, 1.0, 1280, 720);
     const g2 = buildDroneMesh(NAZGUL5_CONFIG, 2.0, 1280, 720);
-    expect(g2.userData.groundOffset).toBeCloseTo(g1.userData.groundOffset * 2, 6);
+    expect(g2.userData.gimbal.position.z).toBeCloseTo(g1.userData.gimbal.position.z * 2, 6);
+    expect(g2.userData.fpvCamera.userData.lensClearance)
+      .toBeCloseTo(g1.userData.fpvCamera.userData.lensClearance * 2, 6);
   });
 
   it('works with a minimal config (no camera, no drag_areas_m2)', () => {

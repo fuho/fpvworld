@@ -1,3 +1,4 @@
+import { keyLabel } from './keyboard-bindings.js';
 import { getStickPositions } from './input.js';
 import { registerWindow } from './window-chrome.js';
 
@@ -7,15 +8,15 @@ import { registerWindow } from './window-chrome.js';
 // open/closed + position/size/background across reloads. Call once at boot.
 export function initHudWindows(renderer) {
   registerWindow(document.getElementById('telemetry'), {
-    id: 'telemetry', title: 'Telemetry', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'telemetry', title: 'Telemetry', persistOpen: true, startOpen: false, defaultBg: 'dim', hud: true,
     defaultPos: { top: 40, left: 10 }, defaultSize: { width: 250 },
   });
   registerWindow(document.getElementById('debug-info'), {
-    id: 'debug-info', title: 'Flight data', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'debug-info', title: 'Flight data', persistOpen: true, startOpen: false, defaultBg: 'dim', hud: true,
     defaultPos: { top: 40, center: true }, defaultSize: { width: 260 },
   });
   registerWindow(document.getElementById('debug-view'), {
-    id: 'debug-view', title: 'Drone debug view', persistOpen: true, hud: true,
+    id: 'debug-view', title: 'Drone debug view', persistOpen: true, startOpen: false, hud: true,
     defaultPos: { right: 10, bottom: 10 }, defaultSize: { width: 300, height: 320 },
     onResize: (w, h) => renderer.resizeDebugView && renderer.resizeDebugView(w, h),
   });
@@ -23,15 +24,15 @@ export function initHudWindows(renderer) {
   // #right-stack before this runs), the top-right status block, and the stick
   // overlay all become windows too.
   registerWindow(document.getElementById('telemetry-chart'), {
-    id: 'telemetry-chart', title: 'Battery / power', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'telemetry-chart', title: 'Battery / power', persistOpen: true, startOpen: false, defaultBg: 'dim', hud: true,
     defaultPos: { right: 10, top: 230 }, defaultSize: { width: 320 },
   });
   registerWindow(document.getElementById('right-stack'), {
-    id: 'right-stack', title: 'Status', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'right-stack', title: 'Status', persistOpen: true, startOpen: false, defaultBg: 'dim', hud: true,
     defaultPos: { right: 10, top: 40 }, defaultSize: { width: 200 },
   });
   registerWindow(document.getElementById('sticks'), {
-    id: 'sticks', title: 'Sticks', persistOpen: true, defaultBg: 'dim', hud: true,
+    id: 'sticks', title: 'Sticks', persistOpen: true, startOpen: false, defaultBg: 'dim', hud: true,
     defaultPos: { bottom: 40, center: true }, defaultSize: { width: 332, height: 178 },
   });
 }
@@ -57,6 +58,11 @@ const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 let lastTextUpdateMs = 0;
 
 export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused, prediction) {
+  const pauseNotice = document.getElementById('pause-notice');
+  if (pauseNotice && pauseNotice.hidden === paused) {
+    pauseNotice.hidden = !paused;
+    if (paused) pauseNotice.textContent = `Paused  ·  ${keyLabel('togglePause') || 'Sim menu'} to resume`;
+  }
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -102,7 +108,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
-    ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED (P)</div>' : ''}
+    ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED</div>' : ''}
     ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset or U for turtle</div>' : ''}
     ${state.god_mode ? '<div style="color: #ffd700; font-weight: bold">GOD (G)</div>' : ''}
     ${state.turtle_mode ? '<div style="color: #44ddaa; font-weight: bold">🐢 TURTLE (U) — arm + roll/pitch to flip</div>' : ''}

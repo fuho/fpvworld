@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod attitude;
 pub mod battery;
 pub mod blackbox;
@@ -16,6 +17,7 @@ pub mod pid;
 pub mod presets;
 pub mod rates;
 pub mod simulation;
+pub mod tuner;
 pub mod wind;
 pub mod world;
 
@@ -51,7 +53,7 @@ struct TerrainSpec {
 #[wasm_bindgen]
 pub fn parse_blackbox(bytes: &[u8]) -> Result<JsValue, JsError> {
     let log = blackbox::decode_replay(bytes)
-        .ok_or_else(|| JsError::new("Not a valid FPV-sim .bbl file"))?;
+        .ok_or_else(|| JsError::new("Not a valid Betaflight/FPV-sim .bbl/.bfl file"))?;
     serde_wasm_bindgen::to_value(&log).map_err(|e| JsError::new(&e.to_string()))
 }
 
@@ -232,6 +234,25 @@ impl WasmSimulation {
         Ok(())
     }
 
+    /// Face the (disarmed) drone toward a world heading by setting its
+    /// orientation to a yaw-only rotation about world +Z. `yaw_rad` follows the
+    /// gate/river heading convention (0 = facing +Y/north, clockwise positive),
+    /// so body forward (+Y) ends up pointing along `(sin yaw, cos yaw, 0)`.
+    /// Used by the race start so the craft is staged pointing down the course at
+    /// gate 0 instead of always facing north. Call AFTER reset_drone() and
+    /// BEFORE arm() — the FC snaps its attitude estimate to whatever orientation
+    /// is current at the first post-arm tick (see realistic.rs reset_fc()).
+    pub fn set_drone_yaw(&mut self, drone_id: DroneId, yaw_rad: f64) -> Result<(), JsError> {
+        let drone = self
+            .sim
+            .get_drone_mut(drone_id)
+            .ok_or_else(|| JsError::new(&format!("Drone {} not found", drone_id)))?;
+        // from_rotation_z(theta) maps body +Y to (-sin theta, cos theta, 0);
+        // theta = -yaw_rad makes that (sin yaw, cos yaw, 0) — the heading.
+        drone.engine.state_mut().orientation = glam::DQuat::from_rotation_z(-yaw_rad);
+        Ok(())
+    }
+
     /// Field repair: full LiPo + fresh props with the craft left where it is.
     /// Backs the "fix" key / TX role — recover from a drained pack or chipped
     /// props mid-session without the reset-to-spawn teleport.
@@ -345,6 +366,27 @@ impl WasmSimulation {
             .map_err(|e| JsError::new(&format!("Failed to serialize gates: {}", e)))
     }
 
+    /// Install the collidable gates for an armed race course so the drone bounces
+    /// off the frames (the open center stays passable — gates are tori). Reuses
+    /// the SAME gate-physics path as the baked world gates: `World::set_gates`
+    /// swaps `world.gates`, which `World::resolve_collisions` reads every step.
+    ///
+    /// `json` is a JSON array of gates matching `world::Gate`:
+    ///   `[{ center:[x,y,z], yaw_rad, pitch_rad?, roll_rad?, radius_m,
+    ///      tube_radius_m }, ...]`
+    /// `pitch_rad`/`roll_rad` are optional (default 0), so a flat yaw-only course
+    /// works unchanged and a banked/tilted gate collides as it renders.
+    ///
+    /// Pass an empty array (`[]`) to clear gate physics when the race ends.
+    /// Returns the number of gates installed.
+    pub fn set_gates(&mut self, json: &str) -> Result<usize, JsError> {
+        let gates: Vec<world::Gate> = serde_json::from_str(json)
+            .map_err(|e| JsError::new(&format!("Invalid gate JSON: {}", e)))?;
+        let count = gates.len();
+        self.sim.set_gates(gates);
+        Ok(count)
+    }
+
     /// Terrain heightfield; the renderer displaces its ground mesh from the
     /// same grid the physics grounds against.
     pub fn get_terrain(&self) -> Result<JsValue, JsError> {
@@ -407,4 +449,24 @@ impl Default for WasmSimulation {
 
 #[wasm_bindgen(start)]
 pub fn init() {
+}
+
+#[cfg(test)]
+mod tests {
+    /// Pins the yaw convention `set_drone_yaw` relies on (BUG 3 / race spawn
+    /// facing): the orientation it sets, `from_rotation_z(-yaw)`, must rotate
+    /// body forward (+Y) onto the gate/river heading `(sin yaw, cos yaw, 0)` —
+    /// the same heading `_armRace` stages the craft along. If glam's rotation
+    /// sense ever changed, the drone would spawn facing the wrong way and this
+    /// test would catch it.
+    #[test]
+    fn set_drone_yaw_faces_body_forward_along_gate_heading() {
+        use glam::{DQuat, DVec3};
+        for &yaw in &[0.0_f64, std::f64::consts::FRAC_PI_2, std::f64::consts::PI, -0.7] {
+            let q = DQuat::from_rotation_z(-yaw); // exactly what set_drone_yaw applies
+            let fwd = q * DVec3::Y; // body forward = +Y
+            let want = DVec3::new(yaw.sin(), yaw.cos(), 0.0);
+            assert!((fwd - want).length() < 1e-12, "yaw {yaw}: fwd {fwd:?} != {want:?}");
+        }
+    }
 }

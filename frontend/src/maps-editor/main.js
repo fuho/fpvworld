@@ -22,9 +22,11 @@ import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
 import * as Palette from './palette.js';
 import { startTestFly, registerRenderer } from './test-fly.js';
-import { createMap, toFile, fromFile, saveLocal, updateObject } from './map-doc.js';
+import { sendToRace } from './send-to-race.js';
+import { createMap, toFile, fromFile, saveLocal, loadLocal, savedMapNames, updateObject } from './map-doc.js';
 import { loadBuiltInWorld } from './procedural-to-mapdoc.js';
 import { getState, setState, subscribe } from './editor-state.js';
+import { mountLandPanel } from './land-panel.js';
 import { mountRail } from './tool-rail.js';
 import { mountInteraction, unmountInteraction } from './interaction.js';
 import { createBrushCursor } from './brush-cursor.js';
@@ -43,6 +45,7 @@ import { showEditorToast } from './editor-toast.js';
 
 let scene, renderer;
 let activeDoc = null;
+let landPanel;
 let mode = '2d';    // '2d' | '3d'
 let raf = null;
 let _interaction = null;   // interaction handle from mountInteraction
@@ -122,6 +125,7 @@ export function init(opts = {}) {
 
   // -- Tool rail (unified — replaces both old toolbars) --
   mountRail(container);
+  landPanel = mountLandPanel(scene, () => activeDoc);
 
   // -- Mount TopDown (initial mode) --
   TopDown.mount(container, activeDoc, scene, null);
@@ -142,14 +146,25 @@ export function init(opts = {}) {
   initEditorMenuBar({
     onNew: () => document.getElementById('btn-new')?.click(),
     onOpen: () => document.getElementById('btn-load')?.click(),
-    onSave: () => {
-      saveLocal(activeDoc);
-      showEditorToast('Saved to localStorage');
-    },
-    onExport: () => toFile(activeDoc),
+    onOpenSaved: () => showSavedMaps(container),
+    onSave: () => document.getElementById('btn-save')?.click(),
+    onExport: () => document.getElementById('btn-export')?.click(),
     onTestFly: () => document.getElementById('btn-test-fly')?.click(),
-    onUndo: null,
-    onRedo: null,
+    onSendToRace: () => {
+      if (!readyToSave()) return;
+      const result = sendToRace(activeDoc);
+      if (!result.ok) {
+        showEditorToast(`Cannot send to race: ${result.reason}`, { duration: 4000 });
+        return;
+      }
+      // Feedback toast + deep-link hint (terrain, solid objects, and gates are carried over).
+      showEditorToast(
+        `"${result.courseName}" (terrain + objects + gates) saved to My Courses — launch at /?customCourse=${encodeURIComponent(result.courseName)} or press R in the sim.`,
+        { duration: 5000 },
+      );
+    },
+    onUndo: landPanel.undo,
+    onRedo: landPanel.redo,
     onToggleMode: () => _setMode(_viewport, mode === '2d' ? '3d' : '2d'),
     onToggleGrid: () => {
       if (_grid) {
@@ -168,10 +183,10 @@ export function init(opts = {}) {
           const w = _viewport.clientWidth  || window.innerWidth;
           const h = _viewport.clientHeight || window.innerHeight;
           const aspect = w / h;
-          const halfW = (activeDoc.width_m  / 2) * 1.1;
-          const halfH = (activeDoc.height_m / 2) * 1.1;
-          cam.left   = -halfW * aspect;
-          cam.right  =  halfW * aspect;
+          const halfH = Math.max(activeDoc.height_m, activeDoc.width_m / aspect) * 0.55;
+          const halfW = halfH * aspect;
+          cam.left   = -halfW;
+          cam.right  =  halfW;
           cam.top    =  halfH;
           cam.bottom = -halfH;
           cam.position.set(0, 1000, 0);
@@ -190,40 +205,37 @@ export function init(opts = {}) {
       }
     },
     onMapProperties: () => {
+      setState({ tool: 'select' });
       const el = document.getElementById('map-props');
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     },
     // Terrain/Object menus forward tool selection to editor-state via this hook.
     onSelectTool: (toolId) => setState({ tool: toolId }),
     onProcGen: () => {
+      setState({ tool: 'select' });
       const el = document.getElementById('proc-gen');
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     },
     onHelp: () => toggleHelpPanel(),
-    onLoadBuiltIn: (worldId) => {
-      // Get the sim if WASM is already initialised (needed for Island World heights).
-      // Import is lazy so the editor page doesn't hard-depend on WASM being ready.
-      let sim = null;
-      try { sim = window.__fpvSim ?? null; } catch (_) { /* not available */ }
-      const doc = loadBuiltInWorld(worldId, sim);
-      activeDoc = doc;
-      resetMemory();
-      rebuild(activeDoc, scene);
-      Objects3D.setDoc?.(activeDoc);
-      Objects3D.clearObjects(scene);
-      _interaction?.updateDoc(activeDoc);
-      _interaction?.updateTerrain(getTerrainMesh());
-      if (mode === '2d') {
-        TopDown.unmount(container);
-        TopDown.mount(container, activeDoc, scene, null);
-        _mountInteraction(container);
+    onLoadBuiltIn: async (worldId) => {
+      // Test Fly replaces its own terrain. Use a fresh world for island
+      // imports even if a different venue was just flown.
+      let doc;
+      if (worldId === 'alder') {
+        const { alderValley } = await import('./alder-valley.js');
+        doc = alderValley();
+      } else if (worldId === 'world') {
+        const { initWasm } = await import('../wasm-bridge.js');
+        await initWasm();
+        const { WasmSimulation } = await import('@wasm/fpv_physics.js');
+        const sim = new WasmSimulation();
+        try { doc = loadBuiltInWorld(worldId, sim); }
+        finally { sim.free(); }
+      } else {
+        doc = loadBuiltInWorld(worldId);
       }
-      refreshMapProperties(activeDoc);
-      _respawnObjects();
-      refreshOutliner();
-      setSelectedRow(-1);
-      _updateObjectProps(-1);
-      _updateStatus();
+      openMap(doc, container);
+      if (worldId === 'alder') setState({ tool: 'land' });
       showEditorToast(`Loaded: ${doc.name}`);
     },
   });
@@ -237,6 +249,8 @@ export function init(opts = {}) {
       Objects3D.setDoc?.(activeDoc);
       if (needsFullRebuild) {
         rebuild(doc, scene);
+        landPanel.terrainChanged();
+        Objects3D.setTerrainMesh?.(getTerrainMesh());
         _interaction?.updateDoc(doc);
         _interaction?.updateTerrain(getTerrainMesh());
       }
@@ -253,6 +267,8 @@ export function init(opts = {}) {
       Objects3D.setDoc?.(activeDoc);
       if (needsFullRebuild) {
         rebuild(doc, scene);
+        landPanel.terrainChanged();
+        Objects3D.setTerrainMesh?.(getTerrainMesh());
         _interaction?.updateDoc(doc);
         _interaction?.updateTerrain(getTerrainMesh());
       }
@@ -381,6 +397,7 @@ function _mountInteraction(container) {
     cam,
     _onDocChanged,
     {
+      onLandPaint: landPanel.stamp,
       onCursor: (col, row, worldPt) => {
         _updateCursorStatus(col, row);
         const { tool, brushRadius, scatterRadius } = getState();
@@ -388,12 +405,12 @@ function _mountInteraction(container) {
         // For the scatter tool, size the cursor ring to scatterRadius (world
         // metres). brushRadius is in grid cells; convert scatterRadius to grid
         // cells for the cursor helper by dividing by spacing_m.
-        const cursorRadius = tool === 'scatter'
+        const cursorRadius = tool === 'land' ? landPanel.radius() : tool === 'scatter'
           ? scatterRadius / activeDoc.spacing_m
           : brushRadius;
         // Colour-code the ring: red = destructive (lower), blue = set-height
         // (plateau), cyan = scatter, green = additive/neutral (raise/flatten/smooth/zone).
-        const color = tool === 'lower'   ? 0xf04a4a
+        const color = tool === 'land' ? landPanel.color() : tool === 'lower'   ? 0xf04a4a
                     : tool === 'plateau' ? 0x4a9cf0
                     : tool === 'scatter' ? 0xff9500
                     : 0x19f0a5;
@@ -434,6 +451,7 @@ function _onDocChanged(doc, dirtyBounds) {
   } else {
     rebuild(doc, scene);
   }
+  landPanel.terrainChanged();
   // Keep interaction layer and objects-3d pointing at the current terrain mesh
   const mesh = getTerrainMesh();
   _interaction?.updateTerrain(mesh);
@@ -450,7 +468,7 @@ function _setMode(container, newMode) {
   if (mode === '2d') {
     TopDown.unmount(container);
   } else {
-    Objects3D.unmount();
+    Objects3D.dispose();
   }
 
   mode = newMode;
@@ -480,38 +498,68 @@ function _setMode(container, newMode) {
 // is the single tool selector now.
 // ---------------------------------------------------------------------------
 
+function openMap(doc, container) {
+  unmountInteraction();
+  if (mode === '2d') TopDown.unmount(container);
+  else Objects3D.dispose();
+  resetMemory();
+  activeDoc = doc;
+  rebuild(doc, scene);
+  Objects3D.setDoc(doc);
+  landPanel.reset();
+  if (mode === '2d') TopDown.mount(container, doc, scene, null);
+  else Objects3D.mount(container, doc, scene, null, renderer);
+  _mountInteraction(container);
+  _applyOrbitMode();
+  _respawnObjects();
+  refreshMapProperties(doc);
+  refreshProcGenPanel();
+  refreshOutliner();
+  setSelectedRow(-1);
+  _updateObjectProps(-1);
+  _updateStatus();
+}
+
+function showSavedMaps(container) {
+  const dialog = document.getElementById('saved-maps');
+  const list = dialog.querySelector('select');
+  let names;
+  try { names = savedMapNames(); } catch { return showEditorToast('Browser storage is unavailable.'); }
+  if (!names.length) return showEditorToast('No maps saved in this browser yet.');
+  list.replaceChildren(...names.map(name => new Option(name || 'Untitled', name)));
+  dialog.onclose = () => {
+    if (dialog.returnValue !== 'open') return;
+    const doc = loadLocal(list.value);
+    if (!doc) return showEditorToast('Could not read this map.');
+    openMap(doc, container);
+    if (doc.landUse.some(Boolean)) setState({ tool: 'land' });
+    showEditorToast('Opened ' + doc.name);
+  };
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+
+function readyToSave() {
+  if (!landPanel.hasPreview()) return true;
+  showEditorToast('Apply or discard the infrastructure preview first.');
+  return false;
+}
+
 function _wireToolbar(container) {
   // New
   document.getElementById('btn-new')?.addEventListener('click', () => {
-    activeDoc = createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 });
-    resetMemory();
-    rebuild(activeDoc, scene);
-    Objects3D.setDoc?.(activeDoc);
-    Objects3D.clearObjects(scene);
-    _interaction?.updateDoc(activeDoc);
-    _interaction?.updateTerrain(getTerrainMesh());
-    if (mode === '2d') {
-      TopDown.unmount(container);
-      TopDown.mount(container, activeDoc, scene, null);
-      _mountInteraction(container);
-    }
-    refreshMapProperties(activeDoc);
-    refreshProcGenPanel();
-    refreshOutliner();
-    setSelectedRow(-1);
-    _updateObjectProps(-1);
-    _updateStatus();
+    openMap(createMap({ name: 'New Map', width_m: 512, height_m: 512, spacing_m: 2 }), container);
   });
 
   // Save (localStorage only — no download)
   document.getElementById('btn-save')?.addEventListener('click', () => {
-    saveLocal(activeDoc);
-    showEditorToast('Saved to localStorage');
+    if (!readyToSave()) return;
+    showEditorToast(saveLocal(activeDoc) ? 'Saved in this browser. Reopen via File → Open saved map.' : 'Storage full. Export JSON to save the map.');
   });
 
   // Export JSON alias
   document.getElementById('btn-export')?.addEventListener('click', () => {
-    toFile(activeDoc);
+    if (readyToSave()) toFile(activeDoc);
   });
 
   // Load
@@ -525,25 +573,7 @@ function _wireToolbar(container) {
     const file = fileInput.files?.[0];
     if (!file) return;
     fromFile(file).then(doc => {
-      activeDoc = doc;
-      rebuild(activeDoc, scene);
-      Objects3D.setDoc?.(activeDoc);
-      Objects3D.clearObjects(scene);
-      _interaction?.updateDoc(activeDoc);
-      _interaction?.updateTerrain(getTerrainMesh());
-      if (mode === '2d') {
-        TopDown.unmount(container);
-        TopDown.mount(container, activeDoc, scene, null);
-        _mountInteraction(container);
-      }
-      refreshMapProperties(activeDoc);
-      refreshProcGenPanel();
-      // Re-spawn loaded objects into the scene, then sync the outliner.
-      _respawnObjects();
-      refreshOutliner();
-      setSelectedRow(-1);
-      _updateObjectProps(-1);
-      _updateStatus();
+      openMap(doc, container);
     }).catch(err => {
       console.error('[maps-editor] load failed:', err);
     });
@@ -561,15 +591,31 @@ function _wireToolbar(container) {
 
   // Test Fly
   document.getElementById('btn-test-fly')?.addEventListener('click', () => {
+    if (landPanel.hasPreview()) {
+      showEditorToast('Apply or discard the preview before Test Fly.');
+      return;
+    }
+    landPanel.setFlying(true);
+    Objects3D.setActive(false);
+    _brushCursor?.setVisible(false);
+    unmountInteraction();
     _setEditUIVisible(false);
+    _onResize(container);
     // Pause the editor render loop so test-fly can own the canvas
     if (raf !== null) {
       cancelAnimationFrame(raf);
       raf = null;
     }
+    const gridVisible = _grid.visible;
+    _grid.visible = false;
     startTestFly(activeDoc, scene, container, () => {
+      _grid.visible = gridVisible;
       // Restore edit UI after test-fly ends
       _setEditUIVisible(true);
+      landPanel.setFlying(false);
+      Objects3D.setActive(mode === '3d');
+      _mountInteraction(container);
+      _onResize(container);
       // Restart the editor render loop
       _animate();
     }, renderer);
@@ -581,13 +627,21 @@ function _wireToolbar(container) {
 // ---------------------------------------------------------------------------
 
 function _setEditUIVisible(visible) {
-  const display = visible ? '' : 'none';
+
   // Hide every piece of editor chrome during Test Fly: the static panels plus
   // the dynamically-injected tool rail and object palette ([data-editor-ui]).
   const els = document.querySelectorAll(
     '#toolbar, #sidebar, #editor-menu-bar, [data-editor-ui]',
   );
-  els.forEach((el) => { el.style.display = display; });
+  els.forEach(el => {
+    if (!visible) {
+      el.dataset.beforeFly = el.style.display;
+      el.style.display = 'none';
+    } else {
+      el.style.display = el.dataset.beforeFly ?? '';
+      delete el.dataset.beforeFly;
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -676,7 +730,10 @@ function _animate() {
 
   if (mode === '2d') {
     const cam = TopDown.getCamera?.();
-    if (cam) renderer.render(scene, cam);
+    if (cam) {
+      landPanel.updateRoute(cam);
+      renderer.render(scene, cam);
+    }
   } else {
     Objects3D.update();
     const cam = Objects3D.getCamera?.();

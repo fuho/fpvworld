@@ -79,3 +79,18 @@ npm run e2e
 
 The screenshot at `tools/e2e/artifacts/smoke.png` is a useful CI artifact to
 upload on failure.
+
+## Island FPS benchmark
+
+Install Playwright and the full Chromium binary as above. From the repository root run
+`npm --prefix frontend run build` followed by `node tools/e2e/fps.mjs`.
+The benchmark starts its own loopback preview and fresh Chromium profile. On macOS
+it requests Metal. Check the reported WebGL renderer and drawing buffer before
+comparing results.
+
+Each view gets four seconds to warm up and ten seconds of sampling. The first
+uses the launch view. The second moves the camera on an 85 m orbit at 32 m
+altitude while the simulation continues. FPS counts intervals between completed
+JavaScript render calls. Median and p95 values are milliseconds. This measures
+the application's render cadence and includes browser scheduling. It cannot
+establish uncapped GPU throughput or physical display presentation time.

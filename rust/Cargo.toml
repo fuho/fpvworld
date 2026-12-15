@@ -1,6 +1,6 @@
 [package]
 name = "fpv_physics"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 
 [lib]
@@ -21,3 +21,6 @@ wasm-bindgen-test = "0.3"
 [profile.release]
 opt-level = "s"
 lto = true
+
+[profile.test]
+opt-level = 1

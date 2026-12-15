@@ -2,7 +2,7 @@
 """Fit sim motor parameters (max_thrust, resistance_ohm, idle_current_a)
 from factory thrust-bench tables.
 
-Data source: DRONES.md (factory dyno tables, transcribed verbatim from the
+Data source: docs/research/drones.md (factory dyno tables, transcribed verbatim from the
 manufacturers' test-report images). Stdlib only.
 
 Model contract (rust/src/motor.rs):
@@ -59,7 +59,7 @@ DRONES = [
         "kv": 2650.0,
         "cells": 6,
         # GEPRC publishes only 50%/100% rows; no 2650KV+90mm row exists, the
-        # ducted D76 prop is the closest 6S anchor (DRONES.md).
+        # ducted D76 prop is the closest 6S anchor (docs/research/drones.md).
         "rows": [
             (50, 350.0, 5.7, 24.0),
             (100, 926.0, 24.1, 24.0),

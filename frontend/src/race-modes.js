@@ -13,6 +13,7 @@ export const RaceMode = {
   TIME_TRIAL: 'time_trial',
   N_LAPS: 'n_laps',
   GATE_RUSH: 'gate_rush',
+  ELIMINATION: 'elimination', // pace-pursuit: DNF if you fall behind the pace by ELIM_MARGIN_MS at any gate
 };
 
 // ---------------------------------------------------------------------------
@@ -61,6 +62,12 @@ export class CountdownTimer {
 // createModeConfig
 // ---------------------------------------------------------------------------
 
+// Keep each race distance on its own leaderboard. Existing undifferentiated
+// n_laps records hold a final lap time, so they cannot seed a full-heat PB.
+export function leaderboardMode({ mode, laps }) {
+  return mode === RaceMode.N_LAPS ? `${mode}-${laps}` : mode;
+}
+
 /// Build a mode config object. RaceTracker still owns all lap timing; this
 /// config describes only the winning / stopping condition.
 ///
@@ -73,7 +80,11 @@ export function createModeConfig(mode, opts = {}) {
     ? (Number.isFinite(opts.laps) && opts.laps > 0 ? Math.round(opts.laps) : 3)
     : null;
   const gateRushTarget = mode === RaceMode.GATE_RUSH ? 1 : null;
-  return { mode, laps, gateRushTarget };
+  // ELIMINATION reuses single-pass semantics: one lap through all gates, finishes
+  // when lapCount >= 1 (all gates cleared). The pace-based DNF check is separate,
+  // handled in main.js via checkPursuitElimination (FEAT-5 pursuit elimination).
+  const eliminationTarget = mode === RaceMode.ELIMINATION ? 1 : null;
+  return { mode, laps, gateRushTarget, eliminationTarget };
 }
 
 // ---------------------------------------------------------------------------
@@ -101,11 +112,26 @@ export function checkRaceFinish(snap, modeConfig) {
       return null;
 
     case RaceMode.GATE_RUSH:
-      // One full pass through all gates: lapCount >= 1 (at least one lap
-      // completed) and nextGate === 0 (finish line re-armed, about to start
-      // lap 2 — we're done before they do).
-      if (snap.lapCount >= 1 && snap.nextGate === 0) {
+      // One full pass through all gates = done. The tracker increments
+      // `lapCount` the instant the final (finish) gate is crossed, so
+      // `lapCount >= 1` is exactly "completed a full lap" and is the whole
+      // condition. (The old extra `nextGate === 0` guard could never be true on
+      // any multi-gate course: RaceTracker.update rolls `nextGate` to 1 — not
+      // 0 — when it rearms after a finish, so GATE_RUSH never finished. The
+      // unit test that "passed" used a hand-built snapshot {lapCount:1,
+      // nextGate:0} the real tracker never produces — a false green.)
+      if (snap.lapCount >= 1) {
         return { reason: 'gate rush complete' };
+      }
+      return null;
+
+    case RaceMode.ELIMINATION:
+      // Finish condition: pilot cleared all gates (lapCount >= 1) without being
+      // eliminated. The pace-deficit DNF check fires separately in main.js via
+      // checkPursuitElimination (FEAT-5 pursuit elimination hook) — it ends the
+      // run before lapCount ever reaches 1 if the pilot falls behind pace.
+      if (snap.lapCount >= 1) {
+        return { reason: 'elimination complete — beat the pace!' };
       }
       return null;
 

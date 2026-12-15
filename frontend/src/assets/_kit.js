@@ -12,6 +12,7 @@ import * as THREE from 'three';
 //    with position/rotation.y/scale like any object.
 //  - colliders: array of primitive colliders in the *physics* frame
 //    (x east, y north, z up), local to the asset origin. Shapes:
+//      { type: 'cylinder', a: [x,y,z], b: [x,y,z], radius }  // flat ends
 //      { type: 'capsule', a: [x,y,z], b: [x,y,z], radius }
 //      { type: 'sphere',  center: [x,y,z], radius }
 //      { type: 'box',     center: [x,y,z], half: [hx,hy,hz], yaw }
@@ -70,6 +71,26 @@ export function mesh(geo, mat, x = 0, y = 0, z = 0) {
   return m;
 }
 
+// --- pure geometry helpers ---------------------------------------------------
+
+// Hyperboloid radius profile used by cooling towers.
+// t in [0,1]: 0 = base, 1 = top.  Returns the outer radius at height t.
+// The profile curves smoothly from `radius` (base) through `waistR` (minimum,
+// at fractional height `waistFrac`) up to `topR` (crown).
+export function hyperboloidR(t, waistFrac, waistR, topR, radius) {
+  const d = (t - waistFrac) / Math.max(waistFrac, 1 - waistFrac);
+  return waistR + (d * d) * (t < waistFrac ? radius - waistR : topR - waistR);
+}
+
+// Catenary (parabolic sag) interpolation for wire / cable spans.
+// `from` and `to` are [x, y, z] world points (three.js frame).
+// `sag` is the midpoint drop in metres (positive = droops down).
+// `t` in [0, 1] parameterises the span.
+// Returns the y-coordinate (height) at parameter t.
+export function catenaryY(from, to, sag, t) {
+  return from[1] + (to[1] - from[1]) * t - sag * 4 * t * (1 - t);
+}
+
 // --- placement helper ---------------------------------------------------------
 
 // Transform an asset's local physics-frame colliders by a world placement
@@ -83,6 +104,9 @@ export function placeColliders(colliders, pos, yaw = 0, scale = 1) {
   ];
   return colliders.map((col) => {
     switch (col.type) {
+      case 'cylinder':
+        return { ...col, a: xf(col.a), b: xf(col.b), radius: col.radius * scale,
+          ...(col.inner_radius && { inner_radius: col.inner_radius * scale }) };
       case 'capsule':
         return { ...col, a: xf(col.a), b: xf(col.b), radius: col.radius * scale };
       case 'sphere':

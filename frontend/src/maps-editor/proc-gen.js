@@ -173,7 +173,9 @@ export function generateTerrain(doc, params = {}) {
 
   const count   = cols * rows;
   const heights = new Float32Array(count);
-  const zones   = new Uint8Array(count);
+  // With auto zoning off, rerolling the terrain must preserve the user's
+  // painted surface map. Copy it so the preview remains independent.
+  const zones = !zone_auto && doc.zones ? doc.zones.slice() : new Uint8Array(count);
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {

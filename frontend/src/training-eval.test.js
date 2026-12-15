@@ -81,6 +81,52 @@ describe('DRILL_STAGES', () => {
       expect(stage.params).toHaveProperty('timeLimitMs');
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // BUG-4 sizing regressions: hover-hold boxes and Gate Sprint config
+  // ---------------------------------------------------------------------------
+
+  it('hover_hold_1 has the takeoff clearance below its target box', () => {
+    const stage = DRILL_STAGES.find((s) => s.id === 'hover_hold_1');
+    expect(stage).toBeTruthy();
+    expect(stage.params.boxHalfM).toEqual({ x: 3.0, y: 3.0, z: 1.25 });
+    expect(stage.params.targetAltM - stage.params.boxHalfM.z).toBeGreaterThan(0.5);
+  });
+
+  it('hover_hold_2 has the correct target box half-extents (1.6, 1.6, 1.0)', () => {
+    const stage = DRILL_STAGES.find((s) => s.id === 'hover_hold_2');
+    expect(stage).toBeTruthy();
+    expect(stage.params.boxHalfM).toEqual({ x: 1.6, y: 1.6, z: 1.0 });
+  });
+
+  it('gate_pass_1 requiredGates is above 5', () => {
+    const stage = DRILL_STAGES.find((s) => s.id === 'gate_pass_1');
+    expect(stage).toBeTruthy();
+    expect(stage.params.requiredGates).toBeGreaterThan(5);
+  });
+
+  it('gate_pass_1 timeLimitMs is above 30000', () => {
+    const stage = DRILL_STAGES.find((s) => s.id === 'gate_pass_1');
+    expect(stage).toBeTruthy();
+    expect(stage.params.timeLimitMs).toBeGreaterThan(30000);
+  });
+
+  it('gate_pass_1 requiredGates does not exceed the 14 default world gates', () => {
+    // The default_track() in rust/src/world.rs bakes 14 gates (WAYPOINTS array).
+    // The Gate Sprint drill feeds those gates through _drillRace at runtime;
+    // setting requiredGates > 14 makes the drill uncompletable.
+    const WORLD_DEFAULT_GATE_COUNT = 14;
+    const stage = DRILL_STAGES.find((s) => s.id === 'gate_pass_1');
+    expect(stage).toBeTruthy();
+    expect(stage.params.requiredGates).toBeLessThanOrEqual(WORLD_DEFAULT_GATE_COUNT);
+  });
+
+  it('gate_pass_1 timeLimitMs gives reasonable time per gate (>= 4s each)', () => {
+    const stage = DRILL_STAGES.find((s) => s.id === 'gate_pass_1');
+    expect(stage).toBeTruthy();
+    const msPerGate = stage.params.timeLimitMs / stage.params.requiredGates;
+    expect(msPerGate).toBeGreaterThanOrEqual(4000);
+  });
 });
 
 // ---------------------------------------------------------------------------

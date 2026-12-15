@@ -30,7 +30,7 @@ uniform float uDayness;     // 0..1 from elevation ramp
 varying vec3 vWorldPos;
 
 void main() {
-  vec3 dir = normalize(vWorldPos);
+  vec3 dir = normalize(vWorldPos - cameraPosition);
 
   // Vertical gradient: zenith at top, horizon color where y approaches 0.
   float up = max(dir.y, 0.0);
@@ -56,8 +56,10 @@ void main() {
   vec3 sunColor = mix(vec3(1.0, 0.85, 0.5), vec3(1.0, 1.0, 0.9), uSunStrength);
   sky += sunColor * (disc * uSunStrength + corona + glow);
 
-  // Clamp and output.
+  // Match the output transform used by fogged terrain and water.
   gl_FragColor = vec4(clamp(sky, 0.0, 1.5), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -106,6 +108,9 @@ export class SkyDome {
     this._dome.renderOrder = -1000;
     // Dome should always follow the camera — ignore frustum culling.
     this._dome.frustumCulled = false;
+    // Avoid duplicating the sky sphere when renderer-terrain-sun already mounts AtmosphericSkyDome.
+    this._hasPrimarySky = !!this._scene.getObjectByName?.('AtmosphericSkyDome');
+    if (this._hasPrimarySky) this._dome.visible = false;
     this._scene.add(this._dome);
 
     // Cloud puffs: 5 groups, each 3 merged spheroids at different altitudes.
@@ -147,7 +152,7 @@ export class SkyDome {
   get visible() { return this._visible; }
   set visible(v) {
     this._visible = v;
-    this._dome.visible = v;
+    this._dome.visible = v && !this._hasPrimarySky;
     // Cloud visibility is also gated by weather.cloud > 0.1 inside update().
     if (!v) this._cloudGroup.visible = false;
   }

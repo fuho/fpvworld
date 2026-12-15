@@ -1,26 +1,15 @@
-// Calibration Wizard: a stepped DOM overlay that guides users through mapping
-// gamepad axes and buttons to flight controls (throttle, yaw, pitch, roll, arm).
-//
-// The wizard:
-// 1. Receives a ControllerMapping + a getGamepad() callback (decoupled from input.js)
-// 2. Walks the user through 5 steps: throttle, yaw, pitch, roll, arm_button
-// 3. For each axis step, displays live bars and auto-detects the axis with
-//    the highest variance over a 2-second detection window
-// 4. For the button step, waits for a button press and assigns it to 'arm'
-// 5. Persists each assignment via ControllerMapping.setAxisRole/setButtonRole
-//
-// Pure helper (DOM-free):
-//   detectPeakAxis(samples) — finds the axis index with the highest variance
-//
-// API:
-//   openCalibrationWizard(mapping, getGamepad)
-//   closeCalibrationWizard()
-//   isCalibrationWizardOpen()
+// Five measured channels, one reversible draft. A pilot can try the setup
+// from the flight menu or the advanced controller panel.
+import { setFlightDialog, getActiveGamepad, getControllerMapping, setSetupRadio } from './input.js';
+import { keyLabel } from './keyboard-bindings.js';
+import { applyDeadzone } from './controller-mapping.js';
+import {
+  STICK_ROLES, beginCapture, sampleCapture, calibrationDraft, conflictFor, findControl, readAxis,
+} from './radio-calibration.js';
+import './calibration-wizard.css';
 
-const WIZARD_STEPS = ['throttle', 'yaw', 'pitch', 'roll', 'arm_button'];
-const DETECTION_WINDOW_MS = 2000;
-// Axis must show variance above this threshold to be auto-detected (ignores
-// small jitter from uncalibrated sticks at rest).
+// Retained for clients analysing batches of recorded controller samples.
+// Live calibration uses directed sweeps, so it can also measure polarity.
 const MIN_VARIANCE = 0.01;
 
 // ---- pure helpers -----------------------------------------------------------
@@ -47,338 +36,219 @@ export function detectPeakAxis(samples) {
   return peakIdx;
 }
 
-// ---- module state -----------------------------------------------------------
+const steps = [...STICK_ROLES, 'arm'];
+const instructions = {
+  throttle: 'Start at idle. Raise throttle all the way, then lower it to idle.',
+  yaw: 'From centre, move yaw fully right, fully left, then let it centre.',
+  pitch: 'From centre, push pitch fully forward, pull back, then let it centre.',
+  roll: 'From centre, move roll fully right, fully left, then let it centre.',
+  arm: 'Flip your arm switch or press a button once. Keep the sticks still.',
+};
+const label = role => role[0].toUpperCase() + role.slice(1);
+const channel = a => a ? (a.source === 'buttons' ? 'Button ' : 'Axis ') + a.index : 'Keyboard';
+const throttlePercent = v => Math.round((1 + v) * 50) + '%';
+let close = null;
+export function isCalibrationWizardOpen() { return !!close; }
+export function closeCalibrationWizard() { close?.(); }
 
-let wizardEl = null;
-let stepIndex = 0;
-let currentMapping = null;
-let getGamepadFn = null;
-let rafId = null;
-let samples = [];           // {axisValues} or {btns} depending on step
-let prevButtonStates = [];  // last-frame button pressed[] for edge detection
-let stepStartMs = 0;
-let detectedOk = false;     // true once the axis/button has been found
-
-// ---- DOM helpers ------------------------------------------------------------
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-function valueToColor(val) {
-  const t = (val + 1) / 2;
-  const u = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
-  const [r, g, b] = t < 0.5
-    ? [0, Math.round(255 * u), Math.round(255 * (1 - u))]
-    : [Math.round(255 * u), Math.round(255 * (1 - u)), 0];
-  return `rgb(${r},${g},${b})`;
-}
-
-let stylesInjected = false;
-function injectStyles() {
-  if (stylesInjected) return;
-  stylesInjected = true;
-  const css = `
-    #calibration-wizard {
-      position: fixed; inset: 0; z-index: 210;
-      display: flex; align-items: center; justify-content: center;
-      background: rgba(8, 8, 18, 0.78);
-      pointer-events: auto;
-      font-family: 'Courier New', monospace;
-    }
-    #calibration-wizard .cal-card {
-      position: relative;
-      width: min(500px, calc(100vw - 40px));
-      max-height: calc(100vh - 60px);
-      overflow-y: auto;
-      background: rgba(20, 20, 40, 0.97);
-      border: 1px solid rgba(0, 255, 136, 0.4);
-      border-radius: 10px;
-      box-shadow: 0 8px 40px rgba(0,0,0,0.6);
-      padding: 22px 24px 16px;
-      color: #cfe;
-    }
-    #calibration-wizard .cal-close {
-      position: absolute; top: 8px; right: 10px;
-      background: none; border: none; color: #889;
-      font-size: 22px; line-height: 1; cursor: pointer; padding: 2px 6px;
-    }
-    #calibration-wizard .cal-close:hover { color: #00ff88; }
-    #calibration-wizard .cal-title {
-      color: #00ff88; font-size: 18px; font-weight: bold; margin-bottom: 6px;
-    }
-    #calibration-wizard .cal-sub {
-      font-size: 11px; color: #667; margin-bottom: 14px;
-    }
-    #calibration-wizard .cal-para {
-      font-size: 13px; line-height: 1.6; color: #cdd6e6; margin-bottom: 10px;
-    }
-    #calibration-wizard .cal-axes { margin: 12px 0; display: flex; flex-direction: column; gap: 6px; }
-    #calibration-wizard .cal-axis-row { display: flex; align-items: center; gap: 8px; }
-    #calibration-wizard .cal-axis-lbl { min-width: 50px; font-size: 11px; color: #99a; text-align: right; }
-    #calibration-wizard .cal-bar-wrap {
-      flex: 1; height: 18px; background: rgba(0,0,0,0.3);
-      border: 1px solid rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden;
-    }
-    #calibration-wizard .cal-bar { height: 100%; width: 50%; }
-    #calibration-wizard .cal-btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-    #calibration-wizard .cal-btn-chip {
-      min-width: 36px; height: 28px; display: flex; align-items: center; justify-content: center;
-      background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1);
-      border-radius: 4px; font-size: 10px; color: #888;
-    }
-    #calibration-wizard .cal-btn-chip.pressed {
-      background: rgba(0,255,136,0.7); border-color: #00ff88; color: #040; font-weight: bold;
-    }
-    #calibration-wizard .cal-status {
-      font-size: 12px; color: #88ff00; font-weight: bold; margin: 10px 0 4px;
-      min-height: 1.5em;
-    }
-    #calibration-wizard .cal-foot {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-top: 18px; gap: 12px;
-    }
-    #calibration-wizard .cal-prog { font-size: 10px; color: #778; }
-    #calibration-wizard button.cal-skip,
-    #calibration-wizard button.cal-next {
-      background: #22224a; color: #cfe;
-      border: 1px solid #3a3a6a; border-radius: 5px;
-      padding: 5px 14px; font: inherit; font-size: 12px; cursor: pointer;
-    }
-    #calibration-wizard button.cal-next {
-      background: rgba(0,255,136,0.85); color: #04130b; font-weight: bold; border-color: transparent;
-    }
-    #calibration-wizard button.cal-skip { color: #99a; }
-    #calibration-wizard button:hover { filter: brightness(1.12); }
-    #calibration-wizard button:disabled { opacity: 0.35; cursor: default; filter: none; }
-  `;
-  const style = document.createElement('style');
-  style.id = 'calibration-wizard-styles';
-  style.textContent = css;
-  document.head.appendChild(style);
-}
-
-function buildOverlay() {
-  injectStyles();
-  const el = document.createElement('div');
-  el.id = 'calibration-wizard';
-  el.innerHTML = `
-    <div class="cal-card" role="dialog" aria-modal="true" aria-label="Controller Calibration">
-      <button class="cal-close" title="Cancel (Esc)" aria-label="Close">×</button>
+export function openCalibrationWizard(mapping, getPad = getActiveGamepad) {
+  if (!mapping || close) return;
+  const previous = document.activeElement;
+  const base = mapping.exportData();
+  const answers = [];
+  let i = 0, capture, candidate, frame, online;
+  let paintLive = () => {};
+  const root = document.createElement('div');
+  root.id = 'calibration-wizard';
+  root.innerHTML = `
+    <section class="cal-card" role="dialog" aria-modal="true" aria-labelledby="cal-title">
+      <header><span>Radio setup</span><span class="cal-prog"></span>
+        <button class="cal-close" aria-label="Cancel setup" title="Cancel setup (Esc)">×</button></header>
+      <div class="cal-meter"></div>
+      <p class="cal-radio"></p>
+      <h2 tabindex="-1" id="cal-title"></h2>
+      <p class="cal-instructions"></p>
       <div class="cal-body"></div>
-      <div class="cal-foot">
-        <button class="cal-skip">Skip</button>
-        <span class="cal-prog"></span>
-        <button class="cal-next">Next ▸</button>
+      <div class="cal-feedback"><span id="cal-status" role="status"></span>
+        <button class="cal-again">Reset step</button></div>
+      <footer>
+        <button class="cal-back">Back</button>
+        <button class="cal-skip"></button>
+        <button class="cal-next">Next</button>
+      </footer>
+    </section>`;
+  document.body.appendChild(root);
+  setSetupRadio(mapping.controllerId);
+  setFlightDialog(root, true);
+  const el = selector => root.querySelector(selector);
+  const title = el('#cal-title'), description = el('.cal-instructions');
+  const body = el('.cal-body'), status = el('#cal-status');
+  const next = el('.cal-next'), keep = el('.cal-skip'), reset = el('.cal-again');
+  el('.cal-radio').textContent = mapping.controllerId.replace(/\s*\(Vendor:.*$/i, '').trim();
+  const updateText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+  function livePad() {
+    const gp = getPad();
+    // Never edit a new controller that inherited this USB slot. A reconnect
+    // of the same model can continue with the already confirmed channels.
+    return gp && gp.connected !== false && gp.id === mapping.controllerId &&
+      gp.axes.length === mapping.axisCount && gp.buttons.length === mapping.buttonCount ? gp : null;
+  }
+
+  function review() {
+    const draft = calibrationDraft(base, answers);
+    const controls = steps.map(role => findControl(draft, role));
+    title.textContent = 'Check your controls';
+    description.textContent = 'Move both sticks. Up should raise throttle or pitch forward. Reverse any channel that moves the wrong way.';
+    body.innerHTML = `
+      <div class="cal-sticks" aria-hidden="true">
+        <div><div class="cal-grid"><i></i></div>Yaw · Throttle</div>
+        <div><div class="cal-grid"><i></i></div>Roll · Pitch</div>
       </div>
-    </div>
-  `;
-  el.querySelector('.cal-close').addEventListener('click', closeCalibrationWizard);
-  el.querySelector('.cal-skip').addEventListener('click', () => advance(true));
-  el.querySelector('.cal-next').addEventListener('click', () => advance(false));
-  el.addEventListener('click', (e) => { if (e.target === el) closeCalibrationWizard(); });
-  const host = document.getElementById('ui-overlay') || document.body;
-  host.appendChild(el);
-  return el;
-}
-
-// ---- rendering --------------------------------------------------------------
-
-function renderBody() {
-  if (!wizardEl) return;
-  const body = wizardEl.querySelector('.cal-body');
-  const prog = wizardEl.querySelector('.cal-prog');
-  const nextBtn = wizardEl.querySelector('.cal-next');
-
-  const isComplete = stepIndex >= WIZARD_STEPS.length;
-  prog.textContent = isComplete ? 'Done' : `${stepIndex + 1} / ${WIZARD_STEPS.length}`;
-  nextBtn.textContent = isComplete ? 'Done' : (detectedOk ? 'Next ▸' : 'Next ▸');
-  nextBtn.disabled = !isComplete && !detectedOk;
-
-  if (isComplete) {
-    body.innerHTML = `
-      <div class="cal-title">Calibration complete</div>
-      <p class="cal-para">All axes and the arm button are mapped. Settings are saved — go fly!</p>
-    `;
-    return;
-  }
-
-  const step = WIZARD_STEPS[stepIndex];
-  const gp = getGamepadFn();
-
-  if (!gp) {
-    body.innerHTML = `
-      <div class="cal-title">No gamepad detected</div>
-      <p class="cal-para">Connect a gamepad and try again.</p>
-    `;
-    return;
-  }
-
-  if (step === 'arm_button') {
-    const btnsHtml = Array.from({ length: gp.buttons.length }, (_, i) => {
-      const on = gp.buttons[i] && gp.buttons[i].pressed;
-      return `<div class="cal-btn-chip${on ? ' pressed' : ''}">B${i}</div>`;
-    }).join('');
-    body.innerHTML = `
-      <div class="cal-title">Map arm button</div>
-      <div class="cal-sub">Step ${stepIndex + 1} of ${WIZARD_STEPS.length}</div>
-      <p class="cal-para">Press the button on your TX that you want to use to <strong>arm</strong>.</p>
-      <div class="cal-btns">${btnsHtml}</div>
-      <div class="cal-status" id="cal-status">Waiting for button press…</div>
-    `;
-  } else {
-    const axesHtml = Array.from({ length: gp.axes.length }, (_, i) => {
-      const val = gp.axes[i] || 0;
-      const pct = ((val + 1) / 2) * 100;
-      return `
-        <div class="cal-axis-row">
-          <div class="cal-axis-lbl">Axis ${i}</div>
-          <div class="cal-bar-wrap">
-            <div class="cal-bar" id="cal-bar-${i}" style="width:${pct}%;background:${valueToColor(val)};"></div>
-          </div>
-        </div>
-      `;
-    }).join('');
-    body.innerHTML = `
-      <div class="cal-title">Map ${escapeHtml(step)}</div>
-      <div class="cal-sub">Step ${stepIndex + 1} of ${WIZARD_STEPS.length}</div>
-      <p class="cal-para">Wiggle the <strong>${escapeHtml(step)}</strong> stick — hold it to an extreme and back to center.</p>
-      <div class="cal-axes">${axesHtml}</div>
-      <div class="cal-status" id="cal-status">Listening…</div>
-    `;
-  }
-}
-
-// ---- RAF loop ---------------------------------------------------------------
-
-function rafLoop() {
-  if (!wizardEl || wizardEl.style.display === 'none') return;
-  const gp = getGamepadFn();
-
-  if (!gp) {
-    renderBody();
-    rafId = requestAnimationFrame(rafLoop);
-    return;
-  }
-
-  const step = WIZARD_STEPS[stepIndex];
-  const now = performance.now();
-  const elapsed = now - stepStartMs;
-  const statusEl = wizardEl.querySelector('#cal-status');
-
-  if (step === 'arm_button') {
-    // Update button chips
-    const chips = wizardEl.querySelectorAll('.cal-btn-chip');
-    chips.forEach((chip, i) => {
-      const on = gp.buttons[i] && gp.buttons[i].pressed;
-      chip.classList.toggle('pressed', !!on);
-    });
-    // Detect button edge
-    if (!detectedOk) {
-      for (let i = 0; i < gp.buttons.length; i++) {
-        const cur = gp.buttons[i] && gp.buttons[i].pressed;
-        const prev = prevButtonStates[i] || false;
-        if (cur && !prev) {
-          currentMapping.setButtonRole(i, 'arm');
-          detectedOk = true;
-          if (statusEl) statusEl.textContent = `Detected: Button ${i} → arm ✓`;
-          wizardEl.querySelector('.cal-next').disabled = false;
-        }
-        prevButtonStates[i] = cur;
+      <div class="cal-summary">${controls.map((a, index) => `
+        <div><strong>${label(steps[index])}</strong><span>${channel(a)}</span><output></output>
+        ${a && index < 4 ? `<label><input type="checkbox" data-reverse="${steps[index]}" ${a.inverted ? 'checked' : ''}> Reverse</label>` : ''}
+        </div>`).join('')}</div>
+      <p class="cal-changes"></p>`;
+    const removed = [...base.axes, ...base.buttons].filter(a => a.role !== 'none' &&
+      !steps.includes(a.role) && !findControl(draft, a.role)).map(a => a.role);
+    el('.cal-changes').textContent = removed.length ? 'Replaces ' + removed.join(', ') + ' on the chosen channels.' : '';
+    const outputs = body.querySelectorAll('output');
+    const dots = body.querySelectorAll('.cal-grid i');
+    const reverse = body.querySelectorAll('input');
+    const values = [0, 0, 0, 0];
+    const move = (dot, x, y) => {
+      dot.style.left = (50 + x * 44) + '%';
+      dot.style.top = (50 - y * 44) + '%';
+    };
+    paintLive = gp => {
+      for (const box of reverse) {
+        const a = controls[steps.indexOf(box.dataset.reverse)];
+        a.inverted = draft.axes[a.index].inverted = box.checked;
       }
-    }
-  } else {
-    // Update axis bars
-    for (let i = 0; i < gp.axes.length; i++) {
-      const bar = wizardEl.querySelector(`#cal-bar-${i}`);
-      if (!bar) continue;
-      const val = gp.axes[i] || 0;
-      const pct = ((val + 1) / 2) * 100;
-      bar.style.width = `${pct}%`;
-      bar.style.background = valueToColor(val);
-    }
-    // Collect samples
-    if (!detectedOk) {
-      samples.push({ axisValues: Array.from(gp.axes).map(v => v || 0) });
-      if (elapsed >= DETECTION_WINDOW_MS) {
-        const peak = detectPeakAxis(samples);
-        if (peak !== -1) {
-          currentMapping.setAxisRole(peak, step);
-          detectedOk = true;
-          if (statusEl) statusEl.textContent = `Detected: Axis ${peak} → ${step} ✓`;
-          wizardEl.querySelector('.cal-next').disabled = false;
-        } else {
-          // Reset window and try again
-          samples = [];
-          stepStartMs = now;
-          if (statusEl) statusEl.textContent = 'No clear movement — keep trying…';
-        }
-      } else {
-        const pct = Math.min(100, Math.round((elapsed / DETECTION_WINDOW_MS) * 100));
-        if (statusEl) statusEl.textContent = `Listening… ${pct}%`;
+      for (let j = 0; j < 4; j++) {
+        const a = controls[j];
+        const raw = a ? readAxis(a, gp.axes[a.index]) : (j ? 0 : -1);
+        values[j] = j ? applyDeadzone(raw) : raw;
+        updateText(outputs[j], a ? (j ? Math.round(values[j]*100) + '%' : throttlePercent(raw)) : '—');
       }
-    }
+      move(dots[0], values[1], values[0]);
+      move(dots[1], values[3], values[2]);
+      const arm = controls[4];
+      updateText(outputs[4], !arm ? (keyLabel('toggleArm') || 'Unbound') :
+        arm.source === 'buttons' ? (gp.buttons[arm.index].pressed ? 'On' : 'Off') :
+          gp.axes[arm.index] > 0.5 ? 'High' : gp.axes[arm.index] < -0.5 ? 'Low' : 'Mid');
+      next.disabled = (values[0] + 1) / 2 > 0.05;
+      updateText(status, next.disabled ? 'Lower throttle to idle before saving.' :
+        controls[0] ? 'Idle verified · Ready to save' : 'Keyboard throttle · Ready to save');
+    };
+    next.onclick = () => {
+      const gp = livePad();
+      if (!gp) return;
+      paintLive(gp);
+      if (next.disabled) return;
+      const active = getControllerMapping();
+      const target = active?.controllerId === mapping.controllerId ? active : mapping;
+      target.applyPreset(draft);
+      closeCalibrationWizard();
+    };
   }
 
-  rafId = requestAnimationFrame(rafLoop);
-}
-
-// ---- step control -----------------------------------------------------------
-
-function startStep() {
-  samples = [];
-  prevButtonStates = [];
-  detectedOk = false;
-  stepStartMs = performance.now();
-  renderBody();
-  if (!rafId) rafId = requestAnimationFrame(rafLoop);
-}
-
-function advance(skip) {
-  if (stepIndex < WIZARD_STEPS.length && !skip && !detectedOk) return;
-  stepIndex++;
-  if (stepIndex >= WIZARD_STEPS.length) {
-    // Show done screen
-    renderBody();
-    wizardEl.querySelector('.cal-next').disabled = false;
-    wizardEl.querySelector('.cal-next').textContent = 'Done';
-    wizardEl.querySelector('.cal-next').onclick = closeCalibrationWizard;
-    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-    return;
+  function listen(gp, role) {
+    title.textContent = role === 'arm' ? 'Arm switch' : label(role);
+    description.textContent = instructions[role];
+    const previousControl = findControl(calibrationDraft(base, answers), role);
+    keep.textContent = previousControl ? 'Keep ' + channel(previousControl) : 'Use keyboard';
+    keep.onclick = () => advance(previousControl);
+    body.innerHTML = `
+      <div class="cal-axes">${Array.from(gp.axes, (_, idx) => `
+        <div><span>Axis ${idx}</span><div class="cal-line"><i></i></div><output></output></div>`).join('')}</div>
+      ${role === 'arm' ? `<div class="cal-buttons">${Array.from(gp.buttons, (_, idx) => `<span>B${idx}</span>`).join('')}</div>` : ''}`;
+    const rows = [...body.querySelectorAll('.cal-axes > div')].map(row =>
+      ({ row, marker: row.querySelector('i'), out: row.querySelector('output') }));
+    const buttons = body.querySelectorAll('.cal-buttons span');
+    capture = beginCapture(gp);
+    status.textContent = 'Listening for ' + (role === 'arm' ? 'a switch or button…' : 'a full sweep…');
+    paintLive = pad => {
+      if (!candidate || candidate.range) {
+        const choice = sampleCapture(capture, pad, role);
+        if (choice) candidate = choice;
+      }
+      for (const [j, { row, marker, out }] of rows.entries()) {
+        const raw = pad.axes[j];
+        marker.style.left = (raw + 1) * 50 + '%';
+        updateText(out, raw.toFixed(2));
+        row.classList.toggle('detected', candidate?.source === 'axes' && candidate.index === j);
+      }
+      buttons.forEach((b, j) => b.classList.toggle('pressed', pad.buttons[j].pressed));
+      if (!candidate) return;
+      const other = conflictFor(answers, candidate);
+      next.disabled = !!(other || candidate.error);
+      updateText(status, candidate.error || (other
+        ? `${channel(candidate)} already controls ${other}. Reset to try again.`
+        : `${channel(candidate)} · ${label(role)}${candidate.inverted ? ' · Reversed' : ''}`));
+    };
+    next.onclick = () => {
+      if (!next.disabled && livePad()) advance(candidate);
+    };
   }
-  startStep();
-}
 
-function onKeyNav(e) {
-  if (e.key === 'Escape') { e.stopPropagation(); closeCalibrationWizard(); }
-}
+  function render(gp) {
+    const role = steps[i];
+    candidate = null;
+    online = !!gp;
+    next.disabled = true;
+    next.textContent = role ? (i === 4 ? 'Review' : 'Next') : 'Save controls';
+    keep.hidden = reset.hidden = !role || !online;
+    el('.cal-back').textContent = i ? 'Back' : 'Cancel';
+    el('.cal-prog').textContent = role ? `${i + 1} / ${steps.length}` : 'Review';
+    el('.cal-meter').style.setProperty('--progress', (role ? (i + 1) * 20 : 100) + '%');
+    if (!online) {
+      title.textContent = 'Radio disconnected';
+      description.textContent = 'Reconnect the same radio and move a stick to continue. Confirmed steps are kept until you cancel.';
+      status.textContent = 'Waiting for the original radio…';
+      body.replaceChildren();
+    } else if (role) listen(gp, role);
+    else review();
+    title.focus();
+  }
 
-// ---- public API -------------------------------------------------------------
-
-export function openCalibrationWizard(mapping, getGamepad) {
-  if (!mapping || typeof getGamepad !== 'function') return;
-  currentMapping = mapping;
-  getGamepadFn = getGamepad;
-  stepIndex = 0;
-  if (!wizardEl) wizardEl = buildOverlay();
-  wizardEl.style.display = 'flex';
-  // Reset the Done button in case it was re-wired
-  const nextBtn = wizardEl.querySelector('.cal-next');
-  nextBtn.onclick = () => advance(false);
-  startStep();
-  window.addEventListener('keydown', onKeyNav, true);
-}
-
-export function closeCalibrationWizard() {
-  if (wizardEl) wizardEl.style.display = 'none';
-  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-  window.removeEventListener('keydown', onKeyNav, true);
-  currentMapping = null;
-  getGamepadFn = null;
-}
-
-export function isCalibrationWizardOpen() {
-  return !!(wizardEl && wizardEl.style.display !== 'none');
+  function advance(choice) {
+    answers.push(choice);
+    i++;
+    render(livePad());
+  }
+  function tick() {
+    const gp = livePad();
+    if (!!gp !== online) render(gp);
+    if (gp) paintLive(gp);
+    frame = requestAnimationFrame(tick);
+  }
+  function keydown(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeCalibrationWizard();
+  }
+  close = () => {
+    close = null;
+    cancelAnimationFrame(frame);
+    window.removeEventListener('keydown', keydown, true);
+    setSetupRadio(null);
+    setFlightDialog(root, false);
+    root.remove();
+    previous?.focus?.();
+  };
+  el('.cal-close').onclick = close;
+  root.onclick = e => { if (e.target === root) closeCalibrationWizard(); };
+  el('.cal-back').onclick = () => {
+    if (!i) return closeCalibrationWizard();
+    answers.pop();
+    i--;
+    render(livePad());
+  };
+  reset.onclick = () => render(livePad());
+  window.addEventListener('keydown', keydown, true);
+  render(livePad());
+  tick();
 }

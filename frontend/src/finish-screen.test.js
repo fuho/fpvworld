@@ -199,7 +199,7 @@ describe('time / DNF render branch', () => {
     const el = document.body.childNodes[0];
     // formatLapTime(12345) === '12.345'
     expect(el.childNodes[1].textContent).toBe('12.345');
-    expect(el.childNodes[1].style.color).toBe('#00e0ff');
+    expect(el.childNodes[1].style.color).toBe('#f1f8ff');
   });
 
   it('shows the DNF reason and the red colour on a DNF', () => {
@@ -241,6 +241,25 @@ describe('delta badge', () => {
     expect(el.childNodes[2].textContent).toBe('+1.500');
     expect(el.childNodes[2].style.color).toBe('#ff4455');
   });
+
+  it('shows a negative (faster) non-best delta in green', () => {
+    showFinishScreen({ ...baseResult, deltaMs: -750 }, () => {});
+    const el = document.body.childNodes[0];
+    expect(el.childNodes[2].textContent).toBe('-0.750');
+    expect(el.childNodes[2].style.color).toBe('#00ff88');
+  });
+
+  // BUG: a dead-heat tie (deltaMs === 0, not flagged isBest) was rendered with
+  // the green "improvement" colour (#00ff88) — the same colour as NEW RECORD!
+  // and faster sectors. A tie is not an improvement; it should read as neutral,
+  // matching this file's own sector-split convention (#7a9cc2 for a 0 delta).
+  // The previous `positive = deltaMs > 0` split lumped 0 in with the faster case.
+  it('shows a tie (deltaMs === 0) in neutral colour, not green', () => {
+    showFinishScreen({ ...baseResult, isBest: false, deltaMs: 0 }, () => {});
+    const el = document.body.childNodes[0];
+    expect(el.childNodes[2].textContent).toBe('±0.000');
+    expect(el.childNodes[2].style.color).toBe('#7a9cc2');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -280,17 +299,27 @@ describe('action buttons (courseCtx gating)', () => {
     const onDismiss = vi.fn();
     const armRace = vi.fn();
     window.fpvArmRace = armRace;
-    const courseCtx = { courseName: 'Loop', gates: [1, 2], modeConfig: { mode: 'n_laps' }, tiers: { gold: 1 } };
+    const courseCtx = { courseName: 'Loop', gates: [1, 2], modeConfig: { mode: 'n_laps' }, tiers: { gold: 1 }, theme: 0x33aaff };
     showFinishScreen({ ...baseResult, courseCtx }, onDismiss);
     const retryBtn = findButtons(document.body.childNodes[0]).find((b) => b.textContent === 'Retry this course');
     retryBtn._fire('click', { stopPropagation() {} });
-    expect(armRace).toHaveBeenCalledWith('Loop', [1, 2], { mode: 'n_laps' }, { gold: 1 });
+    expect(armRace).toHaveBeenCalledWith('Loop', [1, 2], { mode: 'n_laps' }, { gold: 1 }, 0x33aaff);
     expect(onDismiss).not.toHaveBeenCalled();
     // Overlay was removed (re-armed, not freed).
     expect(document.body.childNodes.length).toBe(0);
   });
 
-  it('Next button calls window.fpvOpenCoursePicker and does NOT call onDismiss', () => {
+  it('Retry keeps the editor terrain and infrastructure after a crash', () => {
+    window.fpvArmRace = vi.fn();
+    const world = { terrain: {}, infrastructure: {} };
+    const courseCtx = { courseName: 'Valley', gates: [], modeConfig: {}, world };
+    showFinishScreen({ ...baseResult, courseCtx, dnf: true }, vi.fn());
+    const retry = findButtons(document.body.childNodes[0]).find(b => b.textContent === 'Retry this course');
+    retry._fire('click', { stopPropagation() {} });
+    expect(window.fpvArmRace.mock.calls[0][5]).toBe(world);
+  });
+
+  it('Next button ends the previous race before opening the picker', () => {
     const onDismiss = vi.fn();
     const openPicker = vi.fn();
     window.fpvOpenCoursePicker = openPicker;
@@ -299,7 +328,8 @@ describe('action buttons (courseCtx gating)', () => {
     const nextBtn = findButtons(document.body.childNodes[0]).find((b) => b.textContent === 'Next course…');
     nextBtn._fire('click', { stopPropagation() {} });
     expect(openPicker).toHaveBeenCalledTimes(1);
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onDismiss.mock.invocationCallOrder[0]).toBeLessThan(openPicker.mock.invocationCallOrder[0]);
   });
 });
 
@@ -308,6 +338,16 @@ describe('action buttons (courseCtx gating)', () => {
 // ---------------------------------------------------------------------------
 
 describe('auto-dismiss timer', () => {
+  it('keeps actionable results visible through Tab and idle time until Escape', () => {
+    const onDismiss = vi.fn();
+    showFinishScreen({ ...baseResult, courseCtx: { courseName: 'Valley', gates: [] } }, onDismiss);
+    window._fire('keydown', { key: 'Tab' });
+    vi.advanceTimersByTime(60000);
+    expect(onDismiss).not.toHaveBeenCalled();
+    window._fire('keydown', { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('calls onDismiss after 8000ms', () => {
     const onDismiss = vi.fn();
     showFinishScreen({ ...baseResult }, onDismiss);
@@ -355,6 +395,33 @@ describe('keydown handler', () => {
     expect((window._listeners.keydown || []).length).toBe(1);
     hideFinishScreen();
     expect((window._listeners.keydown || []).length).toBe(0);
+  });
+
+  // BUG: the keydown listener was registered with { once: true }. The handler
+  // returns early on bare modifier keys (Shift/Ctrl/Alt/Meta) WITHOUT dismissing,
+  // but { once: true } removes the listener after the very first keydown event —
+  // including an ignored modifier tap. Result: after a stray Shift/Ctrl press,
+  // the "press any key to continue" keyboard path is silently dead.
+  //
+  // The hand-rolled stub above does not honor { once: true }, so it masks this.
+  // Use a real EventTarget as `window` to exercise the actual browser semantics.
+  it('still dismisses on a real key after an ignored modifier tap (once:true regression)', () => {
+    const realWindow = new EventTarget();
+    // Preserve the few non-event-listener props finish-screen reads off window.
+    realWindow.fpvArmRace = undefined;
+    realWindow.fpvOpenCoursePicker = undefined;
+    global.window = realWindow;
+
+    const onDismiss = vi.fn();
+    showFinishScreen({ ...baseResult }, onDismiss);
+
+    // User taps Shift (must be ignored, no dismiss)…
+    realWindow.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Shift' }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // …then presses a real key — this MUST dismiss.
+    realWindow.dispatchEvent(Object.assign(new Event('keydown'), { key: 'a' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });
 

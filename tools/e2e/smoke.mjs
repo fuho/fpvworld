@@ -204,7 +204,11 @@ async function runSmoke(chromium, baseUrl) {
     // addInitScript runs before any page JS, so the localStorage entry exists
     // before tutorial.js's hasSeenTutorial() check fires.
     await page.addInitScript(() => {
-      try { localStorage.setItem('fpv_tutorial_seen', '1'); } catch { /* sandboxed */ }
+      try {
+        localStorage.setItem('fpv_tutorial_seen', '1');
+        // A connected controller can supply nonzero throttle after the first click.
+        localStorage.setItem('fpv_input_device', 'keyboard');
+      } catch { /* sandboxed */ }
     });
 
     log(`navigating to ${baseUrl}`);

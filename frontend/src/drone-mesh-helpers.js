@@ -25,3 +25,13 @@ export function bodyBoxHeight(config) {
   }
   return Math.min(Math.max(h, wb * 0.08), wb * 0.6);
 }
+
+// Fore/aft dimension of the same contact box. A stretched custom airframe
+// can have a narrower collision envelope than the decorative body mesh.
+export function bodyBoxLength(config) {
+  const wb = config.frame.wheelbase_m;
+  const a = config.drag_areas_m2;
+  const d = a && a[0] > 0 && a[1] > 0 && a[2] > 0
+    ? Math.sqrt(a[0] * a[2] / a[1]) : wb * 0.85;
+  return Math.min(Math.max(d, wb * 0.3), wb * 1.4);
+}

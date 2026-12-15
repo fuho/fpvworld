@@ -1,136 +1,72 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FPV Asset Library</title>
-  <style>
-    :root {
-      --bg: #0d0f12;
-      --panel: #14171c;
-      --panel2: #1a1e25;
-      --border: #2a2f38;
-      --text: #c9d1d9;
-      --dim: #6e7681;
-      --accent: #19f0a5;
-      --accent2: #f0a519;
-      --warn: #f05919;
-      --x: #ff5a5a; --y: #6cff6c; --z: #6c9bff;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: var(--bg); color: var(--text);
-      font-family: 'SF Mono', 'Menlo', monospace; font-size: 13px;
-      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
-    }
-    header {
-      display: flex; align-items: center; gap: 12px;
-      padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
-    }
-    header h1 { font-size: 14px; color: var(--accent); letter-spacing: 1px; }
-    header .spacer { flex: 1; }
-    header a { color: var(--dim); text-decoration: none; }
-    header a:hover { color: var(--text); }
-    header .count { color: var(--dim); }
-
-    main { flex: 1; display: grid; grid-template-columns: 260px 1fr; min-height: 0; }
-
-    /* sidebar list */
-    #sidebar {
-      background: var(--panel); border-right: 1px solid var(--border);
-      display: flex; flex-direction: column; min-height: 0;
-    }
-    #search {
-      margin: 8px; padding: 6px 10px; background: var(--panel2); color: var(--text);
-      border: 1px solid var(--border); border-radius: 4px; font: inherit;
-    }
-    #list { flex: 1; overflow-y: auto; padding: 0 6px 10px; }
-    .group-label {
-      font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: 1.5px;
-      padding: 10px 8px 4px; position: sticky; top: 0; background: var(--panel);
-    }
-    .item {
-      padding: 5px 10px; border-radius: 4px; cursor: pointer; color: var(--text);
-      display: flex; align-items: center; gap: 8px; white-space: nowrap;
-    }
-    .item:hover { background: var(--panel2); }
-    .item.active { background: var(--accent); color: #07140f; }
-    .item .nocol { color: var(--dim); font-size: 10px; margin-left: auto; }
-    .item.active .nocol { color: #07140f; }
-
-    /* viewport */
-    #viewport { position: relative; min-width: 0; background: #0a0c10; }
-    #gl { width: 100%; height: 100%; display: block; }
-
-    /* info overlay */
-    #info {
-      position: absolute; top: 12px; left: 12px; background: rgba(20,23,28,0.85);
-      border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
-      backdrop-filter: blur(6px); min-width: 200px; pointer-events: none;
-    }
-    #info h2 { font-size: 14px; color: var(--accent); margin-bottom: 2px; }
-    #info .cat { font-size: 10px; color: var(--accent2); text-transform: uppercase; letter-spacing: 1px; }
-    #info dl { margin-top: 8px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
-    #info dt { color: var(--dim); }
-    #info dd { text-align: right; }
-    #info .ax { display: inline-block; width: 9px; }
-    #info .dim-x { color: var(--x); } #info .dim-y { color: var(--y); } #info .dim-z { color: var(--z); }
-
-    /* controls */
-    #controls {
-      position: absolute; bottom: 12px; left: 12px; right: 12px;
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-      background: rgba(20,23,28,0.85); border: 1px solid var(--border); border-radius: 6px;
-      padding: 8px 12px; backdrop-filter: blur(6px);
-    }
-    #controls button, #controls input {
-      background: var(--panel2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer;
-    }
-    #controls button:hover { border-color: var(--accent); }
-    #controls button.on { background: var(--accent); color: #07140f; border-color: var(--accent); }
-    #controls label { color: var(--dim); display: flex; align-items: center; gap: 5px; }
-    #controls input[type="number"] { width: 64px; cursor: text; }
-    #controls .spacer { flex: 1; }
-    .legend { color: var(--dim); font-size: 11px; }
-    .legend b.x { color: var(--x); } .legend b.y { color: var(--y); } .legend b.z { color: var(--z); }
-  </style>
+  <link rel="icon" href="/fpv.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/app-chrome.css">
+  <link rel="stylesheet" href="/src/asset-gallery.css">
 </head>
 <body>
-  <header>
-    <h1>FPV ASSET LIBRARY</h1>
-    <span class="count" id="hdr-count"></span>
-    <span class="spacer"></span>
-    <a href="/">&larr; back to sim</a>
-  </header>
+  <nav id="menu-bar" aria-label="Main menu">
+    <div id="menu-bar-inner"></div><a href="/">Back to simulator ↗</a>
+  </nav>
   <main>
-    <aside id="sidebar">
-      <input id="search" type="text" placeholder="filter assets…" autocomplete="off">
-      <div id="list"></div>
+    <aside>
+      <header><img src="/fpv.svg" width="22" alt=""><h1>Asset library</h1><span id="hdr-count"></span></header>
+      <input id="search" type="search" aria-label="Filter assets" placeholder="Search assets…" autocomplete="off">
+      <div id="list" role="listbox" aria-label="Assets" tabindex="0"></div>
+      <footer><kbd>↑</kbd> <kbd>↓</kbd> Browse <kbd>/</kbd> Search</footer>
     </aside>
-    <div id="viewport">
-      <canvas id="gl"></canvas>
-      <div id="info">
-        <h2 id="info-name">—</h2>
-        <div class="cat" id="info-cat"></div>
-        <dl>
-          <dt>size</dt><dd id="info-size">—</dd>
-          <dt>colliders</dt><dd id="info-col">—</dd>
-          <dt>source</dt><dd id="info-lines">—</dd>
-        </dl>
+    <section id="viewport" aria-label="Asset preview">
+      <canvas id="gl" aria-label="Orbit with drag, pan with right drag, scroll to zoom"></canvas>
+      <div id="views" class="strip">
+        <button id="view-iso" title="Fit model (F)">Perspective</button>
+        <button id="view-front">Front</button>
+        <button id="view-side">Side</button>
+        <button id="view-top">Top</button>
       </div>
+      <button id="btn-info" title="Toggle inspector (I)">Inspector</button>
+      <div id="notice" role="status" hidden></div>
+      <div id="legend"><span>1 m grid</span><b>X</b> east <b>Y</b> up <b>Z</b> south</div>
       <div id="controls">
-        <button id="btn-grid" class="on">grid</button>
-        <button id="btn-axes" class="on">axes</button>
-        <button id="btn-col">colliders</button>
-        <button id="btn-spin">auto-spin</button>
-        <label>seed <input id="seed" type="number" value="1" min="0" step="1"></label>
-        <button id="btn-reroll">re-roll</button>
-        <span class="spacer"></span>
-        <span class="legend">axes &amp; grid = 1&nbsp;m &nbsp; <b class="x">X</b> east <b class="y">Y</b> up <b class="z">Z</b> south</span>
+        <div class="strip">
+          <button id="btn-model" title="Show model (M)">Model</button>
+          <button id="btn-col" title="Show collider wires (C)">Colliders</button>
+          <button id="btn-grid" title="Show 1 m grid (G)">Grid</button>
+          <button id="btn-axes" title="Show axes (A)">Axes</button>
+          <button id="btn-spin" title="Orbit the camera (Space)">Auto-spin</button>
+        </div>
+        <div class="strip">
+          <label>Seed <input id="seed" type="number" value="1" min="0" max="2147483647" step="1"></label>
+          <button id="btn-reroll" title="Choose a new random seed (R)">Re-roll</button>
+          <button id="btn-reset" title="Restore seed 1 and default camera (0)">Reset</button>
+        </div>
       </div>
-    </div>
+    </section>
   </main>
+  <section id="info">
+    <div class="meta"><span id="info-cat"></span><span id="info-mode"></span></div>
+    <h2 id="info-name" aria-live="polite"></h2>
+    <div id="info-size" title="Width × height × depth"></div>
+    <h3>Model</h3>
+    <dl>
+      <dt>Triangles</dt><dd id="info-triangles"></dd>
+      <dt title="Position entries, including repeated instances">Vertices</dt><dd id="info-vertices"></dd>
+      <dt title="Mesh, line and point nodes before batching">Components</dt><dd id="info-components"></dd>
+      <dt title="Components with instanced copies counted individually">Instances</dt><dd id="info-instances"></dd>
+      <dt>Materials</dt><dd id="info-materials"></dd>
+    </dl>
+    <h3>Collision <span id="info-col"></span></h3>
+    <div id="shape-types"></div>
+    <dl>
+      <dt title="Triangles drawn by the overlay. Physics uses analytic solids.">Preview triangles</dt><dd id="info-wire"></dd>
+      <dt title="Largest distance the collider bounds extend past the model bounds on any axis. This is a rough diagnostic.">Bounds overhang</dt><dd id="info-excess"></dd>
+    </dl>
+    <h3>Generator</h3>
+    <code id="info-lines"></code>
+  </section>
   <script type="module" src="/src/asset-gallery.js"></script>
 </body>
 </html>

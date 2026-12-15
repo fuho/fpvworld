@@ -25,13 +25,17 @@ vi.mock('three', () => {
     getY(i) { return this._data[i * 3 + 1] || 0; }
     getZ(i) { return this._data[i * 3 + 2] || 0; }
     setXYZ(i, x, y, z) { this._data[i*3]=x; this._data[i*3+1]=y; this._data[i*3+2]=z; }
+    setX(i, x) { this._data[i*3] = x; }
+    setY(i, y) { this._data[i*3+1] = y; }
+    setZ(i, z) { this._data[i*3+2] = z; }
     needsUpdate = false;
   }
 
   // Geometry stub: constructable, has the attributes/methods bando needs
   class FakeGeometry {
-    constructor() {
+    constructor(width, height, depth) {
       this.index = null;
+      this.parameters = { width, height, depth };
       // Provide a position attribute with 24 vertices (enough for any geometry)
       this.attributes = { position: new FakeBufferAttribute(24) };
     }
@@ -43,7 +47,12 @@ vi.mock('three', () => {
     setAttribute(name, attr) { this.attributes[name] = attr; }
     setIndex() {}
     computeVertexNormals() {}
-    translate() {}
+    translate() { return this; }
+    rotateX() { return this; }
+    rotateY() { return this; }
+    rotateZ() { return this; }
+    scale() { return this; }
+    setFromPoints() { return this; }
   }
 
   class Matrix4 {
@@ -53,17 +62,49 @@ vi.mock('three', () => {
       if (quat && quat.set) quat.set(0, 0, 0, 1);
       if (scale && scale.set) scale.set(1, 1, 1);
     }
+    makeRotationFromQuaternion() { return this; }
+    compose() { return this; }
+  }
+
+  class Vector3 {
+    constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
+    set(x,y,z) { this.x=x; this.y=y; this.z=z; return this; }
+    setX(x) { this.x=x; return this; }
+    setY(y) { this.y=y; return this; }
+    setZ(z) { this.z=z; return this; }
+    copy(v) { this.x=v.x; this.y=v.y; this.z=v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    add(v) { this.x+=v.x; this.y+=v.y; this.z+=v.z; return this; }
+    sub(v) { this.x-=v.x; this.y-=v.y; this.z-=v.z; return this; }
+    subVectors(a, b) { this.x=a.x-b.x; this.y=a.y-b.y; this.z=a.z-b.z; return this; }
+    addVectors(a, b) { this.x=a.x+b.x; this.y=a.y+b.y; this.z=a.z+b.z; return this; }
+    multiplyScalar(s) { this.x*=s; this.y*=s; this.z*=s; return this; }
+    length() { return Math.hypot(this.x, this.y, this.z); }
+    distanceTo(v) { return Math.hypot(this.x-v.x, this.y-v.y, this.z-v.z); }
+    normalize() { return this; }
+    lerp() { return this; }
+  }
+
+  class Quaternion {
+    constructor() { this.x=0; this.y=0; this.z=0; this.w=1; }
+    set() { return this; }
+    copy() { return this; }
+    multiply() { return this; }
+    setFromUnitVectors() { return this; }
+    setFromAxisAngle() { return this; }
   }
 
   class FakeObj {
     constructor() {
-      this.position = { set() {}, x: 0, y: 0, z: 0 };
+      this.position = new Vector3();
       this.rotation = { x: 0, y: 0, z: 0, set(x,y,z){this.x=x;this.y=y;this.z=z;} };
-      this.scale = { setScalar() {}, set() {}, x: 1, y: 1, z: 1 };
+      this.quaternion = new Quaternion();
+      this.scale = { setScalar(s) { this.x=s; this.y=s; this.z=s; }, set(x,y,z) { this.x=x; this.y=y; this.z=z; }, x: 1, y: 1, z: 1 };
       this.castShadow = false;
       this.receiveShadow = false;
       this.matrixAutoUpdate = true;
       this.children = [];
+      this.matrix = new Matrix4();
       this.matrixWorld = new Matrix4();
       this.isMesh = false;
       this.isLine = false;
@@ -71,7 +112,12 @@ vi.mock('three', () => {
     }
     add(...objs) { this.children.push(...objs); return this; }
     traverse(fn) { fn(this); this.children.forEach(c => { if (c.traverse) c.traverse(fn); }); }
+    updateMatrix() {}
     updateMatrixWorld() {}
+    lookAt() { return this; }
+    rotateX(a) { this.rotation.x += a; return this; }
+    rotateY(a) { this.rotation.y += a; return this; }
+    rotateZ(a) { this.rotation.z += a; return this; }
   }
 
   class FakeMesh extends FakeObj {
@@ -87,21 +133,6 @@ vi.mock('three', () => {
 
   class Shape {
     moveTo() {} lineTo() {} closePath() {}
-  }
-
-  class Vector3 {
-    constructor(x=0,y=0,z=0) { this.x=x; this.y=y; this.z=z; }
-    normalize() { return this; }
-    lerp() { return this; }
-  }
-
-  class Quaternion {
-    constructor() { this.x=0; this.y=0; this.z=0; this.w=1; }
-    set() { return this; }
-    copy() { return this; }
-    multiply() { return this; }
-    setFromUnitVectors() { return this; }
-    setFromAxisAngle() { return this; }
   }
 
   class MeshLambertMaterial {
@@ -151,6 +182,7 @@ vi.mock('three', () => {
   }
 
   return {
+    Object3D: FakeObj,
     Group,
     Mesh: FakeMesh,
     BufferGeometry: FakeGeometry,
@@ -159,6 +191,9 @@ vi.mock('three', () => {
     ConeGeometry: FakeGeometry,
     SphereGeometry: FakeGeometry,
     PlaneGeometry: FakeGeometry,
+    CircleGeometry: FakeGeometry,
+    RingGeometry: FakeGeometry,
+    DodecahedronGeometry: FakeGeometry,
     IcosahedronGeometry: FakeGeometry,
     TetrahedronGeometry: FakeGeometry,
     TorusGeometry: FakeGeometry,
@@ -171,6 +206,7 @@ vi.mock('three', () => {
     Color,
     DoubleSide: 2,
     MeshLambertMaterial,
+    MeshStandardMaterial: MeshLambertMaterial,
     MeshBasicMaterial,
     LineBasicMaterial,
     Line,
@@ -278,10 +314,10 @@ describe('createConcreteColumn', () => {
     expect(asset.colliders.length).toBeGreaterThan(0);
   });
 
-  it('capsule reaches from z=0 to z=height in physics frame', () => {
+  it('cylinder reaches from z=0 to z=height in physics frame', () => {
     const h = 7;
     const asset = createConcreteColumn(1, { height: h });
-    const caps = asset.colliders.filter(c => c.type === 'capsule');
+    const caps = asset.colliders.filter(c => c.type === 'cylinder');
     expect(caps.length).toBeGreaterThan(0);
     // threeToPhys(0, 0, 0) = [0,0,0] and threeToPhys(0, h, 0) = [0,0,h]
     const cap = caps[0];
@@ -331,7 +367,7 @@ describe('createWarehouseShell', () => {
 
   it('all colliders are valid shapes', () => {
     const asset = createWarehouseShell(42);
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of asset.colliders) {
       expect(valid.has(c.type)).toBe(true);
       if (c.type === 'box') {
@@ -340,6 +376,34 @@ describe('createWarehouseShell', () => {
         expect(c.half.every(h => h >= 0)).toBe(true);
       }
     }
+  });
+
+  it('splits end-wall cladding strips and soot decals around both doorway openings', () => {
+    const w = 40, d = 60, wallH = 8;
+    const { group } = createWarehouseShell(42, { w, d, wallH, roofH: 0 });
+    const frontOpenW = w * 0.5;
+    const frontOpenH = wallH;
+    const backOpenW = w * 0.3;
+    const backOpenH = wallH * 0.7;
+
+    const overlapsDoor = (m, doorZ, openW, openH) => {
+      const p = m.geometry?.parameters;
+      if (!p || typeof p.width !== 'number' || typeof p.height !== 'number' || typeof p.depth !== 'number') return false;
+      // Only consider thin end-wall meshes located on/near the doorway plane.
+      if (Math.abs(m.position.z - doorZ) > 0.35 || p.depth > 0.6) return false;
+      const xMin = m.position.x - p.width / 2;
+      const xMax = m.position.x + p.width / 2;
+      const yMin = m.position.y - p.height / 2;
+      const yMax = m.position.y + p.height / 2;
+      const inX = xMax > -openW / 2 + 0.01 && xMin < openW / 2 - 0.01;
+      const inY = yMin < openH - 0.01 && yMax > 0.01;
+      return inX && inY;
+    };
+
+    const frontBlockers = group.children.filter(m => overlapsDoor(m, -d / 2, frontOpenW, frontOpenH));
+    const backBlockers = group.children.filter(m => overlapsDoor(m, +d / 2, backOpenW, backOpenH));
+    expect(frontBlockers).toEqual([]);
+    expect(backBlockers).toEqual([]);
   });
 });
 
@@ -392,7 +456,7 @@ describe('buildBandoLayout', () => {
 
   it('all colliders are valid physics shapes', () => {
     const layout = buildBandoLayout();
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of layout.colliders) {
       expect(valid.has(c.type)).toBe(true);
       if (c.type === 'box') {
@@ -400,7 +464,7 @@ describe('buildBandoLayout', () => {
         expect(c.center.length).toBe(3);
         expect(Array.isArray(c.half)).toBe(true);
         expect(c.half.length).toBe(3);
-      } else if (c.type === 'capsule') {
+      } else if (c.type === 'capsule' || c.type === 'cylinder') {
         expect(Array.isArray(c.a)).toBe(true);
         expect(Array.isArray(c.b)).toBe(true);
         expect(typeof c.radius).toBe('number');
@@ -447,7 +511,7 @@ describe('buildCanyonLayout', () => {
 
   it('all colliders have valid shapes', () => {
     const layout = buildCanyonLayout();
-    const valid = new Set(['box', 'capsule', 'sphere']);
+    const valid = new Set(['box', 'capsule', 'cylinder', 'sphere']);
     for (const c of layout.colliders) {
       expect(valid.has(c.type)).toBe(true);
     }

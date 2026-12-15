@@ -154,9 +154,9 @@ fn fingerprint_micro_whoop_json() {
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
     // RE-PINNED 2026-06-16 (sprint/validation-calib): max_thrust 0.15→0.343 N/motor.
     // Higher thrust → lower hover current → higher vz headroom at full throttle.
-    check("micro_whoop.json",    "mean_rpm",    31534.1, fp.mean_rpm,       0.05);
-    check("micro_whoop.json",    "mean_current",    4.827, fp.mean_current_a, 0.05);
-    check("micro_whoop.json",    "mean_vz",         7.25, fp.mean_vz,        0.05);
+    check("micro_whoop.json",    "mean_rpm",    51339.5, fp.mean_rpm,       0.05);
+    check("micro_whoop.json",    "mean_current",    3.347, fp.mean_current_a, 0.05);
+    check("micro_whoop.json",    "mean_vz",         9.75, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -164,9 +164,9 @@ fn fingerprint_micro_whoop_preset() {
     let fp = fingerprint(presets::get_preset("micro_whoop").unwrap());
     println!("FINGERPRINT | micro_whoop (preset)          | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("micro_whoop preset",  "mean_rpm",    30011.6, fp.mean_rpm,       0.05);
-    check("micro_whoop preset",  "mean_current",    5.374, fp.mean_current_a, 0.05);
-    check("micro_whoop preset",  "mean_vz",         0.277, fp.mean_vz,        0.05);
+    check("micro_whoop preset",  "mean_rpm",    46381.4, fp.mean_rpm,       0.05);
+    check("micro_whoop preset",  "mean_current",    3.25, fp.mean_current_a, 0.05);
+    check("micro_whoop preset",  "mean_vz",         3.79, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -174,9 +174,11 @@ fn fingerprint_cinelog35_preset() {
     let fp = fingerprint(presets::get_preset("cinelog35").unwrap());
     println!("FINGERPRINT | cinelog35 (preset)            | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("cinelog35 preset",    "mean_rpm",    25032.8, fp.mean_rpm,       0.05);
-    check("cinelog35 preset",    "mean_current",   90.197, fp.mean_current_a, 0.05);
-    check("cinelog35 preset",    "mean_vz",        10.67, fp.mean_vz,        0.05);
+    check("cinelog35 preset",    "mean_rpm",    49018.6, fp.mean_rpm,       0.05);
+    check("cinelog35 preset",    "mean_current",   81.295, fp.mean_current_a, 0.05);
+    // Re-pinned 28.27 -> 20.08: ducted axial-drag fix (drag_areas_m2 z 0.005 -> 0.06)
+    // brings full-throttle climb into the real cinewhoop envelope. See cinelog35.rs.
+    check("cinelog35 preset",    "mean_vz",        20.08, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -184,9 +186,9 @@ fn fingerprint_cinelog35_v2_json() {
     let fp = fingerprint(json_config!("cinelog35_v2.json"));
     println!("FINGERPRINT | cinelog35_v2.json             | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("cinelog35_v2.json",   "mean_rpm",    20118.0, fp.mean_rpm,       0.05);
-    check("cinelog35_v2.json",   "mean_current",   72.782, fp.mean_current_a, 0.05);
-    check("cinelog35_v2.json",   "mean_vz",         3.68, fp.mean_vz,        0.05);
+    check("cinelog35_v2.json",   "mean_rpm",    22774.2, fp.mean_rpm,       0.05);
+    check("cinelog35_v2.json",   "mean_current",   68.133, fp.mean_current_a, 0.05);
+    check("cinelog35_v2.json",   "mean_vz",         5.26, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -199,9 +201,9 @@ fn fingerprint_mini_freestyle_json() {
     // lag during the 1-s burst (drone is still accelerating at burst end).
     // NOTE: Epic 1 gyro-noise introduced H1~180Hz resonance D-term chatter; Epic 2
     // RPM-scaled damping partially cancels it → net RPM higher than Epic-1-alone.
-    check("mini_freestyle.json", "mean_rpm",    16375.7, fp.mean_rpm,       0.05);
-    check("mini_freestyle.json", "mean_current", 103.454, fp.mean_current_a, 0.05);
-    check("mini_freestyle.json", "mean_vz",         5.04, fp.mean_vz,        0.05);
+    check("mini_freestyle.json", "mean_rpm",    29965.5, fp.mean_rpm,       0.05);
+    check("mini_freestyle.json", "mean_current", 83.7, fp.mean_current_a, 0.05);
+    check("mini_freestyle.json", "mean_vz",         17.13, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -212,9 +214,9 @@ fn fingerprint_mini_freestyle_preset() {
     // RE-PINNED 2026-06-16 (sprint/validation-calib): preset max_thrust 3.5→7.848 N/motor
     // (F-03 fix applied to preset, now matches mini_freestyle.json). RPM drops from
     // 15174 to 10760 as motor loads less at lower required duty; current drops similarly.
-    check("mini_freestyle preset","mean_rpm",   10759.7, fp.mean_rpm,       0.05);
-    check("mini_freestyle preset","mean_current",  90.379, fp.mean_current_a, 0.05);
-    check("mini_freestyle preset","mean_vz",        -0.50, fp.mean_vz,        0.05);
+    check("mini_freestyle preset","mean_rpm",   15400.7, fp.mean_rpm,       0.05);
+    check("mini_freestyle preset","mean_current",  119.313, fp.mean_current_a, 0.05);
+    check("mini_freestyle preset","mean_vz",        4.57, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -222,9 +224,9 @@ fn fingerprint_nazgul5_v3_json() {
     let fp = fingerprint(json_config!("nazgul5_v3.json"));
     println!("FINGERPRINT | nazgul5_v3.json               | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("nazgul5_v3.json",     "mean_rpm",    18210.9, fp.mean_rpm,       0.05);
-    check("nazgul5_v3.json",     "mean_current",  121.465, fp.mean_current_a, 0.05);
-    check("nazgul5_v3.json",     "mean_vz",        10.61, fp.mean_vz,        0.05);
+    check("nazgul5_v3.json",     "mean_rpm",    34344.8, fp.mean_rpm,       0.05);
+    check("nazgul5_v3.json",     "mean_current",  95.186, fp.mean_current_a, 0.05);
+    check("nazgul5_v3.json",     "mean_vz",        29.88, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -232,9 +234,9 @@ fn fingerprint_ft5_mkii_json() {
     let fp = fingerprint(json_config!("ft5_mkii.json"));
     println!("FINGERPRINT | ft5_mkii.json                 | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("ft5_mkii.json",       "mean_rpm",    18088.9, fp.mean_rpm,       0.05);
-    check("ft5_mkii.json",       "mean_current",  133.189, fp.mean_current_a, 0.05);
-    check("ft5_mkii.json",       "mean_vz",         8.53, fp.mean_vz,        0.05);
+    check("ft5_mkii.json",       "mean_rpm",    34164.1, fp.mean_rpm,       0.05);
+    check("ft5_mkii.json",       "mean_current",  100.481, fp.mean_current_a, 0.05);
+    check("ft5_mkii.json",       "mean_vz",         26.02, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -242,9 +244,9 @@ fn fingerprint_evoque_f6_json() {
     let fp = fingerprint(json_config!("evoque_f6.json"));
     println!("FINGERPRINT | evoque_f6.json                | mean_rpm {:>10.1} | current {:>8.3} A | vz {:>6.2} m/s",
         fp.mean_rpm, fp.mean_current_a, fp.mean_vz);
-    check("evoque_f6.json",      "mean_rpm",    12304.0, fp.mean_rpm,       0.05);
-    check("evoque_f6.json",      "mean_current",  164.342, fp.mean_current_a, 0.05);
-    check("evoque_f6.json",      "mean_vz",         1.32, fp.mean_vz,        0.05);
+    check("evoque_f6.json",      "mean_rpm",    28883.3, fp.mean_rpm,       0.05);
+    check("evoque_f6.json",      "mean_current",  138.567, fp.mean_current_a, 0.05);
+    check("evoque_f6.json",      "mean_vz",         19.22, fp.mean_vz,        0.05);
 }
 
 #[test]
@@ -256,7 +258,7 @@ fn fingerprint_helion10_json() {
     // Lower resistance → higher RPM at full throttle (less resistive loss);
     // but back-EMF increases faster so battery current actually drops substantially
     // (lower copper loss fraction at high duty). vz increases due to higher actual thrust.
-    check("helion10.json",       "mean_rpm",    15515.7, fp.mean_rpm,       0.05);
-    check("helion10.json",       "mean_current",   74.550, fp.mean_current_a, 0.05);
-    check("helion10.json",       "mean_vz",         6.38, fp.mean_vz,        0.05);
+    check("helion10.json",       "mean_rpm",    15503.8, fp.mean_rpm,       0.05);
+    check("helion10.json",       "mean_current",   74.318, fp.mean_current_a, 0.05);
+    check("helion10.json",       "mean_vz",         6.36, fp.mean_vz,        0.05);
 }

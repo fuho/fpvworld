@@ -238,10 +238,10 @@ export function mount(container, doc, _scene, _onDocChanged) {
   const h = container.clientHeight || window.innerHeight;
   const aspect = w / h;
   // Frame the larger dimension with a 10% margin
-  const halfW = (doc.width_m  / 2) * 1.1;
-  const halfH = (doc.height_m / 2) * 1.1;
+  const halfH = Math.max(doc.height_m, doc.width_m / aspect) * 0.55;
+  const halfW = halfH * aspect;
   _camera = new THREE.OrthographicCamera(
-    -halfW * aspect,  halfW * aspect,
+    -halfW, halfW,
      halfH,          -halfH,
     0.1, 5000,
   );

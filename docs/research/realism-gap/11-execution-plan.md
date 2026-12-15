@@ -1,6 +1,6 @@
 # Execution Plan — Realism Epics, Coordinator Playbook
 
-> **Audience: a fresh coordinator instance.** This file + [IMPLEMENTATION-LOG.md](IMPLEMENTATION-LOG.md)
+> **Audience: a fresh coordinator instance.** This file + [IMPLEMENTATION-LOG.md](../../history/runs/2026-06-15-realism-epics-implementation-log.md)
 > are the ONLY two files you (the coordinator) read in full. You do **not** read the research
 > reports (02/05/07), the source files, or the team diffs yourself — delegate all of that to
 > subagents and keep only their conclusions. This protects your context for a multi-hour run.
@@ -36,7 +36,7 @@ report into the ledger.
    decision in the ledger under `Decisions`. Only a hard blocker (§9) stops an epic — and even
    then you move on to the next independent epic, never halting the whole run.
 5. **Keep the ledger live.** After every state change (team spawned, returned, gate result,
-   merge, blocker), append/update [IMPLEMENTATION-LOG.md](IMPLEMENTATION-LOG.md). Treat it as the
+   merge, blocker), append/update [IMPLEMENTATION-LOG.md](../../history/runs/2026-06-15-realism-epics-implementation-log.md). Treat it as the
    source of truth for resume — if your context is cleared, a fresh you reads the ledger and
    continues from the last incomplete step.
 6. **Never push, never touch `master`/`dev` directly.** All work lands on the integration branch

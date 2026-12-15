@@ -2,7 +2,7 @@
 //!
 //! Drives each drone through a battery of maneuvers and asserts that
 //! computed metrics land within documented tolerances of published real-drone
-//! specifications (sourced from DRONES.md and frontend/drones/*.json).
+//! specifications (sourced from docs/research/drones.md and frontend/drones/*.json).
 //!
 //! # Methodology
 //! * Static TWR: sum of per-motor max_thrust / (total_mass_g * g). Published
@@ -282,7 +282,7 @@ fn print_header() {
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 // ── Micro Whoop 65mm (JSON) ──────────────────────────────────────────────────
-// DRONES.md source: BetaFPV Air65 §1, §2
+// docs/research/drones.md source: BetaFPV Air65 §1, §2
 // AUW 28 g; max_thrust per motor from JSON: 0.343 N (35g per motor)
 // TWR analytical: 4×0.343 N / (0.028 kg × 9.807) = 5.01:1
 // Source: BetaFPV 0702 19000KV bench data — 35 g/motor on 1S with 31mm props.
@@ -367,7 +367,7 @@ fn validate_micro_whoop_flight_time() {
 }
 
 // ── GEPRC CineLog35 V2 (Rust preset) ─────────────────────────────────────────
-// DRONES.md: AUW ≈ 490 g (Analog + 226 g battery), TWR ~3.7:1 anchored on
+// docs/research/drones.md: AUW ≈ 490 g (Analog + 226 g battery), TWR ~3.7:1 anchored on
 // D76 bench (926 g/motor); flight time 5–8.5 min claimed.
 // Preset max_thrust=9.081 N/motor → TWR = 4×9.081/(0.49×9.807) ≈ 7.55.
 // Delta from spec TWR: +104% — prop combo differs (stock HQ DT90 not in table).
@@ -423,7 +423,7 @@ fn validate_cinelog35_hover_throttle() {
 #[test]
 fn validate_cinelog35_flight_time() {
     let cfg = presets::get_preset("cinelog35").unwrap();
-    // DRONES.md: 5–8.5 min claimed, ~6 min measured with GoPro.
+    // docs/research/drones.md: 5–8.5 min claimed, ~6 min measured with GoPro.
     // Config: 1100 mAh 6S. Accept 3–14 min.
     let ft = estimate_flight_time_min(cfg);
     let pass = ft >= 3.0 && ft <= 14.0;
@@ -551,7 +551,7 @@ fn validate_mini_freestyle_flight_time() {
 }
 
 // ── iFlight Nazgul5 V3 (JSON) ────────────────────────────────────────────────
-// DRONES.md: 6S racer. max_thrust=15.72 N/motor, total_mass_g=652.
+// docs/research/drones.md: 6S racer. max_thrust=15.72 N/motor, total_mass_g=652.
 // TWR: 4×15.72/(0.652×9.807) = 9.84.
 
 #[test]
@@ -698,7 +698,7 @@ fn validate_evoque_f6_hover_throttle() {
 // ── iFlight Helion 10 (JSON) ──────────────────────────────────────────────────
 // max_thrust=14.715 N, total_mass_g=1912.
 // TWR: 4×14.715/(1.912×9.807) = 3.14.
-// DRONES.md: Chimera7 Pro V2 "~30 min max hover on 6S 8000 mAh".
+// docs/research/drones.md: Chimera7 Pro V2 "~30 min max hover on 6S 8000 mAh".
 
 #[test]
 fn validate_helion10_twr() {
@@ -779,7 +779,12 @@ fn validate_helion10_flight_time() {
 fn validate_cinelog35_climb_rate() {
     let cfg = presets::get_preset("cinelog35").unwrap();
     let vz = measure_climb_rate(cfg);
-    // Cinewhoops: 8–15 m/s vertical. Accept [3.0, 25.0].
+    // Ducted 3.5" cinewhoop. Real max vertical climb sits ~15-25 m/s: GPS-measured
+    // sister craft (Cinebot35 ~140-150, Protek35 >120, CineApe35 ~102 km/h) cap the
+    // HORIZONTAL top speed, and a draggy ducted craft climbs well below that. Sim now
+    // ~21.6 m/s after the axial-drag calibration (see presets/cinelog35.rs). Upper
+    // bound 25 is the physically-defensible ceiling (was catching the old 43.5 m/s
+    // runaway from an untuned vertical drag area). Accept [3.0, 25.0].
     let pass = vz >= 3.0 && vz <= 25.0;
     print_row(
         "CineLog35 V2 (preset)",

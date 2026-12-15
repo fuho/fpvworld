@@ -54,10 +54,12 @@ vi.mock('./window-chrome.js', () => ({
 
 vi.mock('./hud-colors.js', () => ({
   getHudColors: vi.fn(() => ({
-    COLOR_OK:   '#00ff88',
-    COLOR_WARN: '#ffaa00',
-    COLOR_CRIT: '#ff3344',
-    COLOR_DIM:  '#88ccff',
+    COLOR_OK:           '#00ff88',
+    COLOR_WARN:         '#ffaa00',
+    COLOR_CRIT:         '#ff3344',
+    COLOR_DIM:          '#88ccff',
+    COLOR_SPLIT_FASTER: '#00ff88',
+    COLOR_SPLIT_SLOWER: '#cc44ff',
   })),
 }));
 
@@ -85,6 +87,9 @@ function makeEl(id = '') {
 // Top-level HUD container and countdown element.
 const hudEl      = makeEl('race-hud');
 const cdownEl    = makeEl('race-countdown');
+// P1 gate-guidance: prominent top-center progress badge + off-screen chevron.
+const progressEl = makeEl('race-progress');
+const chevronEl  = makeEl('race-gate-chevron');
 
 // Stable row stubs that ensureHudRows() will find via getElementById.
 const rowMode    = makeEl('race-hud-mode');
@@ -99,6 +104,8 @@ const sectorsEl  = makeEl('race-hud-sectors');
 global.document.getElementById = vi.fn((id) => {
   if (id === 'race-hud')          return hudEl;
   if (id === 'race-countdown')    return cdownEl;
+  if (id === 'race-progress')     return progressEl;
+  if (id === 'race-gate-chevron') return chevronEl;
   if (id === 'race-hud-mode')     return rowMode;
   if (id === 'race-hud-gate')     return rowGate;
   if (id === 'race-hud-cur')      return rowCur;
@@ -156,6 +163,9 @@ function resetEls() {
   rowLast.innerHTML    = '';
   rowBest.innerHTML    = '';
   sectorsEl.innerHTML  = '';
+  progressEl.innerHTML = '';
+  progressEl.style.display = '';
+  chevronEl.style.display  = '';
 }
 
 beforeEach(() => {
@@ -164,6 +174,8 @@ beforeEach(() => {
   global.document.getElementById = vi.fn((id) => {
     if (id === 'race-hud')          return hudEl;
     if (id === 'race-countdown')    return cdownEl;
+    if (id === 'race-progress')     return progressEl;
+    if (id === 'race-gate-chevron') return chevronEl;
     if (id === 'race-hud-mode')     return rowMode;
     if (id === 'race-hud-gate')     return rowGate;
     if (id === 'race-hud-cur')      return rowCur;
@@ -345,11 +357,13 @@ describe('updateCountdownHud — go phase', () => {
     expect(cdownEl.innerHTML).toContain('Time Trial');
   });
 
-  it('GO! HTML has no subtitle div when no label is set', () => {
+  it('GO! HTML has no mode-label subtitle when no label is set', () => {
     setRaceModeLabel('');
     updateCountdownHud('go', 0);
-    // No subtitle → just the literal "GO!" string with no extra content.
-    expect(cdownEl.innerHTML).toBe('GO!');
+    // The DRL-style green LED row + "GO!" render; with no label there is no
+    // mode-label subtitle (the #aaccff subtitle color is absent).
+    expect(cdownEl.innerHTML).toContain('GO!');
+    expect(cdownEl.innerHTML).not.toContain('aaccff');
   });
 });
 
@@ -472,18 +486,19 @@ describe('updateRaceHud — row content', () => {
 // ---------------------------------------------------------------------------
 // updateSectorHud — sector delta colour selection
 // ---------------------------------------------------------------------------
-// Key behavioural contract: negative delta (faster) → COLOR_OK (green),
-// positive delta (slower) → COLOR_CRIT (red). Swapped colours = anti-feedback.
+// Key behavioural contract: negative delta (faster than PB) → COLOR_SPLIT_FASTER (green),
+// positive delta (slower than PB) → COLOR_SPLIT_SLOWER (purple). Swapped colours = anti-feedback.
+// Racing convention: green = beat your PB split, purple = slower than PB split.
 
 describe('updateSectorHud — delta colour selection', () => {
-  it('uses COLOR_OK (#00ff88) for a negative delta (sector faster than best)', () => {
+  it('uses COLOR_SPLIT_FASTER (#00ff88) for a negative delta (sector faster than PB)', () => {
     updateSectorHud([{ sectorMs: 2000, deltaMs: -500 }], 20_000_000);
     expect(sectorsEl.innerHTML).toContain('#00ff88');
   });
 
-  it('uses COLOR_CRIT (#ff3344) for a positive delta (sector slower than best)', () => {
+  it('uses COLOR_SPLIT_SLOWER (#cc44ff) for a positive delta (sector slower than PB)', () => {
     updateSectorHud([{ sectorMs: 2500, deltaMs: 300 }], 21_000_000);
-    expect(sectorsEl.innerHTML).toContain('#ff3344');
+    expect(sectorsEl.innerHTML).toContain('#cc44ff');
   });
 
   it('omits the delta span when deltaMs is null (no reference split)', () => {
@@ -491,9 +506,9 @@ describe('updateSectorHud — delta colour selection', () => {
     expect(sectorsEl.innerHTML).not.toContain('<span');
   });
 
-  it('omits COLOR_CRIT and COLOR_OK when deltaMs is null', () => {
+  it('omits COLOR_SPLIT_SLOWER and COLOR_SPLIT_FASTER when deltaMs is null', () => {
     updateSectorHud([{ sectorMs: 3000, deltaMs: null }], 23_000_000);
-    expect(sectorsEl.innerHTML).not.toContain('#ff3344');
+    expect(sectorsEl.innerHTML).not.toContain('#cc44ff');
     expect(sectorsEl.innerHTML).not.toContain('#00ff88');
   });
 
@@ -603,5 +618,83 @@ describe('resetRaceHud', () => {
     // We can't directly observe lastSectorUpdateMs, but we can verify the call does not throw
     // and that the throttle is open (71_000_010 - 0 >= 66 after reset)
     expect(() => updateSectorHud([{ sectorMs: 1234, deltaMs: null }], 71_000_010)).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P1 gate guidance — prominent progress badge + off-screen direction chevron.
+// These assert the REAL contract a playtester sees: the badge appears with the
+// next-gate count only while guidance is enabled, and the chevron only shows
+// when the next gate is OFF-screen (the in-world ring covers the on-screen case).
+// Each test uses an ever-increasing nowMs to clear the module's 66 ms throttle.
+// ---------------------------------------------------------------------------
+describe('updateRaceHud — P1 progress badge', () => {
+  it('shows the next-gate count prominently when guidance is on and running', () => {
+    updateRaceHud(snap({ running: true, nextGate: 2, gateCount: 5 }), 40_000_000, { guidanceOn: true });
+    expect(progressEl.style.display).not.toBe('none');
+    expect(progressEl.innerHTML).toContain('GATE');
+    expect(progressEl.innerHTML).toContain('3'); // nextGate 2 → gate 3
+    expect(progressEl.innerHTML).toContain('5'); // of 5
+  });
+
+  it('shows lap progress "LAP n/N" when totalLaps is supplied', () => {
+    updateRaceHud(snap({ running: true, nextGate: 0, gateCount: 3, lapCount: 1 }), 41_000_000,
+      { guidanceOn: true, totalLaps: 3 });
+    expect(progressEl.innerHTML).toContain('LAP');
+    expect(progressEl.innerHTML).toContain('3'); // total laps
+  });
+
+  it('HIDES the badge entirely when guidance is off (free-flight, no race armed)', () => {
+    progressEl.style.display = ''; // pretend visible
+    updateRaceHud(snap({ running: true }), 42_000_000, { guidanceOn: false });
+    expect(progressEl.style.display).toBe('none');
+  });
+
+  it('prompts "fly through to start" in the badge before the race is running', () => {
+    updateRaceHud(snap({ running: false, gateCount: 4 }), 43_000_000, { guidanceOn: true });
+    expect(progressEl.innerHTML.toLowerCase()).toContain('fly through');
+  });
+});
+
+describe('updateRaceHud — P1 off-screen next-gate chevron', () => {
+  it('SHOWS the chevron when the next gate is off-screen', () => {
+    updateRaceHud(snap({ running: true }), 44_000_000, {
+      guidanceOn: true,
+      chevron: { onScreen: false, edgeX: 0.94, edgeY: 0.5, angleRad: 0 },
+    });
+    expect(chevronEl.style.display).not.toBe('none');
+  });
+
+  it('HIDES the chevron when the next gate is on-screen', () => {
+    chevronEl.style.display = ''; // pretend visible
+    updateRaceHud(snap({ running: true }), 45_000_000, {
+      guidanceOn: true,
+      chevron: { onScreen: true, edgeX: 0.5, edgeY: 0.5, angleRad: 0 },
+    });
+    expect(chevronEl.style.display).toBe('none');
+  });
+
+  it('HIDES the chevron when no chevron projection is supplied', () => {
+    chevronEl.style.display = '';
+    updateRaceHud(snap({ running: true }), 46_000_000, { guidanceOn: true });
+    expect(chevronEl.style.display).toBe('none');
+  });
+
+  it('HIDES the chevron when guidance is off even if off-screen data is present', () => {
+    chevronEl.style.display = '';
+    updateRaceHud(snap({ running: true }), 47_000_000, {
+      guidanceOn: false,
+      chevron: { onScreen: false, edgeX: 0.94, edgeY: 0.5, angleRad: 0 },
+    });
+    expect(chevronEl.style.display).toBe('none');
+  });
+
+  it('rotates the chevron to the supplied angle when shown', () => {
+    updateRaceHud(snap({ running: true }), 48_000_000, {
+      guidanceOn: true,
+      chevron: { onScreen: false, edgeX: 0.5, edgeY: 0.06, angleRad: -Math.PI / 2 },
+    });
+    expect(chevronEl.style.transform).toContain('rotate(');
+    expect(chevronEl.style.transform).toContain('-1.57'); // ~ -pi/2 rad
   });
 });

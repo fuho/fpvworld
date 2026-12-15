@@ -32,6 +32,39 @@ export const SHORE_RADIUS_M = 290;
 const MAP_SIZE_PX = 150;
 const VIEW_HALF_EXTENT_M = 320;
 
+// Cache the editor heightfield and roads once per venue. Radar movement
+// costs one blit even on a map with thousands of road samples.
+let radarMap = null;
+export function setRadarTerrain(terrain, plan) {
+  radarMap = null;
+  if (!terrain) return;
+  const { width_m, height_m, cols, rows, heights, water_level_m } = terrain;
+  const bitmap = document.createElement('canvas');
+  bitmap.width = Math.min(cols, 512);
+  bitmap.height = Math.min(rows, 512);
+  const ctx = bitmap.getContext('2d');
+  const pixels = ctx.createImageData(bitmap.width, bitmap.height);
+  for (let y = 0; y < bitmap.height; y++) {
+    const row = rows - 1 - Math.round(y * (rows - 1) / (bitmap.height - 1));
+    for (let x = 0; x < bitmap.width; x++) {
+      const col = Math.round(x * (cols - 1) / (bitmap.width - 1));
+      const h = heights[row * cols + col];
+      pixels.data.set(h < water_level_m ? [30, 107, 163, 225] : [50, 91, 62, 180], (y * bitmap.width + x) * 4);
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  ctx.translate(bitmap.width / 2, bitmap.height / 2);
+  ctx.scale(bitmap.width / width_m, -bitmap.height / height_m);
+  ctx.strokeStyle = '#b9b697';
+  for (const road of plan?.roads ?? []) {
+    ctx.beginPath();
+    ctx.lineWidth = road.width;
+    for (const run of road.dryRuns) for (const [x, y] of run) ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+  radarMap = { bitmap, width_m, height_m };
+}
+
 // Palette — matches the green-on-dark OSD idiom used by the other HUD bits.
 const COLOR_BG = 'rgba(0, 10, 6, 0.55)';
 const COLOR_SEA = 'rgba(0, 80, 140, 0.30)';
@@ -241,17 +274,23 @@ export function drawMinimap(sim, activeId, gates, pad, pois, lakes = [], riverDa
   // centered on the world origin (0,0). We flood the map with sea, punch the
   // island disc back out, then stroke the shoreline.
   const origin = project(0, 0);
-  ctx.fillStyle = COLOR_SEA;
-  ctx.fillRect(0, 0, MAP_SIZE_PX, MAP_SIZE_PX);
-  ctx.beginPath();
-  ctx.arc(origin.x, origin.y, SHORE_RADIUS_M * scale, 0, Math.PI * 2);
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fill();
-  ctx.restore();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = COLOR_SHORE;
-  ctx.stroke();
+  if (radarMap) {
+    const { bitmap, width_m, height_m } = radarMap;
+    ctx.drawImage(bitmap, origin.x - width_m * scale / 2, origin.y - height_m * scale / 2,
+      width_m * scale, height_m * scale);
+  } else {
+    ctx.fillStyle = COLOR_SEA;
+    ctx.fillRect(0, 0, MAP_SIZE_PX, MAP_SIZE_PX);
+    ctx.beginPath();
+    ctx.arc(origin.x, origin.y, SHORE_RADIUS_M * scale, 0, Math.PI * 2);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fill();
+    ctx.restore();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = COLOR_SHORE;
+    ctx.stroke();
+  }
 
   // Inland lakes: filled disks in water palette, distinct from sea.
   if (Array.isArray(lakes)) {

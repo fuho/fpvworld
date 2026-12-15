@@ -23,6 +23,12 @@ import {
   loadScale, loadPalette,
   setScale, setPalette,
 } from './a11y.js';
+import {
+  LS_KEY_GATE_COLLISION,
+  GATE_COLLISION_OPTIONS,
+  loadGateCollisionMode,
+  saveGateCollisionMode,
+} from './gate-collision-mode.js';
 
 // The app's persisted-preference keys. Mirrors the constants defined in their
 // owning modules (kept in sync deliberately — see each `owner` note). `prefix`
@@ -64,6 +70,9 @@ export const SETTINGS_SCHEMA = [
   { id: 'renderQualityPreset', kind: 'exact', key: 'fpvsim.renderQualityPreset', label: 'Render quality preset (Low/Med/High)', owner: 'render-quality.js', safe: true },
   { id: 'autoQuality',        kind: 'exact', key: 'fpvsim.autoQuality',       label: 'Auto-quality (FPS-driven preset switching)', owner: 'render-quality.js', safe: true },
   { id: 'renderQualityLock',  kind: 'exact', key: 'fpvsim.renderQualityLock', label: 'Render quality user lock (disables auto-quality)', owner: 'render-quality.js', safe: true },
+  // --- Gameplay --------------------------------------------------------------
+  { id: 'crashesEnabled', kind: 'exact', key: 'fpvsim.crashesEnabled', label: 'Crashes enabled (off = no-crash mode)', owner: 'crash-mode.js', safe: true },
+  { id: 'gateCollisionMode', kind: 'exact', key: LS_KEY_GATE_COLLISION, label: 'Gate frame collision mode (Auto/Virtual/Physical)', owner: 'gate-collision-mode.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.
@@ -230,24 +239,26 @@ const PANEL_STYLE = {
   width: '320px',
   maxHeight: 'calc(100vh - 120px)',
   overflowY: 'auto',
-  padding: '12px 14px',
-  background: 'rgba(20, 20, 40, 0.94)',
-  border: '1px solid #2a2a4a',
-  borderRadius: '6px',
-  font: '12px monospace',
-  color: '#cfe3ff',
+  padding: '14px 16px',
+  background: 'rgba(16, 20, 28, 0.94)',
+  backdropFilter: 'blur(10px)',
+  border: '1px solid rgba(148, 163, 184, 0.20)',
+  borderRadius: '10px',
+  boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
+  font: '12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+  color: '#e2e8f0',
   zIndex: 31,
   pointerEvents: 'auto',
 };
 
 function styleButton(b) {
   Object.assign(b.style, {
-    background: '#22224a',
-    color: '#cfe3ff',
-    border: '1px solid #3a3a6a',
-    borderRadius: '4px',
+    background: 'rgba(28, 35, 48, 0.92)',
+    color: '#e2e8f0',
+    border: '1px solid rgba(148, 163, 184, 0.22)',
+    borderRadius: '6px',
     margin: '2px',
-    padding: '4px 10px',
+    padding: '5px 11px',
     cursor: 'pointer',
     font: 'inherit',
   });
@@ -290,14 +301,14 @@ function renderList(listEl) {
 function sectionHeading(text) {
   const h = document.createElement('div');
   Object.assign(h.style, {
-    color: '#ffaa00',
+    color: '#e6b566',
     fontSize: '10px',
-    fontWeight: 'bold',
-    letterSpacing: '1px',
+    fontWeight: '600',
+    letterSpacing: '0.08em',
     marginTop: '10px',
-    marginBottom: '4px',
-    paddingBottom: '2px',
-    borderBottom: '1px solid #2a2a5a',
+    marginBottom: '5px',
+    paddingBottom: '3px',
+    borderBottom: '1px solid rgba(148, 163, 184, 0.16)',
   });
   h.textContent = text;
   return h;
@@ -327,7 +338,7 @@ function buildA11ySection() {
   scaleSlider.max = String(SCALE_MAX);
   scaleSlider.step = '0.05';
   scaleSlider.value = String(loadScale());
-  scaleSlider.style.cssText = 'flex:1;accent-color:#00ff88;cursor:pointer;';
+  scaleSlider.style.cssText = 'flex:1;accent-color:#5eead4;cursor:pointer;';
   scaleVal.textContent = parseFloat(scaleSlider.value).toFixed(2);
 
   scaleSlider.addEventListener('input', () => {
@@ -350,7 +361,7 @@ function buildA11ySection() {
 
   const paletteSelect = document.createElement('select');
   paletteSelect.id = 'settings-a11y-palette';
-  paletteSelect.style.cssText = 'background:#1a1a30;color:#cfe3ff;border:1px solid #3a3a6a;border-radius:3px;padding:2px 4px;font:inherit;cursor:pointer;';
+  paletteSelect.style.cssText = 'background:rgba(28,35,48,0.92);color:#e2e8f0;border:1px solid rgba(148,163,184,0.22);border-radius:5px;padding:3px 6px;font:inherit;cursor:pointer;';
   for (const opt of PALETTE_OPTIONS) {
     const o = document.createElement('option');
     o.value = opt.value;
@@ -365,8 +376,39 @@ function buildA11ySection() {
   paletteRow.appendChild(paletteLabel);
   paletteRow.appendChild(paletteSelect);
 
+  // --- Gate collision mode select (Auto / Virtual / Physical) ---
+  const gateRow = document.createElement('div');
+  Object.assign(gateRow.style, { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0' });
+
+  const gateLabel = document.createElement('label');
+  gateLabel.style.flex = '1';
+  gateLabel.textContent = 'Gate frames';
+  gateLabel.htmlFor = 'settings-gate-collision';
+
+  const gateSelect = document.createElement('select');
+  gateSelect.id = 'settings-gate-collision';
+  gateSelect.style.cssText = 'background:rgba(28,35,48,0.92);color:#e2e8f0;border:1px solid rgba(148,163,184,0.22);border-radius:5px;padding:3px 6px;font:inherit;cursor:pointer;max-width:190px;';
+  const curGateMode = loadGateCollisionMode();
+  for (const opt of GATE_COLLISION_OPTIONS) {
+    const o = document.createElement('option');
+    o.value = opt.id;
+    o.textContent = opt.label;
+    if (opt.id === curGateMode) o.selected = true;
+    gateSelect.appendChild(o);
+  }
+  gateSelect.addEventListener('change', () => {
+    saveGateCollisionMode(gateSelect.value);
+    if (typeof window !== 'undefined' && typeof window.fpvOnGateCollisionModeChange === 'function') {
+      window.fpvOnGateCollisionModeChange();
+    }
+  });
+
+  gateRow.appendChild(gateLabel);
+  gateRow.appendChild(gateSelect);
+
   wrap.appendChild(scaleRow);
   wrap.appendChild(paletteRow);
+  wrap.appendChild(gateRow);
   return wrap;
 }
 

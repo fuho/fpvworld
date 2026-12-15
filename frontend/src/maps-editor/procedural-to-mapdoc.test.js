@@ -13,7 +13,10 @@ import {
   loadBuiltInWorld,
   BUILT_IN_WORLDS,
 } from './procedural-to-mapdoc.js';
-import { toJSON, fromJSON, ZONE } from './map-doc.js';
+import { BUNDLED_CHALLENGES } from '../bundled-challenges/index.js';
+import { mapDocToGates } from './send-to-race.js';
+import { venueTerrain } from '../venue.js';
+import { toTerrainSpec, toJSON, fromJSON, ZONE } from './map-doc.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -111,9 +114,20 @@ describe('convertBando', () => {
     expect(doc.zones.length).toBe(201 * 201);
   });
 
-  it('has flat terrain (all heights zero)', () => {
-    const doc = convertBando();
-    expect(doc.heights.every(h => h === 0)).toBe(true);
+  it('keeps the live terrain and scored gates through save and reload', () => {
+    const doc = fromJSON(toJSON(convertBando()));
+    expect(doc.water_level_m).toBe(-4);
+    expect(doc.heights.some(h => h > 10)).toBe(true);
+    const gates = mapDocToGates(doc);
+    const expected = BUNDLED_CHALLENGES.find(c => c.scene === 'bando').course.gates;
+    expect(gates).toHaveLength(11);
+    for (const [i, g] of gates.entries()) {
+      expect(g.center).toEqual(expected[i].center);
+      expect(g.type).toBe(expected[i].type);
+      expect(g.radius_m).toBe(expected[i].radius_m);
+      expect(g.yaw_rad).toBeCloseTo(expected[i].yaw_rad);
+      expect(g.roll_rad ?? 0).toBeCloseTo(expected[i].roll_rad ?? 0);
+    }
   });
 
   it('has a non-empty objects array', () => {
@@ -127,14 +141,6 @@ describe('convertBando', () => {
     expect(shell).toBeDefined();
     expect(shell.x).toBe(0);
     expect(shell.y).toBe(0);
-  });
-
-  it('contains hoop gates (lifted above floor)', () => {
-    const doc = convertBando();
-    const hoops = doc.objects.filter(o => o.generator === 'hoop_gate');
-    expect(hoops.length).toBeGreaterThanOrEqual(2);
-    // They should be lifted off the floor
-    expect(hoops.every(h => h.z > 0)).toBe(true);
   });
 
   it('contains containers (including one stacked at z≈2.59)', () => {
@@ -186,25 +192,29 @@ describe('convertCanyon', () => {
     expect(doc.rows).toBe(151);
   });
 
-  it('has flat terrain (all heights zero)', () => {
-    const doc = convertCanyon();
-    expect(doc.heights.every(h => h === 0)).toBe(true);
+  it('keeps the live terrain and scored gates through save and reload', () => {
+    const doc = fromJSON(toJSON(convertCanyon()));
+    expect(doc.water_level_m).toBe(-4);
+    expect(doc.heights.some(h => h > 10)).toBe(true);
+    const gates = mapDocToGates(doc);
+    const expected = BUNDLED_CHALLENGES.find(c => c.scene === 'canyon').course.gates;
+    expect(gates).toHaveLength(11);
+    for (const [i, g] of gates.entries()) {
+      expect(g.center).toEqual(expected[i].center);
+      expect(g.type).toBe(expected[i].type);
+      expect(g.radius_m).toBe(expected[i].radius_m);
+      expect(g.yaw_rad).toBeCloseTo(expected[i].yaw_rad);
+      expect(g.roll_rad ?? 0).toBeCloseTo(expected[i].roll_rad ?? 0);
+    }
   });
 
-  it('has 6 gates (3 hoops + 3 squares)', () => {
+  it('keeps the canyon floor beneath the same world coordinates in Test Fly', () => {
     const doc = convertCanyon();
-    const hoops   = doc.objects.filter(o => o.generator === 'hoop_gate');
-    const squares = doc.objects.filter(o => o.generator === 'square_gate');
-    expect(hoops.length).toBe(3);
-    expect(squares.length).toBe(3);
-  });
-
-  it('gates are lifted (z=3)', () => {
-    const doc = convertCanyon();
-    const allGates = doc.objects.filter(o =>
-      o.generator === 'hoop_gate' || o.generator === 'square_gate',
-    );
-    expect(allGates.every(g => g.z === 3)).toBe(true);
+    const src = venueTerrain('canyon');
+    const spec = toTerrainSpec(doc);
+    expect(new Float32Array(spec.heights)).toEqual(new Float32Array(src.heights));
+    const i = 25 * doc.cols + 80;
+    expect(doc.heights[i]).toBeCloseTo(src.heights[(doc.rows - 26) * doc.cols + 80]);
   });
 
   it('has flag pylons marking corridor edges (12 per side = 24 total)', () => {
@@ -213,12 +223,11 @@ describe('convertCanyon', () => {
     expect(pylons.length).toBe(24);
   });
 
-  it('has a dive tube at origin', () => {
+  it('keeps the dive tube away from spawn', () => {
     const doc = convertCanyon();
     const tube = doc.objects.find(o => o.generator === 'dive_tube');
     expect(tube).toBeDefined();
-    expect(tube.x).toBe(0);
-    expect(tube.y).toBe(0);
+    expect(tube.y).toBe(-35);
   });
 
   it('has trees (golden-ratio grove scatter)', () => {
@@ -265,9 +274,9 @@ describe('convertWorld (sim=null)', () => {
   it('marks inland lake zones as WATER', () => {
     const doc = convertWorld(null);
     // SW lake: physics (-96, -108) maps to a col/row in the 512×512 doc.
-    // col = round((−96 + 256) / 2) = round(160/2) = 80; row = round((−108+256)/2) = 74
+    // col = round((−96 + 256) / 2) = round(160/2) = 80; row = round((108+256)/2) = 182
     const centerCol = Math.round((-96 + 256) / 2);
-    const centerRow = Math.round((-108 + 256) / 2);
+    const centerRow = Math.round((108 + 256) / 2);
     // The exact centre point should be WATER
     expect(doc.zones[centerRow * doc.cols + centerCol]).toBe(ZONE.WATER);
   });
@@ -311,8 +320,8 @@ describe('convertWorld (with fake sim)', () => {
     // Should have non-zero heights
     const allZero = doc.heights.every(h => h === 0);
     expect(allZero).toBe(false);
-    // First height (row=0, col=0) should be 0; last (row=256, col=256) > 0
-    expect(doc.heights[0]).toBeCloseTo(0, 3);
+    expect(doc.heights[0]).toBeCloseTo(2.56, 3);
+    expect(toTerrainSpec(doc).heights[0]).toBeCloseTo(0, 3);
     expect(doc.heights[doc.heights.length - 1]).toBeGreaterThan(0);
   });
 

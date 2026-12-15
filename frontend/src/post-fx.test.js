@@ -119,5 +119,52 @@ describe('PostFx — toggles and state', () => {
   });
 });
 
+describe('PostFx — NaN guards into uniforms', () => {
+  it('setFocusDistance(NaN) does not store NaN', () => {
+    const fx = new PostFx(makeStubRenderer());
+    fx.setFocusDistance(NaN);
+    // A NaN focus distance feeds straight into the DoF `focusDepth` uniform,
+    // poisoning the shader (every pixel CoC becomes NaN → black/garbage frame).
+    expect(Number.isNaN(fx._focusMetres)).toBe(false);
+    expect(fx._focusMetres).toBeGreaterThan(0);
+  });
+
+  it('setMotionBlur(NaN) does not store NaN', () => {
+    const fx = new PostFx(makeStubRenderer());
+    fx.setMotionBlur(NaN);
+    // NaN amount feeds the motion-blur `amount` uniform → mix() returns NaN,
+    // permanently poisoning the temporal accumulator (rtB) for all future frames.
+    expect(Number.isNaN(fx._mbAmount)).toBe(false);
+    expect(fx._mbAmount).toBeGreaterThanOrEqual(0);
+    expect(fx._mbAmount).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('PostFx — GPU resource lifecycle', () => {
+  // In three r0.170, WebGLRenderTarget.dispose() does NOT dispose an attached
+  // DepthTexture, so it must be disposed explicitly or the GPU texture leaks
+  // on every resize and on teardown.
+  it('resize disposes the old scene depth texture', () => {
+    const fx = new PostFx(makeStubRenderer());
+    // Allocate the targets at an initial size (resize forces creation).
+    fx.resize(800, 600);
+    const oldDepth = fx._rtScene.depthTexture;
+    expect(oldDepth).toBeTruthy();
+    const spy = vi.spyOn(oldDepth, 'dispose');
+    // Resize to a new size — old scene RT (and its depth texture) is replaced.
+    fx.resize(1280, 720);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('dispose() disposes the scene depth texture', () => {
+    const fx = new PostFx(makeStubRenderer());
+    fx.resize(800, 600);
+    const depth = fx._rtScene.depthTexture;
+    const spy = vi.spyOn(depth, 'dispose');
+    fx.dispose();
+    expect(spy).toHaveBeenCalled();
+  });
+});
+
 // buildRenderQualityPanel creates DOM elements and cannot run in the node
 // environment (no document). Its integration is verified manually. No tests here.

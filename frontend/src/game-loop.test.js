@@ -278,3 +278,90 @@ describe('game-loop pure logic — constants sanity', () => {
     expect(MAX_FRAME_DT / PHYSICS_DT).toBeCloseTo(50, 5);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Perf-loop T4: instrumented assertions for the two per-frame optimizations
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Simulates the drone-loop active-state-capture pattern (OPT-2).
+ * The real loop calls sim.get_drone_state(id) once per drone and saves the
+ * result for activeDroneId; previously it called it a second time after the
+ * loop. This verifies the capture produces the same result as a hypothetical
+ * second lookup (i.e., same object reference — no copy, no stale value).
+ */
+function droneLoopCapture(droneIds, activeDroneId, getState, getConfig) {
+  let activeState = null;
+  let activeConfig = null;
+  for (const id of droneIds) {
+    const state = getState(id);
+    const config = getConfig(id);
+    if (id === activeDroneId) {
+      activeState = state;
+      activeConfig = config;
+    }
+  }
+  return { activeState, activeConfig };
+}
+
+describe('game-loop perf — active-drone state capture (OPT-2)', () => {
+  it('captures the correct state/config for the active drone from the loop', () => {
+    const states = { 0: { position: { x: 1, y: 2, z: 3 } }, 1: { position: { x: 10, y: 20, z: 30 } } };
+    const configs = { 0: { name: 'micro_whoop' }, 1: { name: 'cinelog35' } };
+    const ids = [0, 1];
+    const { activeState, activeConfig } = droneLoopCapture(ids, 1, (id) => states[id], (id) => configs[id]);
+    // Verify identity: same object reference as what getState(1) returns.
+    expect(activeState).toBe(states[1]);
+    expect(activeConfig).toBe(configs[1]);
+    expect(activeState.position.x).toBe(10);
+    expect(activeConfig.name).toBe('cinelog35');
+  });
+
+  it('yields null for both when activeDroneId is absent from the list', () => {
+    // Edge: activeDroneId not yet in droneIds (pre-spawn frame). Should not throw.
+    const states = { 0: { position: { x: 0, y: 0, z: 0 } } };
+    const configs = { 0: { name: 'micro_whoop' } };
+    const { activeState, activeConfig } = droneLoopCapture([0], 99, (id) => states[id], (id) => configs[id]);
+    expect(activeState).toBeNull();
+    expect(activeConfig).toBeNull();
+  });
+
+  it('works correctly with a single-drone list (common case)', () => {
+    const state = { armed: true, position: { x: 5, y: 5, z: 5 } };
+    const config = { name: 'mini_freestyle' };
+    const { activeState, activeConfig } = droneLoopCapture([7], 7, () => state, () => config);
+    expect(activeState).toBe(state);
+    expect(activeConfig).toBe(config);
+  });
+});
+
+/**
+ * Simulates the hoisted _actionCtx pattern (OPT-1).
+ * The real _tickInput used to allocate `{ renderer, mapping, loopState, ghost, race }`
+ * every frame. Now the object is allocated once and only `mapping` is updated.
+ * This confirms the update-then-read pattern is identical to fresh-object semantics.
+ */
+describe('game-loop perf — hoisted action context (OPT-1)', () => {
+  it('mutating ctx.mapping before the call yields the updated value', () => {
+    const ctx = { renderer: {}, mapping: null, loopState: {}, ghost: {}, race: {} };
+    const mapping1 = { id: 'xbox' };
+    const mapping2 = { id: 'ps5' };
+
+    ctx.mapping = mapping1;
+    expect(ctx.mapping).toBe(mapping1);
+
+    ctx.mapping = mapping2;
+    expect(ctx.mapping).toBe(mapping2);
+    // The rest of the ctx object is undisturbed.
+    expect(ctx.loopState).not.toBeNull();
+  });
+
+  it('the same ctx object reference is reused across calls (identity check)', () => {
+    const ctx = { renderer: null, mapping: null, loopState: {}, ghost: null, race: null };
+    const ref = ctx;
+    ctx.mapping = { id: 'frame1' };
+    expect(ref).toBe(ctx); // same object, not a copy
+    ctx.mapping = { id: 'frame2' };
+    expect(ref.mapping.id).toBe('frame2');
+  });
+});

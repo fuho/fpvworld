@@ -29,13 +29,15 @@ export function normalizeCameraConfig(camera) {
  * @param {object|undefined} camera - drone config camera section
  * @param {number} vw - viewport width in pixels
  * @param {number} vh - viewport height in pixels
+ * @param {number} [clearance] - distance from the lens to the nearest contact face in metres
  * @returns {THREE.PerspectiveCamera}
  */
-export function makeFpvCamera(camera, vw, vh) {
+export function makeFpvCamera(camera, vw, vh, clearance) {
   const cam = new THREE.PerspectiveCamera(60, 1, 0.003, 1200);
   const { fovDeg, format } = normalizeCameraConfig(camera);
   cam.userData.fovDeg = fovDeg;
   cam.userData.format = format;
+  if (clearance > 0) cam.userData.lensClearance = clearance;
   applyFpvProjection(cam, vw, vh);
   return cam;
 }
@@ -56,6 +58,11 @@ export function applyFpvProjection(cam, w, h) {
   const aspect = formatAspect(cam.userData.format) ?? w / h;
   const d = THREE.MathUtils.degToRad(Math.min(cam.userData.fovDeg, 178));
   const v = 2 * Math.atan(Math.tan(d / 2) / Math.sqrt(1 + aspect * aspect));
+  // The distance from the eye to a corner is near / cos(diagonalFov/2).
+  // Bound that distance, with slack for solver tolerances, on mounted cameras.
+  // Re-evaluate on projection edits as pilots can change FOV in flight.
+  const clearance = cam.userData.lensClearance;
+  if (clearance) cam.near = Math.min(0.003, 0.8 * clearance * Math.cos(d / 2));
   cam.aspect = aspect;
   cam.fov = THREE.MathUtils.radToDeg(v);
   cam.updateProjectionMatrix();

@@ -3,15 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FPV Audio Lab</title>
+  <link rel="icon" href="/fpv.svg">
+  <title>FPV Audio Lab — VST Plugin Rack</title>
   <style>
     :root {
-      --bg: #0d0f12;
-      --panel: #14171c;
-      --panel2: #1a1e25;
-      --border: #2a2f38;
-      --text: #c9d1d9;
-      --dim: #6e7681;
+      --bg: #0b0e12;
+      --panel: #131820;
+      --panel2: #19202a;
+      --border: #283240;
+      --text: #d6e0ea;
+      --dim: #92a2b4;
       --accent: #19f0a5;
       --accent2: #f0a519;
       --warn: #f05919;
@@ -21,14 +22,13 @@
     body {
       background: var(--bg); color: var(--text);
       font-family: 'SF Mono', 'Menlo', monospace; font-size: 13px;
-      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+      min-height: 100vh; display: flex; flex-direction: column; overflow: auto;
     }
     header {
-      display: flex; align-items: center; gap: 12px;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
       padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
     }
     header h1 { font-size: 14px; color: var(--accent); letter-spacing: 1px; }
-    header .spacer { flex: 1; }
     header a { color: var(--dim); text-decoration: none; }
     header a:hover { color: var(--text); }
     button, select, input[type="text"] {
@@ -36,77 +36,147 @@
       border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer;
     }
     button:hover { border-color: var(--accent); }
-    button.active { background: var(--accent); color: #07140f; border-color: var(--accent); }
+    button.active { background: var(--accent); color: #07140f; border-color: var(--accent); font-weight: 600; }
     button.armed { background: var(--warn); color: #140a07; border-color: var(--warn); }
-    #midi-status { color: var(--dim); }
+    button:disabled { opacity: 0.48; cursor: default; }
+    #midi-status { color: var(--dim); white-space: nowrap; overflow: hidden; max-width: 150px; text-overflow: ellipsis; }
     #midi-status.connected { color: var(--accent); }
+    #log-info { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1 1 160px; }
 
-    main { flex: 1; display: grid; grid-template-columns: 1fr 340px; gap: 10px; padding: 10px; min-height: 0; }
-    .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    /* VST-style plugin rack selector bar */
+    #rack-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+      padding: 8px 14px; background: #0f141b; border-bottom: 1px solid var(--border);
+    }
+    .rack-tab {
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px;
+      border-radius: 5px; background: var(--panel); border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .rack-tab.active { border-color: var(--accent); background: rgba(25, 240, 165, 0.14); color: var(--accent); }
+    .rack-badge {
+      font-size: 9px; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.5px;
+      background: rgba(255,255,255,0.06); color: var(--dim);
+    }
+    .rack-tab.active .rack-badge { background: rgba(25, 240, 165, 0.22); color: var(--accent); }
+    #plugin-meta { margin-left: auto; font-size: 11px; color: var(--dim); }
+    #vu-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
+    #vu-track { display: inline-block; width: 92px; height: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; vertical-align: middle; }
+    #vu-fill { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #19f0a5 0%, #ffd166 78%, #f05919 100%); transition: width 0.04s linear; }
+    #vu-db { min-width: 7ch; text-align: right; color: var(--text); }
+
+    main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 10px; padding: 10px; }
+    .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     section {
       background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
       padding: 10px; display: flex; flex-direction: column; gap: 8px;
     }
     section h2 {
       font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1.5px;
-      display: flex; align-items: center; gap: 8px;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
     }
-    section h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+    section h2 .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
-    #timeline-canvas { width: 100%; height: 150px; background: var(--bg); border-radius: 4px; cursor: crosshair; }
-    #transport { display: flex; align-items: center; gap: 10px; }
+    #timeline-canvas { width: 100%; height: 118px; background: var(--bg); border-radius: 4px; cursor: crosshair; }
+    #transport { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
     #time-readout { color: var(--accent); min-width: 130px; }
-    #speed { width: 120px; }
-    #log-info { color: var(--dim); }
+    #speed { width: 110px; }
+    #rpm-readout { font-size: 11px; color: var(--dim); }
 
-    #knob-grid, #pad-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+    /* Wind test-drive strip (visible when Wind Synth / Bank C is selected) */
+    #wind-drive-bar {
+      display: none; flex-direction: column; gap: 8px;
+      background: #10161f; border: 1px solid rgba(25, 240, 165, 0.28); border-radius: 6px; padding: 9px 10px;
+    }
+    #wind-drive-bar.visible { display: flex; }
+    .wind-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .wind-slider-box { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--dim); }
+    .wind-slider-box .w-head { display: flex; justify-content: space-between; color: var(--text); }
+    .wind-slider-box input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    /* VST rotary knob grid */
+    #knob-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+    #knob-grid.wind-layout { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .knob-cell {
       background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
-      padding: 8px 8px 6px; display: flex; flex-direction: column; gap: 5px; position: relative;
+      padding: 8px 7px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      min-width: 0; position: relative;
     }
+    .knob-cell:hover { border-color: #3a4a5e; }
     .knob-cell.pickup { border-color: var(--accent2); }
-    .knob-cell .k-label { font-size: 10px; color: var(--dim); height: 24px; }
-    .knob-cell .k-value { font-size: 13px; color: var(--text); }
-    .knob-cell .k-bar { height: 5px; background: var(--bg); border-radius: 3px; overflow: hidden; }
-    .knob-cell .k-bar > div { height: 100%; background: var(--accent); width: 0%; }
-    .knob-cell .k-cc { font-size: 9px; color: var(--dim); display: flex; justify-content: space-between; }
-    .knob-cell .k-learn { cursor: pointer; }
+    .knob-cell .k-group { font-size: 8px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.8px; align-self: flex-start; }
+    .knob-cell .k-label { font-size: 10px; color: var(--dim); text-align: center; min-height: 24px; line-height: 1.2; }
+    .knob-cell .k-dial { width: 42px; height: 42px; display: block; cursor: ns-resize; }
+    .knob-cell .k-value { font-size: 12px; color: var(--text); font-weight: 600; }
+    .k-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .knob-cell .k-cc { width: 100%; font-size: 9px; color: var(--dim); display: flex; justify-content: space-between; align-items: center; }
+    .knob-cell .k-learn { cursor: pointer; padding: 2px; }
     .knob-cell .k-learn:hover, .knob-cell.learning .k-learn { color: var(--warn); }
+
+    #pad-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 8px; }
     .pad-cell {
       background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
-      padding: 10px 6px; text-align: center; font-size: 10px; color: var(--dim);
-      transition: background 0.08s;
+      padding: 9px 6px; text-align: center; font-size: 10px; color: var(--dim);
+      transition: background 0.08s; cursor: pointer;
     }
+    .pad-cell:hover { border-color: var(--accent); }
     .pad-cell.hit { background: var(--accent); color: #07140f; }
     .pad-cell .p-note { font-size: 9px; margin-top: 4px; }
-    .pad-cell .p-learn { cursor: pointer; }
+    .pad-cell .p-learn { cursor: pointer; padding: 2px; }
     .pad-cell .p-learn:hover, .pad-cell.learning .p-learn { color: var(--warn); }
 
-    #analyzer-canvas { width: 100%; height: 240px; background: var(--bg); border-radius: 4px; }
-    #scope-canvas { width: 100%; height: 70px; background: var(--bg); border-radius: 4px; }
+    #analyzer-canvas { width: 100%; height: 185px; background: var(--bg); border-radius: 4px; }
+    #scope-canvas { width: 100%; height: 54px; background: var(--bg); border-radius: 4px; }
 
-    .preset-row { display: flex; gap: 6px; }
-    #preset-name { flex: 1; min-width: 0; }
+    #bands { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    #bands > div { font-size: 11px; color: var(--dim); }
+    #bands .meter { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+    .meter i { flex: 1; background: var(--bg); border-radius: 2px; overflow: hidden; }
+    .meter b { display: block; height: 6px; background: currentColor; width: 0; }
+    .meter span { min-width: 4ch; text-align: right; }
+    .synth { color: var(--accent); }
+    .field { color: var(--accent2); }
+
+    .preset-row, .profiles-row, .mix-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mix-row button, .profiles-row button, #btn-ref-toggle { font-size: 12px; }
+    .mix-row .push { margin-left: auto; }
+    #preset-name, #profile-select, #recording { flex: 1; min-width: 0; }
     #preset-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 110px; }
     .preset-item { display: flex; gap: 6px; align-items: center; }
     .preset-item .p-name { flex: 1; color: var(--text); cursor: pointer; }
     .preset-item .p-name:hover { color: var(--accent); }
     .preset-item .p-del { color: var(--dim); cursor: pointer; }
     .preset-item .p-del:hover { color: var(--warn); }
+    #mix-state, #ref-info, #level-info { color: var(--dim); font-size: 11px; line-height: 1.5; }
+    #mix-state.dirty, #ref-source { color: var(--accent2); }
+    #ref-source { font-size: 11px; }
+    #pair-clip { color: var(--accent); font-size: 11px; }
+    #btn-ref-toggle.active { background: var(--accent2); border-color: var(--accent2); color: #161006; }
+    #profiles-section { display: none; }
+    #midi-monitor { color: var(--dim); font-size: 11px; min-height: 14px; }
+    #hint { color: var(--dim); line-height: 1.5; font-size: 12px; }
+    #hint b { color: var(--text); font-weight: normal; }
 
     #drop-overlay {
-      position: fixed; inset: 0; background: rgba(13, 15, 18, 0.85);
+      position: fixed; inset: 0; background: rgba(11, 14, 18, 0.88);
       display: none; align-items: center; justify-content: center;
       font-size: 18px; color: var(--accent); border: 3px dashed var(--accent);
       pointer-events: none; z-index: 10;
     }
     body.dragging #drop-overlay { display: flex; }
-    #hint { color: var(--dim); line-height: 1.5; }
-    #hint b { color: var(--text); font-weight: normal; }
-    #midi-monitor { color: var(--dim); font-size: 11px; min-height: 14px; }
-    #profiles-section { display: none; }
-    .profiles-row { display: flex; gap: 6px; align-items: center; }
-    #profile-select { flex: 1; min-width: 0; }
+
+    @media (max-width: 1210px) {
+      #knob-grid, #knob-grid.wind-layout, #pad-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    @media (max-width: 950px) {
+      main { display: flex; flex-direction: column; }
+      #speed { width: 85px; }
+      .wind-sliders { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 540px) { #bands { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 480px) {
+      #knob-grid, #knob-grid.wind-layout, #pad-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
   </style>
 </head>
 <body>
@@ -115,17 +185,30 @@
     <button id="btn-audio">Audio: OFF</button>
     <select id="source-select">
       <option value="blackbox">Source: Blackbox</option>
-      <option value="demo">Source: Demo hover</option>
+      <option value="demo" selected>Demo flight</option>
+      <option value="compare" disabled>Clip comparison</option>
       <option value="profiles">Source: Profiles</option>
     </select>
     <select id="craft-select"></select>
-    <button id="btn-file">Load .bbl…</button>
-    <input type="file" id="file-input" accept=".bbl,.bfl,.txt,audio/*" style="display:none">
-    <span id="log-info">no log loaded — fly in the sim and press L, or use Demo</span>
-    <div class="spacer"></div>
-    <span id="midi-status">MIDI: …</span>
+    <button id="btn-file">Load .bbl/.bfl…</button>
+    <input type="file" id="file-input" accept=".bbl,.bfl,.txt,.json,audio/*" style="display:none">
+    <span id="log-info">Loading telemetry…</span>
+    <button id="midi-status">Connect MIDI</button>
     <a href="/">&larr; sim</a>
   </header>
+
+  <div id="rack-bar" role="tablist" aria-label="Audio Plugin Rack">
+    <button id="tab-plugin-motor" class="rack-tab active" role="tab" aria-selected="true">
+      Motor Synth <span class="rack-badge">WAM/VST</span>
+    </button>
+    <button id="tab-plugin-wind" class="rack-tab" role="tab" aria-selected="false">
+      Wind Synth <span class="rack-badge">WAM/VST</span>
+    </button>
+    <span id="plugin-meta">com.fpvsim.motor-synth · v2.0.0</span>
+    <span id="vu-wrap" title="Live output peak meter">
+      OUT <span id="vu-track"><span id="vu-fill"></span></span><span id="vu-db">-∞ dB</span>
+    </span>
+  </div>
 
   <main>
     <div class="col">
@@ -139,6 +222,44 @@
           </span>
         </h2>
         <canvas id="timeline-canvas"></canvas>
+        <div id="rpm-readout"></div>
+      </section>
+
+      <div id="wind-drive-bar" aria-label="Wind Synth Test Drive">
+        <div class="mix-row">
+          <strong style="font-size:11px;color:var(--accent);letter-spacing:1px;text-transform:uppercase">Wind Test Drive</strong>
+          <button id="btn-wind-gust">Desert Gust</button>
+          <button id="btn-wind-buffet">Mic Buffet</button>
+          <button id="btn-wind-rush">Fast Dive Rush</button>
+          <label class="push" style="font-size:11px;color:var(--dim)">
+            <input type="checkbox" id="wind-with-motors"> Layer motors
+          </label>
+        </div>
+        <div class="wind-sliders">
+          <label class="wind-slider-box">
+            <span class="w-head"><span>Airspeed</span><span id="wd-air-val">12.0 m/s</span></span>
+            <input type="range" id="wd-airspeed" min="0" max="35" step="0.5" value="12">
+          </label>
+          <label class="wind-slider-box">
+            <span class="w-head"><span>Ambient Wind</span><span id="wd-amb-val">7.5 m/s</span></span>
+            <input type="range" id="wd-ambient" min="0" max="18" step="0.25" value="7.5">
+          </label>
+          <label class="wind-slider-box">
+            <span class="w-head"><span>Propwash Dive</span><span id="wd-pw-val">0%</span></span>
+            <input type="range" id="wd-propwash" min="0" max="1" step="0.02" value="0">
+          </label>
+        </div>
+      </div>
+
+      <section>
+        <h2><span id="mix-title">Motor mix</span> <span class="right" id="mix-state" role="status"></span></h2>
+        <div class="mix-row">
+          <button id="btn-natural">Natural</button>
+          <button id="btn-previous">Previous tuning</button>
+          <button id="btn-discard" class="push">Discard</button>
+          <button id="btn-undo" disabled>Undo apply</button>
+          <button id="btn-apply" class="active">Apply to sim</button>
+        </div>
       </section>
 
       <section>
@@ -146,12 +267,17 @@
           <span class="right">
             <button id="btn-bank-a" class="active">A</button>
             <button id="btn-bank-b">B</button>
-            <button id="btn-bank-c" title="Bank C — Wind / Airflow">C</button>
+            <button id="btn-bank-c" title="Bank C — Wind / Airflow Synth">C · Wind</button>
             <button id="btn-takeover" title="When on, a knob must cross the current value before it grabs">Takeover: OFF</button>
-            <button id="btn-reset">Reset all</button>
+            <button id="btn-reset">Reset bank</button>
           </span>
         </h2>
         <div id="knob-grid"></div>
+      </section>
+
+      <section>
+        <h2>Live energy share <span class="right"><span class="synth">Synth</span> · <span class="field">Recording</span></span></h2>
+        <div id="bands"></div>
       </section>
 
       <section>
@@ -163,20 +289,44 @@
 
     <div class="col">
       <section>
-        <h2>Spectrum</h2>
+        <h2>Spectrum &amp; Scope</h2>
         <canvas id="analyzer-canvas"></canvas>
         <canvas id="scope-canvas"></canvas>
       </section>
+
       <section>
-        <h2>Reference audio
+        <h2>Compare (CC0 Field Recordings)
           <span class="right">
-            <button id="btn-ref-file">Load…</button>
-            <button id="btn-ref-toggle" disabled>Synth</button>
+            <button id="btn-ref-file">Your file…</button>
+            <button id="btn-ref-toggle" disabled>Hear recording</button>
           </span>
         </h2>
         <input type="file" id="ref-file-input" accept="audio/*" style="display:none">
-        <div id="ref-info">drop a recording (wav/mp3/…) to A/B against the synth — orange spectrum overlay</div>
+        <div class="profiles-row">
+          <select id="recording" aria-label="Field recording">
+            <optgroup label="Motor / FPV (CC0)">
+              <option value="524331">5″ quad · flybys</option>
+              <option value="677833">Tiny Hawk 2 · hover</option>
+              <option value="383904">Mini quad · revs</option>
+              <option value="854466">FPV quad · flight 3</option>
+            </optgroup>
+            <optgroup label="Wind &amp; Airflow (CC0)">
+              <option value="665641">Desert wind · gusts on mic</option>
+              <option value="653425">Strong wind · mic buffeting</option>
+              <option value="390740">Airflow · rushing wind</option>
+            </optgroup>
+          </select>
+          <button id="btn-compare">Load clip</button>
+        </div>
+        <div class="mix-row">
+          <label><input id="match" type="checkbox" checked> Match RMS</label>
+          <span id="level-info"></span>
+          <a id="ref-source" class="push" target="_blank" rel="noopener" hidden></a>
+        </div>
+        <button id="pair-clip" hidden></button>
+        <div id="ref-info" role="status">Load a CC0 motor or wind recording, or drop any audio file. Green = synth, orange = recording.</div>
       </section>
+
       <section id="profiles-section">
         <h2>Profiles</h2>
         <div class="profiles-row">
@@ -188,34 +338,34 @@
           and joystick speed-bend work exactly as with a .bbl.
         </div>
       </section>
+
       <section>
-        <h2>Presets</h2>
+        <h2>VST Patches &amp; Presets</h2>
         <div class="preset-row">
-          <input type="text" id="preset-name" placeholder="preset name">
+          <input type="text" id="preset-name" placeholder="patch name">
           <button id="btn-save-preset">Save</button>
         </div>
         <div id="preset-list"></div>
         <div class="preset-row">
-          <button id="btn-export">Export JSON</button>
-          <button id="btn-copy-code">Copy as code</button>
+          <button id="btn-export">Export Patch</button>
+          <button id="btn-import-patch">Import Patch…</button>
+          <button id="btn-copy-code">Copy code</button>
         </div>
+        <input type="file" id="patch-file-input" accept=".json" style="display:none">
       </section>
+
       <section>
         <h2>How to</h2>
         <div id="hint">
-          <b>Knobs K1–K8</b> tweak the active bank (pads 5/6 switch banks).<br>
-          <b>Pads:</b> 1 play/pause &middot; 2 restart &middot; 3/4 recall A/B &middot;
-          5/6 store A/B &middot; 7 bank &middot; 8 reset &middot; pad bank B-1 ref/synth.<br>
-          <b>Keys</b> play the drone as an instrument — note pitch = blade-pass
-          frequency, velocity = ESC effort.<br>
-          <b>Learn:</b> click the &#9678; on a knob/pad, then move the hardware control.<br>
-          Drop a <b>.bbl</b> (flight) or an <b>audio file</b> (reference) anywhere.
+          <b>Plugin Rack:</b> switch between <b>Motor Synth</b> (Banks A/B) and <b>Wind Synth</b> (Bank C) to audition and A/B both against CC0 recordings. Edits stay local drafts until <b>Apply to sim</b>.<br>
+          <b>Knobs:</b> drag slider or dial; double-click a dial to reset to factory default. Click &#9678; for MIDI learn.<br>
+          <b>Drop anywhere:</b> real Betaflight <b>.bfl/.bbl</b> logs, reference <b>audio</b>, or <b>.json</b> VST patches.
         </div>
       </section>
     </div>
   </main>
 
-  <div id="drop-overlay">drop .bbl to load flight</div>
+  <div id="drop-overlay">drop .bbl / .bfl log, audio clip, or VST .json patch</div>
   <script type="module" src="/src/audiolab/main.js"></script>
 </body>
 </html>

@@ -9,6 +9,15 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ColliderShape {
+    /// A finite cylinder whose endpoints are the centres of the flat faces.
+    Cylinder {
+        /// Set for open pipes. Zero gives a solid cylinder.
+        #[serde(default)]
+        inner_radius: f64,
+        a: [f64; 3],
+        b: [f64; 3],
+        radius: f64,
+    },
     Capsule {
         a: [f64; 3],
         b: [f64; 3],
@@ -43,7 +52,7 @@ pub struct PointHit {
 impl ColliderShape {
     fn xy_aabb(&self) -> (f64, f64, f64, f64) {
         match self {
-            ColliderShape::Capsule { a, b, radius } => (
+            ColliderShape::Cylinder { a, b, radius, .. } | ColliderShape::Capsule { a, b, radius } => (
                 a[0].min(b[0]) - radius,
                 a[1].min(b[1]) - radius,
                 a[0].max(b[0]) + radius,
@@ -76,6 +85,39 @@ impl ColliderShape {
                 }
                 let normal = if dist > 1e-9 { d / dist } else { DVec3::Z };
                 Some(PointHit { normal, depth })
+            }
+            ColliderShape::Cylinder { a, b, radius, inner_radius } => {
+                let a = DVec3::from(*a);
+                let axis = DVec3::from(*b) - a;
+                let len = axis.length();
+                if len < 1e-9 || *inner_radius < 0.0 || inner_radius >= radius {
+                    return None;
+                }
+                let dir = axis / len;
+                let t = (p - a).dot(dir);
+                let radial = p - a - dir * t;
+                let r = radial.length();
+                let inward = *inner_radius > 0.0 && inner_radius - r > r - radius;
+                let side = if inward { inner_radius - r } else { r - radius };
+                let outward = if r > 1e-9 {
+                    if inward { -radial / r } else { radial / r }
+                } else {
+                    dir.any_orthonormal_vector()
+                };
+                let cap = (-t).max(t - len);
+                let axial = if t < len * 0.5 { -dir } else { dir };
+                // Use Euclidean distance around the rim, and the nearest
+                // exit face for points already inside the solid.
+                let (dist, normal) = if side > 0.0 && cap > 0.0 {
+                    let delta = outward * side + axial * cap;
+                    let dist = delta.length();
+                    (dist, delta / dist)
+                } else if cap >= side {
+                    (cap, axial)
+                } else {
+                    (side, outward)
+                };
+                (dist < skin).then_some(PointHit { normal, depth: skin - dist })
             }
             ColliderShape::Capsule { a, b, radius } => {
                 let a = DVec3::from(*a);
@@ -203,6 +245,39 @@ mod tests {
         assert_eq!(shapes.len(), 4);
         let set = ColliderSet::new(shapes);
         assert_eq!(set.len(), 4);
+    }
+
+    #[test]
+    fn finite_cylinder_contacts_include_flat_caps_and_rounded_skin() {
+        let json = r#"[{"type":"cylinder","a":[3,1,2],"b":[7,1,2],"radius":1}]"#;
+        let set = ColliderSet::new(serde_json::from_str(json).unwrap());
+        let hit = |x, y| set.point_hit(DVec3::new(x, y, 2.0), 0.1);
+        assert!(hit(7.2, 1.0).is_none());
+        assert_eq!(hit(7.05, 1.0).unwrap().normal, DVec3::X);
+        assert_eq!(hit(3.01, 1.0).unwrap().normal, -DVec3::X);
+        assert_eq!(hit(5.0, 1.95).unwrap().normal, DVec3::Y);
+        assert!(hit(7.08, 2.08).is_none());
+        let rim = hit(7.03, 2.04).unwrap();
+        assert!((rim.depth - 0.05).abs() < 1e-10);
+        assert!((rim.normal - DVec3::new(0.6, 0.8, 0.0)).length() < 1e-10);
+        let axis = hit(5.0, 1.0).unwrap();
+        assert!(axis.normal.is_normalized() && axis.normal.dot(DVec3::X).abs() < 1e-10);
+    }
+
+    #[test]
+    fn hollow_tube_leaves_bore_open_and_pushes_towards_the_air() {
+        let pipe = ColliderShape::Cylinder {
+            a: [0.0, 0.0, 0.0], b: [0.0, 0.0, 4.0], radius: 1.6, inner_radius: 1.4,
+        };
+        let hit = |x, z| pipe.point_penetration(DVec3::new(x, 0.0, z), 0.01);
+        assert!(hit(0.0, 2.0).is_none());
+        assert!(hit(0.0, 4.005).is_none());
+        assert!(hit(1.38, 2.0).is_none());
+        assert_eq!(hit(1.42, 2.0).unwrap().normal, -DVec3::X);
+        assert_eq!(hit(1.59, 2.0).unwrap().normal, DVec3::X);
+        assert_eq!(hit(1.5, 4.005).unwrap().normal, DVec3::Z);
+        assert!(hit(1.5, 4.02).is_none());
+        assert!(hit(1.392, 4.008).is_none());
     }
 
     #[test]

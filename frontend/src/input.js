@@ -1,84 +1,106 @@
-import { ControllerMapping, createControllerPanel, showNoController } from './controller-mapping.js';
+import { ROLE_ACTIONS, ControllerMapping, createControllerPanel, showNoController } from './controller-mapping.js';
+
+import { KEY_MAP, actionForEvent, loadBindings } from './keyboard-bindings.js';
+import { toggleFullscreen } from './fullscreen.js';
+export { KEY_MAP };
 
 const keyboardState = {};
 const keyJustPressed = {};
+const dialogs = new Set();
 
-// Exported so the help overlay can list every keybinding live (it inverts this
-// same map). Two things are deliberately NOT here:
-//   - Flight axes. The continuous sticks are read inline in readInput from
-//     keyboardState — left hand on WASD (W/S throttle, A/D yaw), right hand on
-//     the arrow keys (↑/↓ pitch, ←/→ roll). They're not discrete actions, so
-//     they never flow through consumeJustPressed.
-//   - Panels. Tuning/Configurator/Autotune/Drone-manager/Sun/Weather/Blackbox-
-//     viewer/Settings/Gate-editor are menu-only (top menu bar). They keep their
-//     TX roles in ROLE_ACTIONS but no longer own a hotkey.
-// What's left is the small set of in-flight discrete toggles + drone select.
-export const KEY_MAP = {
-  'Space': 'toggleArm',
-  'KeyR': 'reset',
-  'KeyC': 'fix',                       // recharge LiPo + fit fresh props, stay put
+// Modal windows own keystrokes until dismissed. Keep the stick throttle in
+// flight, but never let a held key keep changing it behind a dialog.
+export function setFlightDialog(element, open) {
+  if (!element) return;
+  if (open) {
+    clearKeyboardState();
+    dialogs.add(element);
+  } else {
+    dialogs.delete(element);
+  }
+}
 
-  'KeyV': 'switchCamera',
-  'KeyM': 'toggleMasterMute',           // complete mute/unmute of ALL audio
-  'KeyF': 'toggleFullscreen',
-  'KeyN': 'cycleFlightMode',
-  'KeyB': 'toggleAirmode',
-  'KeyG': 'toggleGodMode',
-  'KeyU': 'toggleTurtleMode',
-  'KeyL': 'downloadBlackbox',
-  'KeyP': 'togglePause',
-  'KeyY': 'cyclePrediction',
-  'KeyH': 'toggleHud',
-  'KeyX': 'cycleFpvFilter',
-  'KeyJ': 'cycleTune',
-  'KeyT': 'toggleStepResponseView',  // step-response / tracking analysis (telem)
-  'Slash': 'toggleSpectralView',     // FFT / PSD spectral analysis (telem; was K — deconflicted)
-  // --- Sprint features. In-flight toggles stay on keys (panels went menu-only);
-  // all are also TX-mappable via ROLE_ACTIONS. ---
-  'KeyZ': 'toggleOsd',                // FPV goggles OSD overlay
-  'KeyI': 'toggleMinimap',            // corner radar / minimap
-  // Per-bus audio (motor / environment / wind) is set in the Audio Mixer now;
-  // the keyboard keeps only the master "mute all" on M. ";" is free again.
-  'Quote': 'cycleCinePreset',         // cinematic spectator cameras
-  'KeyQ': 'toggleRenderQuality',      // render-quality / post-FX panel
-  'Semicolon': 'cycleRenderPreset',   // cycle render preset Low→Med→High (adaptive-perf)
-  'KeyO': 'togglePhotoMode',          // photo mode (pause + free camera + screenshot)
-  'Comma': 'screenshot',              // PNG screenshot
-  'Period': 'toggleClipRecording',    // webm clip record
-  'BracketLeft': 'toggleGhostRecord', // record a ghost run
-  'BracketRight': 'toggleGhostPlay',  // race your ghost
-  'Backslash': 'raceReset',           // restart the lap timer
-  'KeyE': 'openCoursePicker',          // open race course picker (race-loop)
-  'KeyK': 'toggleKeymapView',         // keymap view + rebinding panel (ux)
-  'Backquote': 'toggleReplayPanel',   // session replay scrubber (was T — deconflicted; T taken by telem)
-  'Digit1': 'selectDrone0',
-  'Digit2': 'selectDrone1',
-  'Digit3': 'selectDrone2',
-  'Digit4': 'selectDrone3',
-  'Digit5': 'selectDrone4',
-  'Digit6': 'selectDrone5',
-  'Digit7': 'selectDrone6',
-  'Digit8': 'selectDrone7',
-  'Digit9': 'selectDrone8',
-};
+export function flightDialogOpen() {
+  for (const el of dialogs) {
+    if (el.isConnected !== false) return true;
+    dialogs.delete(el);
+  }
+  return false;
+}
+
+export function resetKeyboardFlight() {
+  clearKeyboardState();
+  keyboardThrottle = 0;
+  keyboardLaunchTarget = null;
+  lastReadMs = 0;
+}
+
+// Poll as well as listening for connection events. The Gamepad API may
+// be unavailable until the pilot interacts with the page or controller.
+function gamepads() {
+  try {
+    return globalThis.navigator?.getGamepads?.() ?? [];
+  } catch {
+    // A Permissions Policy can disable Gamepad API access. Keep keyboard play.
+    return [];
+  }
+}
+
+function connected(gp) {
+  return gp?.connected === true && typeof gp.id === 'string' && gp.id.trim() &&
+    (gp.axes === undefined || gp.axes.length >= 2);
+}
+
+const DEVICE_KEY = 'fpv_input_device';
+let preferred = 'auto';
+let setupRadio = null;
+const shortName = id => id.replace(/\s*\(Vendor:.*$/i, '').trim() || id.trim();
+
+function findConnectedGamepad(pads = gamepads()) {
+  if (preferred === 'keyboard') return null;
+  const match = setupRadio || (preferred !== 'auto' ? preferred : null);
+  const current = pads[gamepadIndex];
+  if (connected(current) && (!match || current.id === match)) return current;
+  for (const gp of pads) if (connected(gp) && (!match || gp.id === match)) return gp;
+  return null;
+}
+
+export function getInputDevices() {
+  const devices = new Map([['auto', 'Automatic'], ['keyboard', 'Keyboard only']]);
+  for (const pad of gamepads()) if (connected(pad)) devices.set(pad.id, shortName(pad.id));
+  if (!devices.has(preferred)) devices.set(preferred, shortName(preferred) + ' · Offline');
+  return { devices, preferred };
+}
+
+export function selectInputDevice(id) {
+  if (!getInputDevices().devices.has(id)) return;
+  preferred = id;
+  try { localStorage.setItem(DEVICE_KEY, preferred); } catch { /* use for this session */ }
+  getActiveGamepad();
+}
+
+// Keep another connected device from inheriting the controls while the
+// pilot unplugs and reconnects the radio they are calibrating.
+export function setSetupRadio(id) { setupRadio = id; }
 
 /**
- * Detect the current input mode. Returns 'gamepad' if any gamepad is currently
- * connected and reporting, 'keyboard' otherwise.
+ * Detect the current input mode. Returns 'gamepad' if a real gamepad/radio is
+ * currently connected and reporting, 'keyboard' otherwise.
  * Safe to call from any context — falls back gracefully if the Gamepad API
  * is unavailable (test environment, older browser).
  * Not in the hot readInput path.
  */
 export function detectInputMode() {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
-      const gpads = navigator.getGamepads();
-      for (const gp of gpads) {
-        if (gp && gp.connected) return 'gamepad';
-      }
-    }
-  } catch (_) { /* API unavailable */ }
-  return 'keyboard';
+  return findConnectedGamepad() ? 'gamepad' : 'keyboard';
+}
+
+/**
+ * Return a short human-readable name for the connected radio/gamepad, or null.
+ */
+export function getDetectedGamepadName() {
+  const gp = findConnectedGamepad();
+  if (!gp) return null;
+  return shortName(gp.id);
 }
 
 // Actions injected by the menu bar / UI (not the keyboard). Merged into the
@@ -89,7 +111,17 @@ export function triggerAction(action) { pendingActions[action] = true; }
 
 let controllerMapping = null;
 let gamepadIndex = -1;
+let onRadioChange;
 let keyboardThrottle = 0;
+let keyboardLaunchTarget = null;
+// For a held mid-air start only. End the first W press at launch power.
+// Further presses have the usual full range. The radio is always untouched.
+export function setKeyboardLaunchTarget(throttle) { keyboardLaunchTarget = throttle; }
+let keyboardPaused = false;
+export function setKeyboardPaused(paused) {
+  if (paused !== keyboardPaused) clearKeyboardState();
+  keyboardPaused = paused;
+}
 let lastReadMs = 0;
 // Keyboard throttle ramp in units/sec (was 0.02/frame at 60 fps).
 const KEYBOARD_THROTTLE_RAMP = 1.2;
@@ -126,10 +158,20 @@ export function getRcUpdateHz() {
 // airmode. Defaults fly like before the switches existed.
 let keyboardAux1 = 1; // acro
 let keyboardAirmode = true;
+let lessonMode = null;
+
+// The first-run keyboard guide is temporary. Keep the pilot's free-flight
+// mode and radio mappings intact when entering and leaving a lesson.
+export function setKeyboardLesson(enabled) {
+  lessonMode = enabled ? -1 : null;
+}
 
 export function cycleKeyboardFlightMode() {
   // Acro -> Angle -> Horizon -> Acro
-  keyboardAux1 = keyboardAux1 > 0.5 ? -1 : keyboardAux1 < -0.5 ? 0 : 1;
+  const current = lessonMode ?? keyboardAux1;
+  const next = current > 0.5 ? -1 : current < -0.5 ? 0 : 1;
+  if (lessonMode !== null) lessonMode = next;
+  else keyboardAux1 = next;
 }
 
 export function toggleKeyboardAirmode() {
@@ -138,28 +180,85 @@ export function toggleKeyboardAirmode() {
 
 function bindGamepad(gp) {
   console.log('Gamepad bound:', gp.id, 'at index', gp.index, 'with', gp.buttons.length, 'buttons and', gp.axes.length, 'axes');
+  resetKeyboardFlight();
   gamepadIndex = gp.index;
   controllerMapping = new ControllerMapping(gp.id, gp.axes.length, gp.buttons.length);
   createControllerPanel(gp.id, gp.axes.length, gp.buttons.length, controllerMapping);
+  onRadioChange?.(controllerMapping, true);
+}
+
+function releaseGamepad() {
+  resetKeyboardFlight();
+  onRadioChange?.(controllerMapping, false);
+  controllerMapping = null;
+  gamepadIndex = -1;
 }
 
 export function getActiveGamepad() {
-  if (gamepadIndex < 0 || !navigator.getGamepads) return null;
-  return navigator.getGamepads()[gamepadIndex] || null;
+  const pads = gamepads();
+  const gp = findConnectedGamepad(pads);
+  if (controllerMapping) {
+    if (gp && gp.index === gamepadIndex && gp.id === controllerMapping.controllerId &&
+        gp.axes.length === controllerMapping.axisCount && gp.buttons.length === controllerMapping.buttonCount) {
+      return gp;
+    }
+    releaseGamepad();
+    if (!gp) showNoController();
+  }
+  // Poll as well as listening for events. The first interaction can expose
+  // a device without a connection event, and a slot can be reused on unplug.
+  if (gp) bindGamepad(gp);
+  return gp;
 }
 
 // Don't fly the drone while the user is typing in a form field.
 function isTyping(e) {
   const tag = e.target && e.target.tagName;
-  return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
+    || e.target?.isContentEditable
+    || ((e.code === 'Space' || e.code === 'Enter') && e.target?.closest?.('button, a[href], [role="button"]'));
 }
 
-export function initInput() {
+// Drop every held key. Called on focus loss / tab-hide because the browser
+// stops delivering keyup once the window is in the background: a key held at
+// the moment focus is lost would otherwise stay "down" forever, so the drone
+// keeps pitching/rolling/yawing (and the throttle keeps ramping) with no key
+// physically held. This is the keyboard analogue of the stale-gamepad-axis
+// startup bug. We clear only the transient held-key state and the just-pressed
+// buffer — keyboardThrottle is a deliberately sticky spring-less ramp and is
+// left untouched (W/S still resume from where they were).
+export function clearKeyboardState() {
+  for (const code of Object.keys(keyboardState)) keyboardState[code] = false;
+  for (const code of Object.keys(keyJustPressed)) delete keyJustPressed[code];
+}
+
+export function initInput(onChange = null) {
+  onRadioChange = onChange;
+  try { preferred = localStorage.getItem(DEVICE_KEY) || 'auto'; } catch { preferred = 'auto'; }
+  loadBindings(ROLE_ACTIONS);
   window.addEventListener('keydown', (e) => {
-    if (isTyping(e)) return;
-    if (!keyboardState[e.code]) {
-      keyJustPressed[e.code] = true;
+    if (e.key === 'Tab' && flightDialogOpen()) {
+      const dialog = Array.from(dialogs).at(-1);
+      const items = Array.from(dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'))
+        .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+      const index = items.indexOf(e.target);
+      if (items.length && (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1))) {
+        e.preventDefault();
+        (e.shiftKey ? items.at(-1) : items[0]).focus();
+      }
+      return;
     }
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+        flightDialogOpen() || isTyping(e)) return;
+    const action = actionForEvent(e);
+    if (keyboardPaused && !action) return;
+    if (action || e.code.startsWith('Arrow')) e.preventDefault?.();
+    // Fullscreen requires transient user activation in this event handler.
+    if (action === 'toggleFullscreen') {
+      toggleFullscreen();
+      return;
+    }
+    if (!keyboardState[e.code] && action) keyJustPressed[action] = true;
     keyboardState[e.code] = true;
   });
 
@@ -167,34 +266,25 @@ export function initInput() {
     keyboardState[e.code] = false;
   });
 
+  // Release stuck keys whenever the window loses focus or is hidden — keyup is
+  // not guaranteed to fire while backgrounded (alt-tab, OS switch, minimize).
+  window.addEventListener('blur', clearKeyboardState);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') clearKeyboardState();
+    });
+  }
+
   window.addEventListener('gamepadconnected', (e) => {
-    bindGamepad(e.gamepad);
+    // A second device should not take over a live flight or a calibration.
+    if (!controllerMapping && connected(e.gamepad)) getActiveGamepad();
   });
-
   window.addEventListener('gamepaddisconnected', (e) => {
-    if (e.gamepad.index !== gamepadIndex) return;
-    console.log('Gamepad disconnected:', e.gamepad.id);
-    controllerMapping = null;
-    gamepadIndex = -1;
-    const remaining = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find(g => g);
-    if (remaining) {
-      bindGamepad(remaining);
-    } else {
-      showNoController();
-    }
+    if (e.gamepad.index !== gamepadIndex || e.gamepad.id !== controllerMapping?.controllerId) return;
+    releaseGamepad();
+    if (!getActiveGamepad()) showNoController();
   });
-
-  const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const gp of gamepads) {
-    if (gp) {
-      bindGamepad(gp);
-      break;
-    }
-  }
-
-  if (!controllerMapping) {
-    showNoController();
-  }
+  if (!getActiveGamepad()) showNoController();
 }
 
 // When set, readInput() returns this function's output verbatim instead of
@@ -230,7 +320,7 @@ export function readInput() {
   // Unmapped aux channels fall back to the keyboard-controlled values.
   const hasAux1 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux1');
   const hasAux2 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux2');
-  if (!hasAux1) input.aux1 = keyboardAux1;
+  if (!hasAux1) input.aux1 = lessonMode ?? keyboardAux1;
   if (!hasAux2) input.aux2 = keyboardAirmode ? 1 : -1;
 
   // Time-based ramp: readInput is called from a fast poll timer now, so a
@@ -240,32 +330,36 @@ export function readInput() {
   lastReadMs = nowMs;
   // Left hand on WASD: W/S ramp the throttle (sticky, like a spring-less stick),
   // A/D are yaw.
+  const gentle = lessonMode !== null && !gamepad;
+  const step = rampDt * (keyboardState.ShiftLeft || keyboardState.ShiftRight
+    ? 0.08 : gentle ? 0.42 : KEYBOARD_THROTTLE_RAMP);
   if (keyboardState['KeyW']) {
-    keyboardThrottle = Math.min(1, keyboardThrottle + KEYBOARD_THROTTLE_RAMP * rampDt);
+    keyboardThrottle = Math.min(1, keyboardThrottle + step);
+    if (keyboardLaunchTarget !== null && keyboardThrottle >= keyboardLaunchTarget) {
+      keyboardThrottle = keyboardLaunchTarget;
+      keyboardState.KeyW = false;
+      keyboardLaunchTarget = null;
+    }
   }
   if (keyboardState['KeyS']) {
-    keyboardThrottle = Math.max(0, keyboardThrottle - KEYBOARD_THROTTLE_RAMP * rampDt);
+    keyboardThrottle = Math.max(0, keyboardThrottle - step);
   }
-  // Keyboard throttle is a persistent ramp; the gamepad stick wins when present.
-  input.throttle = Math.max(input.throttle, keyboardThrottle);
-  if (keyboardState['KeyA']) input.yaw = -1;
-  if (keyboardState['KeyD']) input.yaw = 1;
+  // A stale keyboard value must never keep a radio's throttle raised.
+  if (!gamepad || !controllerMapping?.hasAxisRole('throttle')) input.throttle = keyboardThrottle;
+  const stick = gentle ? 0.38 : 1;
+  if (keyboardState['KeyA']) input.yaw = -stick;
+  if (keyboardState['KeyD']) input.yaw = stick;
   // Right hand on the arrow keys: pitch (↑/↓), roll (←/→).
-  if (keyboardState['ArrowUp']) input.pitch = 1;
-  if (keyboardState['ArrowDown']) input.pitch = -1;
-  if (keyboardState['ArrowLeft']) input.roll = -1;
-  if (keyboardState['ArrowRight']) input.roll = 1;
+  if (keyboardState['ArrowUp']) input.pitch = stick;
+  if (keyboardState['ArrowDown']) input.pitch = -stick;
+  if (keyboardState['ArrowLeft']) input.roll = -stick;
+  if (keyboardState['ArrowRight']) input.roll = stick;
 
   return input;
 }
 
 export function consumeJustPressed() {
-  const actions = {};
-  for (const [code, action] of Object.entries(KEY_MAP)) {
-    if (keyJustPressed[code]) {
-      actions[action] = true;
-    }
-  }
+  const actions = { ...keyJustPressed };
   for (const key of Object.keys(keyJustPressed)) {
     delete keyJustPressed[key];
   }
@@ -288,16 +382,16 @@ export function getStickPositions() {
   // Left stick = left hand (WASD): x yaw, y throttle. Right stick = arrow keys.
   if (keyboardState['KeyA']) lx = -1;
   if (keyboardState['KeyD']) lx = 1;
-  if (keyboardState['KeyW']) ly = 1;
-  if (keyboardState['KeyS']) ly = -1;
+  ly = keyboardThrottle * 2 - 1;
   if (keyboardState['ArrowLeft']) rx = -1;
   if (keyboardState['ArrowRight']) rx = 1;
   if (keyboardState['ArrowUp']) ry = 1;
   if (keyboardState['ArrowDown']) ry = -1;
 
+  const stick = lessonMode !== null ? 0.38 : 1;
   return {
-    left: { x: lx, y: ly },
-    right: { x: rx, y: ry },
+    left: { x: lx * stick, y: ly },
+    right: { x: rx * stick, y: ry * stick },
   };
 }
 

@@ -1,455 +1,349 @@
-// course-picker.js — modal panel that lets the pilot select a saved course
-// (from gate-editor's localStorage) plus a race mode and lap count, then
-// kick off a race. Appears in the centre of the viewport; z-index 8000.
-//
-// Usage:
-//   showCoursePicker(onStart)
-//   hideCoursePicker()
-//
-// onStart(courseName, gates, modeConfig[, tiers]) is called when the pilot
-// clicks "Start Race" or a challenge "Start" button.
-// modeConfig: { mode: RaceMode, laps: number }
-// tiers (optional): { gold: ms, silver: ms, bronze: ms }
-
+// Browse local and remote courses without touching the live world. Changing
+// venues is committed only on Start, through the same tab handoff as Fly.
+import { setFlightDialog } from './input.js';
 import { loadCourses, deserializeCourse } from './gate-editor.js';
-import { RaceMode } from './race-modes.js';
-import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
-import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { loadLeaderboard, getPersonalBest, getBestEntryForCourse } from './leaderboard.js';
-import { MEDAL_GLYPH, medalFor } from './training.js';
+import { sceneFromQuery } from './venue.js';
+import { VENUES } from './flight-menu.js';
+import { leaderboardMode, RaceMode } from './race-modes.js';
+import { RaceRuleset } from './race-start.js';
+import { TINY_COURSE_ID, isTinyDrone } from './bundled-challenges/index.js';
+import { loadLeaderboard } from './leaderboard.js';
+import { MEDAL_GLYPH, medalFor } from './training-medals.js';
 import { formatLapTime } from './race.js';
-
-let panelEl = null;
-const PANEL_ID = 'course-picker-panel';
-
-// ---------------------------------------------------------------------------
-// Ghost-leaderboard helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Return true if any leaderboard entry for (courseName × mode × *any drone*)
- * has a ghost array.
- */
-export function _boardHasGhostForCourse(board, courseName, mode) {
-  if (!board || !board.entries) return false;
-  const prefix = `${courseName}::${mode}::`;
-  for (const key of Object.keys(board.entries)) {
-    if (!key.startsWith(prefix)) continue;
-    const list = board.entries[key];
-    if (Array.isArray(list) && list.some(e => Array.isArray(e.ghost) && e.ghost.length >= 2)) return true;
-  }
-  return false;
-}
-
-/**
- * Return the ghost samples from the fastest leaderboard entry that has them,
- * across all drones, for (courseName × mode). Returns null if none found.
- */
-export function _getBestGhostSamples(board, courseName, mode) {
-  if (!board || !board.entries) return null;
-  const prefix = `${courseName}::${mode}::`;
-  let bestMs = Infinity;
-  let bestSamples = null;
-  for (const key of Object.keys(board.entries)) {
-    if (!key.startsWith(prefix)) continue;
-    const list = board.entries[key];
-    if (!Array.isArray(list)) continue;
-    for (const entry of list) {
-      if (Array.isArray(entry.ghost) && entry.ghost.length >= 2 && entry.lapMs < bestMs) {
-        bestMs = entry.lapMs;
-        bestSamples = entry.ghost;
-      }
-    }
-  }
-  return bestSamples;
-}
-
-let activeTab = 'challenges';
-
-// ---------------------------------------------------------------------------
-// Mode configuration options shown in the UI
-// ---------------------------------------------------------------------------
+import { SPEC_CLASSES, classForDrone } from './spec-class.js';
+import { loadGateCollisionMode, saveGateCollisionMode, areGatesVirtual } from './gate-collision-mode.js';
+import { coursePreview, previewSvg, elevationProfile, elevationSvg } from './course-preview.js';
+import { bestGhostEntry, courseStandings, challengesAt, loadAlderCourse } from './course-catalog.js';
+import './course-picker.css';
 
 const MODE_OPTIONS = [
-  { label: 'Time Trial',   mode: RaceMode.TIME_TRIAL, laps: 1 },
-  { label: '3-Lap Race',   mode: RaceMode.N_LAPS,     laps: 3 },
-  { label: '5-Lap Race',   mode: RaceMode.N_LAPS,     laps: 5 },
-  { label: 'Gate Rush',    mode: RaceMode.GATE_RUSH,  laps: 1 },
+  { label: 'Time trial', mode: RaceMode.TIME_TRIAL, laps: 1 },
+  { label: '3-lap race', mode: RaceMode.N_LAPS, laps: 3 },
+  { label: '5-lap race', mode: RaceMode.N_LAPS, laps: 5 },
+  { label: 'Gate rush', mode: RaceMode.GATE_RUSH, laps: 1 },
+  { label: 'Elimination', mode: RaceMode.ELIMINATION, laps: 1 },
 ];
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/**
- * Show the course picker panel.
- *
- * @param {Function} onStart  Called with (courseName, gates, modeConfig[, tiers])
- *                            when the pilot clicks "Start Race" or a challenge
- *                            "Start" button.
- */
-export function showCoursePicker(onStart) {
-  if (!panelEl) _buildPanel();
-
-  registerWindow(panelEl, {
-    id: PANEL_ID,
-    title: 'Select Course',
-    defaultSize: { width: 300 },
-    // NOTE: do NOT set onClose: hideCoursePicker here. window-chrome's setOpen
-    // fires onClose when the window closes, and hideCoursePicker calls
-    // closeWindow → setOpen(false) → onClose → … infinite recursion
-    // ("Maximum call stack size exceeded" when selecting/closing a course).
-    // The X button + programmatic hideCoursePicker already hide the window via
-    // setOpen; no extra onClose teardown is needed.
-  });
-
-  activeTab = 'challenges';
-  _render(onStart);
-  openWindow(PANEL_ID);
+export function _boardHasGhostForCourse(board, name, mode, boardClass) {
+  return !!_getBestGhostSamples(board, name, mode, boardClass);
 }
 
-/** Programmatically close the picker (e.g. after race starts or on reset). */
-export function hideCoursePicker() {
-  closeWindow(PANEL_ID);
+export function _getBestGhostSamples(board, name, mode, boardClass) {
+  return bestGhostEntry(courseStandings(board, name, mode, boardClass))?.ghost ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-function _buildPanel() {
-  panelEl = document.createElement('div');
-  panelEl.id = PANEL_ID;
-  Object.assign(panelEl.style, {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: 'translate(-50%, -50%)',
-    width: '300px',
-    padding: '14px 16px',
-    background: 'rgba(20, 20, 40, 0.92)',
-    border: '1px solid #2a2a4a',
-    borderRadius: '6px',
-    font: '12px monospace',
-    color: '#cfe3ff',
-    zIndex: '8000',
-    pointerEvents: 'auto',
-  });
-  const overlay = document.getElementById('ui-overlay') || document.body;
-  overlay.appendChild(panelEl);
-}
-
-/** Full re-render of the panel contents. */
-function _render(onStart) {
-  if (!panelEl) return;
-
-  // Tab bar markup
-  const tabBarHTML = `
-    <div style="display:flex;gap:4px;margin-bottom:10px">
-      <button id="cp-tab-challenges" style="flex:1;${activeTab === 'challenges' ? 'border-color:#00e0ff;color:#00e0ff' : ''}">Challenges</button>
-      <button id="cp-tab-mycourses" style="flex:1;${activeTab === 'mycourses' ? 'border-color:#00e0ff;color:#00e0ff' : ''}">My Courses</button>
-    </div>
-  `;
-
-  if (activeTab === 'challenges') {
-    _renderChallenges(onStart, tabBarHTML);
-  } else {
-    _renderMyCourses(onStart, tabBarHTML);
-  }
-
-  _styleInputs(panelEl);
-
-  // Wire tab buttons
-  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => {
-    activeTab = 'challenges';
-    _render(onStart);
-  });
-  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => {
-    activeTab = 'mycourses';
-    _render(onStart);
-  });
-}
-
-/**
- * Build the "Your best:" HTML snippet for a challenge row.
- * Pure function — no DOM/I/O, exported for unit testing.
- *
- * @param {object|null} pb   - leaderboard entry { lapMs, ... } or null
- * @param {object}      tiers - { gold, silver, bronze } threshold ms
- * @returns {string} HTML fragment, or '' if pb is null
- */
 export function _buildPbLine(pb, tiers) {
-  if (!pb || typeof pb.lapMs !== 'number') return '';
-  const medal = medalFor(pb.lapMs, tiers);
-  const glyph = medal ? MEDAL_GLYPH[medal] + ' ' : '';
-  return `<div style="font-size:10px;color:#c8e6c9;margin-top:2px">Your best: ${glyph}${formatLapTime(pb.lapMs)}</div>`;
+  if (!Number.isFinite(pb?.lapMs)) return '';
+  const medal = tiers && medalFor(pb.lapMs, tiers);
+  return 'Your best: ' + (medal ? MEDAL_GLYPH[medal] + ' ' : '') + formatLapTime(pb.lapMs);
 }
 
-/** Render the Challenges tab. */
-function _renderChallenges(onStart, tabBarHTML) {
-  // Load leaderboard once for ghost affordance detection.
-  let board;
-  try { board = loadLeaderboard(); } catch { board = { entries: {} }; }
+let panelEl = null;
 
-  const challengeItems = BUNDLED_CHALLENGES.map((c) => {
-    const { gold, silver, bronze } = c.tiers;
-    const tiersStr = `${MEDAL_GLYPH.gold} ${(gold / 1000).toFixed(1)}s  ${MEDAL_GLYPH.silver} ${(silver / 1000).toFixed(1)}s  ${MEDAL_GLYPH.bronze} ${(bronze / 1000).toFixed(1)}s`;
-    // Check if the PB entry for this challenge has a ghost array.
-    const pb = getBestEntryForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
-    const pbLine = _buildPbLine(pb, c.tiers);
-    // PB may be keyed to any drone — scan all keys for this course.
-    const hasGhost = _boardHasGhostForCourse(board, c.course.name, RaceMode.TIME_TRIAL);
-    const ghostBtn = hasGhost
-      ? `<button class="cp-race-ghost" data-id="${c.id}" style="white-space:nowrap;font-size:10px;padding:3px 8px" title="Race your best ghost">Race ghost</button>`
-      : '';
-    return `
-      <div style="padding:6px 0;border-bottom:1px solid #2a2a4a">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <div>
-            <span style="font-weight:bold">${c.course.name}</span>
-            <span style="margin-left:6px;font-size:10px;color:#7a9cc2;text-transform:uppercase">${c.category}</span>
-          </div>
-          <div style="display:flex;gap:4px;align-items:center">
-            ${ghostBtn}
-            <button class="cp-challenge-start" data-id="${c.id}" style="white-space:nowrap">Start</button>
-          </div>
-        </div>
-        <div style="font-size:10px;color:#aac;margin:3px 0">${c.description}</div>
-        <div style="font-size:10px;color:#7a9cc2">${tiersStr}</div>
-        ${pbLine}
-      </div>
-    `;
-  }).join('');
-
-  panelEl.innerHTML = `
-    <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
-      SELECT COURSE
-    </div>
-    ${tabBarHTML}
-    <div style="max-height:60vh;overflow-y:auto">
-      ${challengeItems}
-    </div>
-    <div style="margin-top:8px">
-      <button id="cp-cancel">Close</button>
-    </div>
-  `;
-
-  panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-
-  for (const btn of panelEl.querySelectorAll('.cp-challenge-start')) {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const challenge = BUNDLED_CHALLENGES.find(c => c.id === id);
-      if (!challenge) return;
-      hideCoursePicker();
-      if (typeof onStart === 'function') {
-        onStart(
-          challenge.course.name,
-          challenge.course.gates,
-          { mode: RaceMode.TIME_TRIAL, laps: 1 },
-          challenge.tiers,
-        );
-      }
-    });
-  }
-
-  // Wire ghost-race buttons: load the ghost samples from the leaderboard PB and
-  // hand them to the GhostController via the window.fpvGhost handle.
-  for (const btn of panelEl.querySelectorAll('.cp-race-ghost')) {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const challenge = BUNDLED_CHALLENGES.find(c => c.id === id);
-      if (!challenge) return;
-      const samples = _getBestGhostSamples(board, challenge.course.name, RaceMode.TIME_TRIAL);
-      if (samples && typeof window !== 'undefined' && window.fpvGhost) {
-        hideCoursePicker();
-        window.fpvGhost.loadGhost(samples);
-      }
-    });
-  }
+export function hideCoursePicker() {
+  if (!panelEl) return;
+  setFlightDialog(panelEl, false);
+  panelEl.close();
+  panelEl.remove();
+  panelEl = null;
 }
 
-/** Render the My Courses tab. */
-function _renderMyCourses(onStart, tabBarHTML) {
-  const store = (typeof window !== 'undefined' && window.localStorage) || undefined;
-  const coursesMap = loadCourses(store);
-  const courseNames = Object.keys(coursesMap).sort();
+export function showCoursePicker(onStart, onChallenge) {
+  if (panelEl) return;
+  panelEl = document.createElement('dialog');
+  panelEl.id = 'course-picker-panel';
+  panelEl.setAttribute('aria-labelledby', 'cp-title');
+  panelEl.addEventListener('cancel', e => {
+    e.preventDefault();
+    hideCoursePicker();
+  });
+  const craft = window.fpvActiveDrone?.();
+  const spec = classForDrone(craft);
+  const draft = {
+    onStart, onChallenge, craft, scene: sceneFromQuery(window.location.search),
+    tab: 'challenges', boardClass: spec === 'Open' ? 'All' : spec,
+    ruleset: RaceRuleset.STRICT, gateMode: loadGateCollisionMode(), modeIndex: 0,
+    selected: new Map(),
+  };
+  document.body.appendChild(panelEl);
+  _render(draft);
+  setFlightDialog(panelEl, true);
+  panelEl.showModal();
+}
 
-  if (courseNames.length === 0) {
-    _renderEmpty(tabBarHTML, onStart);
-    return;
-  }
-
-  // Build mode radio options markup.
-  const modeRadios = MODE_OPTIONS.map((opt, i) => {
-    const val = `${opt.mode}:${opt.laps}`;
-    const checked = i === 0 ? ' checked' : '';
-    return `<label style="display:block;padding:3px 0;cursor:pointer">
-      <input type="radio" name="cp-mode" value="${val}"${checked}
-        style="accent-color:#00e0ff;margin-right:6px">
-      ${opt.label}
-    </label>`;
-  }).join('');
-
-  // Build course list options.
-  const courseOptions = courseNames.map((n) =>
-    `<option value="${n}">${n}</option>`
-  ).join('');
-
+function _render(draft) {
+  const saved = draft.tab === 'mycourses';
   panelEl.innerHTML = `
-    <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
-      SELECT COURSE
+    <header>
+      <h1 id="cp-title">Race</h1>
+      <nav aria-label="Course source">
+        <button id="cp-tab-challenges" aria-pressed="${!saved}">Challenges</button>
+        <button id="cp-tab-mycourses" aria-pressed="${saved}">My courses</button>
+      </nav>
+      <span class="cp-quad"></span>
+      <button id="cp-cancel" aria-label="Close course picker" title="Close (Esc)">×</button>
+    </header>
+    <div class="cp-sites" aria-label="Flying site" ${saved ? 'hidden' : ''}>
+      ${VENUES.map(site => `<button data-venue="${site.id}" aria-pressed="${draft.scene === site.id}"
+          style="background-image:linear-gradient(12deg,#061321ea,#03152033),url('/venues/${site.id}.webp')">${site.name}</button>`).join('')}
     </div>
-    ${tabBarHTML}
-
-    <div style="margin-bottom:10px">
-      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">COURSE</div>
-      <select id="cp-course" style="width:100%">
-        ${courseOptions}
-      </select>
-    </div>
-
-    <div style="margin-bottom:14px">
-      <div style="color:#7a9cc2;font-size:11px;letter-spacing:0.1em;margin-bottom:4px">MODE</div>
-      <div id="cp-modes">${modeRadios}</div>
-    </div>
-
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button id="cp-start" style="flex:1">Start Race</button>
-      <button id="cp-ghost" style="flex:1">Race ghost</button>
-      <button id="cp-cancel">Cancel</button>
-    </div>
-  `;
-
-  // Load board once for ghost detection.
-  let board2;
-  try { board2 = loadLeaderboard(); } catch { board2 = { entries: {} }; }
-
-  // Show/hide ghost button based on whether we have ghost data for the current course.
-  const courseSelect = panelEl.querySelector('#cp-course');
-  const ghostBtn = panelEl.querySelector('#cp-ghost');
-
-  function _updateGhostBtnVisibility() {
-    // Reload the leaderboard on each call so ghost-button visibility stays
-    // accurate even if the picker remains open across a race finish.
-    let board2;
-    try { board2 = loadLeaderboard(); } catch { board2 = { entries: {} }; }
-    const cn = courseSelect ? courseSelect.value : '';
-    const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
-    const [modeKey] = modeVal.split(':');
-    const has = cn && modeKey && _boardHasGhostForCourse(board2, cn, modeKey);
-    if (ghostBtn) ghostBtn.style.display = has ? '' : 'none';
-  }
-
-  _updateGhostBtnVisibility();
-  if (courseSelect) courseSelect.addEventListener('change', _updateGhostBtnVisibility);
-  for (const radio of panelEl.querySelectorAll('input[name="cp-mode"]')) {
-    radio.addEventListener('change', _updateGhostBtnVisibility);
-  }
-
-  // Append the error line BEFORE wiring the #cp-start click listener so that
-  // panelEl.querySelector('#cp-error') inside the handler always finds the element.
-  // (Previously errLine was appended after the listener, causing the error to be
-  // silently swallowed on a mid-click re-render: querySelector returned null.)
+    <div class="cp-main"></div>
+    <footer>
+      <label>Missed gates<select id="cp-ruleset">
+        <option value="strict">Go back</option><option value="+5s">+5 s per gate</option>
+      </select></label>
+      <label>Gate frames<select id="cp-gate-collision">
+        <option value="auto">Auto</option><option value="virtual">Virtual</option><option value="physical">Solid</option>
+      </select></label>
+      <label>Leaderboard<select id="cp-spec-class">
+        ${SPEC_CLASSES.map(c => `<option value="${c}">${c === 'All' ? 'All classes' : c}</option>`).join('')}
+      </select></label>
+      <div class="cp-actions"></div>
+    </footer>`;
+  panelEl.querySelector('.cp-quad').textContent = draft.craft?.name ?? '';
   const errLine = document.createElement('div');
   errLine.id = 'cp-error';
-  Object.assign(errLine.style, {
-    color: '#ff4455',
-    fontSize: '11px',
-    marginTop: '6px',
-    minHeight: '14px',
-  });
+  errLine.setAttribute('role', 'alert');
   panelEl.appendChild(errLine);
 
-  // Wire events.
-  panelEl.querySelector('#cp-start').addEventListener('click', () => {
-    const courseName = panelEl.querySelector('#cp-course').value;
-    const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value;
-    if (!courseName || !modeVal) return;
+  const switchTab = tab => {
+    if (draft.tab === tab) return;
+    draft.tab = tab;
+    _render(draft);
+    panelEl.querySelector('#cp-tab-' + tab).focus();
+  };
+  panelEl.querySelector('#cp-tab-challenges').addEventListener('click', () => switchTab('challenges'));
+  panelEl.querySelector('#cp-tab-mycourses').addEventListener('click', () => switchTab('mycourses'));
+  for (const [id, key] of [['cp-ruleset','ruleset'], ['cp-gate-collision','gateMode'], ['cp-spec-class','boardClass']]) {
+    const input = panelEl.querySelector('#' + id);
+    input.value = draft[key];
+    input.onchange = () => {
+      draft[key] = input.value;
+      if (key !== 'ruleset') draft.refresh?.();
+    };
+  }
+  draft.refresh = null;
+  if (saved && !Object.keys(loadCourses(window.localStorage)).length) {
+    _renderEmpty();
+    return;
+  }
+  panelEl.querySelector('#cp-cancel').onclick = hideCoursePicker;
+  if (saved) {
+    _renderMyCourses(draft);
+    return;
+  }
+  for (const button of panelEl.querySelectorAll('[data-venue]')) {
+    button.onclick = () => {
+      draft.scene = button.dataset.venue;
+      for (const site of panelEl.querySelectorAll('[data-venue]')) {
+        site.setAttribute('aria-pressed', String(site === button));
+      }
+      _renderChallenges(draft);
+    };
+  }
+  _renderChallenges(draft);
+}
 
-    const [modeKey, lapsStr] = modeVal.split(':');
-    const modeConfig = { mode: modeKey, laps: Number(lapsStr) };
+function _renderEmpty() {
+  panelEl.querySelector('.cp-main').innerHTML = `<section class="cp-empty">
+    <h2>No saved courses yet</h2>
+    <p>Open Tools → Gate / course editor to build and save a course.</p>
+  </section>`;
+  panelEl.querySelector('footer').hidden = true;
+  panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
+}
 
-    let gates;
+function showPreview(element, course, category, draft, tiers = null, description = '') {
+  const trace = coursePreview(course.gates);
+  const virtual = areGatesVirtual(draft.gateMode, category);
+  element.innerHTML = `
+    <div class="cp-kicker"></div>
+    <h2></h2>
+    <p class="cp-description"></p>
+    <div class="cp-map"></div>
+    <div class="cp-stats"><span>${course.gates.length} gates · ${Math.round(trace.length)} m · ${Math.round(trace.climb)} m climb</span>
+      <button class="cp-chart-toggle" type="button"></button>
+    </div>
+    ${tiers ? `<div class="cp-tiers">${['bronze', 'silver', 'gold'].map(medal =>
+      `<span><i class="cp-${medal}"></i>${medal} <b>${tiers[medal] / 1000} s</b></span>`).join('')}</div>` : ''}
+    <div class="cp-record"></div>`;
+  element.querySelector('.cp-kicker').textContent = category + ' · ' + (virtual ? 'Virtual gates' : 'Solid gates');
+  element.querySelector('h2').textContent = course.name;
+  element.querySelector('.cp-description').textContent = description;
+  const chart = element.querySelector('.cp-map');
+  const toggle = element.querySelector('.cp-chart-toggle');
+  const showChart = () => {
+    chart.innerHTML = draft.elevation ? elevationSvg(elevationProfile(course.gates)) : previewSvg(trace);
+    toggle.textContent = draft.elevation ? 'Show route' : 'Gate heights';
+    toggle.setAttribute('aria-pressed', String(!!draft.elevation));
+  };
+  toggle.onclick = () => { draft.elevation = !draft.elevation; showChart(); };
+  showChart();
+  element.scrollTop = 0;
+}
+
+function showRecord(element, rows, tiers, ghostButton) {
+  const best = rows[0], line = bestGhostEntry(rows);
+  element.querySelector('.cp-record').textContent = best
+    ? _buildPbLine(best, tiers) + ' · ' + best.droneName
+    : 'No time in this class yet';
+  ghostButton.hidden = !line;
+  ghostButton.title = line ? line.droneName + ' · ' + formatLapTime(line.lapMs) : '';
+}
+
+async function _renderChallenges(draft) {
+  const main = panelEl.querySelector('.cp-main');
+  const actions = panelEl.querySelector('.cp-actions');
+  const error = panelEl.querySelector('#cp-error');
+  error.textContent = '';
+  actions.replaceChildren();
+  draft.refresh = null;
+  const { scene } = draft;
+  let alderCourse;
+  if (scene === 'alder') {
+    main.textContent = 'Loading valley route…';
     try {
-      const raw = loadCourses(store)[courseName];
-      ({ gates } = deserializeCourse(raw));
-    } catch (e) {
-      // Surface load errors without crashing the sim.
-      const err = panelEl.querySelector('#cp-error');
-      if (err) err.textContent = `Load failed: ${e.message}`;
+      alderCourse = await loadAlderCourse();
+    } catch {
+      if (main.isConnected && draft.scene === scene) main.textContent = 'Cannot load this route. Select Alder Valley to retry.';
       return;
     }
+    if (!main.isConnected || draft.scene !== scene) return;
+  }
+  const catalog = challengesAt(scene, alderCourse);
+  let current = draft.selected.get(scene) ?? catalog[0];
+  const board = loadLeaderboard();
+  const tiny = isTinyDrone(draft.craft);
+  main.innerHTML = '<div id="cp-challenge-list" aria-label="Courses"></div><section class="cp-details" aria-live="polite"></section>';
+  const list = main.querySelector('#cp-challenge-list');
+  const details = main.querySelector('.cp-details');
+  actions.innerHTML = '<button class="cp-race-ghost">Race ghost</button><button class="cp-challenge-start cp-primary">Start race</button>';
+  const start = actions.querySelector('.cp-challenge-start');
+  const ghost = actions.querySelector('.cp-race-ghost');
+  for (const [i, challenge] of catalog.entries()) {
+    const button = document.createElement('button');
+    button.className = 'cp-route';
+    button.dataset.id = challenge.id;
+    if (catalog.length <= 3) {
+      button.classList.add('cp-featured');
+      button.innerHTML = '<span></span><strong></strong><div class="cp-thumb">' +
+        previewSvg(coursePreview(challenge.course.gates)) + '</div><small></small>';
+    } else button.innerHTML = '<span></span><strong></strong><small></small>';
+    button.firstChild.textContent = String(i + 1).padStart(2, '0');
+    button.querySelector('strong').textContent = challenge.course.name;
+    button.onclick = () => {
+      current = challenge;
+      draft.selected.set(scene, current);
+      draft.refresh();
+    };
+    list.appendChild(button);
+  }
+  draft.refresh = () => {
+    error.textContent = '';
+    for (const [i, button] of Array.from(list.children).entries()) {
+      const c = catalog[i];
+      button.setAttribute('aria-pressed', String(c === current));
+      const best = courseStandings(board, c.course.name, RaceMode.TIME_TRIAL, draft.boardClass)[0];
+      const medal = best && medalFor(best.lapMs, c.tiers);
+      button.lastChild.textContent = medal ? MEDAL_GLYPH[medal]
+        : c.id === TINY_COURSE_ID && tiny ? 'Whoop' : c.category;
+    }
+    const { course, category, tiers, description, id } = current;
+    showPreview(details, course, category, draft, tiers, description);
+    showRecord(details, courseStandings(board, course.name, RaceMode.TIME_TRIAL, draft.boardClass), tiers, ghost);
+    start.dataset.id = ghost.dataset.id = id;
+    start.classList.toggle('cp-alder-start', scene === 'alder');
+    start.textContent = scene === sceneFromQuery(location.search) ? 'Start race'
+      : 'Race at ' + VENUES.find(v => v.id === scene).name;
+  };
+  const launch = withGhost => {
+    const message = draft.onChallenge(current, {
+      ruleset: draft.ruleset, boardClass: draft.boardClass, withGhost, gateMode: draft.gateMode,
+    });
+    if (message) error.textContent = message;
+    else hideCoursePicker();
+  };
+  start.onclick = () => launch(false);
+  ghost.onclick = () => launch(true);
+  list.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Enter' && event.target.dataset.id === current.id) {
+      event.preventDefault();
+      if (!event.repeat) start.click();
+      return;
+    }
+    const index = Array.from(list.children).indexOf(event.target);
+    const move = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: catalog.length - 1 };
+    if (!(event.key in move)) return;
+    event.preventDefault();
+    const button = list.children[Math.max(0, Math.min(catalog.length - 1, move[event.key]))];
+    button.focus();
+    button.click();
+  };
+  draft.refresh();
+  list.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest' });
+}
 
+function _renderMyCourses(draft) {
+  const main = panelEl.querySelector('.cp-main');
+  const actions = panelEl.querySelector('.cp-actions');
+  main.innerHTML = `<section class="cp-saved">
+    <label>Course<select id="cp-course"></select></label>
+    <fieldset id="cp-modes"><legend>Race mode</legend>
+      ${MODE_OPTIONS.map(({ label }, i) => `<label><input type="radio" name="cp-mode" value="${i}" ${draft.modeIndex === i ? 'checked' : ''}>${label}</label>`).join('')}
+    </fieldset></section><section class="cp-details"></section>`;
+  actions.innerHTML = '<button id="cp-ghost">Race ghost</button><button id="cp-start" class="cp-primary">Start race</button>';
+  const courseSelect = main.querySelector('#cp-course');
+  for (const name of Object.keys(loadCourses(window.localStorage)).sort()) courseSelect.add(new Option(name, name));
+  if (draft.savedName) courseSelect.value = draft.savedName;
+  const ghost = actions.querySelector('#cp-ghost');
+  const error = panelEl.querySelector('#cp-error');
+  const details = main.querySelector('.cp-details');
+  const mode = () => MODE_OPTIONS[draft.modeIndex];
+  function readCourse() {
+    error.textContent = '';
+    const name = courseSelect.value;
+    try {
+      const course = deserializeCourse(loadCourses(window.localStorage)[name]);
+      if (!course.gates.length) throw new Error('Add gates to this course first.');
+      return { ...course, name };
+    } catch (e) {
+      error.textContent = 'Load failed. ' + e.message;
+      return null;
+    }
+  }
+  function _updateGhostBtnVisibility() {
+    const board = loadLeaderboard();
+    const course = readCourse();
+    actions.querySelector('#cp-start').disabled = !course;
+    details.replaceChildren();
+    ghost.hidden = true;
+    if (!course) return;
+    showPreview(details, course, 'Custom', draft, null, mode().label);
+    showRecord(details, courseStandings(board, course.name, leaderboardMode(mode()), draft.boardClass), null, ghost);
+  }
+  draft.refresh = _updateGhostBtnVisibility;
+  courseSelect.onchange = () => {
+    draft.savedName = courseSelect.value;
+    draft.refresh();
+  };
+  for (const radio of main.querySelectorAll('input[name="cp-mode"]')) {
+    radio.onchange = () => {
+      draft.modeIndex = Number(radio.value);
+      draft.refresh();
+    };
+  }
+  function startSavedCourse(withGhost) {
+    const course = readCourse();
+    if (!course) return;
+    const { mode: key, laps } = mode();
+    const config = { mode: key, laps, ruleset: draft.ruleset, boardClass: draft.boardClass, category: 'custom' };
+    const selected = withGhost ? _getBestGhostSamples(loadLeaderboard(), course.name, leaderboardMode(config), draft.boardClass) : null;
+    saveGateCollisionMode(draft.gateMode);
     hideCoursePicker();
-    if (typeof onStart === 'function') onStart(courseName, gates, modeConfig);
-  });
-
-  // Race ghost: load ghost samples from leaderboard PB and hand to GhostController.
-  if (ghostBtn) {
-    ghostBtn.addEventListener('click', () => {
-      const courseName = panelEl.querySelector('#cp-course').value;
-      const modeVal = panelEl.querySelector('input[name="cp-mode"]:checked')?.value || '';
-      const [modeKey] = modeVal.split(':');
-      if (!courseName || !modeKey) return;
-      const samples = _getBestGhostSamples(board2, courseName, modeKey);
-      if (samples && typeof window !== 'undefined' && window.fpvGhost) {
-        hideCoursePicker();
-        window.fpvGhost.loadGhost(samples);
-      }
-    });
+    draft.onStart(course.name, course.gates, config, undefined, undefined, course.world, selected);
   }
-
-  panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-}
-
-/** Render the empty-state (no saved courses), with tab bar. */
-function _renderEmpty(tabBarHTML, onStart) {
-  panelEl.innerHTML = `
-    <div style="font-weight:bold;font-size:13px;margin-bottom:10px;letter-spacing:0.1em">
-      SELECT COURSE
-    </div>
-    ${tabBarHTML}
-    <div style="color:#7a9cc2;line-height:1.6;margin-bottom:14px">
-      No saved courses.<br>
-      Use the Gate Editor <kbd style="
-        background:#22224a;border:1px solid #3a3a6a;
-        border-radius:3px;padding:1px 5px">(I)</kbd>
-      to build and save one.
-    </div>
-    <button id="cp-cancel">Close</button>
-  `;
-  _styleInputs(panelEl);
-  panelEl.querySelector('#cp-cancel').addEventListener('click', hideCoursePicker);
-  // Tab-button listeners are intentionally NOT wired here.
-  // _render() always calls _renderEmpty (via _renderMyCourses) and then
-  // immediately wires the tab listeners itself (lines 163-170), so adding
-  // them here too would register each button twice — causing every tab click
-  // to fire _render twice and double-invoke loadLeaderboard/loadCourses.
-}
-
-/** Apply shared input/button/select styles (matches gate-editor.js look). */
-function _styleInputs(root) {
-  for (const b of root.querySelectorAll('button')) {
-    Object.assign(b.style, {
-      background: '#22224a',
-      color: '#cfe3ff',
-      border: '1px solid #3a3a6a',
-      borderRadius: '4px',
-      margin: '2px 0',
-      padding: '5px 12px',
-      cursor: 'pointer',
-      font: 'inherit',
-    });
-  }
-  for (const el of root.querySelectorAll('input[type="text"], select')) {
-    Object.assign(el.style, {
-      background: '#101030',
-      color: '#cfe3ff',
-      border: '1px solid #3a3a6a',
-      borderRadius: '4px',
-      padding: '4px 6px',
-      font: 'inherit',
-    });
-  }
+  panelEl.querySelector('#cp-start').addEventListener('click', () => startSavedCourse(false));
+  ghost.onclick = () => startSavedCourse(true);
+  draft.refresh();
 }

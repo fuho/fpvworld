@@ -21,6 +21,9 @@ vi.mock('three', () => {
     setXYZ(i, x, y, z) {
       if (this.array) { this.array[i*3]=x; this.array[i*3+1]=y; this.array[i*3+2]=z; }
     }
+    setX(i, x) { if (this.array) this.array[i*3] = x; }
+    setY(i, y) { if (this.array) this.array[i*3+1] = y; }
+    setZ(i, z) { if (this.array) this.array[i*3+2] = z; }
     needsUpdate = false;
   }
 

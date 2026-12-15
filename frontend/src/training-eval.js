@@ -44,7 +44,7 @@ export const DRILL_STAGES = [
     evalType: EvalType.HOVER_HOLD,
     params: {
       targetAltM: 2.0,       // centre altitude of the target box (m, world up)
-      boxHalfM: { x: 1.5, y: 1.5, z: 1.0 }, // half-extents → 3×3 m wide, 2 m tall
+      boxHalfM: { x: 3.0, y: 3.0, z: 1.25 }, // 0.75–3.25 m above the launch surface
       holdDurationMs: 5000,  // total time-on-target needed to pass
       decayFactor: 0.5,      // off-target, hold drains at half the fill rate (forgiving)
       timeLimitMs: 60000,    // hard time limit (failure if not completed)
@@ -63,14 +63,14 @@ export const DRILL_STAGES = [
     evalType: EvalType.HOVER_HOLD,
     params: {
       targetAltM: 2.0,
-      boxHalfM: { x: 0.8, y: 0.8, z: 0.5 }, // tighter: 1.6×1.6 m wide, 1 m tall
+      boxHalfM: { x: 1.6, y: 1.6, z: 1.0 }, // tighter: 3.2×3.2 m wide, 2 m tall
       holdDurationMs: 8000,
       decayFactor: 0.5,
       timeLimitMs: 90000,
     },
     tiers: { gold: 12000, silver: 25000, bronze: 50000 },
     tips: [
-      'Tiny throttle nudges only — overshoot and you restart the hold timer.',
+      'Small throttle corrections help. Progress drains if you leave the box.',
       'Watch the altitude readout in the corner, not the drone itself.',
       'Breathe — tension makes your inputs jerky.',
     ],
@@ -78,10 +78,15 @@ export const DRILL_STAGES = [
   {
     id: 'gate_pass_1',
     title: 'Gate Sprint',
-    brief: 'Fly through 5 gates within 30 seconds.',
+    brief: 'Fly through 8 gates within 45 seconds.',
     evalType: EvalType.GATE_PASS,
-    params: { requiredGates: 5, timeLimitMs: 30000 },
-    tiers: { gold: 10000, silver: 18000, bronze: 28000 },
+    // requiredGates must stay <= the 14 gates the default_track() bakes into
+    // the Rust world (world.rs WAYPOINTS array). The drill tracker seeds from
+    // race.gates at runtime; setting this higher than the actual gate count
+    // makes the drill uncompletable. 8/14 gives meaningful progression room
+    // while staying well within the available gate set.
+    params: { requiredGates: 8, timeLimitMs: 45000 },
+    tiers: { gold: 20000, silver: 32000, bronze: 42000 },
     tips: [
       'Aim for the center of each gate — clipping an edge counts as a miss.',
       'Maintain momentum between gates rather than stopping to re-aim.',
@@ -98,7 +103,7 @@ export const DRILL_STAGES = [
     tips: [
       'Push forward stick in Acro mode for maximum acceleration.',
       'Pick a long straight line — turns bleed speed.',
-      'Full throttle into the wind gives less airspeed than flying with it.',
+      'Try a level pass along an open stretch of the course.',
     ],
   },
   {
@@ -219,7 +224,7 @@ export function evaluateHoverHold(state, params, progress, dtMs) {
   if (state.crashed) return failResult();          // crash → fail
   if (progress.elapsedMs >= timeLimitMs) return failResult(); // ran out of time
 
-  const inBand = !!state.onTarget;
+  const inBand = state.armed !== false && !!state.onTarget;
   progress.inBand = inBand;
 
   if (inBand) {
@@ -392,7 +397,7 @@ export function evaluateYawSpin(state, params, progress, dtMs) {
   if (state.crashed) return failResult();
   if (progress.elapsedMs >= timeLimitMs) return failResult();
 
-  const inBand = !!state.onTarget;
+  const inBand = state.armed !== false && !!state.onTarget;
   progress.inBand = inBand;
 
   // Yaw rate provided by physics layer (deg/s, absolute value counts rotation).

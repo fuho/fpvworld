@@ -14,6 +14,7 @@
 // window chrome, so it persists position/size like every other panel.
 
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { getActiveDroneId, getDroneConfig } from './drone-state.js';
 import { onUiRefresh } from './ui-bus.js';
 import {
   getAudioParamValues, setAudioParam, isMotorAudioEnabled, toggleMotorAudio,
@@ -111,7 +112,7 @@ function buildPanel() {
         <input type="range" id="ax-${c.key}-vol" min="0" max="1" step="0.01">
         <span id="ax-${c.key}-v"></span>
       </div>`).join('')}
-    <div class="ax-readout" id="ax-readout">Mute buttons gate each engine; sliders set its level.</div>
+    <div class="ax-readout" id="ax-readout"><a href="/audiolab" target="_blank" rel="noopener" style="color:#76e5ce">Tune motors in Audio Lab ↗</a></div>
   `;
   Object.assign(panelEl.style, {
     position: 'absolute',
@@ -168,7 +169,7 @@ function buildPanel() {
     Object.assign(val.style, { minWidth: '2.8em', textAlign: 'right' });
   }
   const readout = panelEl.querySelector('#ax-readout');
-  Object.assign(readout.style, { marginTop: '8px', opacity: '0.6', fontSize: '11px', lineHeight: '1.3' });
+  Object.assign(readout.style, { marginTop: '8px', opacity: '1', fontSize: '11px', lineHeight: '1.3' });
 
   // Re-sync when a channel is toggled from elsewhere (the "M"/";" hotkeys, the
   // Audio menu, a TX switch) so the panel never shows a stale mute/level.
@@ -178,6 +179,8 @@ function buildPanel() {
 // Reflect each engine's live state into its widgets.
 function syncPanel() {
   if (!panelEl) return;
+  const craft = getDroneConfig(getActiveDroneId())?.name;
+  panelEl.querySelector('#ax-readout a').href = craft ? '/audiolab?craft=' + encodeURIComponent(craft) : '/audiolab';
   const allMuted = isAudioMasterMuted();
   // Master row: the button reads ON when audio is live, MUTED when gated.
   const masterBtn = panelEl.querySelector('#ax-master-mute');

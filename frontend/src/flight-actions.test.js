@@ -132,6 +132,11 @@ import { toggleHorizon } from './osd.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
 import { updateFpsBadge, tickAutoQuality } from './render-quality.js';
+// race-start.js is NOT mocked — it's pure logic with no DOM/wasm. These tests
+// drive the REAL RaceStart through the singleton accessor so they pin the true
+// flight-actions ↔ race-start contract (the "stuck arm" desync was an integration
+// bug between the two, invisible to either module's own unit tests).
+import { RaceStart, StartPhase, setActiveRaceStart } from './race-start.js';
 
 // ---------------------------------------------------------------------------
 // Test scaffolding
@@ -194,6 +199,7 @@ beforeEach(() => {
   };
   globalThis.window = globalThis.window || {};
   globalThis.performance = globalThis.performance || { now: () => 0 };
+  setActiveRaceStart(null); // default: free-fly (no active race start)
 });
 
 // ---------------------------------------------------------------------------
@@ -212,6 +218,17 @@ describe('handleActions — toggleArm', () => {
     expect(enableAmbientAudio).toHaveBeenCalled();
     expect(enableWindAudio).toHaveBeenCalled();
     expect(getSimRef().disarm_drone).not.toHaveBeenCalled();
+  });
+
+  it('blocks high throttle on arm but still allows an immediate disarm', () => {
+    droneState.armed = false;
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 0.8 }));
+    expect(getSimRef().arm_drone).not.toHaveBeenCalled();
+    expect(flashBanner).toHaveBeenCalledWith('arm-throttle', expect.stringContaining('throttle'));
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 0.02 }));
+    expect(isArmed()).toBe(true);
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 1 }));
+    expect(isArmed()).toBe(false);
   });
 
   it('flashes the aux-sync banner when arming and the mode switch needs syncing', () => {
@@ -237,6 +254,118 @@ describe('handleActions — toggleArm', () => {
     expect(getSimRef().disarm_drone).toHaveBeenCalledWith(0);
     expect(getSimRef().arm_drone).not.toHaveBeenCalled();
     expect(enableMotorAudio).not.toHaveBeenCalled();
+  });
+
+  // --- JS↔sim desync guard: the sim call must succeed before JS state flips --
+  it('does NOT mark armed or enable audio when sim.arm_drone throws', () => {
+    droneState.armed = false;
+    const sim = getSimRef();
+    sim.arm_drone.mockImplementation(() => { throw new Error('Drone not found'); });
+
+    // Must not throw out of the handler (no outer try/catch in the loop).
+    expect(() => handleActions({ toggleArm: true }, makeCtx())).not.toThrow();
+
+    // JS state stays disarmed — mirrors the sim, which never armed.
+    expect(setArmed).not.toHaveBeenCalledWith(true);
+    expect(enableMotorAudio).not.toHaveBeenCalled();
+    expect(enableAmbientAudio).not.toHaveBeenCalled();
+    expect(enableWindAudio).not.toHaveBeenCalled();
+  });
+
+  it('does NOT clear armed when sim.disarm_drone throws', () => {
+    droneState.armed = true;
+    const sim = getSimRef();
+    sim.disarm_drone.mockImplementation(() => { throw new Error('Drone not found'); });
+
+    expect(() => handleActions({ toggleArm: true }, makeCtx())).not.toThrow();
+
+    // JS state stays armed — the sim craft is still armed, so JS must agree.
+    expect(setArmed).not.toHaveBeenCalledWith(false);
+  });
+
+  it('still continues the per-frame work after a failed arm (no early return)', () => {
+    droneState.armed = false;
+    const sim = getSimRef();
+    sim.arm_drone.mockImplementation(() => { throw new Error('boom'); });
+
+    handleActions({ toggleArm: true }, makeCtx());
+
+    // Per-frame FPS badge / auto-quality tick run regardless of the arm failure.
+    expect(updateFpsBadge).toHaveBeenCalled();
+    expect(tickAutoQuality).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// toggleArm under an active race start — the "stuck arm" desync (BUG 1)
+// ---------------------------------------------------------------------------
+
+describe('handleActions — toggleArm with an active race start', () => {
+  it('first arm press during Staging arms the sim AND advances the start to Armed', () => {
+    droneState.armed = false;
+    const rs = new RaceStart();
+    setActiveRaceStart(rs);
+    expect(rs.phase).toBe(StartPhase.STAGING);
+
+    handleActions({ toggleArm: true }, makeCtx());
+
+    // The sim actually armed and JS mirrors it…
+    expect(getSimRef().arm_drone).toHaveBeenCalledWith(0);
+    expect(setArmed).toHaveBeenCalledWith(true);
+    // …and the race promoted out of Staging (random hold + tone now scheduled).
+    expect(rs.phase).toBe(StartPhase.ARMED);
+  });
+
+  it('does NOT advance the race phase when the sim arm fails — no clock-vs-disarmed desync', () => {
+    // This is the core of BUG 1: the OLD code called armNow() BEFORE the sim
+    // arm, so a failed arm left the start running (Armed→tone→Live) while the
+    // craft sat disarmed on the pad, with no recovery. The phase MUST stay in
+    // Staging so the next press can retry.
+    droneState.armed = false;
+    const rs = new RaceStart();
+    setActiveRaceStart(rs);
+    getSimRef().arm_drone.mockImplementation(() => { throw new Error('Drone not found'); });
+
+    expect(() => handleActions({ toggleArm: true }, makeCtx())).not.toThrow();
+
+    expect(setArmed).not.toHaveBeenCalledWith(true); // JS stayed disarmed
+    expect(rs.phase).toBe(StartPhase.STAGING);        // race did NOT start
+
+    // Retry: arm now succeeds → both the sim arms and the race advances.
+    getSimRef().arm_drone.mockReset();
+    handleActions({ toggleArm: true }, makeCtx());
+    expect(getSimRef().arm_drone).toHaveBeenCalledWith(0);
+    expect(rs.phase).toBe(StartPhase.ARMED);
+  });
+
+  it('blocks arming and flashes a DQ banner when the start is disqualified', () => {
+    droneState.armed = false;
+    const rs = new RaceStart();
+    rs.armNow(0);
+    rs.dq = true; // disqualified mid-heat
+    setActiveRaceStart(rs);
+
+    handleActions({ toggleArm: true }, makeCtx());
+
+    expect(getSimRef().arm_drone).not.toHaveBeenCalled();
+    expect(setArmed).not.toHaveBeenCalledWith(true);
+    expect(flashBanner).toHaveBeenCalledWith('race-armlock', expect.stringContaining('DISQUALIFIED'));
+  });
+
+  it('re-arm after a sim disarm works while the start is Live (canArm true past Staging)', () => {
+    // Past Staging, canArm() is true: a pilot who disarmed can re-arm freely
+    // (the only block past Staging is a DQ). armNow() is a no-op here.
+    droneState.armed = false;
+    const rs = new RaceStart();
+    rs.armNow(0);
+    rs._phase = StartPhase.LIVE; // track open
+    setActiveRaceStart(rs);
+
+    handleActions({ toggleArm: true }, makeCtx());
+
+    expect(getSimRef().arm_drone).toHaveBeenCalledWith(0);
+    expect(setArmed).toHaveBeenCalledWith(true);
+    expect(rs.phase).toBe(StartPhase.LIVE); // unchanged
   });
 });
 

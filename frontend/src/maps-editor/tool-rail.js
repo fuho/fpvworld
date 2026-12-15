@@ -55,6 +55,7 @@ const TOOL_GROUPS = [
     groupLabel: 'PAINT',
     tools: [
       { id: 'zone',    label: 'Zone Paint', key: 'Z', icon: '▣' },
+      { id: 'land', label: 'Land use', key: 'U', icon: '▦' },
       { id: 'scatter', label: 'Scatter',    key: 'X', icon: '⁘' },
     ],
   },
@@ -175,6 +176,7 @@ export function mountRail(container) {
     }
   }
 
+  const toolCount = _rail.children.length;
   // ── Separator before brush controls ───────────────────────────────────────
   const bSep = document.createElement('hr');
   bSep.style.cssText = 'border:none;border-top:1px solid #2a2f38;margin:4px 0;';
@@ -416,6 +418,8 @@ export function mountRail(container) {
   };
   window.addEventListener('keydown', _keyHandler);
 
+  // The planning panel has its own brush radius.
+  for (const el of Array.from(_rail.children).slice(toolCount)) el.classList.add('land-hide');
   container.appendChild(_rail);
 }
 

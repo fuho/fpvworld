@@ -2,10 +2,9 @@
 // `gateEditor` role). Add, move, delete and reorder race gates, then save the
 // arrangement as a named course in localStorage or export/import it as JSON.
 //
-// Gates are read-only in the wasm world (get_gates() serves the baked default
-// track and there is no setter), so the editor owns its own course data and
-// drives the scene through renderer.setGates(). A "course" is just an ordered
-// list of gates in the physics frame:
+// Keep a snapshot of the venue for Reset. Edits replace both the visual
+// course and its physics gates through the onEdit callback. Gate data uses
+// the physics frame.
 //   { center: [x, y, z], yaw_rad, radius_m, tube_radius_m }
 // — the exact shape get_gates() returns and renderer.addGates() consumes, so a
 // loaded default track round-trips through the editor untouched.
@@ -15,6 +14,7 @@
 // (gate-editor.test.js). The panel + key/role wiring lives at the bottom.
 
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
+import { GATE_TYPES, DEFAULT_GATE_TYPE, isTurnMarker, normalizeSide } from './gate-types.js';
 
 // ---------------------------------------------------------------------------
 // Pure course-data model (unit-tested — no DOM, no renderer, no globals)
@@ -33,26 +33,43 @@ export const GATE_SIZES = {
 
 // A fresh gate at a position, sized by preset (defaults to medium). Yaw faces
 // north (0 rad) until the pilot aims it or recomputeYaws() points it at the
-// next gate. Returns a plain object — callers own placement into a course.
-export function makeGate(center, size = 'medium', yaw_rad = 0) {
+// next gate. `type` defaults to the canonical fly-through square; pass 'flag' /
+// 'pylon' (with `side`) for a turn marker. Returns a plain object — callers own
+// placement into a course.
+export function makeGate(center, size = 'medium', yaw_rad = 0, type = DEFAULT_GATE_TYPE, side) {
   const s = GATE_SIZES[size] || GATE_SIZES.medium;
-  return {
+  const t = GATE_TYPES[type] ? type : DEFAULT_GATE_TYPE;
+  const gate = {
     center: [center[0], center[1], center[2]],
     yaw_rad,
     radius_m: s.radius_m,
     tube_radius_m: s.tube_radius_m,
+    type: t,
   };
+  if (isTurnMarker(gate)) gate.side = normalizeSide(side);
+  return gate;
 }
 
 // Deep-ish copy of a gate list so editor edits never mutate a caller's array
-// (e.g. the live get_gates() result or a stored course).
+// (e.g. the live get_gates() result or a stored course). Preserves the gate
+// type + (for turn markers) the side + any orientation tag.
 export function cloneGates(gates) {
-  return gates.map((g) => ({
-    center: [g.center[0], g.center[1], g.center[2]],
-    yaw_rad: g.yaw_rad,
-    radius_m: g.radius_m,
-    tube_radius_m: g.tube_radius_m,
-  }));
+  return gates.map((g) => {
+    const out = {
+      center: [g.center[0], g.center[1], g.center[2]],
+      yaw_rad: g.yaw_rad,
+      radius_m: g.radius_m,
+      tube_radius_m: g.tube_radius_m,
+    };
+    if (g.type !== undefined) out.type = g.type;
+    if (g.side !== undefined) out.side = g.side;
+    if (g.tag !== undefined) out.tag = g.tag;
+    // Banked/tilted orientation (P6): only carried when non-zero so legacy
+    // yaw-only courses round-trip byte-identically.
+    if (Number.isFinite(g.roll_rad) && g.roll_rad !== 0) out.roll_rad = g.roll_rad;
+    if (Number.isFinite(g.pitch_rad) && g.pitch_rad !== 0) out.pitch_rad = g.pitch_rad;
+    return out;
+  });
 }
 
 // Append a gate, returning a new list (immutable helpers keep undo trivial and
@@ -137,14 +154,27 @@ export function deserializeCourse(obj) {
     if (!Array.isArray(c) || c.length !== 3 || !c.every((n) => Number.isFinite(n))) {
       throw new Error(`Gate ${i} has an invalid center`);
     }
-    return {
+    const out = {
       center: [c[0], c[1], c[2]],
       yaw_rad: Number.isFinite(g.yaw_rad) ? g.yaw_rad : 0,
       radius_m: Number.isFinite(g.radius_m) ? g.radius_m : GATE_SIZES.medium.radius_m,
       tube_radius_m: Number.isFinite(g.tube_radius_m) ? g.tube_radius_m : GATE_SIZES.medium.tube_radius_m,
+      // Unknown/missing types fall back to the canonical fly-through square, so
+      // a pre-type-feature course (no `type` field) loads unchanged.
+      type: GATE_TYPES[g.type] ? g.type : DEFAULT_GATE_TYPE,
     };
+    // Turn markers carry a normalized pass-side; fly-through gates never do.
+    if (isTurnMarker(out)) out.side = normalizeSide(g.side);
+    if (typeof g.tag === 'string') out.tag = g.tag;
+    // Banked/tilted orientation (P6); only kept when non-zero so a pre-P6 course
+    // (no roll/pitch fields) deserializes to the identical flat gate.
+    if (Number.isFinite(g.roll_rad) && g.roll_rad !== 0) out.roll_rad = g.roll_rad;
+    if (Number.isFinite(g.pitch_rad) && g.pitch_rad !== 0) out.pitch_rad = g.pitch_rad;
+    return out;
   });
-  return { name: String(obj.name || '').trim(), gates };
+  const out = { name: String(obj.name || '').trim(), gates };
+  if (obj.world && typeof obj.world === 'object') out.world = obj.world;
+  return out;
 }
 
 // Read the full { name -> course } map from a store (localStorage-shaped:
@@ -155,7 +185,11 @@ export function loadCourses(store) {
     const raw = store.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    // Must be a plain { name -> course } map. A JSON array (or any other
+    // non-plain object) passes `typeof === 'object'` but would leak out as an
+    // array — render() would then list its indices as course names and a later
+    // saveCourse() would lose the course on JSON.stringify. Reject those.
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -235,9 +269,10 @@ let selected = -1; // index into gates, or -1
 const SPAWN_AHEAD_M = 8;
 const NUDGE_M = 1; // arrow-button translate step
 const YAW_STEP_RAD = Math.PI / 12; // 15° per rotate click
+const TILT_STEP_RAD = Math.PI / 12; // 15° per roll/pitch (bank/dive) click
 
-export function initGateEditor(sim, renderer) {
-  ctx = { sim, renderer };
+export function initGateEditor(sim, renderer, onEdit) {
+  ctx = { sim, renderer, onEdit };
   // Seed the working course from whatever the world shipped with so the editor
   // opens on the real track; the renderer already drew it at boot.
   try {
@@ -245,21 +280,35 @@ export function initGateEditor(sim, renderer) {
   } catch {
     gates = [];
   }
+  ctx.originalGates = cloneGates(gates);
 }
 
 // Push the working course to the scene (single source of truth → render).
 function syncScene() {
   if (!ctx) return;
-  ctx.renderer.setGates(gates);
+  if (ctx.onEdit) ctx.onEdit(gates);
+  else ctx.renderer.setGates(gates);
   highlightSelection();
 }
 
 // Tint the selected gate so the pilot can see which one the controls act on.
+// Gate frames are now emissive LED materials (gate-mesh-factory.js): the selected
+// gate glows bright green; a de-selected gate is restored to its LED accent
+// colour (stashed on userData.accentColor by the factory) so the iconic glow
+// survives a selection cycle. Falls back to the legacy red if no accent stash.
 function highlightSelection() {
   if (!ctx) return;
+  const SELECT_COLOR = 0x44ff88;
   const meshes = ctx.renderer.getGateMeshes();
   meshes.forEach((m, i) => {
-    m.material.color.setHex(i === selected ? 0x44ff88 : 0xff4444);
+    const mat = m.material;
+    if (!mat || !mat.color) return;
+    const accent = m.userData?.accentColor ?? 0xff4444;
+    const tint = i === selected ? SELECT_COLOR : accent;
+    mat.color.setHex(tint);
+    // Drive the emissive term too so the LED glow tracks the tint (no-op on the
+    // legacy non-emissive materials, which simply lack `.emissive`).
+    if (mat.emissive) mat.emissive.setHex(tint);
   });
 }
 
@@ -436,8 +485,12 @@ function renderEditRow() {
       <button class="ge-nudge" data-d="y+">N+</button>
       <button class="ge-nudge" data-d="z-">Down</button>
       <button class="ge-nudge" data-d="z+">Up</button>
-      <button class="ge-rot" data-d="-">⟲</button>
-      <button class="ge-rot" data-d="+">⟳</button>
+      <button class="ge-rot" data-d="-" title="Yaw left">⟲</button>
+      <button class="ge-rot" data-d="+" title="Yaw right">⟳</button>
+      <button class="ge-roll" data-d="-" title="Bank left (roll)">Roll-</button>
+      <button class="ge-roll" data-d="+" title="Bank right (roll)">Roll+</button>
+      <button class="ge-pitch" data-d="-" title="Dive (tilt opening down)">Dive</button>
+      <button class="ge-pitch" data-d="+" title="Launch (tilt opening up)">Launch</button>
     </div>`;
 }
 
@@ -499,10 +552,28 @@ function wireEvents() {
       applyAndRender();
     });
   }
+  for (const el of all('.ge-roll')) {
+    el.addEventListener('click', () => {
+      const g = gates[selected];
+      const step = el.dataset.d === '+' ? TILT_STEP_RAD : -TILT_STEP_RAD;
+      const roll_rad = (Number.isFinite(g.roll_rad) ? g.roll_rad : 0) + step;
+      gates = updateGate(gates, selected, { roll_rad });
+      applyAndRender();
+    });
+  }
+  for (const el of all('.ge-pitch')) {
+    el.addEventListener('click', () => {
+      const g = gates[selected];
+      const step = el.dataset.d === '+' ? TILT_STEP_RAD : -TILT_STEP_RAD;
+      const pitch_rad = (Number.isFinite(g.pitch_rad) ? g.pitch_rad : 0) + step;
+      gates = updateGate(gates, selected, { pitch_rad });
+      applyAndRender();
+    });
+  }
 
   $('#ge-yaws').addEventListener('click', () => { gates = recomputeYaws(gates); applyAndRender(); });
   $('#ge-reset').addEventListener('click', () => {
-    try { gates = cloneGates(ctx.sim.get_gates()); } catch { gates = []; }
+    gates = cloneGates(ctx.originalGates);
     selected = -1;
     applyAndRender();
   });

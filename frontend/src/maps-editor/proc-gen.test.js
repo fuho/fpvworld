@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { ZONE } from './map-doc.js';
 import { DEFAULT_PROC_PARAMS, generateTerrain, applyProcGen } from './proc-gen.js';
 
 // ---------------------------------------------------------------------------
@@ -127,7 +128,19 @@ describe('generateTerrain', () => {
     }
   });
 
-  it('zone_auto=false leaves all zones at 0 (GRASS)', () => {
+  it('preserves painted zones across seed changes when auto zoning is off', () => {
+    const doc = makeDoc();
+    doc.zones.set([ZONE.GRAVEL, ZONE.WATER, ZONE.SAND]);
+    const before = doc.zones.slice();
+    const preview = generateTerrain(doc, { seed: 12, zone_auto: false });
+    preview.zones.fill(ZONE.GRASS);
+    expect(doc.zones).toEqual(before);
+    applyProcGen(doc, { seed: 77, zone_auto: false });
+    expect(doc.zones).toEqual(before);
+    expect(doc.heights.some(h => h !== 0)).toBe(true);
+  });
+
+  it('zone_auto=false keeps a blank document at GRASS', () => {
     const doc = makeDoc(32, 32, 2);
     const { zones } = generateTerrain(doc, { zone_auto: false });
     expect(zones.every(z => z === 0)).toBe(true);

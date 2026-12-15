@@ -20,27 +20,14 @@ describe('physics-overrides', () => {
   });
 
   describe('getPhysicsOverride', () => {
-    it('returns null when fpvPhysicsOverride is not set', () => {
-      expect(getPhysicsOverride('angularDamping')).toBeNull();
-    });
-
-    it('returns null when fpvPhysicsOverride is null', () => {
-      globalThis.fpvPhysicsOverride = null;
-      expect(getPhysicsOverride('angularDamping')).toBeNull();
-    });
-
-    it('returns null when fpvPhysicsOverride is undefined', () => {
-      globalThis.fpvPhysicsOverride = undefined;
-      expect(getPhysicsOverride('angularDamping')).toBeNull();
-    });
-
-    it('returns null when fpvPhysicsOverride is a non-object (string)', () => {
-      globalThis.fpvPhysicsOverride = 'bad value';
-      expect(getPhysicsOverride('angularDamping')).toBeNull();
-    });
-
-    it('returns null when fpvPhysicsOverride is a non-object (number)', () => {
-      globalThis.fpvPhysicsOverride = 42;
+    it.each([
+      ['not set', undefined, false],
+      ['null', null, true],
+      ['undefined', undefined, true],
+      ['non-object string', 'bad value', true],
+      ['non-object number', 42, true],
+    ])('returns null when fpvPhysicsOverride is %s', (_label, value, assign) => {
+      if (assign) globalThis.fpvPhysicsOverride = value;
       expect(getPhysicsOverride('angularDamping')).toBeNull();
     });
 

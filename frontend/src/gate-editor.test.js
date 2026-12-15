@@ -219,7 +219,8 @@ describe('deserializeCourse', () => {
     const env = serializeCourse('Loop', [g([1, 2, 3], 0.5, 2.5, 0.12)]);
     const { name, gates } = deserializeCourse(env);
     expect(name).toBe('Loop');
-    expect(gates[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12 });
+    // Deserialization now stamps the default fly-through type on a legacy gate.
+    expect(gates[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12, type: 'square' });
   });
 
   it('fills sane defaults for missing optional fields', () => {
@@ -299,6 +300,33 @@ describe('course storage', () => {
     store.setItem(STORAGE_KEY, '{not valid json');
     expect(loadCourses(store)).toEqual({});
   });
+
+  // A JSON array passes `typeof === 'object'`, so a blob like `[...]` (or any
+  // other non-plain value smuggled in by a third party / older build) used to
+  // leak straight back out as an array. render() then does Object.keys().sort()
+  // and offers the array indices ('0', '1', …) as course names in the load
+  // dropdown, and saveCourse() into such a store silently loses the course on
+  // JSON.stringify (named props on an array don't serialize). loadCourses must
+  // only ever hand back a plain { name -> course } map.
+  it('returns an empty map (not the array) when the stored blob is a JSON array', () => {
+    store.setItem(STORAGE_KEY, JSON.stringify([{ a: 1 }, { b: 2 }]));
+    const courses = loadCourses(store);
+    expect(Array.isArray(courses)).toBe(false);
+    expect(courses).toEqual({});
+  });
+
+  it('returns an empty map when the stored blob is a JSON primitive', () => {
+    store.setItem(STORAGE_KEY, '42');
+    expect(loadCourses(store)).toEqual({});
+    store.setItem(STORAGE_KEY, '"a string"');
+    expect(loadCourses(store)).toEqual({});
+  });
+
+  it('saved courses survive even if a corrupt array blob was present first', () => {
+    store.setItem(STORAGE_KEY, JSON.stringify([{ a: 1 }]));
+    saveCourse(store, 'Recovered', [g([1, 2, 3])]);
+    expect(Object.keys(loadCourses(store))).toEqual(['Recovered']);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -339,7 +367,8 @@ describe('courseFromShareString', () => {
     const { name, gates: decoded } = courseFromShareString(str);
     expect(name).toBe('RoundTrip');
     expect(decoded).toHaveLength(1);
-    expect(decoded[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12 });
+    // Deserialization now stamps the default fly-through type on a legacy gate.
+    expect(decoded[0]).toEqual({ center: [1, 2, 3], yaw_rad: 0.5, radius_m: 2.5, tube_radius_m: 0.12, type: 'square' });
   });
 
   it('round-trips a multi-gate course without loss', () => {
@@ -556,5 +585,68 @@ describe('courseFromShareString — additional', () => {
     const str = courseToShareString('NoGates', []);
     const { gates } = courseFromShareString(str);
     expect(gates).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Gate TYPE / SIDE preservation (gate-shapes feature). A pre-feature course has
+// no `type`; loaders must default it to fly-through square and round-trip a
+// flag turn marker's type + side.
+// ---------------------------------------------------------------------------
+
+describe('gate type / turn-marker fields', () => {
+  it('makeGate defaults to a fly-through square with no side', () => {
+    const g = makeGate([1, 2, 3]);
+    expect(g.type).toBe('square');
+    expect('side' in g).toBe(false);
+  });
+
+  it('makeGate builds a flag turn marker with a normalized side', () => {
+    const g = makeGate([0, 0, 0], 'medium', 0, 'flag', 'RIGHT');
+    expect(g.type).toBe('flag');
+    expect(g.side).toBe('right');
+  });
+
+  it('makeGate falls back unknown types to square', () => {
+    const g = makeGate([0, 0, 0], 'medium', 0, 'bogus');
+    expect(g.type).toBe('square');
+  });
+
+  it('cloneGates preserves type, side and tag', () => {
+    const src = [
+      { center: [0, 0, 0], yaw_rad: 0, radius_m: 1.5, tube_radius_m: 0.08, type: 'round' },
+      { center: [0, 10, 0], yaw_rad: 0, radius_m: 1.5, tube_radius_m: 0.08, type: 'flag', side: 'right' },
+      { center: [0, 20, 0], yaw_rad: 0, radius_m: 1.5, tube_radius_m: 0.08, type: 'square', tag: 'dive' },
+    ];
+    const out = cloneGates(src);
+    expect(out[0].type).toBe('round');
+    expect(out[1].type).toBe('flag');
+    expect(out[1].side).toBe('right');
+    expect(out[2].tag).toBe('dive');
+    out[1].side = 'left';
+    expect(src[1].side).toBe('right'); // deep copy, no aliasing
+  });
+
+  it('deserializeCourse defaults a missing type to square (legacy course)', () => {
+    const legacy = {
+      schema: SCHEMA_VERSION,
+      name: 'legacy',
+      gates: [{ center: [0, 0, 0], yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1 }],
+    };
+    const { gates } = deserializeCourse(legacy);
+    expect(gates[0].type).toBe('square');
+    expect('side' in gates[0]).toBe(false);
+  });
+
+  it('deserializeCourse round-trips a flag turn marker through serialize', () => {
+    const gates = [
+      makeGate([0, 0, 0]),
+      makeGate([0, 10, 0], 'medium', 0, 'flag', 'left'),
+      makeGate([0, 20, 0]),
+    ];
+    const env = serializeCourse('flags', gates);
+    const back = deserializeCourse(env).gates;
+    expect(back[1].type).toBe('flag');
+    expect(back[1].side).toBe('left');
   });
 });

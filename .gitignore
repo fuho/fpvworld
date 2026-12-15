@@ -3,13 +3,17 @@
 rust/target/
 **/*.rs.bk
 *.pdb
-Cargo.lock
+# Cargo.lock IS tracked: this crate ships as a cdylib (WASM) in the app, so it's an
+# application, not a published library — pin deps for reproducible/deterministic builds.
 
 # Wasm-pack
 /pkg/
 
-# Node
+# Node — match both the real dir AND the symlink the sibling worktrees use
+# (a trailing-slash pattern only matches directories, so `git add -A` in a
+# worktree could otherwise stage frontend/node_modules as a tracked symlink).
 node_modules/
+node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -45,6 +49,10 @@ tools/filtersheet/artifacts/
 # Debug/verification screenshots dropped in the repo root (e.g. shadow checks)
 /*.png
 
-# Local Claude Code state (settings.local.json, locks, launch config, worktrees)
-.claude/
+# Local Claude Code state (settings.local.json, locks, worktrees, .DS_Store) stays
+# untracked — settings.local.json holds machine-absolute paths. But DO track the
+# shareable bits: project skills and the portable launch config.
+.claude/*
+!.claude/skills/
+!.claude/launch.json
 /*.jpeg

@@ -5,27 +5,72 @@
  * Tracks which generator is currently active.
  */
 
-import { createTree, createRocks } from '../assets/nature.js';
+import { createTree, createRocks, createRockStrata } from '../assets/nature.js';
 import { createBuilding, createContainer } from '../assets/structures.js';
 import { createSquareGate, createHoopGate, createFlagPylon } from '../assets/race.js';
 import { createCrate, createFencePanel, createLampPost, createTyreStack } from '../assets/props.js';
+
+import {
+  createBarrels, createBandoWall, createCar, createTractor, createExcavator, createBus,
+  createConcreteColumn, createDebrisPile, createDiveTube, createDock, createDumpster,
+  createFence, createHayBales, createLaunchSignpost, createLighthouse, createMetalGirder,
+  createPalmTree, createPallets, createPipeTunnel, createRustedPipe, createSmallBoat,
+  createTrafficCones, createWarehouseShell, createWaterTower, createBridge,
+  createAntennaTower, createSmokestack, createCrane, createGantryCrane,
+} from '../world-assets.js';
+import { applyGateOrientation, createGateMesh } from '../gate-mesh-factory.js';
+
+function raceFrame(seed, params) {
+  const mesh = createGateMesh(params, { index: seed, themeColor: params.theme });
+  // Parent applies the object's placement yaw. Retain the local bank and tilt.
+  applyGateOrientation(mesh, params);
+  return { group: mesh, colliders: [] };
+}
+
+const builtIns = {
+  race_frame: raceFrame, car: createCar, tractor: createTractor, excavator: createExcavator,
+  bus: createBus, launch_signpost: createLaunchSignpost, water_tower: createWaterTower,
+  pipe_tunnel: createPipeTunnel, dive_tube: createDiveTube, bando_wall: createBandoWall,
+  concrete_column: createConcreteColumn, warehouse_shell: createWarehouseShell,
+  debris_pile: createDebrisPile, metal_girder: createMetalGirder, rusted_pipe: createRustedPipe,
+  barrels: createBarrels, pallets: createPallets, dumpster: createDumpster,
+  traffic_cones: createTrafficCones, perimeter_fence: createFence, lighthouse: createLighthouse,
+  dock: createDock, small_boat: createSmallBoat, palm_tree: createPalmTree,
+  hay_bales: createHayBales, bridge: createBridge, antenna_tower: createAntennaTower,
+  smokestack: createSmokestack, crane: createCrane, gantry_crane: createGantryCrane,
+  rock_strata: createRockStrata,
+};
 
 // ---------------------------------------------------------------------------
 // Generator registry
 // ---------------------------------------------------------------------------
 
 const GENERATORS = [
-  { id: 'tree',        fn: createTree,        label: 'Tree'         },
-  { id: 'rocks',       fn: createRocks,       label: 'Rocks'        },
-  { id: 'building',    fn: createBuilding,    label: 'Building'     },
-  { id: 'container',   fn: createContainer,   label: 'Container'    },
-  { id: 'square_gate', fn: createSquareGate,  label: 'Square Gate'  },
-  { id: 'hoop_gate',   fn: createHoopGate,    label: 'Hoop Gate'    },
-  { id: 'flag_pylon',  fn: createFlagPylon,   label: 'Flag Pylon'   },
-  { id: 'crate',       fn: createCrate,       label: 'Crate'        },
-  { id: 'fence',       fn: createFencePanel,       label: 'Fence'        },
-  { id: 'lamp_post',   fn: createLampPost,    label: 'Lamp Post'    },
-  { id: 'tyre_stack',  fn: createTyreStack,   label: 'Tyre Stack'   },
+  { id: 'tree',          fn: createTree,          label: 'Tree'          },
+  { id: 'palm_tree',     fn: createPalmTree,      label: 'Palm Tree'     },
+  { id: 'rocks',         fn: createRocks,         label: 'Rocks'         },
+  { id: 'hay_bales',     fn: createHayBales,      label: 'Hay Bales'     },
+  { id: 'building',      fn: createBuilding,      label: 'Building'      },
+  { id: 'container',     fn: createContainer,     label: 'Container'     },
+  { id: 'car',           fn: createCar,           label: 'Car'           },
+  { id: 'tractor',       fn: createTractor,       label: 'Tractor'       },
+  { id: 'excavator',     fn: createExcavator,     label: 'Excavator'     },
+  { id: 'bus',           fn: createBus,           label: 'Bus'           },
+  { id: 'lighthouse',    fn: createLighthouse,    label: 'Lighthouse'    },
+  { id: 'dock',          fn: createDock,          label: 'Wooden Pier'   },
+  { id: 'small_boat',    fn: createSmallBoat,     label: 'Boat'          },
+  { id: 'water_tower',   fn: createWaterTower,    label: 'Water Tower'   },
+  { id: 'bridge',        fn: createBridge,        label: 'Bridge'        },
+  { id: 'smokestack',    fn: createSmokestack,    label: 'Smokestack'    },
+  { id: 'crane',         fn: createCrane,         label: 'Tower Crane'   },
+  { id: 'gantry_crane',  fn: createGantryCrane,   label: 'Gantry Crane'  },
+  { id: 'square_gate',   fn: createSquareGate,    label: 'Square Gate'   },
+  { id: 'hoop_gate',     fn: createHoopGate,      label: 'Hoop Gate'     },
+  { id: 'flag_pylon',    fn: createFlagPylon,     label: 'Flag Pylon'    },
+  { id: 'crate',         fn: createCrate,         label: 'Crate'         },
+  { id: 'fence',         fn: createFencePanel,    label: 'Fence'         },
+  { id: 'lamp_post',     fn: createLampPost,      label: 'Lamp Post'     },
+  { id: 'tyre_stack',    fn: createTyreStack,     label: 'Tyre Stack'    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -47,6 +92,7 @@ export function buildPalette(container) {
   if (_panel) dispose();
 
   _panel = document.createElement('div');
+  _panel.id = 'object-palette';
   _panel.dataset.editorUi = '1';  // hidden during Test Fly with the rest of the chrome
   Object.assign(_panel.style, {
     position: 'absolute',
@@ -60,7 +106,9 @@ export function buildPalette(container) {
     flexDirection: 'column',
     gap: '4px',
     zIndex: '10',
-    minWidth: '120px',
+    minWidth: '132px',
+    maxHeight: 'calc(100vh - 100px)',
+    overflowY: 'auto',
     fontFamily: "'SF Mono', 'Menlo', monospace",
     fontSize: '12px',
     color: '#c9d1d9',
@@ -144,7 +192,7 @@ export function generatorLabel(id) {
  */
 export function generatorFn(id) {
   const g = GENERATORS.find(x => x.id === id);
-  return g ? g.fn : null;
+  return g ? g.fn : (builtIns[id] ?? null);
 }
 
 // ---------------------------------------------------------------------------
