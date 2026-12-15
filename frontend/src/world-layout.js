@@ -12,7 +12,7 @@ import {
   createWaterTower, createPipeTunnel, createStreetlight, createGantryCrane,
   createHayBales, createFlagPylon, placeColliders, makeRng,
   createLakeSurface, createLaunchSignpost,
-  createDock, createSmallBoat, createLighthouse, createPalmTree,
+  createDock, createSmallBoat, createLighthouse, createPalmTree, createChannelBuoy,
   createBarrels, createCrate, createPallets,
 } from './world-assets.js';
 import {
@@ -861,6 +861,24 @@ export function buildWorldLayout(terrain = null, simRef = null) {
   };
   moorBoat(301, 38.8, 17.8, 1.42);   // moored along the north side of the pier
   moorBoat(302, 47.8, 2.8, -0.55);   // anchored in the calm cove mouth
+
+  // 3b. Striped harbour channel buoys sweeping from the pier seaward tip around
+  //     the cove mouth toward the headland lighthouse, visually leading the eye
+  //     through Shoreline Sprint's coastal curve without intruding on gate height.
+  const channelBuoys = [
+    [351, 46.5,  11.5, 'green'],
+    [352, 54.0,   1.5, 'red'],
+    [353, 60.0,  -3.0, 'green'],
+    [354, 68.0, -12.0, 'red'],
+    [355, 74.0, -16.0, 'red'],
+  ];
+  for (const [seed, bx, by, color] of channelBuoys) {
+    if (groundH(bx, by) > waterLevel - 0.15) continue;
+    const buoy = createChannelBuoy(seed, { color });
+    buoy.group.position.set(bx, waterLevel, -by);
+    root.add(buoy.group);
+    colliders.push(...placeColliders(buoy.colliders, [bx, by, waterLevel], 0, 1));
+  }
 
   // 4. Timber boathouse / harbour shed on dry shore behind the pier (fly-through doors).
   putBuilding(401, {

@@ -895,3 +895,62 @@ export function createLakeSurface({ cx = 0, cy = 0, surfaceZ = 0.33, radius = 16
     meta: { cx, cy, surfaceZ, radius },
   };
 }
+
+// --- 48. harbour channel buoy (nautical shoreline turn cue) ------------------
+
+// High-contrast striped channel marker floating at the waterline to lead the
+// pilot's eye from the cove fishing pier around the shoreline toward the lighthouse.
+export function createChannelBuoy(seed = 1, { color = 'red', height = 2.1 } = {}) {
+  const rng = makeRng(seed);
+  const group = new THREE.Group();
+  const primary = new THREE.MeshLambertMaterial({
+    color: color === 'green' ? 0x1f8a5b : 0xd63229,
+  });
+  const white = new THREE.MeshLambertMaterial({ color: 0xf4f1e8 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x262b30 });
+
+  // Wide buoyant steel hull collar at waterline
+  group.add(mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.34, 12), primary, 0, 0.14, 0));
+  group.add(mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.08, 12), dark, 0, -0.02, 0));
+
+  // Tapered striped tower mast
+  const mastH = height * 0.68;
+  const bands = 3;
+  const bH = mastH / bands;
+  for (let i = 0; i < bands; i++) {
+    const r0 = 0.24 - i * 0.045;
+    const r1 = 0.24 - (i + 1) * 0.045;
+    group.add(mesh(
+      new THREE.CylinderGeometry(r1, r0, bH, 10),
+      i % 2 === 0 ? white : primary,
+      0, 0.30 + (i + 0.5) * bH, 0,
+    ));
+  }
+
+  // Daymark top shape (nun cone for red starboard, can cylinder for green port)
+  const topY = 0.30 + mastH;
+  if (color === 'green') {
+    group.add(mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.28, 10), primary, 0, topY + 0.14, 0));
+  } else {
+    group.add(mesh(new THREE.ConeGeometry(0.18, 0.34, 10), primary, 0, topY + 0.17, 0));
+  }
+
+  // Warm solar navigation beacon cap
+  const lamp = new THREE.Mesh(
+    new THREE.SphereGeometry(0.08, 8, 6),
+    new THREE.MeshBasicMaterial({ color: color === 'green' ? 0x6dffb3 : 0xffdf7a }),
+  );
+  lamp.position.set(0, topY + 0.38, 0);
+  group.add(lamp);
+
+  // Subtle nautical heel for realism
+  group.rotation.z = range(rng, -0.06, 0.06);
+  group.rotation.x = range(rng, -0.05, 0.05);
+
+  return {
+    group,
+    colliders: [
+      { type: 'cylinder', a: [0, 0, 0], b: [0, 0, topY + 0.36], radius: 0.42 },
+    ],
+  };
+}

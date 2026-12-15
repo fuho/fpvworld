@@ -43,11 +43,27 @@ export function buildInfrastructure(plan, groundH) {
     if (road.lane) builder.ribbonAlong(road.dryRuns[0], road.width, LANE_MAT, 0.045);
     else builder.drawRoad(road, junctions);
   }
-  for (const { row, stubble } of plan.fields ?? []) {
+  const fieldPostMat = new THREE.MeshLambertMaterial({ color: 0x6f553c });
+  const fieldRailMat = new THREE.MeshLambertMaterial({ color: 0xd9d2c3 });
+  for (const [fi, { row, stubble }] of (plan.fields ?? []).entries()) {
     const pts = resamplePolyline(row, 1.4);
-    builder.ribbonAlong(pts, 1.5, SOIL_MAT, 0.04);
-    builder.ribbonAlong(pts, stubble ? 1.3 : 1.05, stubble ? STUBBLE_MAT : CROP_MAT, 0.058);
+    builder.ribbonAlong(pts, 1.65, SOIL_MAT, 0.04);
+    builder.ribbonAlong(pts, stubble ? 1.32 : 1.02, stubble ? STUBBLE_MAT : CROP_MAT, 0.06);
     for (const [px, py] of pts) roadSamples.push({ px, py, clearance: 1.6 });
+    // Place low headland boundary posts on every third row end so cultivated
+    // field margins read cleanly as geometric turn references from FPV.
+    if (fi % 3 === 0) {
+      for (const [ex, ey] of [row[0], row[1]]) {
+        const ez = groundH(ex, ey);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.85, 6), fieldPostMat);
+        post.position.set(ex, ez + 0.36, -ey);
+        post.castShadow = true;
+        root.add(post);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.12, 6), fieldRailMat);
+        cap.position.set(ex, ez + 0.72, -ey);
+        root.add(cap);
+      }
+    }
   }
   for (const poles of plan.power) builder.powerRun(poles);
 

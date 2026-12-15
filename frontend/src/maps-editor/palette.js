@@ -5,7 +5,7 @@
  * Tracks which generator is currently active.
  */
 
-import { createTree, createRocks } from '../assets/nature.js';
+import { createTree, createRocks, createRockStrata } from '../assets/nature.js';
 import { createBuilding, createContainer } from '../assets/structures.js';
 import { createSquareGate, createHoopGate, createFlagPylon } from '../assets/race.js';
 import { createCrate, createFencePanel, createLampPost, createTyreStack } from '../assets/props.js';
@@ -38,6 +38,7 @@ const builtIns = {
   dock: createDock, small_boat: createSmallBoat, palm_tree: createPalmTree,
   hay_bales: createHayBales, bridge: createBridge, antenna_tower: createAntennaTower,
   smokestack: createSmokestack, crane: createCrane, gantry_crane: createGantryCrane,
+  rock_strata: createRockStrata,
 };
 
 // ---------------------------------------------------------------------------

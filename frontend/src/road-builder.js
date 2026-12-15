@@ -213,6 +213,34 @@ export function createRoadBuilder({ root, colliders, groundH, roadSamples = [], 
       bridgesPlaced.push({ ...bridge, x: cx, y: cy });
       // Continue both edge stripes and dashes across the deck slab.
       roadMarkings([bridge.entry, bridge.exit], width, () => bridge.deckTop - 0.07, bridge, bridge);
+
+      // Bridge-approach wing posts flanking both shoulders at entry & exit so
+      // crossings read immediately as turn references from FPV at speed.
+      const postWhite = new THREE.MeshLambertMaterial({ color: 0xeee9dd });
+      const postBand = new THREE.MeshLambertMaterial({ color: 0xe87a24 });
+      const tx = Math.cos(yaw), ty = Math.sin(yaw);
+      const nx = -ty, ny = tx;
+      const lat = width / 2 + 0.82;
+      for (const [endPt, dir] of [[bridge.entry, -1], [bridge.exit, 1]]) {
+        for (const back of [1.8, 5.2]) {
+          for (const side of [-1, 1]) {
+            const px = endPt[0] + tx * dir * back + nx * side * lat;
+            const py = endPt[1] + ty * dir * back + ny * side * lat;
+            const pz = groundH(px, py);
+            const postH = 1.05;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.20, postH, 0.20), postWhite);
+            post.position.set(px, pz + postH * 0.5 - 0.08, -py);
+            post.rotation.y = yaw;
+            post.castShadow = true;
+            post.receiveShadow = true;
+            root.add(post);
+            const band = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.22), postBand);
+            band.position.set(px, pz + postH * 0.72 - 0.08, -py);
+            band.rotation.y = yaw;
+            root.add(band);
+          }
+        }
+      }
     }
     for (const [i, run] of dryRuns.entries()) {
       // Bring pavement, paint and verges up to exactly the same deck height.

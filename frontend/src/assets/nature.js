@@ -481,3 +481,115 @@ export function createHayBales(seed = 1, { count = 3, groundAt = null, accept = 
   }
   return { group, colliders };
 }
+
+// --- 15. layered desert rock strata / mesa spire (Canyon silhouettes) --------
+
+// Stepped horizontal sedimentary sandstone bands with faceted ledges, caprock
+// overhangs, and grounded talus skirt so canyon bends read as distinct landmarks
+// instead of uniform bare slopes and repeated pines.
+export function createRockStrata(seed = 1, {
+  height = 10,
+  radius = 3.2,
+  style = 'butte', // 'butte' | 'spire' | 'ledge'
+  groundAt = null,
+} = {}) {
+  const rng = makeRng(seed);
+  const gAt = groundAt ?? (() => 0);
+  const group = new THREE.Group();
+
+  const strataColors = [
+    0x7c3e2a, // deep ironstone rust
+    0xb5643e, // warm Navajo terracotta
+    0xd4a474, // sunlit buff sandstone
+    0x945034, // weathered canyon ochre
+    0xc48b60, // pale banded siltstone
+    0x6e3a28, // dark mineral vein
+    0xcba178, // caprock cream-tan
+  ];
+
+  // Sink base skirt below lowest local corner so sloped cliff ledges stay grounded.
+  const baseDrop = Math.min(
+    0,
+    gAt(radius * 0.7, 0),
+    gAt(-radius * 0.7, 0),
+    gAt(0, radius * 0.7),
+    gAt(0, -radius * 0.7),
+  ) - 1.2;
+
+  const tiers = style === 'spire' ? 6 : style === 'ledge' ? 4 : 5;
+  const totalH = height - baseDrop;
+  let yCursor = baseDrop;
+  const stretchX = style === 'ledge' ? range(rng, 1.45, 1.95) : range(rng, 0.9, 1.25);
+  const stretchZ = style === 'ledge' ? range(rng, 0.65, 0.9) : range(rng, 0.85, 1.2);
+  const baseYaw = rng() * Math.PI * 2;
+
+  for (let t = 0; t < tiers; t++) {
+    const f = t / Math.max(1, tiers - 1);
+    const tierH = (totalH / tiers) * (t === 0 ? 1.25 : t === tiers - 1 ? 0.72 : range(rng, 0.82, 1.15));
+    // Taper upward, with a crisp harder caprock lip near the top for silhouette punch
+    let taper = style === 'spire'
+      ? 1.18 - f * 0.72
+      : style === 'ledge'
+        ? 1.12 - f * 0.36
+        : 1.15 - f * 0.52;
+    if (t === tiers - 1 && style !== 'ledge') taper *= 1.14;
+    if (t === tiers - 2 && style === 'spire') taper *= 0.76;
+
+    const rBot = Math.max(0.45, radius * taper * (t === 0 ? 1.25 : 1.04));
+    const rTop = Math.max(0.38, radius * taper * (t === tiers - 1 ? 0.92 : 0.96));
+    const segs = 7 + (seed + t) % 3;
+    const geo = new THREE.CylinderGeometry(rTop, rBot, tierH * 1.08, segs, 1);
+    const pos = geo.attributes.position;
+    const corners = new Map();
+    for (let v = 0; v < pos.count; v++) {
+      const vx = pos.getX(v), vy = pos.getY(v), vz = pos.getZ(v);
+      const a = Math.atan2(vz, vx);
+      const key = `${Math.round(a * 100)},${vy > 0 ? 1 : -1}`;
+      if (!corners.has(key)) {
+        const jagged = 1 + 0.16 * Math.sin(3 * a + seed + t * 1.7) + 0.11 * Math.cos(5 * a - t);
+        corners.set(key, jagged);
+      }
+      const j = corners.get(key);
+      pos.setXYZ(v, vx * j * stretchX, vy, vz * j * stretchZ);
+    }
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshLambertMaterial({
+      color: strataColors[(seed + t * 2) % strataColors.length],
+      flatShading: true,
+    });
+    const shiftX = (t > 0 ? range(rng, -0.22, 0.22) : 0) * radius * 0.4;
+    const shiftZ = (t > 0 ? range(rng, -0.22, 0.22) : 0) * radius * 0.4;
+    const slab = mesh(geo, mat, shiftX, yCursor + tierH * 0.5, shiftZ);
+    slab.rotation.y = baseYaw + t * 0.18;
+    group.add(slab);
+    yCursor += tierH * 0.94;
+  }
+
+  // 2–3 weathered talus boulders anchoring the strata foot
+  const talusCount = 2 + (seed % 2);
+  for (let i = 0; i < talusCount; i++) {
+    const a = baseYaw + (i / talusCount) * Math.PI * 2 + range(rng, -0.4, 0.4);
+    const dist = radius * range(rng, 0.85, 1.35);
+    const bx = Math.cos(a) * dist * stretchX;
+    const bz = Math.sin(a) * dist * stretchZ;
+    const br = radius * range(rng, 0.22, 0.36);
+    const bg = gAt(bx, -bz);
+    const bMat = new THREE.MeshLambertMaterial({
+      color: strataColors[(seed + i + 1) % strataColors.length],
+      flatShading: true,
+    });
+    const boulder = mesh(new THREE.IcosahedronGeometry(br, 0), bMat, bx, bg + br * 0.45, bz);
+    boulder.scale.set(1.2, 0.65, 0.95);
+    boulder.rotation.y = a;
+    group.add(boulder);
+  }
+
+  const coreR = radius * Math.min(stretchX, stretchZ) * 0.65;
+  return {
+    group,
+    colliders: [
+      { type: 'cylinder', a: [0, 0, Math.max(baseDrop, -1.1)], b: [0, 0, yCursor - 0.1], radius: coreR },
+    ],
+  };
+}

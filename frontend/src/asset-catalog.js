@@ -8,6 +8,7 @@ export const REG = [
   // original 16
   ['createTree', 'nature'],
   ['createRocks', 'nature'],
+  ['createRockStrata', 'nature'],
   ['createGrassField', 'nature'],
   ['createHayBales', 'nature'],
   ['createBuilding', 'buildings'],
@@ -66,6 +67,7 @@ export const REG = [
   ['createDock', 'island'],
   ['createSmallBoat', 'island'],
   ['createLighthouse', 'island'],
+  ['createChannelBuoy', 'island'],
   // bando / warehouse
   ['createConcreteColumn', 'bando'],
   ['createMetalGirder', 'bando'],

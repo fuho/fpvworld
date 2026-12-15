@@ -62,11 +62,36 @@ export function canyonObjects(terrain) {
     put('rocks', seed, { count, maxR, moss: false, palette: 'desert' }, x, py);
   }
 
-  // A second line of firs marks the cliff rims and silhouettes the bends.
+  // Break up the canyon rim silhouettes with spaced pine clusters and bold
+  // layered sandstone buttes/spires marking each bend and bridge approach.
   for (let i = 0; i < 90; i++) {
+    // Open rock-wall gaps every few intervals so layered cliff strata & spires
+    // punctuate the skyline instead of a continuous hedge of identical firs.
+    if (i % 5 === 1 || i % 7 === 3) continue;
     const y = -118 + i * 2.65;
-    const x = canyonAxis(y) + (i % 2 ? -1 : 1) * (26 + 9 * Math.sin(i * 2.4));
-    put('tree', 4000 + i, { pine: true, height: 9 + 3 * Math.cos(i * 7) }, x, y);
+    const x = canyonAxis(y) + (i % 2 ? -1 : 1) * (27 + 9 * Math.sin(i * 2.4));
+    put('tree', 4000 + i, { pine: i % 4 !== 0, height: 7.5 + 3.5 * Math.cos(i * 7) }, x, y);
+  }
+
+  // Distinct layered sandstone strata formations framing the canyon bends,
+  // overpass approaches, and rim skylines (kept >= 17 m off the ravine floor).
+  const strataFormations = [
+    { y: -88, side: -1, offset: 20, height: 11.5, radius: 3.6, style: 'butte', seed: 4501 },
+    { y: -72, side:  1, offset: 22, height: 13.0, radius: 3.1, style: 'spire', seed: 4502 },
+    { y: -50, side: -1, offset: 19, height:  9.5, radius: 3.8, style: 'ledge', seed: 4503 },
+    { y: -32, side:  1, offset: 21, height: 12.0, radius: 3.5, style: 'butte', seed: 4504 },
+    { y: -14, side: -1, offset: 22, height: 14.0, radius: 3.0, style: 'spire', seed: 4505 },
+    { y:   6, side:  1, offset: 19, height: 10.5, radius: 3.6, style: 'ledge', seed: 4506 },
+    { y:  18, side: -1, offset: 24, height: 12.5, radius: 3.4, style: 'butte', seed: 4507 },
+    { y:  42, side:  1, offset: 23, height: 14.5, radius: 3.2, style: 'spire', seed: 4508 },
+    { y:  54, side: -1, offset: 19, height: 10.0, radius: 3.9, style: 'ledge', seed: 4509 },
+    { y:  74, side:  1, offset: 21, height: 13.5, radius: 3.4, style: 'butte', seed: 4510 },
+    { y:  92, side: -1, offset: 22, height: 11.8, radius: 3.1, style: 'spire', seed: 4511 },
+    { y: 106, side:  1, offset: 24, height: 12.0, radius: 3.8, style: 'butte', seed: 4512 },
+  ];
+  for (const f of strataFormations) {
+    put('rock_strata', f.seed, { height: f.height, radius: f.radius, style: f.style },
+      canyonAxis(f.y) + f.side * f.offset, f.y);
   }
 
   // Optional dive beside the main line.

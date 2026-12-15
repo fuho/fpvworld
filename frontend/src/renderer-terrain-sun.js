@@ -789,12 +789,18 @@ export function createTerrainSun({
       color.lerp(slopeColor, steep * 0.7);
       const x = positions[i * 3], h = positions[i * 3 + 1], z = positions[i * 3 + 2];
       if (canyon) {
-        // Multi-octave organic sandstone rock variation + gentle elevation strata
-        // concentrated on steeper cliff faces (avoids harsh repetitive stripes).
+        // Multi-octave organic sandstone rock variation + distinct elevation strata
+        // concentrated on steeper cliff faces so canyon walls read as layered mesas.
         const warp = 1.4 * Math.sin(z * 0.055 + x * 0.04) + 0.8 * Math.cos(x * 0.11 - z * 0.09);
-        const strata = (0.075 * Math.sin((h + warp) * 0.95) + 0.045 * Math.cos((h - warp * 0.6) * 0.42)) * (0.35 + 0.65 * steep);
+        const primaryStrata = Math.sin((h + warp) * 1.15);
+        const secondaryStrata = Math.cos((h - warp * 0.55) * 0.48);
+        const strata = (0.115 * primaryStrata + 0.065 * secondaryStrata) * (0.32 + 0.68 * steep);
         const mottle = 0.065 * Math.sin(x * 0.08 + z * 0.06) + 0.045 * Math.cos(x * 0.19 - z * 0.15);
         color.multiplyScalar(1 + strata + mottle);
+        if (steep > 0.35 && primaryStrata > 0.45) {
+          // Pale buff sandstone ledge band contrasting against darker red-ochre strata
+          color.lerp(creekDryColor, 0.18 * steep);
+        }
 
         // Subtle dry/shallow meandering creekbed wash along canyonAxis
         const py = -z;

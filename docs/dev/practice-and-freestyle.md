@@ -49,13 +49,25 @@ From the repository root, build the frontend and run the matching pilot groups.
 ```sh
 cd frontend
 npm run build
-npm test -- race-trace race-results sector-practice air-start venue.test flight-replay
+npm test -- race-trace race-results sector-practice air-start venue.test flight-replay freestyle-lines flight-handling
 cd ..
-node tools/e2e/pilot.mjs fleet courses timing scoring ghosts sectors heats campaign
+node tools/e2e/pilot.mjs fleet courses timing scoring ghosts sectors heats campaign lines
 ```
+
+## Freestyle venue lines & visual cues
+
+Each flying site now includes a signature freestyle line accessible from the Flight Menu (`Venue line`) and the `Race` menu bar:
+
+- **Bando — Roof Gap to Power Loop**: drop through the marked 8 × 8 m roof opening and pull a clean Power Loop inside the warehouse hall.
+- **Canyon — Bridge Dive to Low Pass**: plunge past the overpass bridge (`Dive Drop`) framed by new stepped sandstone strata formations into a low-altitude `Proximity Skim`.
+- **Island — Cove Pier Power Loop**: sweep over the boathouse and fishing pier along the new channel-buoy line toward the lighthouse headland and pull a clean Power Loop.
+- **Alder Valley — River Crossing Dive & Skim**: dive over the river bridge flanked by whitewashed approach posts into a low riverbank skim past the marked farm fields.
+
+Each line opens with a short demonstration (switchable between Chase and FPV views), stages a tuned air-start (`R` retries immediately), evaluates tricks through the shared seven-trick recognizer (`Tricks` panel), and saves your best clean unassisted line locally for replay.
 
 Pilot runs use isolated Chromium profiles and save screenshots under
 `tools/e2e/artifacts/pilot/`. The scoring checks control positions at gates to test
-specific events with real game clocks and storage. The separate flight replay tests
-drive the WASM simulation with stick inputs against solid frames and venue colliders.
-Neither substitutes for handling checks with a physical radio.
+specific events with real game clocks and storage. The separate flight replay and
+handling tests (`flight-replay.test.js`, `flight-handling.test.js`) drive the WASM
+simulation with stick inputs against solid frames and venue colliders.
+Neither substitutes for handling checks with a physical radio or onboard audio audition.
