@@ -191,7 +191,7 @@ export function createTerrainSun({
     _skyDome.frustumCulled = false;
     _skyDome.renderOrder = -10;
     _skyDome.onBeforeRender = (_r, _s, cam) => {
-      if (cam?.position) _skyDome.position.set(cam.position.x, cam.position.y, cam.position.z);
+      if (cam?.matrixWorld) _skyDome.position.setFromMatrixPosition(cam.matrixWorld);
       // Keep sky horizon locked to live scene.fog.color (which weather.js may tint).
       if (scene.fog?.color) _skyUniforms.uHorizonColor.value.copy(scene.fog.color);
     };
@@ -1054,10 +1054,12 @@ export function createTerrainSun({
     _grassCarpet.castShadow = false;
     _grassCarpet.frustumCulled = false;
     // Skip drawing sub-pixel grass blades from high aerial cameras (> 65 m above ground).
+    _grassCarpet.name = 'NearFieldGrass';
     _grassCarpet.onBeforeRender = (_r, _s, cam) => {
-      if (!cam?.position) return;
-      const gH = _grassGroundH ? _grassGroundH(cam.position.x, -cam.position.z) : 0;
-      const agl = cam.position.y - Math.max(gH, _grassWaterLevel);
+      if (!cam?.matrixWorld) return;
+      const eye = _grassPos.setFromMatrixPosition(cam.matrixWorld);
+      const gH = _grassGroundH ? _grassGroundH(eye.x, -eye.z) : 0;
+      const agl = eye.y - Math.max(gH, _grassWaterLevel);
       _grassCarpet.count = agl > 65 ? 0 : _grassCarpetBaseCount;
     };
     scene.add(_grassCarpet);

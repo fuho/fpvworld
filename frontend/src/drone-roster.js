@@ -203,7 +203,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
       });
       child.castShadow = false; // a ghost throws no shadow
     });
-    ghost.userData = { groundOffset: src.userData.groundOffset || 0 };
+    ghost.userData = {};
     ghost.visible = false; // shown once playback feeds it a pose
     scene.add(ghost);
     _ghostMesh = ghost;
@@ -218,8 +218,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
   function updateGhostPose(pose) {
     const ghost = _ghostMesh;
     if (!ghost || !pose) return;
-    const off = ghost.userData.groundOffset || 0;
-    ghost.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    ghost.position.set(pose.position.x, pose.position.z, -pose.position.y);
     _physicsQuatToThree(pose.orientation, ghost.quaternion);
     ghost.visible = true;
   }
@@ -267,7 +266,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
       });
       child.castShadow = false;
     });
-    coach.userData = { groundOffset: src.userData.groundOffset || 0 };
+    coach.userData = {};
     coach.visible = false;
     scene.add(coach);
     _coachMesh = coach;
@@ -278,8 +277,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
   function updateCoachPose(pose) {
     const coach = _coachMesh;
     if (!coach || !pose) return;
-    const off = coach.userData.groundOffset || 0;
-    coach.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    coach.position.set(pose.position.x, pose.position.z, -pose.position.y);
     _physicsQuatToThree(pose.orientation, coach.quaternion);
     coach.visible = true;
   }
@@ -325,7 +323,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
       });
       child.castShadow = false;
     });
-    rival.userData = { groundOffset: src.userData.groundOffset || 0 };
+    rival.userData = {};
     rival.visible = false;
     scene.add(rival);
     _rivalMesh = rival;
@@ -336,8 +334,7 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
   function updateRivalPose(pose) {
     const rival = _rivalMesh;
     if (!rival || !pose) return;
-    const off = rival.userData.groundOffset || 0;
-    rival.position.set(pose.position.x, pose.position.z + off, -pose.position.y);
+    rival.position.set(pose.position.x, pose.position.z, -pose.position.y);
     _physicsQuatToThree(pose.orientation, rival.quaternion);
     rival.visible = true;
   }

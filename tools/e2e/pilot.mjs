@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio };
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, clearance };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -555,4 +555,67 @@ async function radio(page, go) {
   await axis(2, -1);
   await axis(4, 1);
   assert.equal((await state(page)).armed, true, 'low throttle + fresh switch edge arms');
+}
+
+async function clearance(page, go) {
+  await page.addInitScript(() => localStorage.setItem('fpv_tutorial_seen', '1'));
+  await go('?scene=bando');
+  const lens = () => page.evaluate(() => {
+    const cam = window.fpvRenderer.activeCamera;
+    const pos = cam.getWorldPosition(cam.position.clone());
+    const top = [-1, 1].flatMap(x => [-1, 1].map(y => pos.clone().set(x, y, -1).unproject(cam).y));
+    return { lens: pos.y, nearTop: Math.max(...top) };
+  });
+  const start = await state(page);
+  assert.ok(Math.abs(start.position.z - 0.3664) < 0.003);
+  const height = () => page.evaluate(() => window.fpvRenderer.droneMeshes.get(0).position.y);
+  assert.ok(Math.abs(await height() - start.position.z) < 0.001, 'pad contact uses physics centre without a second offset');
+  await shot(page, 'bando-launch');
+  await press(page, 'Space');
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.fpvSim.get_drone_state(0).position.z > 8.95);
+  await frames(page, 24);
+  const contact = await lens();
+  console.log('Solid roof, altitude and camera (m)', (await state(page)).position.z, contact);
+  assert.ok(contact.lens < 9 && contact.nearTop < 9, 'entire near plane is under the roof');
+  await shot(page, 'bando-ceiling');
+  await page.keyboard.up('w');
+  await press(page, 'r');
+  // Stage under the real roof opening. Flight and collisions use WASM.
+  await page.evaluate(() => window.fpvSim.set_drone_position(0, 3.2, 12, 0.02));
+  await frames(page, 12);
+  await press(page, 'Space');
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.fpvSim.get_drone_state(0).position.z > 11.5);
+  await page.keyboard.up('w');
+  const clear = await state(page);
+  console.log('Roof exit (m)', clear.position);
+  assert.equal(clear.crashed, false);
+  await press(page, 'p');
+  await shot(page, 'bando-exit');
+  await go('?scene=island');
+  await page.evaluate(() => {
+    const sim = window.fpvSim;
+    sim.set_drone_position(0, 80, 14, sim.sample_height(80, 14) + 4);
+  });
+  await frames(page, 3);
+  const sampleGrass = () => page.evaluate(() => {
+    const r = window.fpvRenderer;
+    const grass = r.scene.getObjectByName('NearFieldGrass');
+    const eye = r.activeCamera.getWorldPosition(r.activeCamera.position.clone());
+    const sky = r.scene.getObjectByName('AtmosphericSkyDome');
+    const distances = [];
+    for (let i = 0; i < grass.count; i++) {
+      const buf = grass.instanceMatrix.array;
+      distances.push(Math.hypot(buf[16*i + 12] - eye.x, buf[16*i + 14] - eye.z));
+    }
+    return { count: grass.count, visible: grass.visible, distance: Math.max(...distances), sky: sky.position.distanceTo(eye) };
+  });
+  const low = await sampleGrass();
+  console.log('Island near field', low);
+  assert.ok(low.visible && low.count > 0 && low.distance < 39, 'grass follows the parented FPV camera');
+  assert.ok(low.sky < 0.001, 'sky follows the parented FPV camera');
+  await page.evaluate(() => window.fpvSim.set_drone_position(0, 80, 14, 130));
+  await frames(page, 3);
+  assert.equal((await sampleGrass()).visible, false, 'skip grass at altitude');
 }

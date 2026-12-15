@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { normalizeCameraConfig, makeFpvCamera } from './fpv-camera-helpers.js';
-import { bodyBoxHeight } from './drone-mesh-helpers.js';
+import { bodyBoxHeight, bodyBoxLength } from './drone-mesh-helpers.js';
 export { bodyBoxHeight } from './drone-mesh-helpers.js';
 
 // ---------------------------------------------------------------------------
@@ -21,7 +21,6 @@ export { bodyBoxHeight } from './drone-mesh-helpers.js';
  * body box, and FPV gimbal — ready to be added to the scene.
  *
  * userData populated:
- *   .groundOffset       — z lift so the body bottom rests on z=0
  *   .gimbal             — Group carrying cameraMesh + fpvCamera
  *   .coneMesh           — visual FPV cone mesh
  *   .fpvCamera          — THREE.PerspectiveCamera for this drone
@@ -50,7 +49,8 @@ export function buildDroneMesh(config, renderScale, vw, vh) {
   // silhouettes in drone.rs body_box_m), so a resting craft stands on its
   // visual bottom plate exactly where the contact solver puts it.
   const bodyW = wheelbase * 0.3;
-  const bodyL = wheelbase * 0.45;
+  const contactL = bodyBoxLength(config) * s;
+  const bodyL = Math.min(wheelbase * 0.45, contactL * 0.9);
   const bodyH = bodyBoxHeight(config) * s;
   const motorRadius = wheelbase * 0.045;
   const motorHeight = wheelbase * 0.12;
@@ -142,15 +142,16 @@ export function buildDroneMesh(config, renderScale, vw, vh) {
   cameraMesh.rotation.x = Math.PI; // cone apex +Y -> backward into the lens
   gimbal.add(cameraMesh);
 
-  const fpvCamera = makeFpvCamera(config.camera, vw, vh);
+  // The lens sits at 40% of body height above the centre. Leave the entire
+  // near rectangle inside the contact hull, even with generous tilt and FOV.
+  const clearance = Math.min(bodyH * 0.1, (contactL - bodyL) / 2);
+  const fpvCamera = makeFpvCamera(config.camera, vw, vh, clearance);
   // three.js cameras look down -Z with +Y up; the body-frame view is +Y
   // (forward) with +Z (body up) up.
   fpvCamera.rotation.x = Math.PI / 2;
   gimbal.add(fpvCamera);
   group.add(gimbal);
 
-  // Rest the model on its body bottom when the physics CoG sits at z = 0.
-  group.userData.groundOffset = bodyH / 2 + wheelbase * 0.02;
   group.userData.gimbal = gimbal;
   group.userData.coneMesh = cameraMesh;
   group.userData.fpvCamera = fpvCamera;

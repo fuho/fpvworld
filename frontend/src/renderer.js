@@ -133,7 +133,7 @@ export class Renderer {
 
   constructor(canvas) {
     this.canvas = canvas;
-    // Logarithmic depth: the FPV camera spans a brutal range — a 3 mm near
+    // Logarithmic depth: the FPV camera spans a brutal range — a ≤3 mm near
     // plane (so the drone's own props render right at the lens) out to a 1.2 km
     // far plane. A linear depth buffer packs almost all its precision into the
     // first few centimetres, so at altitude a distant surface like the sea
@@ -1333,8 +1333,9 @@ export class Renderer {
     // The active drone's raw physics state feeds the video-link signal model.
     if (id === this.activeDroneId) this._activeState = state;
 
-    const groundOffset = mesh.userData.groundOffset || 0;
-    mesh.position.set(state.position.x, state.position.z + groundOffset, -state.position.y);
+    // Contact already supports the centre of mass above the surface. Adding a
+    // second resting height here floats the craft and pushes the lens into roofs.
+    mesh.position.set(state.position.x, state.position.z, -state.position.y);
     physicsQuatToThree(state.orientation, mesh.quaternion);
 
     // Prop spin + blade/blur crossfade, for every drone in view.
@@ -1462,11 +1463,9 @@ export class Renderer {
     this._updateSunPlacement();
     if (this.orbitControls.enabled) this.orbitControls.update();
     if (this.activeCamera) {
-      this._terrainSun.updateGrassCarpet?.(
-        this.activeCamera.position.x,
-        this.activeCamera.position.z,
-        this.activeCamera.position.y,
-      );
+      // The FPV camera is parented to the gimbal. Its local position is zero.
+      const eye = this.activeCamera.getWorldPosition(this._tmpA);
+      this._terrainSun.updateGrassCarpet?.(eye.x, eye.z, eye.y);
     }
 
     const w = this._vw();

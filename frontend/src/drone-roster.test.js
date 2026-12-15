@@ -58,7 +58,6 @@ function makeMockGroup() {
     visible: true,
     children,
     userData: {
-      groundOffset: 0,
       motorVisuals: [],
       fpvCamera: { userData: { fovDeg: 90, format: null } },
     },
