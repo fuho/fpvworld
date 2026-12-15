@@ -11,7 +11,9 @@
 // help-overlay.test.js). Only the show/hide/render half touches the DOM.
 
 import { ROLE_ACTIONS } from './controller-mapping.js';
-import { KEY_MAP } from './input.js';
+import { setFlightDialog } from './input.js';
+import { getEffectiveKeyMap, prettyKey, actionForEvent } from './keyboard-bindings.js';
+export { prettyKey };
 
 // Human-readable group + label for each action flag, plus the order they
 // appear in the overlay. Anything in ROLE_ACTIONS or KEY_MAP that isn't listed
@@ -75,16 +77,10 @@ const FLIGHT_AXES = [
   { group: 'Flight', label: 'Roll (left / right)', key: '← / →', axisRole: 'roll' },
 ];
 
-// Pretty-print a KeyboardEvent.code the way a pilot reads it: 'KeyW' -> 'W',
-// 'Digit1' -> '1', 'ShiftLeft' -> 'Shift', 'Space' -> 'Space'.
-export function prettyKey(code) {
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('Digit')) return code.slice(5);
-  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
-  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
-  if (code === 'Minus') return '-';
-  if (code === 'Equal') return '=';
-  return code;
+export function actionLabel(action) {
+  if (ACTION_META[action]) return ACTION_META[action].label;
+  const words = action.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words[0].toUpperCase() + words.slice(1);
 }
 
 // Invert KEY_MAP into action -> [pretty keys]. Several codes can map to one
@@ -161,7 +157,7 @@ export function buildHelpRows(roleActions, keyMap, mapping) {
     rows.push({
       group: meta ? meta.group : 'Other',
       action,
-      label: meta ? meta.label : action,
+      label: actionLabel(action),
       key: (keys[action] || []).join(' / '),
       tx: (tx[action] || []).join(', '),
     });
@@ -201,7 +197,7 @@ let getMappingFn = () => null;
 // Group the rows and render them as section blocks; honor the search filter.
 function renderList(query) {
   if (!listEl) return;
-  const rows = buildHelpRows(ROLE_ACTIONS, KEY_MAP, getMappingFn())
+  const rows = buildHelpRows(ROLE_ACTIONS, getEffectiveKeyMap(), getMappingFn())
     .filter(r => matchesQuery(r, query));
 
   if (rows.length === 0) {
@@ -258,12 +254,14 @@ function ensureOverlay() {
 
 export function hideHelp() {
   visible = false;
+  setFlightDialog(overlayEl, false);
   if (overlayEl) overlayEl.style.display = 'none';
 }
 
 export function showHelp() {
   ensureOverlay();
   visible = true;
+  setFlightDialog(overlayEl, true);
   overlayEl.style.display = 'flex';
   searchEl.value = '';
   renderList('');
@@ -286,16 +284,9 @@ export function isHelpVisible() {
 export function initHelpOverlay(getMapping) {
   if (typeof getMapping === 'function') getMappingFn = getMapping;
   window.addEventListener('keydown', (e) => {
-    // Don't steal '?' while the pilot is typing in a form field, except our
-    // own search box (where Esc should still close the overlay).
-    const tag = e.target && e.target.tagName;
-    const typingElsewhere = (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')
-      && e.target !== searchEl;
-
-    if (e.key === '?' && !typingElsewhere) {
+    if (!visible || e.defaultPrevented || e.repeat) return;
+    if (e.key === 'Escape' || ((e.key === '?' || e.target !== searchEl) && actionForEvent(e) === 'toggleHelp')) {
       e.preventDefault();
-      toggleHelp();
-    } else if (e.key === 'Escape' && visible) {
       hideHelp();
     }
   });

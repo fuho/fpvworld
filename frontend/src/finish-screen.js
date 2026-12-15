@@ -1,3 +1,4 @@
+import { setFlightDialog } from './input.js';
 // finish-screen.js — full-screen overlay shown when a race completes (N_LAPS or
 // GATE_RUSH). Displays the finishing time, a delta to personal best, the last
 // few leaderboard rows, and a dismiss prompt. Auto-dismisses after 8 s.
@@ -57,6 +58,7 @@ export function showFinishScreen(result, onDismiss) {
 
   const container = document.getElementById('ui-overlay') || document.body;
   container.appendChild(overlayEl);
+  setFlightDialog(overlayEl, true);
 
   // Key handler — stored so we can remove it on programmatic hide.
   // NOTE: must NOT use { once: true } — the handler ignores bare modifier keys
@@ -91,6 +93,7 @@ function _dismiss(onDismiss) {
 }
 
 function _cleanup(onDismiss) {
+  setFlightDialog(overlayEl, false);
   if (_dismissTimer !== null) {
     clearTimeout(_dismissTimer);
     _dismissTimer = null;

@@ -13,14 +13,15 @@
 // training.js is already in the main bundle (statically imported by flight-actions.js
 // and main.js), so a direct import here is safe — no circular dependency.
 import { startTraining } from './training.js';
-import { detectInputMode, getDetectedGamepadName } from './input.js';
+import { keyLabel } from './keyboard-bindings.js';
+import { setFlightDialog, detectInputMode, getDetectedGamepadName } from './input.js';
 import { isWindowOpen } from './window-chrome.js';
 
 // Pure helpers live in tutorial-logic.js (no DOM, no Three.js). Imported for
 // local use and re-exported so existing importers that go through tutorial.js
 // keep working unchanged.
 import {
-  buildTutorialSteps,
+  buildTutorialSteps, DEFAULT_TUTORIAL_KEYS,
   clampStep,
   stepProgress,
   hasSeenTutorial,
@@ -123,17 +124,23 @@ function buildOverlay() {
 }
 
 export function openTutorial() {
-  if (!steps.length) steps = buildTutorialSteps();
+  steps = buildTutorialSteps({
+    ...DEFAULT_TUTORIAL_KEYS, arm: keyLabel('toggleArm'), flightMode: keyLabel('cycleFlightMode'),
+    airmode: keyLabel('toggleAirmode'), reset: keyLabel('reset'), camera: keyLabel('switchCamera'),
+  });
   if (!overlayEl) overlayEl = buildOverlay();
   stepIndex = 0;
   overlayEl.style.display = 'flex';
   renderStep();
+  setFlightDialog(overlayEl, true);
+  overlayEl.querySelector('.tut-next').focus();
   // Capture phase so we intercept nav keys before input.js's window listener.
   window.addEventListener('keydown', onKeyNav, true);
 }
 
 export function closeTutorial() {
   if (overlayEl) overlayEl.style.display = 'none';
+  setFlightDialog(overlayEl, false);
   window.removeEventListener('keydown', onKeyNav, true);
   markTutorialSeen();
 }
@@ -191,11 +198,11 @@ function _showLandingCard(inputMode = 'keyboard', radioName = null) {
         <kbd class="lc-kbd">W/S</kbd> throttle &nbsp;·&nbsp;
         <kbd class="lc-kbd">Arrows</kbd> pitch/roll &nbsp;·&nbsp;
         <kbd class="lc-kbd">A/D</kbd> yaw &nbsp;·&nbsp;
-        <kbd class="lc-kbd">Space</kbd> arm
+        <kbd class="lc-kbd">${escapeHtml(keyLabel('toggleArm'))}</kbd> arm
       </div>`
     : `<div class="lc-keyboard-hint">
         Keyboard also works anytime:
-        <kbd class="lc-kbd">W/S</kbd> throttle · <kbd class="lc-kbd">Arrows</kbd> pitch/roll · <kbd class="lc-kbd">Space</kbd> arm
+        <kbd class="lc-kbd">W/S</kbd> throttle · <kbd class="lc-kbd">Arrows</kbd> pitch/roll · <kbd class="lc-kbd">${escapeHtml(keyLabel('toggleArm'))}</kbd> arm
       </div>`;
   el.innerHTML = `
     <div class="lc-card" role="dialog" aria-modal="true" aria-label="Welcome">
@@ -234,12 +241,17 @@ function _showLandingCard(inputMode = 'keyboard', radioName = null) {
   const container = document.getElementById('ui-overlay') || document.body;
   container.appendChild(el);
   _landingEl = el;
+  setFlightDialog(el, true);
+  const title = el.querySelector('.lc-heading');
+  title.tabIndex = -1;
+  title.focus();
 }
 
 function _closeLandingCard() {
   if (_landingEl && _landingEl.parentNode) {
     _landingEl.parentNode.removeChild(_landingEl);
   }
+  setFlightDialog(_landingEl, false);
   _landingEl = null;
 }
 

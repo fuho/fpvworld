@@ -1,3 +1,4 @@
+import { setFlightDialog } from './input.js';
 // course-picker.js — modal panel that lets the pilot select a saved course
 // (from gate-editor's localStorage) plus a race mode and lap count, then
 // kick off a race. Appears in the centre of the viewport; z-index 8000.
@@ -146,12 +147,10 @@ export function showCoursePicker(onStart) {
     id: PANEL_ID,
     title: 'Select Course',
     defaultSize: { width: 396 },
-    // NOTE: do NOT set onClose: hideCoursePicker here. window-chrome's setOpen
-    // fires onClose when the window closes, and hideCoursePicker calls
-    // closeWindow → setOpen(false) → onClose → … infinite recursion
-    // ("Maximum call stack size exceeded" when selecting/closing a course).
-    // The X button + programmatic hideCoursePicker already hide the window via
-    // setOpen; no extra onClose teardown is needed.
+    onClose: () => {
+      setFlightDialog(panelEl, false);
+      window.removeEventListener('keydown', onPickerKey);
+    },
   });
 
   activeTab = 'challenges';
@@ -161,6 +160,16 @@ export function showCoursePicker(onStart) {
   _selectedSpecClass = _suggestClassFromActiveDrone();
   _render(onStart);
   openWindow(PANEL_ID);
+  setFlightDialog(panelEl, true);
+  window.addEventListener('keydown', onPickerKey);
+  panelEl.querySelector('#cp-tab-challenges')?.focus?.();
+}
+
+function onPickerKey(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    hideCoursePicker();
+  }
 }
 
 /** Programmatically close the picker (e.g. after race starts or on reset). */

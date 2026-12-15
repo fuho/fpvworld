@@ -2,7 +2,9 @@
 // action flag the keyboard does, routed through input.js triggerAction() so it
 // flows through the normal handleActions path (full ctx, no duplicate wiring).
 // This is the "dock" that frees the keyboard from needing a hotkey per panel.
-import { triggerAction, KEY_MAP } from './input.js';
+import { triggerAction } from './input.js';
+import { keyLabel } from './keyboard-bindings.js';
+export { prettyKey } from './keyboard-bindings.js';
 import { isWindowOpen } from './window-chrome.js';
 import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
 import { toggleFullscreen, isFullscreen } from './fullscreen.js';
@@ -16,30 +18,6 @@ import { getDrillSequenceStatus } from './training.js';
 import { loadProfile } from './player-profile.js';
 import { getCampaignStatus, loadCampaignData } from './campaign.js';
 import { getWeatherPresetName } from './weather.js';
-
-// action -> first keyboard code that fires it (for the key hint shown per item).
-const ACTION_KEY = {};
-for (const [code, action] of Object.entries(KEY_MAP)) {
-  if (!(action in ACTION_KEY)) ACTION_KEY[action] = code;
-}
-
-// Render a KeyboardEvent.code as the glyph a pilot sees on the key.
-// Canonical implementation — re-exported from help-overlay.js so there is one
-// source of truth for every caller (menu labels, help overlay, keymap view).
-export function prettyKey(code) {
-  if (!code) return '';
-  // Punctuation keys whose code names don't match the printed glyph.
-  const punct = {
-    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
-    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-',
-    Equal: '=', Backquote: '`', Space: 'Space',
-  };
-  if (punct[code]) return punct[code];
-  // Left/right modifier variants collapse to the bare modifier name.
-  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
-  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
-  return code.replace(/^Key/, '').replace(/^Digit/, '');
-}
 
 const hudHidden = () => document.body.classList.contains('hud-hidden');
 
@@ -251,6 +229,7 @@ function safeStr(fn) { try { return String(fn() ?? ''); } catch { return ''; } }
 function refreshChecks(dropdown) {
   for (const row of dropdown.querySelectorAll('.menu-item')) {
     const item = row._item;
+    if (item.action) row.querySelector('.mi-key').textContent = keyLabel(item.action);
     row.querySelector('.mi-check').textContent = item.active && safe(item.active) ? '✓' : '';
     const val = row.querySelector('.mi-value');
     if (val) val.textContent = item.info ? safeStr(item.info) : '';
@@ -335,7 +314,7 @@ export function initMenuBar() {
       row.querySelector('.mi-label').textContent = item.label;
       // Link items show a ↗ glyph; action items show their first key.
       row.querySelector('.mi-key').textContent =
-        item.href ? '↗' : prettyKey(ACTION_KEY[item.action]);
+        item.href ? '↗' : keyLabel(item.action);
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         // href opens a standalone tool page in a new tab; onClick runs in-gesture

@@ -220,6 +220,17 @@ describe('handleActions — toggleArm', () => {
     expect(getSimRef().disarm_drone).not.toHaveBeenCalled();
   });
 
+  it('blocks high throttle on arm but still allows an immediate disarm', () => {
+    droneState.armed = false;
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 0.8 }));
+    expect(getSimRef().arm_drone).not.toHaveBeenCalled();
+    expect(flashBanner).toHaveBeenCalledWith('arm-throttle', expect.stringContaining('throttle'));
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 0.02 }));
+    expect(isArmed()).toBe(true);
+    handleActions({ toggleArm: true }, makeCtx({ throttle: 1 }));
+    expect(isArmed()).toBe(false);
+  });
+
   it('flashes the aux-sync banner when arming and the mode switch needs syncing', () => {
     droneState.armed = false;
     const ctx = makeCtx({ mapping: { auxNeedsSync: vi.fn(() => true) } });

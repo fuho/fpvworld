@@ -5,69 +5,19 @@
 // as a plain {code: action} object. A "Reset defaults" button clears the
 // overrides. Conflict detection warns but allows the rebind.
 //
-// Pure functions (DOM-free, testable):
-//   loadCustomBindings(storage?)   — reads 'fpvsim.keybindings'
-//   saveCustomBindings(map, storage?) — writes it
-//   mergeBindings(defaultMap, customMap) — custom overrides default
-//   getActionForCode(code, defaultMap, customMap) — returns action or null
-//   shouldToggleKeymap(event, searchEl?) — true when '?' should open/close
-//   shouldCloseKeymap(event) — true when Escape should close
-//
-// DOM API:
-//   initKeymapView(keyMap, getMappingFn)  — call once before first open
-//   openKeymapView()
-//   closeKeymapView()
-//   toggleKeymapView()
-//   isKeymapViewOpen() — boolean
-
-import { buildHelpRows, matchesQuery } from './help-overlay.js';
+import { buildHelpRows, matchesQuery, actionLabel } from './help-overlay.js';
 import { ROLE_ACTIONS } from './controller-mapping.js';
-
-const STORAGE_KEY = 'fpvsim.keybindings';
-
-// ---- pure helpers -----------------------------------------------------------
-
-export function loadCustomBindings(storage = globalThis.localStorage) {
-  try {
-    const raw = storage && storage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed;
-  } catch {
-    return {};
-  }
-}
-
-export function saveCustomBindings(bindings, storage = globalThis.localStorage) {
-  try {
-    if (storage) storage.setItem(STORAGE_KEY, JSON.stringify(bindings));
-  } catch {
-    /* storage unavailable */
-  }
-}
-
-// Custom bindings override defaults. Neither argument is mutated.
-export function mergeBindings(defaultMap, customMap) {
-  return { ...defaultMap, ...(customMap || {}) };
-}
-
-// Check custom first, then default.
-export function getActionForCode(code, defaultMap, customMap) {
-  if (customMap && customMap[code]) return customMap[code];
-  if (defaultMap && defaultMap[code]) return defaultMap[code];
-  return null;
-}
-
-// ---- module state -----------------------------------------------------------
+import { setFlightDialog } from './input.js';
+import {
+  actionForEvent, bindingCode, canAssign, changeBinding, getCustomBindings,
+  getEffectiveKeyMap, prettyKey, resetBindings,
+} from './keyboard-bindings.js';
 
 let panelEl = null;
 let searchEl = null;
 let listEl = null;
 let visible = false;
 let listeningRow = null;   // action string currently awaiting a new key
-let keyMapDefault = {};
-let customBindings = {};
 let getMappingFn = () => null;
 
 // ---- styles -----------------------------------------------------------------
@@ -140,7 +90,7 @@ function injectStyles() {
       border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 11px; cursor: pointer;
     }
     #keymap-view .km-reset:hover { color: #ff8888; border-color: #6a3a3a; }
-    #keymap-view .km-hint { padding: 4px 10px 6px; font-size: 10px; color: #445; font-style: italic; }
+    #keymap-view .km-hint { padding: 4px 10px 6px; font-size: 10px; color: #a4b8ce; font-style: italic; }
   `;
   const style = document.createElement('style');
   style.id = 'keymap-view-styles';
@@ -150,44 +100,22 @@ function injectStyles() {
 
 // ---- rendering --------------------------------------------------------------
 
-function prettyCode(code) {
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('Digit')) return code.slice(5);
-  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
-  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
-  if (code === 'Space') return 'Space';
-  return code;
-}
-
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
   return div.innerHTML;
 }
 
-// Build inversion of merged key map: action -> {code, isCustom}
-function buildActionMap() {
-  const merged = mergeBindings(keyMapDefault, customBindings);
-  const out = {};
-  // Custom keys first so they win when the same action appears twice
-  for (const [code, action] of Object.entries(customBindings)) {
-    out[action] = { code, isCustom: true };
-  }
-  for (const [code, action] of Object.entries(keyMapDefault)) {
-    if (!out[action]) out[action] = { code, isCustom: false };
-  }
-  return out;
-}
-
 function renderList(query) {
   if (!listEl) return;
   const mapping = getMappingFn();
-  const rows = buildHelpRows(ROLE_ACTIONS, keyMapDefault, mapping)
+  const bindings = getEffectiveKeyMap();
+  const rows = buildHelpRows(ROLE_ACTIONS, bindings, mapping)
     .filter(r => matchesQuery(r, query))
     // Skip synthetic flight-axis rows (they don't have rebindable codes)
     .filter(r => !['throttle', 'yaw', 'pitch', 'roll'].includes(r.action));
 
-  const actionMap = buildActionMap();
+  const custom = getCustomBindings();
 
   if (rows.length === 0) {
     listEl.innerHTML = '<div class="km-empty">No matching bindings</div>';
@@ -201,16 +129,15 @@ function renderList(query) {
       lastGroup = r.group;
       html += `<div class="km-group">${escapeHtml(r.group)}</div>`;
     }
-    const binding = actionMap[r.action];
-    const code = binding ? binding.code : null;
-    const keyLabel = code ? prettyCode(code) : '—';
-    const isCustom = binding ? binding.isCustom : false;
+    const code = Object.keys(bindings).find(key => bindings[key] === r.action);
+    const keyLabel = prettyKey(code) || '—';
+    const isCustom = !!custom[code];
     const isListening = listeningRow === r.action;
-    const txLabel = r.tx || '';
+    const txLabel = escapeHtml(r.tx || '');
 
     html += `<div class="km-row${isListening ? ' listening' : ''}" data-action="${escapeHtml(r.action)}">`;
     html += `<span class="km-label" title="${escapeHtml(r.label)}">${escapeHtml(r.label)}</span>`;
-    html += `<span class="km-key${isCustom ? ' custom' : ''}${isListening ? ' listening' : ''}" data-action="${escapeHtml(r.action)}" tabindex="0" title="Click to rebind">${isListening ? 'press key…' : escapeHtml(keyLabel)}</span>`;
+    html += `<button type="button" class="km-key${isCustom ? ' custom' : ''}${isListening ? ' listening' : ''}" data-action="${escapeHtml(r.action)}" tabindex="0" title="Click to rebind">${isListening ? 'press key…' : escapeHtml(keyLabel)}</button>`;
     html += `<span class="km-tx">${txLabel ? escapeHtml(txLabel) : ''}</span>`;
     html += '</div>';
   }
@@ -233,25 +160,23 @@ function startListening(action) {
   renderList(searchEl ? searchEl.value : '');
 
   keydownCapture = (e) => {
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     e.preventDefault();
-    const code = e.code;
-    if (code === 'Escape') { stopListening(); return; }
-
-    // Check for conflict
-    const existing = getActionForCode(code, keyMapDefault, customBindings);
-    if (existing && existing !== action) {
-      // Remove the old custom binding for this code to resolve conflict
-      delete customBindings[code];
+    if (e.repeat) return;
+    if (e.key === 'Escape') { stopListening(); return; }
+    const code = bindingCode(e);
+    const hint = panelEl.querySelector('.km-hint');
+    if (!canAssign(code) || e.ctrlKey || e.altKey || e.metaKey || (e.shiftKey && e.key !== '?')) {
+      hint.textContent = 'Reserved key. Choose a single key or press Esc to cancel.';
+      return;
     }
-
-    // Remove any existing custom binding for this action so it moves cleanly
-    for (const [k, v] of Object.entries(customBindings)) {
-      if (v === action) delete customBindings[k];
+    const existing = actionForEvent(e);
+    if (existing && existing !== action &&
+        !confirm(`Move ${prettyKey(code)} from ${actionLabel(existing)} to ${actionLabel(action)}?`)) {
+      stopListening();
+      return;
     }
-
-    customBindings[code] = action;
-    saveCustomBindings(customBindings);
+    changeBinding(action, code);
     stopListening();
   };
   window.addEventListener('keydown', keydownCapture, { capture: true });
@@ -259,6 +184,7 @@ function startListening(action) {
 
 function stopListening() {
   listeningRow = null;
+  if (panelEl) panelEl.querySelector('.km-hint').textContent = 'Select a key to rebind · Esc to close';
   if (keydownCapture) {
     window.removeEventListener('keydown', keydownCapture, { capture: true });
     keydownCapture = null;
@@ -297,56 +223,30 @@ function ensurePanel() {
       ? confirm('Reset all keybindings to defaults?')
       : true;
     if (!ok) return;
-    customBindings = {};
-    saveCustomBindings(customBindings);
+    resetBindings();
     stopListening();
-    renderList(searchEl.value);
   });
   searchEl.addEventListener('input', () => renderList(searchEl.value));
 }
 
 // ---- public API -------------------------------------------------------------
 
-// Pure predicate: true when a keydown event should toggle the keymap panel.
-// "?" is Shift+Slash on a US keyboard (key === '?'). We also accept the raw
-// Slash (unshifted) so layouts where Shift is implicit still work.
-// Not fired when the user is typing in a foreign input element (we allow our
-// own search box so that Esc still closes from inside it).
-export function shouldToggleKeymap(event, currentSearchEl = null) {
-  const tag = event.target && event.target.tagName;
-  const typingElsewhere = (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')
-    && event.target !== currentSearchEl;
-  if (typingElsewhere) return false;
-  return event.key === '?' || (event.key === '/' && event.code === 'Slash');
-}
-
-// Pure predicate: true when a keydown event should close the keymap panel.
-export function shouldCloseKeymap(event) {
-  return event.key === 'Escape';
-}
-
-// Call once before first open. keyMap = KEY_MAP from input.js.
-export function initKeymapView(keyMap, getMappingFnArg) {
-  keyMapDefault = keyMap || {};
-  if (typeof getMappingFnArg === 'function') getMappingFn = getMappingFnArg;
-  customBindings = loadCustomBindings();
-  // Wire the global '?' shortcut so users can discover the keymap without
-  // knowing the K hotkey. Mirrors the pattern used by initHelpOverlay for '?'.
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', (e) => {
-      if (shouldToggleKeymap(e, searchEl)) {
-        e.preventDefault();
-        toggleKeymapView();
-      } else if (shouldCloseKeymap(e) && visible) {
-        closeKeymapView();
-      }
-    });
-  }
+export function initKeymapView(getMapping) {
+  if (typeof getMapping === 'function') getMappingFn = getMapping;
+  window.addEventListener('keydown', (event) => {
+    if (!visible || event.defaultPrevented || event.repeat) return;
+    if (event.key === 'Escape' ||
+        (event.target !== searchEl && actionForEvent(event) === 'toggleKeymapView')) {
+      event.preventDefault();
+      closeKeymapView();
+    }
+  });
 }
 
 export function openKeymapView() {
   ensurePanel();
   visible = true;
+  setFlightDialog(panelEl, true);
   panelEl.style.display = 'block';
   searchEl.value = '';
   renderList('');
@@ -355,6 +255,7 @@ export function openKeymapView() {
 
 export function closeKeymapView() {
   visible = false;
+  setFlightDialog(panelEl, false);
   stopListening();
   if (panelEl) panelEl.style.display = 'none';
 }
@@ -366,10 +267,4 @@ export function toggleKeymapView() {
 
 export function isKeymapViewOpen() {
   return visible;
-}
-
-// Return the merged effective key map (defaults + custom overrides).
-// main.js or input.js can call this after initKeymapView to get the active map.
-export function getEffectiveKeyMap() {
-  return mergeBindings(keyMapDefault, customBindings);
 }

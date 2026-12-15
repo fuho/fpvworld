@@ -9,6 +9,7 @@
 // sort ascending for a stable index. That sort allocates and runs ~6x/frame,
 // so the result is cached and invalidated on every membership change.
 
+import { resetKeyboardFlight } from './input.js';
 import { refreshTuningPanel } from './tuning-panel.js';
 import { refreshConfiguratorPanel } from './configurator-panel.js';
 import { refreshDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
@@ -43,7 +44,10 @@ export function getActiveDroneId() { return activeDroneId; }
 export function getControllerId() { return controllerId; }
 export function setControllerId(id) { controllerId = id; }
 export function isArmed() { return armed; }
-export function setArmed(v) { armed = v; }
+export function setArmed(v) {
+  armed = v;
+  if (!v) resetKeyboardFlight();
+}
 export function getDroneConfig(id) { return droneConfigs.get(id); }
 // Deep copy so panel edits can never mutate the stored baseline.
 export function getBaselineConfig(id) {
@@ -109,7 +113,7 @@ export function applyActiveConfig(cfg) {
 export function selectDrone(droneId) {
   sim.disarm_drone(activeDroneId); // leave the previous drone disarmed
   activeDroneId = droneId;
-  armed = false;
+  setArmed(false);
   sim.disarm_drone(activeDroneId);
   // Steer the controller at the newly selected drone.
   sim.bind_controller(controllerId, activeDroneId);

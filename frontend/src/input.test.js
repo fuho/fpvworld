@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   detectInputMode,
-  initInput,
+  initInput, resetKeyboardFlight, consumeJustPressed, setFlightDialog,
   readInput,
   getStickPositions,
   getControllerMapping,
@@ -161,6 +161,8 @@ describe('focus-loss clears stale keyboard state', () => {
     Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true, writable: true });
     globalThis.document.getElementById = origGetById;
     globalThis.document.createElement = origCreate;
+    resetKeyboardFlight();
+    vi.restoreAllMocks();
     // Release any keys still held so state doesn't leak into other test files.
     win.fire('keyup', { code: 'ArrowUp' });
     win.fire('keyup', { code: 'ArrowRight' });
@@ -189,6 +191,48 @@ describe('focus-loss clears stale keyboard state', () => {
     const after = readInput();
     expect(after.roll).toBe(0);
     expect(after.pitch).toBe(0);
+  });
+
+  it('cancels a held throttle on reset until a fresh press', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    readInput();
+    win.fire('keydown', { code: 'KeyW' });
+    now.mockReturnValue(200);
+    expect(readInput().throttle).toBeCloseTo(0.12);
+    resetKeyboardFlight();
+    win.fire('keydown', { code: 'KeyW', repeat: true });
+    now.mockReturnValue(300);
+    expect(readInput().throttle).toBe(0);
+    now.mockReturnValue(400);
+    expect(readInput().throttle).toBe(0);
+    win.fire('keyup', { code: 'KeyW' });
+    win.fire('keydown', { code: 'KeyW' });
+    now.mockReturnValue(500);
+    expect(readInput().throttle).toBeCloseTo(0.12);
+  });
+
+  it('discards queued actions on modal entry and ignores flight keys until close', () => {
+    const dlg = {};
+    win.fire('keydown', { code: 'KeyR' });
+    win.fire('keydown', { code: 'ArrowUp' });
+    setFlightDialog(dlg, true);
+    win.fire('keydown', { code: 'Space' });
+    win.fire('keydown', { code: 'ArrowRight' });
+    expect(consumeJustPressed()).toEqual({});
+    expect(readInput()).toMatchObject({ pitch: 0, roll: 0 });
+    setFlightDialog(dlg, false);
+    win.fire('keydown', { code: 'Space', repeat: true });
+    expect(consumeJustPressed()).toEqual({});
+    win.fire('keydown', { code: 'Space' });
+    expect(consumeJustPressed()).toEqual({ toggleArm: true });
+  });
+
+  it('respects browser shortcuts, editable elements, and native button activation', () => {
+    win.fire('keydown', { code: 'KeyR', metaKey: true });
+    win.fire('keydown', { code: 'KeyC', ctrlKey: true });
+    win.fire('keydown', { code: 'Space', target: { closest: () => ({}) } });
+    win.fire('keydown', { code: 'KeyP', target: { isContentEditable: true } });
+    expect(consumeJustPressed()).toEqual({});
   });
 
   it('auto-binds an already-connected RadioMaster Pocket via getGamepads fallback when gamepadconnected never fired', () => {

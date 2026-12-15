@@ -1,7 +1,7 @@
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
-  getActiveGamepad, sampleRcTimestamp, KEY_MAP,
+  getActiveGamepad, sampleRcTimestamp, flightDialogOpen,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { updateTuningRateLive } from './tuning-panel.js';
@@ -76,7 +76,6 @@ import { initMenuBar } from './menu-bar.js';
 import { initTuneButton, updateTuneButton } from './tune-button.js';
 import { hydrateFeelOverridesFromStorage } from './feature-flags-panel.js';
 import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
-import { initFullscreen } from './fullscreen.js';
 // --- Race loop epic ---
 import {
   RaceMode, CountdownTimer, createModeConfig,
@@ -372,12 +371,11 @@ async function main() {
   // live mapping each render, so remaps show without a refresh.
   initHelpOverlay(getControllerMapping);
   initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
-  initFullscreen(); // F key → fullscreen, handled in-gesture (not via the action loop)
   // UX epic: contextual tips + rebindable keymap view
   followMotorMix(emitUiRefresh);
   followWindMix(emitUiRefresh);
   initTips();
-  initKeymapView(KEY_MAP, getControllerMapping);
+  initKeymapView(getControllerMapping);
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
@@ -990,8 +988,7 @@ async function main() {
   // Arm ordering is preserved: sim.arm_drone() fires BEFORE raceStart.armNow()
   // so a failed sim arm never leaves the phase advanced past Staging (stuck-arm).
   //
-  // Called by: the 'quickRestartRace' action in flight-actions.js (Backspace key
-  // listener below) and directly from window.fpvQuickRestartRace (console / menu).
+  // Used by the quickRestartRace action, menus and the console.
   window.fpvQuickRestartRace = function quickRestartRace() {
     const aid = getActiveDroneId();
     try {
@@ -1021,24 +1018,6 @@ async function main() {
 
     flashBanner('quick-restart', 'Restarting — press ARM to stage');
   };
-
-  // Backspace → quick-restart hotkey. Wired as a direct keydown listener
-  // (like fullscreen.js) so it stays off the input.js KEY_MAP (which can't be
-  // changed within this feature's file constraint). Guarded like all key handlers:
-  // no-op while typing in an input field. HMR-safe via the __fpvQuickRestartInit flag.
-  if (!window.__fpvQuickRestartInit) {
-    window.__fpvQuickRestartInit = true;
-    window.addEventListener('keydown', (e) => {
-      const tag = e.target && e.target.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Backspace' && !e.repeat) {
-        e.preventDefault();
-        if (typeof window.fpvQuickRestartRace === 'function') {
-          window.fpvQuickRestartRace();
-        }
-      }
-    });
-  }
 
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
@@ -1122,7 +1101,8 @@ function _tickInput(gamepad, mapping) {
   if (mapping) {
     updateControllerPanel(gamepad, mapping);
   }
-  updateTuningRateLive(readInput());
+  const input = readInput();
+  updateTuningRateLive(input);
 
   const actions = consumeJustPressed();
 
@@ -1131,7 +1111,9 @@ function _tickInput(gamepad, mapping) {
     gamepadActions = mapping.getButtonActions(gamepad);
   }
 
-  const mergedActions = { ...gamepadActions, ...actions };
+  // Still poll edges in dialogs so a held switch cannot fire on close.
+  const mergedActions = flightDialogOpen() ? actions : { ...gamepadActions, ...actions };
+  _actionCtx.throttle = input.throttle;
   // Perf: reuse the hoisted _actionCtx object; only update the per-frame field.
   _actionCtx.mapping = mapping;
   handleActions(mergedActions, _actionCtx);

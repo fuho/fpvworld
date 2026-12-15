@@ -81,6 +81,8 @@ export const ROLE_ACTIONS = {
   ghostRecord: 'toggleGhostRecord',
   ghostPlay: 'toggleGhostPlay',
   raceReset: 'raceReset',
+  quickRestartRace: 'quickRestartRace',
+  rewindToGate: 'rewindToGate',
   weatherPanel: 'toggleWeatherPanel',
   weather: 'cycleWeather',
   blackboxViewer: 'toggleBlackboxViewer',

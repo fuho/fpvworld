@@ -14,18 +14,3 @@ export function toggleFullscreen() {
   // A denied request rejects async; swallow it so it can't surface as a fatal.
   if (p && typeof p.catch === 'function') p.catch(() => {});
 }
-
-// Bind the F key straight to the toggle so the request fires within the gesture.
-// Idempotent (HMR-safe). Mirrors input.js's "don't act while typing" guard.
-export function initFullscreen() {
-  if (window.__fpvFullscreenInit) return;
-  window.__fpvFullscreenInit = true;
-  window.addEventListener('keydown', (e) => {
-    const tag = e.target && e.target.tagName;
-    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-    if (e.code === 'KeyF' && !e.repeat) {
-      e.preventDefault();
-      toggleFullscreen();
-    }
-  });
-}

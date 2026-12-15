@@ -101,23 +101,13 @@ export function handleActions(mergedActions, ctx) {
 
   if (mergedActions.toggleArm) {
     if (!isArmed()) {
-      // Race start arm-lock: during the Staging phase the race director hasn't
-      // called "ARM" yet. The FIRST arm press IS the "ARM" command — it promotes
-      // the start to the Armed phase (kicking off the random hold + tone) AND
-      // arms the sim, but the throttle stays capped (main.js input poll) until
-      // the tone, so the craft can spin props on the pad without lifting off.
-      // A DQ'd pilot (canArm() false even past Staging) is blocked from re-arming.
-      // Free-fly (no active race start) leaves arming untouched.
-      // Race start arm-lock: arming is allowed only when canArm() is true —
-      // i.e. past Staging (the race director has called "ARM") AND not DQ'd.
-      // The exception is the FIRST arm press, which happens WHILE still Staging:
-      // that press IS the "ARM" command, so we let it through and promote the
-      // start to Armed below. (canArm() alone returns false during Staging, so
-      // a plain canArm() gate would deadlock the start — there'd be no way to
-      // ever leave Staging.) A DQ'd pilot is blocked outright.
+      // The first successful arm starts the staging hold. Later attempts
+      // respect the race lock, including disqualification.
       const raceStart = getActiveRaceStart();
       const raceArmBlocked = !!raceStart && !raceStart.canArm() && !raceStart.isStaging;
-      if (raceArmBlocked) {
+      if (ctx.throttle > 0.05) {
+        flashBanner('arm-throttle', 'Lower throttle to zero, then arm again');
+      } else if (raceArmBlocked) {
         flashBanner('race-armlock', raceStart.dq ? 'DISQUALIFIED — cannot arm' : 'Wait for the ARM command');
       } else {
         // Drive the sim FIRST, then mirror JS state only on success. If
@@ -136,20 +126,7 @@ export function handleActions(mergedActions, ctx) {
         }
         if (armedOk) {
           setArmed(true);
-          // Promote the race start STAGING→Armed ONLY now that the sim actually
-          // armed. Advancing the phase before the sim-arm succeeded would start
-          // the random-hold/tone clock against a craft that never armed — the
-          // "stuck arm" desync (phase past Staging + drone disarmed, the race
-          // running open while the pilot sits dead on the pad). Doing it here
-          // means a failed arm leaves the start in Staging so the next press
-          // retries cleanly. No-op past Staging, so a re-press never re-arms it.
-          // Promote the race start STAGING→Armed ONLY now that the sim actually
-          // armed. Advancing the phase before the sim-arm succeeded would start
-          // the random-hold/tone clock against a craft that never armed — the
-          // "stuck arm" desync (phase past Staging + drone disarmed, the race
-          // running open while the pilot sits dead on the pad). Doing it here
-          // means a failed arm leaves the start in Staging so the next press
-          // retries cleanly. No-op past Staging, so a re-press never re-arms it.
+          // Only start the countdown after a successful sim arm.
           if (raceStart && raceStart.isStaging) {
             raceStart.armNow(performance.now()); // "ARM NOW": Armed phase + hold/tone
           }
@@ -453,8 +430,6 @@ export function handleActions(mergedActions, ctx) {
     toggleTutorial();
   }
 
-  // '?' opens the help overlay via its own keydown listener; this serves a TX
-  // switch mapped to the 'help' role.
   if (mergedActions.toggleHelp) {
     toggleHelp();
   }

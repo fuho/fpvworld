@@ -9,6 +9,7 @@
 //   initTips(showFn?)   — call once at startup; showFn(text) overrides default toast
 //   triggerTipsEvent(event)  — call on state transitions
 
+import { keyLabel } from './keyboard-bindings.js';
 import { flashBanner } from './status-banner.js';
 
 // ---- pure helpers -----------------------------------------------------------
@@ -17,31 +18,31 @@ export function buildTips() {
   return [
     {
       id: 'tip_arm',
-      text: 'Tip: arm with Spacebar (or your mapped TX arm button). Throttle up slowly from center.',
+      text: `Lower the throttle before arming with ${keyLabel('toggleArm') || 'your arm switch'}.`,
       trigger: 'first_arm',
       cooldownMs: 0,
     },
     {
       id: 'tip_crash',
-      text: 'Tip: crashed? Press R to reset. In Angle mode the drone self-levels — good for beginners.',
+      text: `Press ${keyLabel('reset') || 'your reset switch'} to reset. Angle mode helps keep the quad level.`,
       trigger: 'first_crash',
       cooldownMs: 0,
     },
     {
       id: 'tip_acro',
-      text: 'Tip: Acro (rate) mode gives full freestyle control. Cycle with N.',
+      text: `Cycle flight modes with ${keyLabel('cycleFlightMode') || 'your mode switch'}. Acro gives full control for tricks.`,
       trigger: 'idle',
       cooldownMs: 30000,
     },
     {
       id: 'tip_throttle',
-      text: 'Tip: in Acro mode, hold throttle center to maintain altitude — the sim uses real BF physics.',
+      text: 'W and S adjust throttle. Release both to hold the setting, then make small corrections.',
       trigger: 'low_throttle',
       cooldownMs: 20000,
     },
     {
       id: 'tip_help',
-      text: 'Tip: press ? for the keybinding reference. All TX roles are remappable in the controller panel.',
+      text: 'See Help → Controls for your keyboard and radio assignments.',
       trigger: 'idle',
       cooldownMs: 60000,
     },
@@ -50,7 +51,7 @@ export function buildTips() {
     // appear in the ? overlay. One-time only (cooldownMs: 0, seen after first show).
     {
       id: 'tip_gate_editor',
-      text: 'Tip: press I to open the Gate / Course Editor — build custom courses and race your own gates.',
+      text: 'Build your own course in Tools → Gate / course editor.',
       trigger: 'first_flight',
       cooldownMs: 0,
     },
@@ -62,7 +63,7 @@ export function buildTips() {
     },
     {
       id: 'tip_render_panel',
-      text: 'Tip: press ; (semicolon) to open the Render Quality panel — tune presets and enable auto-quality.',
+      text: 'Open View → Render quality to adjust graphics settings.',
       trigger: 'first_flight',
       cooldownMs: 0,
     },
@@ -98,7 +99,6 @@ export function markTipSeen(id, seenIds) {
 let initialized = false;
 let seenIds = new Set();
 let lastShownMs = 0;
-let allTips = [];
 let showFnOverride = null;
 
 let stylesInjected = false;
@@ -135,7 +135,6 @@ function defaultShow(text) {
 export function initTips(showFn = null) {
   if (initialized) return;
   initialized = true;
-  allTips = buildTips();
   showFnOverride = showFn;
   injectStyles();
 }
@@ -143,7 +142,7 @@ export function initTips(showFn = null) {
 export function triggerTipsEvent(event) {
   if (!initialized) initTips();
   const nowMs = performance.now();
-  const tip = selectTip(allTips, event, seenIds, nowMs, lastShownMs);
+  const tip = selectTip(buildTips(), event, seenIds, nowMs, lastShownMs);
   if (!tip) return;
   markTipSeen(tip.id, seenIds);
   lastShownMs = nowMs;
