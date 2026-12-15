@@ -55,7 +55,7 @@ import { RaceTracker } from './race.js';
 import { sceneFromQuery, venueTerrain } from './venue.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { gateShape, isTurnMarker } from './gate-types.js';
-import { loadGateCollisionMode, areGatesVirtual } from './gate-collision-mode.js';
+import { loadGateCollisionMode, saveGateCollisionMode, areGatesVirtual } from './gate-collision-mode.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
   RaceRuleset, terrainStagePose,
@@ -95,8 +95,11 @@ import {
 } from './leaderboard.js';
 import { scoreRace, recordRace } from './race-results.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
-import { showCoursePicker, getSelectedSpecClass } from './course-picker.js';
-import { classForDrone, filterBySpecClass } from './spec-class.js';
+import { showCoursePicker } from './course-picker.js';
+import { classForDrone } from './spec-class.js';
+import {
+  bestGhostEntry, courseStandings, loadAlderCourse, challengeParams, readChallenge, CHALLENGE_PARAMS,
+} from './course-catalog.js';
 // --- EPIC-UX sprint ---
 import { initTips, triggerTipsEvent } from './tips.js';
 import { initKeymapView } from './keymap-view.js';
@@ -194,7 +197,6 @@ let replayPlayer = null;   // session replay player (sprint/replay)
 let freestyle = null;      // Freestyle Trickline scoring mode (P11)
 let freestyleFlow = null;  // Passive Free Flight trick & proximity flow detector
 let raceDroneName = null;  // last active drone name (for the record key below)
-let raceSpecClass = 'All'; // spec class chosen in the course-picker at race-arm time
 let raceRecordKey = null;  // `${course}::${drone}` — re-seed best lap when it changes
 let minimapGates = null;   // static world geometry cached for the radar overlay
 let minimapPad = null;
@@ -404,11 +406,7 @@ async function main() {
   const launch = !direct && readLaunch(query);
   let alderCourse = null;
   if (sceneId === 'alder') {
-    const [{ alderValley }, { buildRaceCourse }] = await Promise.all([
-      import('./maps-editor/alder-valley.js'),
-      import('./maps-editor/send-to-race.js'),
-    ]);
-    alderCourse = buildRaceCourse(alderValley());
+    alderCourse = await loadAlderCourse();
     window.fpvAlderCourse = alderCourse;
     sim.set_terrain_from_json(JSON.stringify(raceTerrain(alderCourse.world)));
   } else if (sceneId !== 'island') {
@@ -966,16 +964,7 @@ async function main() {
     raceCourseTiers = tiers || null;
     raceCourseTheme = theme;
     raceModeConfig = modeConfig;
-    // Spec class: read the picker's selection (set just before this call via the
-    // UI selector). Falls back to deriving it from the active drone's prop diameter
-    // when the picker wasn't shown (e.g. Retry from the finish screen).
-    raceSpecClass = (() => {
-      const fromPicker = getSelectedSpecClass();
-      if (fromPicker && fromPicker !== 'All') return fromPicker;
-      // Retry / Next path: derive from active drone when picker not re-opened.
-      const config = getDroneConfig(getActiveDroneId());
-      return classForDrone(config);
-    })();
+    loopState.paused = false;
     const resolvedCategory = _resolveCategoryForCourse(courseName, modeConfig?.category);
     installCourse(gates, theme, { category: resolvedCategory });
     const virtualGates = areGatesVirtual(loadGateCollisionMode(), resolvedCategory);
@@ -1025,7 +1014,22 @@ async function main() {
   }
 
   // Expose course picker so menu-bar / keybindings can open it.
-  window.fpvOpenCoursePicker = () => showCoursePicker(_armRace);
+  function launchChallenge(challenge, { boardClass, ruleset, withGhost, gateMode }) {
+    const site = challenge.scene ?? 'island';
+    if (site !== sceneId) {
+      const error = moveActiveQuad(site, 'race', challengeParams(challenge, { boardClass, ruleset, withGhost }));
+      if (error) return error;
+      saveGateCollisionMode(gateMode);
+      return;
+    }
+    if (gateMode) saveGateCollisionMode(gateMode);
+    const { course, category, tiers } = challenge;
+    const mode = RaceMode.TIME_TRIAL;
+    const ghostLine = withGhost && bestGhostEntry(courseStandings(loadLeaderboard(), course.name, mode, boardClass));
+    _armRace(course.name, course.gates, { mode, laps: 1, ruleset, category, boardClass },
+      tiers, course.theme, null, ghostLine?.ghost);
+  }
+  window.fpvOpenCoursePicker = () => showCoursePicker(_armRace, launchChallenge);
   if (query.has('courses')) window.fpvOpenCoursePicker();
   // Deep-link from Map Editor ("Send to Race"): ?customCourse=<name> loads the
   // saved custom map's terrain, placed solid objects, and gates automatically.
@@ -1128,19 +1132,29 @@ async function main() {
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
 
-  function changeSite(site, mode, craft, stageId = null) {
+  function changeSite(site, mode, craft, params = {}) {
     const token = saveFlightRoster(craft.id);
     if (token === null) return 'Cannot move your quads. Enable session storage or fly at this site.';
     const url = new URL(flightUrl(site, mode, craft.config.name), location.href);
     if (token) url.searchParams.set('roster', token);
-    if (stageId) url.searchParams.set('stage', stageId);
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
     location.assign(url);
   }
 
+  function moveActiveQuad(site, mode, params) {
+    const id = getActiveDroneId();
+    return changeSite(site, mode, { id, config: getDroneConfig(id) }, params);
+  }
+
+  window.fpvChangeVenue = site => {
+    if (site === sceneId) return;
+    const error = moveActiveQuad(site, 'free');
+    if (error) flashBanner('roster', error, 4500);
+  };
+
   configureCampaign((stage, target) => {
     if (sceneId !== 'island') {
-      const id = getActiveDroneId();
-      const error = changeSite('island', 'campaign', { id, config: getDroneConfig(id) }, stage.id);
+      const error = moveActiveQuad('island', 'campaign', { stage: stage.id });
       if (error) flashBanner('roster', error, 4500);
       return;
     }
@@ -1155,7 +1169,7 @@ async function main() {
     }
   });
 
-  function launchFlight(mode, id, stageId = null) {
+  function launchFlight(mode, id, stageId = null, selection = null) {
     stopTraining();
     if (freestyle.isActive()) freestyle.stop();
     if (raceStart) _endRaceStart();
@@ -1163,7 +1177,10 @@ async function main() {
     loopState.paused = false;
     resetAtLaunch();
     if (mode === 'learn') startTraining(0, null, !getActiveGamepad());
-    if (mode === 'race') window.fpvOpenCoursePicker();
+    if (mode === 'race') {
+      if (selection) launchChallenge(selection.challenge, selection.options);
+      else window.fpvOpenCoursePicker();
+    }
     if (mode === 'freestyle') freestyle.start();
     if (mode === 'campaign' && !startCampaignStage(stageId)) showCampaignScreen();
   }
@@ -1202,12 +1219,14 @@ async function main() {
   if (launch) {
     const choice = flightChoices().find(c => c.config.name === launch.name);
     const id = transferred ?? prepareFlightDrone(choice?.id);
-    launchFlight(launch.mode, id ?? getActiveDroneId(), query.get('stage'));
+    const selection = launch.mode === 'race' ? readChallenge(query, sceneId, alderCourse) : null;
+    launchFlight(launch.mode, id ?? getActiveDroneId(), query.get('stage'), selection);
     const url = new URL(location.href);
     url.searchParams.delete('flight');
     url.searchParams.delete('craft');
     url.searchParams.delete('roster');
     if (launch.mode === 'campaign') url.searchParams.delete('stage');
+    if (launch.mode === 'race') for (const key of CHALLENGE_PARAMS) url.searchParams.delete(key);
     history.replaceState(null, '', url);
   } else {
     maybeShowFirstRun({ suppress: direct });
@@ -1464,7 +1483,7 @@ function _completeLap(event, droneName) {
   const result = scoreRace(race, event, raceModeConfig, raceStart.lapPenalty);
   const samples = decimateRun(raceGhostBuffer, LEADERBOARD_GHOST_MAX_SAMPLES);
   const record = recordRace(leaderboard, result, raceModeConfig, {
-    courseName: raceCourseName, droneName, specClass: raceSpecClass, samples,
+    courseName: raceCourseName, droneName, specClass: classForDrone(getDroneConfig(getActiveDroneId())), samples,
   });
   if (record.added && !saveLeaderboard(leaderboard)) {
     flashBanner('score-save', 'Leaderboard storage full · result available for this session');
@@ -1485,11 +1504,11 @@ function _completeLap(event, droneName) {
     }
   }
   if (!done) return;
-  const entries = getTopEntries(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), droneName);
+  const specClass = raceModeConfig.boardClass ?? 'All';
+  const entries = courseStandings(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), specClass);
   _finishRace({
     ...result, isBest: record.isBest, deltaMs: record.deltaMs,
-    leaderboard: filterBySpecClass(entries, raceSpecClass).slice(0, 3),
-    specClass: raceSpecClass,
+    leaderboard: entries.slice(0, 3), specClass,
     tiers: result.practiceReason ? null : raceCourseTiers,
     splits: { current: result.splits, pb: record.pb?.splits ?? [] },
   });

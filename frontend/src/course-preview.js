@@ -58,3 +58,45 @@ export function previewSvg(preview) {
     <text x="${width-25}" y="39" text-anchor="middle" fill="#b9c9d6" font-size="10">N</text>
   </svg>`;
 }
+
+// Profile along the gate-to-gate route, not a terrain cross section. Use
+// distance in 3D so a vertical stack has distinct positions on this chart.
+export function elevationProfile(gates) {
+  const valid = gates?.filter(g => Array.isArray(g?.center) && g.center.length === 3 && g.center.every(Number.isFinite));
+  if (!valid?.length) return null;
+  let distance = 0, highest = 0, lowest = 0;
+  const samples = valid.map(({ center: [x, y, z] }, i) => {
+    const height = z - valid[0].center[2];
+    highest = Math.max(highest, height);
+    lowest = Math.min(lowest, height);
+    if (i) {
+      const [a, b, c] = valid[i - 1].center;
+      distance += Math.hypot(x - a, y - b, z - c);
+    }
+    return { distance, height };
+  });
+  return { distance, highest, lowest, samples };
+}
+
+export function elevationSvg(profile) {
+  if (!profile) return '';
+  const { distance, highest, lowest, samples } = profile;
+  const span = Math.max(2, highest - lowest);
+  const mid = (highest + lowest) / 2;
+  const y = z => Math.round(69 - (z - mid) * 92 / span);
+  const points = samples.map(s => [52 + Math.round(320 * s.distance / (distance || 1)), y(s.height)]);
+  const path = points.map(p => p.join(',')).join(' ');
+  const label = v => (v > 0 ? '+' : '') + Number(v.toFixed(1)) + ' m';
+  const ticks = highest === lowest ? [0] : [highest, lowest];
+  return `<svg class="course-trace" role="img" aria-label="Gate heights relative to start. Low ${label(lowest)}, high ${label(highest)}."
+      viewBox="0 0 400 155" xmlns="http://www.w3.org/2000/svg">
+    <g fill="#bed5e7" font-size="12">
+      ${ticks.map((v, i) => `<text x="44" y="${i ? Math.max(y(v), y(highest)+16)+4 : y(v)+4}" text-anchor="end">${label(v)}</text>`).join('')}
+      <text x="52" y="142">Start</text><text x="372" y="142" text-anchor="end">${Math.round(distance)} m</text>
+    </g>
+    <path d="M52 ${y(0)}H372" stroke="#adcdde" stroke-dasharray="4 4"/>
+    <polygon points="52,124 ${path} 372,124" fill="#5fead41a"/>
+    <polyline stroke="#5fead4" fill="none" stroke-width="2.5" points="${path}"/>
+    ${points.map(([x, py], i) => `<circle cx="${x}" cy="${py}" r="4" fill="${i === points.length-1 ? '#ffc36d' : '#5fead4'}" stroke="#102130" stroke-width="1.5"><title>Gate ${i+1} · ${label(samples[i].height)}</title></circle>`).join('')}
+  </svg>`;
+}

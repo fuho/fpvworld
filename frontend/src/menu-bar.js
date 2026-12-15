@@ -128,16 +128,16 @@ export const MENU = [
     // These items use onClick only (no action/href); the menu renderer handles them
     // in the same branch as toggleFullscreen (onClick before triggerAction check).
     { label: 'Scene: Island',
-      onClick: () => { window.location.href = '?scene=island'; },
+      onClick: () => { window.fpvChangeVenue?.('island'); },
       active: () => (new URLSearchParams(window.location.search).get('scene') ?? 'island') === 'island' },
     { label: 'Scene: Warehouse Bando',
-      onClick: () => { window.location.href = '?scene=bando'; },
+      onClick: () => { window.fpvChangeVenue?.('bando'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'bando' },
     { label: 'Scene: Forest Canyon',
-      onClick: () => { window.location.href = '?scene=canyon'; },
+      onClick: () => { window.fpvChangeVenue?.('canyon'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
     { label: 'Scene: Alder Valley',
-      onClick: () => { window.location.href = '?scene=alder'; },
+      onClick: () => { window.fpvChangeVenue?.('alder'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'alder' },
   ] },
   { title: 'Audio', items: [

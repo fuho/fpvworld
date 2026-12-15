@@ -13,7 +13,6 @@
 import { openFlightMenu, closeFlightMenu } from './flight-menu.js';
 import { keyLabel } from './keyboard-bindings.js';
 import { setFlightDialog } from './input.js';
-import { isWindowOpen } from './window-chrome.js';
 
 // Pure helpers live in tutorial-logic.js (no DOM, no Three.js). Imported for
 // local use and re-exported so existing importers that go through tutorial.js
@@ -152,7 +151,7 @@ export function toggleTutorial() {
 // Show the flight menu once. Direct links go straight to their own task.
 export function maybeShowFirstRun({ suppress = false } = {}) {
   if (suppress || hasSeenTutorial()) return false;
-  if (isWindowOpen('course-picker-panel')) return false;
+  if (globalThis.document?.getElementById?.('course-picker-panel')) return false;
   try {
     if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').has('courses')) {
       return false;

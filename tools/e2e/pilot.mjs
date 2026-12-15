@@ -1,5 +1,5 @@
 // Browser regressions for the pilot experience. Run after building frontend/dist.
-// Optional argument selects a single group, e.g. node tools/e2e/pilot.mjs controls.
+// Optional arguments select groups, e.g. node tools/e2e/pilot.mjs menu courses.
 import assert from 'node:assert/strict';
 import { DRILL_STAGES } from '../../frontend/src/training-eval.js';
 import { gateNormal, isTurnMarker, leftVector, normalizeSide } from '../../frontend/src/gate-types.js';
@@ -14,8 +14,9 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign, fleet };
-const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign, fleet, courses };
+const selected = process.argv[2] ? process.argv.slice(2) : Object.keys(groups);
+for (const name of selected) assert.ok(Object.hasOwn(groups, name), 'Unknown pilot test group ' + name);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
   args: process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-gpu'],
@@ -947,4 +948,82 @@ async function fleet(page, go) {
   await page.locator('#menu-fly').click();
   await pick(/Library.*Nazgul5 V3/);
   assert.ok(await page.locator('#lc-free').isDisabled(), 'Manager slots remain protected at the new venue');
+}
+
+async function courses(page, go) {
+  const panel = page.locator('#course-picker-panel');
+  const start = panel.locator('.cp-challenge-start');
+  const site = id => panel.locator(`[data-venue="${id}"]`).click();
+  const select = id => panel.locator(`.cp-route[data-id="${id}"]`).click();
+  const craft = 'iFlight Nazgul5 V3';
+  await go('?scene=island&flight=race&craft=' + encodeURIComponent(craft));
+  assert.equal(await panel.locator('.cp-route').count(), 11);
+  await shot(page, 'courses');
+  for (const [width, height] of [[980,556], [390,844], [844,390], [320,550]]) {
+    await page.setViewportSize({ width, height });
+    await frames(page);
+    for (const button of [start, panel.locator('#cp-cancel')]) {
+      const b = await button.boundingBox();
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, 'race actions stay visible');
+    }
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (width === 390) await shot(page, 'courses-mobile');
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await site('alder');
+  await panel.locator('.cp-alder-start').waitFor();
+  assert.match(await panel.locator('.cp-stats').innerText(), /13 gates/);
+  await site('canyon');
+  await select('overpass-loop');
+  await press(page, 'ArrowDown');
+  assert.equal(await start.getAttribute('data-id'), 'rim-dive');
+  await panel.locator('.cp-chart-toggle').click();
+  await panel.locator('svg[aria-label*="relative to start"]').waitFor();
+  await shot(page, 'courses-dive');
+  await panel.locator('#cp-gate-collision').selectOption('virtual');
+  await panel.locator('#cp-tab-mycourses').click();
+  assert.match(await panel.innerText(), /Tools.*Gate/);
+  await press(page, 'Escape');
+  assert.equal(await panel.count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('fpvsim.gateCollisionMode')), null);
+  assert.match(page.url(), /scene=island/);
+  assert.equal((await page.evaluate(() => window.fpvActiveDrone())).name, craft);
+  await press(page, 'e');
+  await site('canyon');
+  await select('rim-dive');
+  await panel.locator('#cp-gate-collision').selectOption('virtual');
+  await panel.locator('#cp-ruleset').selectOption('+5s');
+  await panel.locator('#cp-spec-class').selectOption('All');
+  await start.click();
+  await page.waitForURL(/scene=canyon/);
+  await page.locator('#race-countdown').waitFor({ timeout: 20000 });
+  assert.match(await page.locator('#race-countdown').innerText(), /Rim Dive/);
+  assert.equal(new URL(page.url()).search, '?scene=canyon');
+  assert.equal(await page.evaluate(() => window.fpvActiveDrone().name), craft);
+  assert.equal(await page.evaluate(() => window.fpvRace.gates.length), 8);
+  assert.equal(await page.evaluate(() => localStorage.getItem('fpvsim.gateCollisionMode')), 'virtual');
+  await page.getByText('World', { exact: true }).click();
+  await page.locator('.mi-label').filter({ hasText: 'Scene: Warehouse Bando' }).click();
+  await page.waitForURL(/scene=bando/);
+  await page.waitForFunction(() => window.fpvActiveDrone?.() && document.querySelector('#loading')?.style.display === 'none');
+  assert.equal(await page.evaluate(() => window.fpvActiveDrone().name), craft);
+  await page.evaluate(() => {
+    const gates = window.fpvRace.gates;
+    const name = 'Test <hill> & "yard"';
+    localStorage.setItem('fpvsim_courses', JSON.stringify({
+      [name]: { name, schema: 1, gates }, 'Unreadable': { schema: -1 },
+    }));
+  });
+  await press(page, 'e');
+  await panel.locator('#cp-tab-mycourses').click();
+  assert.equal(await panel.locator('h2').innerText(), 'Test <hill> & "yard"');
+  await panel.locator('#cp-course').selectOption('Unreadable');
+  assert.ok(await panel.locator('#cp-start').isDisabled());
+  assert.match(await panel.locator('#cp-error').innerText(), /Load failed/);
+  await panel.locator('#cp-course').selectOption({ index: 0 });
+  await panel.getByText('3-lap race', { exact: true }).click();
+  await shot(page, 'courses-custom');
+  await panel.locator('#cp-start').click();
+  await page.locator('#race-countdown').waitFor();
+  assert.match(await page.locator('#race-countdown').innerText(), /Test <hill>/);
 }
