@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  TrainingSession,
+  TrainingSession, placeDrill, onHoverTarget,
   loadDrillBest,
   saveDrillBest,
   getDrillSequenceStatus,
@@ -293,6 +293,48 @@ describe('isDrillAvailable (from training-session.js)', () => {
     const allIds = DRILL_STAGES.map((s) => s.id);
     for (let i = 0; i < DRILL_STAGES.length; i++) {
       expect(isDrillAvailable(i, makeProfile(allIds))).toBe(true);
+    }
+  });
+});
+
+describe('venue-relative drill setup', () => {
+  const origin = { x: 25, y: -70, z: 12.5 };
+  it('uses the top of the launch surface and leaves the menu templates untouched', () => {
+    for (const stage of DRILL_STAGES.filter(s => s.params.boxHalfM)) {
+      const exercise = placeDrill(stage, origin, () => 10, 4);
+      const box = exercise.params.box;
+      expect(box).toMatchObject({ cx: 25, cy: -70, cz: 14.5 });
+      expect(stage.params.box).toBeUndefined();
+      const state = { armed: true, position: { ...origin, z: box.cz } };
+      expect(onHoverTarget(state, box, 2)).toBe(true);
+      expect(onHoverTarget(state, box, 0.1)).toBe(false);
+      for (const override of [{ armed: false }, { on_ground: true }, { crashed: true }, { position: origin }]) {
+        expect(onHoverTarget({ ...state, ...override }, box, 2)).toBe(false);
+      }
+    }
+  });
+
+  it('places markers on local terrain and uses the available gates', () => {
+    const run = DRILL_STAGES.find(s => s.params.waypoints);
+    const ground = (x, y) => 12 + x / 10 + y / 20;
+    const exercise = placeDrill(run, origin, ground, 2);
+    exercise.params.waypoints.forEach(({ x, y, z }, i) => {
+      const point = run.params.waypoints[i];
+      expect(x).toBe(origin.x + point.x);
+      expect(y).toBe(origin.y + point.y);
+      expect(z).toBe(ground(x, y) + point.z);
+    });
+    const pass = DRILL_STAGES.find(s => s.params.requiredGates);
+    expect(placeDrill(pass, origin, ground, 2).params.requiredGates).toBe(2);
+  });
+
+  it('waits indefinitely for arm and ends on disarm after takeoff', () => {
+    for (const stage of DRILL_STAGES) {
+      const session = new TrainingSession(stage);
+      expect(session.tick({ armed: false, onTarget: true }, 200000).status).toBe('waiting');
+      expect(session.progress.elapsedMs).toBe(0);
+      expect(session.tick({ armed: true, position: origin }, 15).status).toBe('active');
+      expect(session.tick({ armed: false }, 15)).toMatchObject({ status: 'fail', reason: 'Disarmed' });
     }
   });
 });

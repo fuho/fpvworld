@@ -79,7 +79,7 @@ function ensureEl() {
   if (overlay) overlay.appendChild(el);
   else document.body.appendChild(el);
   registerWindow(el, {
-    id: 'race-hud', title: 'Race', persistOpen: true, defaultBg: 'dim',
+    id: 'race-hud', title: 'Race', startOpen: false, defaultBg: 'dim',
     defaultPos: { left: 10, top: 230 }, defaultSize: { width: 200 },
   });
   return el;

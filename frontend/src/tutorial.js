@@ -213,7 +213,7 @@ function _showLandingCard(inputMode = 'keyboard', radioName = null) {
       <div class="lc-choices">
         <button class="lc-btn lc-btn-learn" id="lc-learn">
           <span class="lc-btn-title">Learn to Fly</span>
-          <span class="lc-btn-desc">Guided hover drill — the easiest start</span>
+          <span class="lc-btn-desc">${isKeyboard ? 'Angle mode · gentle keyboard controls' : 'Guided hover drill with your radio'}</span>
         </button>
         <button class="lc-btn lc-btn-free" id="lc-free">
           <span class="lc-btn-title">Free Flight</span>
@@ -226,7 +226,7 @@ function _showLandingCard(inputMode = 'keyboard', radioName = null) {
   el.querySelector('#lc-learn').addEventListener('click', () => {
     _closeLandingCard();
     markTutorialSeen();
-    startTraining(0);
+    startTraining(0, null, isKeyboard);
   });
 
   el.querySelector('#lc-free').addEventListener('click', () => {

@@ -16,6 +16,25 @@ import { medalFor, MEDAL_GLYPH, MEDAL_COLOR } from './training-medals.js';
 // HUD label / result text helpers (pure — no DOM)
 // ---------------------------------------------------------------------------
 
+// Project an anticipated position error into the pilot's horizontal view.
+// Lead the correction by a second so the pilot can brake before leaving the box.
+export function hoverCorrection({ position, orientation: q, linear_velocity: v }, box) {
+  if (!box || !position || !q || !v) return '';
+  const dx = box.cx - position.x - v.x;
+  const dy = box.cy - position.y - v.y;
+  if (Math.hypot(dx, dy) < Math.min(box.hx, box.hy) * 0.45) return '';
+  // In physics coordinates, the nose is the body's +Y axis.
+  const fx = 2 * (q.x * q.y - q.z * q.w);
+  const fy = 1 - 2 * (q.x * q.x + q.z * q.z);
+  const right = dx * fy - dy * fx;
+  const forward = dx * fx + dy * fy;
+  const threshold = 0.45 * Math.max(Math.abs(right), Math.abs(forward));
+  const arrows = [];
+  if (Math.abs(forward) > threshold) arrows.push(forward > 0 ? '↑' : '↓');
+  if (Math.abs(right) > threshold) arrows.push(right > 0 ? '→' : '←');
+  return arrows.join(' ');
+}
+
 /// Pure helper: return the meter-label text for a given drill type and eval result.
 /// No DOM access — exported so it can be unit-tested without a browser.
 ///

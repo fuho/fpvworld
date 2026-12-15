@@ -44,7 +44,7 @@ export const DRILL_STAGES = [
     evalType: EvalType.HOVER_HOLD,
     params: {
       targetAltM: 2.0,       // centre altitude of the target box (m, world up)
-      boxHalfM: { x: 3.0, y: 3.0, z: 2.0 }, // half-extents → 6×6 m wide, 4 m tall
+      boxHalfM: { x: 3.0, y: 3.0, z: 1.25 }, // 0.75–3.25 m above the launch surface
       holdDurationMs: 5000,  // total time-on-target needed to pass
       decayFactor: 0.5,      // off-target, hold drains at half the fill rate (forgiving)
       timeLimitMs: 60000,    // hard time limit (failure if not completed)
@@ -70,7 +70,7 @@ export const DRILL_STAGES = [
     },
     tiers: { gold: 12000, silver: 25000, bronze: 50000 },
     tips: [
-      'Tiny throttle nudges only — overshoot and you restart the hold timer.',
+      'Small throttle corrections help. Progress drains if you leave the box.',
       'Watch the altitude readout in the corner, not the drone itself.',
       'Breathe — tension makes your inputs jerky.',
     ],
@@ -103,7 +103,7 @@ export const DRILL_STAGES = [
     tips: [
       'Push forward stick in Acro mode for maximum acceleration.',
       'Pick a long straight line — turns bleed speed.',
-      'Full throttle into the wind gives less airspeed than flying with it.',
+      'Try a level pass along an open stretch of the course.',
     ],
   },
   {
@@ -224,7 +224,7 @@ export function evaluateHoverHold(state, params, progress, dtMs) {
   if (state.crashed) return failResult();          // crash → fail
   if (progress.elapsedMs >= timeLimitMs) return failResult(); // ran out of time
 
-  const inBand = !!state.onTarget;
+  const inBand = state.armed !== false && !!state.onTarget;
   progress.inBand = inBand;
 
   if (inBand) {
@@ -397,7 +397,7 @@ export function evaluateYawSpin(state, params, progress, dtMs) {
   if (state.crashed) return failResult();
   if (progress.elapsedMs >= timeLimitMs) return failResult();
 
-  const inBand = !!state.onTarget;
+  const inBand = state.armed !== false && !!state.onTarget;
   progress.inBand = inBand;
 
   // Yaw rate provided by physics layer (deg/s, absolute value counts rotation).

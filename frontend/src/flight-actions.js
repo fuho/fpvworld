@@ -43,6 +43,7 @@ import { toggleAudioMaster } from './audio-master.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { togglePhotoMode } from './photo-mode.js';
 import { toggleReplayPanel } from './replay-panel.js';
+import { DRILL_STAGES } from './training-eval.js';
 import { startTraining, stopTraining } from './training.js';
 import { showPlayerProfile } from './player-profile.js';
 import { showCampaignScreen } from './campaign-screen.js';
@@ -105,7 +106,9 @@ export function handleActions(mergedActions, ctx) {
       // respect the race lock, including disqualification.
       const raceStart = getActiveRaceStart();
       const raceArmBlocked = !!raceStart && !raceStart.canArm() && !raceStart.isStaging;
-      if (ctx.throttle > 0.05) {
+      if (loopState.paused) {
+        flashBanner('arm-paused', 'Resume the simulation before arming');
+      } else if (ctx.throttle > 0.05) {
         flashBanner('arm-throttle', 'Lower throttle to zero, then arm again');
       } else if (raceArmBlocked) {
         flashBanner('race-armlock', raceStart.dq ? 'DISQUALIFIED — cannot arm' : 'Wait for the ARM command');
@@ -128,7 +131,7 @@ export function handleActions(mergedActions, ctx) {
           setArmed(true);
           // Only start the countdown after a successful sim arm.
           if (raceStart && raceStart.isStaging) {
-            raceStart.armNow(performance.now()); // "ARM NOW": Armed phase + hold/tone
+            raceStart.armNow(loopState.flightMs ?? performance.now()); // "ARM NOW": Armed phase + hold/tone
           }
           enableMotorAudio(); // the arm keypress is the user gesture audio needs
           enableAmbientAudio(); // same gesture brings the island soundscape up
@@ -267,7 +270,8 @@ export function handleActions(mergedActions, ctx) {
     );
   }
 
-  if (mergedActions.reset) {
+  if (mergedActions.reset && ctx.reset) ctx.reset();
+  else if (mergedActions.reset) {
     sim.reset_drone(activeDroneId);
     sim.set_drone_position(activeDroneId, spawnX(activeDroneId), 0, spawnZ());
     setArmed(false);
@@ -518,27 +522,9 @@ export function handleActions(mergedActions, ctx) {
   }
 
   // --- Training mode ---------------------------------------------------------
-  // startTraining begins stage 0 (hover-hold). The update tick is handled in
-  // main.js's game loop via updateTraining(). stopTraining tears it down.
-  if (mergedActions.startTraining) {
-    startTraining(0);
-    flashBanner('training', 'Training: hover hold — keep the drone in the target zone!');
-  }
-  if (mergedActions.startTraining0) {
-    startTraining(0);
-    flashBanner('training', 'Drill: Hover Hold');
-  }
-  if (mergedActions.startTraining1) {
-    startTraining(1);
-    flashBanner('training', 'Drill: Hover Hold — Precision');
-  }
-  if (mergedActions.startTraining2) {
-    startTraining(2);
-    flashBanner('training', 'Drill: Gate Sprint');
-  }
-  if (mergedActions.startTraining3) {
-    startTraining(3);
-    flashBanner('training', 'Drill: Speed Burst');
+  if (mergedActions.startTraining) startTraining(0);
+  for (let i = 0; i < DRILL_STAGES.length; i++) {
+    if (mergedActions[`startTraining${i}`]) startTraining(i);
   }
 
   if (mergedActions.stopTraining) {

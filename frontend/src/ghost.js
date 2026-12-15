@@ -319,6 +319,7 @@ export function saveRuns(courseName = 'default', runs, storage = globalThis.loca
 
 export class GhostController {
   constructor(deps) {
+    this.now = deps.now ?? (() => performance.now());
     this.deps = deps;
     this.recording = false;
     this.playing = false;
@@ -356,7 +357,7 @@ export class GhostController {
     if (this.recording) {
       this._stopRecording();
     } else {
-      this.buffer = newBuffer(performance.now() / 1000);
+      this.buffer = newBuffer(this.now() / 1000);
       this.recording = true;
       flashBanner('ghost', 'Ghost: recording run…');
     }
@@ -405,7 +406,7 @@ export class GhostController {
       return false;
     }
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('ghost', `Ghost: racing leaderboard entry (${runDuration(samples).toFixed(1)} s)`);
     return true;
   }
@@ -431,7 +432,7 @@ export class GhostController {
       return;
     }
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('ghost', `Ghost: racing your best (${runDuration(run).toFixed(1)} s)`);
   }
 
@@ -447,7 +448,7 @@ export class GhostController {
     const srcId = this.deps.getActiveDroneId();
     if (!this.deps.renderer.addGhostDrone(srcId)) return false;
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('ghost', `Ghost: racing your PB (${runDuration(run).toFixed(1)} s)`);
     return true;
   }
@@ -459,7 +460,7 @@ export class GhostController {
     flashBanner('ghost', 'Ghost: playback off');
   }
 
-  // Driven every frame with the active drone's state. `now` is performance.now().
+  // Driven every frame with the active drone's state. `now` is the flight clock in ms.
   onActiveState(state, now) {
     if (this.recording && this.buffer) {
       const pose = poseFromState(state, now / 1000);
@@ -595,6 +596,7 @@ export function importRivalBlob(blobStr, expectedCourse) {
 
 export class RivalGhostController {
   constructor(deps) {
+    this.now = deps.now ?? (() => performance.now());
     this.deps = deps;       // { renderer, getActiveDroneId }
     this.playing = false;
     this.playRun = null;    // expanded sample array (pose format)
@@ -628,7 +630,7 @@ export class RivalGhostController {
     this.playRun = result.samples;
     this._courseId = result.courseId;
     this.playing = true;
-    this.playStartMs = performance.now();
+    this.playStartMs = this.now();
     flashBanner('rival-ghost', `Rival ghost loaded (${result.dur.toFixed(1)} s on ${result.courseId})`);
     return true;
   }
@@ -648,7 +650,7 @@ export class RivalGhostController {
     if (this.playing) this.stop();
   }
 
-  /** Drive the rival ghost pose each frame. `now` is performance.now(). */
+  /** Drive the rival ghost pose each frame. `now` is the flight clock in ms. */
   onFrame(now) {
     if (!this.playing || !this.playRun) return;
     const dur = runDuration(this.playRun);

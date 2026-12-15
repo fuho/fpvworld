@@ -1,3 +1,4 @@
+import { keyLabel } from './keyboard-bindings.js';
 import { getStickPositions } from './input.js';
 import { registerWindow } from './window-chrome.js';
 
@@ -57,6 +58,11 @@ const MOTOR_LABELS = ['FR', 'FL', 'BL', 'BR'];
 let lastTextUpdateMs = 0;
 
 export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf, audioOn, paused, prediction) {
+  const pauseNotice = document.getElementById('pause-notice');
+  if (pauseNotice && pauseNotice.hidden === paused) {
+    pauseNotice.hidden = !paused;
+    if (paused) pauseNotice.textContent = `Paused  ·  ${keyLabel('togglePause') || 'Sim menu'} to resume`;
+  }
   const sticks = getStickPositions();
 
   const leftX = sticks.left.x * 50;
@@ -102,7 +108,7 @@ export function updateUI(state, droneName, cameraMode, armed, cameraAngle, perf,
   statusEl.innerHTML = `
     <div>${droneName}</div>
     <div style="color: ${armed ? '#00ff88' : '#ff4444'}">${armed ? 'ARMED' : 'DISARMED'}</div>
-    ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED (P)</div>' : ''}
+    ${paused ? '<div style="color: #ffaa00; font-weight: bold">PAUSED</div>' : ''}
     ${state.crashed ? '<div style="color: #ff2222; font-weight: bold">CRASHED — R to reset or U for turtle</div>' : ''}
     ${state.god_mode ? '<div style="color: #ffd700; font-weight: bold">GOD (G)</div>' : ''}
     ${state.turtle_mode ? '<div style="color: #44ddaa; font-weight: bold">🐢 TURTLE (U) — arm + roll/pitch to flip</div>' : ''}

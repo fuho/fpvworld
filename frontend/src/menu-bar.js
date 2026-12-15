@@ -14,6 +14,7 @@ import { isWindAudioEnabled } from './wind-audio.js';
 import { isAudioMasterMuted } from './audio-master.js';
 import { isPhotoMode } from './photo-mode.js';
 import { onUiRefresh } from './ui-bus.js';
+import { DRILL_STAGES } from './training-eval.js';
 import { getDrillSequenceStatus } from './training.js';
 import { loadProfile } from './player-profile.js';
 import { getCampaignStatus, loadCampaignData } from './campaign.js';
@@ -38,7 +39,7 @@ const predictionLabel = () => {
 
 // Drill progression badge — shown in the `info` column of Train menu items.
 // Loads the player profile from localStorage on each call (dropdown-open frequency).
-// Returns a short string: '✓' (completed), 'NEXT' (next in sequence), '🔒' (locked).
+// Returns a short string: '✓' (completed), 'NEXT' (next in sequence), or blank for other practice drills.
 // Guard: if localStorage is not available (headless / SSR), returns ''.
 function _drillBadge(index) {
   try {
@@ -50,7 +51,7 @@ function _drillBadge(index) {
     if (!entry) return '';
     if (entry.status === 'completed') return '✓';
     if (entry.status === 'next')      return 'NEXT';
-    return '🔒';
+    return '';
   } catch {
     return '';
   }
@@ -202,12 +203,10 @@ export const MENU = [
     // Campaign — ordered unlock ladder over drills + challenges.
     { label: 'Azores Circuit (campaign)',        action: 'toggleCampaign', info: _campaignBadge,
       active: () => !!document.getElementById('campaign-screen-panel') },
-    // Drill items: `info` shows live progression badge (NEXT / ✓ / 🔒).
-    // Badge is computed on dropdown open so it always reflects current career state.
-    { label: 'Drill: Hover Hold',               action: 'startTraining0', info: () => _drillBadge(0) },
-    { label: 'Drill: Hover Hold — Precision',   action: 'startTraining1', info: () => _drillBadge(1) },
-    { label: 'Drill: Gate Sprint',              action: 'startTraining2', info: () => _drillBadge(2) },
-    { label: 'Drill: Speed Burst',              action: 'startTraining3', info: () => _drillBadge(3) },
+    // The menu always offers direct practice. The guided ladder tracks progression.
+    ...DRILL_STAGES.map(({ title }, i) => ({
+      label: `Drill: ${title}`, action: `startTraining${i}`, info: () => _drillBadge(i),
+    })),
     { label: 'Stop training',                   action: 'stopTraining' },
   ] },
   { title: 'Help', items: [

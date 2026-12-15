@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  hudLabelText,
+  hudLabelText, hoverCorrection,
   resultLineText,
   buildDrillLadderHtml,
   cycleTips,
@@ -304,4 +304,19 @@ describe('applyTipsToEl (from training-hud.js)', () => {
     vi.advanceTimersByTime(6000);
     expect(el.textContent).toBe('b');
   });
+});
+
+it('shows corrective steering in the pilot frame and anticipates drift', () => {
+  const box = { cx: 0, cy: 0, hx: 3, hy: 3 };
+  const state = {
+    position: { x: 0, y: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 },
+    linear_velocity: { x: 0, y: 0 },
+  };
+  expect(hoverCorrection(state, box)).toBe('');
+  state.linear_velocity.x = 2;
+  expect(hoverCorrection(state, box)).toBe('←');
+  state.position.y = -2;
+  expect(hoverCorrection(state, box)).toBe('↑ ←');
+  state.orientation = { x: 0, y: 0, z: 1, w: 0 };
+  expect(hoverCorrection(state, box)).toBe('↓ →');
 });

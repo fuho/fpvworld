@@ -84,6 +84,11 @@ export function triggerAction(action) { pendingActions[action] = true; }
 let controllerMapping = null;
 let gamepadIndex = -1;
 let keyboardThrottle = 0;
+let keyboardPaused = false;
+export function setKeyboardPaused(paused) {
+  if (paused !== keyboardPaused) clearKeyboardState();
+  keyboardPaused = paused;
+}
 let lastReadMs = 0;
 // Keyboard throttle ramp in units/sec (was 0.02/frame at 60 fps).
 const KEYBOARD_THROTTLE_RAMP = 1.2;
@@ -120,10 +125,20 @@ export function getRcUpdateHz() {
 // airmode. Defaults fly like before the switches existed.
 let keyboardAux1 = 1; // acro
 let keyboardAirmode = true;
+let lessonMode = null;
+
+// The first-run keyboard guide is temporary. Keep the pilot's free-flight
+// mode and radio mappings intact when entering and leaving a lesson.
+export function setKeyboardLesson(enabled) {
+  lessonMode = enabled ? -1 : null;
+}
 
 export function cycleKeyboardFlightMode() {
   // Acro -> Angle -> Horizon -> Acro
-  keyboardAux1 = keyboardAux1 > 0.5 ? -1 : keyboardAux1 < -0.5 ? 0 : 1;
+  const current = lessonMode ?? keyboardAux1;
+  const next = current > 0.5 ? -1 : current < -0.5 ? 0 : 1;
+  if (lessonMode !== null) lessonMode = next;
+  else keyboardAux1 = next;
 }
 
 export function toggleKeyboardAirmode() {
@@ -193,6 +208,7 @@ export function initInput() {
     if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
         flightDialogOpen() || isTyping(e)) return;
     const action = actionForEvent(e);
+    if (keyboardPaused && !action) return;
     if (action || e.code.startsWith('Arrow')) e.preventDefault?.();
     // Fullscreen requires transient user activation in this event handler.
     if (action === 'toggleFullscreen') {
@@ -280,7 +296,7 @@ export function readInput() {
   // Unmapped aux channels fall back to the keyboard-controlled values.
   const hasAux1 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux1');
   const hasAux2 = gamepad && controllerMapping && controllerMapping.hasAxisRole('aux2');
-  if (!hasAux1) input.aux1 = keyboardAux1;
+  if (!hasAux1) input.aux1 = lessonMode ?? keyboardAux1;
   if (!hasAux2) input.aux2 = keyboardAirmode ? 1 : -1;
 
   // Time-based ramp: readInput is called from a fast poll timer now, so a
@@ -290,21 +306,25 @@ export function readInput() {
   lastReadMs = nowMs;
   // Left hand on WASD: W/S ramp the throttle (sticky, like a spring-less stick),
   // A/D are yaw.
+  const gentle = lessonMode !== null && !gamepad;
+  const step = rampDt * (keyboardState.ShiftLeft || keyboardState.ShiftRight
+    ? 0.08 : gentle ? 0.42 : KEYBOARD_THROTTLE_RAMP);
   if (keyboardState['KeyW']) {
-    keyboardThrottle = Math.min(1, keyboardThrottle + KEYBOARD_THROTTLE_RAMP * rampDt);
+    keyboardThrottle = Math.min(1, keyboardThrottle + step);
   }
   if (keyboardState['KeyS']) {
-    keyboardThrottle = Math.max(0, keyboardThrottle - KEYBOARD_THROTTLE_RAMP * rampDt);
+    keyboardThrottle = Math.max(0, keyboardThrottle - step);
   }
   // A stale keyboard value must never keep a radio's throttle raised.
   if (!gamepad || !controllerMapping?.hasAxisRole('throttle')) input.throttle = keyboardThrottle;
-  if (keyboardState['KeyA']) input.yaw = -1;
-  if (keyboardState['KeyD']) input.yaw = 1;
+  const stick = gentle ? 0.38 : 1;
+  if (keyboardState['KeyA']) input.yaw = -stick;
+  if (keyboardState['KeyD']) input.yaw = stick;
   // Right hand on the arrow keys: pitch (↑/↓), roll (←/→).
-  if (keyboardState['ArrowUp']) input.pitch = 1;
-  if (keyboardState['ArrowDown']) input.pitch = -1;
-  if (keyboardState['ArrowLeft']) input.roll = -1;
-  if (keyboardState['ArrowRight']) input.roll = 1;
+  if (keyboardState['ArrowUp']) input.pitch = stick;
+  if (keyboardState['ArrowDown']) input.pitch = -stick;
+  if (keyboardState['ArrowLeft']) input.roll = -stick;
+  if (keyboardState['ArrowRight']) input.roll = stick;
 
   return input;
 }
@@ -333,16 +353,16 @@ export function getStickPositions() {
   // Left stick = left hand (WASD): x yaw, y throttle. Right stick = arrow keys.
   if (keyboardState['KeyA']) lx = -1;
   if (keyboardState['KeyD']) lx = 1;
-  if (keyboardState['KeyW']) ly = 1;
-  if (keyboardState['KeyS']) ly = -1;
+  ly = keyboardThrottle * 2 - 1;
   if (keyboardState['ArrowLeft']) rx = -1;
   if (keyboardState['ArrowRight']) rx = 1;
   if (keyboardState['ArrowUp']) ry = 1;
   if (keyboardState['ArrowDown']) ry = -1;
 
+  const stick = lessonMode !== null ? 0.38 : 1;
   return {
-    left: { x: lx, y: ly },
-    right: { x: rx, y: ry },
+    left: { x: lx * stick, y: ly },
+    right: { x: rx * stick, y: ry * stick },
   };
 }
 

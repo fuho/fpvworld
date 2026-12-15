@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   detectInputMode,
-  initInput, resetKeyboardFlight, consumeJustPressed, setFlightDialog,
+  initInput, resetKeyboardFlight, consumeJustPressed, setFlightDialog, setKeyboardLesson, setKeyboardPaused,
   readInput,
   getStickPositions,
   getControllerMapping,
@@ -191,6 +191,31 @@ describe('focus-loss clears stale keyboard state', () => {
     const after = readInput();
     expect(after.roll).toBe(0);
     expect(after.pitch).toBe(0);
+  });
+
+  it('guides keyboard takeoff, supports fine trim and returns to the previous flight mode', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    resetKeyboardFlight();
+    const before = readInput();
+    setKeyboardLesson(true);
+    win.fire('keydown', { code: 'KeyW' });
+    win.fire('keydown', { code: 'ArrowUp' });
+    now.mockReturnValue(200);
+    const lesson = readInput();
+    expect(lesson.aux1).toBe(-1);
+    expect(lesson.pitch).toBeCloseTo(0.38);
+    expect(lesson.throttle).toBeCloseTo(0.042);
+    win.fire('keydown', { code: 'ShiftLeft' });
+    now.mockReturnValue(300);
+    expect(readInput().throttle).toBeCloseTo(0.05);
+    setKeyboardPaused(true);
+    win.fire('keydown', { code: 'KeyW' });
+    now.mockReturnValue(400);
+    expect(readInput().throttle).toBeCloseTo(0.05);
+    setKeyboardPaused(false);
+    setKeyboardLesson(false);
+    expect(readInput().aux1).toBe(before.aux1);
+    resetKeyboardFlight();
   });
 
   it('cancels a held throttle on reset until a fresh press', () => {

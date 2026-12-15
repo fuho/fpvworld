@@ -92,6 +92,12 @@ describe('formatTimer', () => {
 });
 
 describe('throttlePercent', () => {
+  it('uses true stick input even before arming and independently of the motor peak', () => {
+    expect(throttlePercent(null, 0, 0.42).pct).toBe(42);
+    expect(throttlePercent([{ target_rpm: 1200 }], 1200, 0).pct).toBe(0);
+    expect(throttlePercent(null, 0, 1.1).pct).toBe(100);
+  });
+
   it('is 0 with no motors', () => {
     expect(throttlePercent([], 0)).toEqual({ pct: 0, peakRpm: 0 });
     expect(throttlePercent(undefined, 0)).toEqual({ pct: 0, peakRpm: 0 });

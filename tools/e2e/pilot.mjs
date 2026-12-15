@@ -1,6 +1,8 @@
 // Browser regressions for the pilot experience. Run after building frontend/dist.
 // Optional argument selects a single group, e.g. node tools/e2e/pilot.mjs controls.
 import assert from 'node:assert/strict';
+import { DRILL_STAGES } from '../../frontend/src/training-eval.js';
+import { gateNormal } from '../../frontend/src/gate-types.js';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls };
+const groups = { controls, lessons, timing };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -115,4 +117,179 @@ async function controls(page, go) {
   const other = await state(page, 1);
   assert.equal(other.armed, true);
   assert.ok(other.position.z < 0.6, 'drone selection clears throttle');
+}
+
+// Close the feedback loop using only key presses and the actual physics.
+// Read the outgoing throttle so the test doesn't depend on a particular
+// machine's frame rate or keyboard polling interval.
+async function flyHover(page) {
+  await page.evaluate(async () => {
+    const sim = window.fpvSim;
+    const origin = sim.get_drone_state(0).position;
+    const send = sim.set_controller_input;
+    let throttle = 0;
+    sim.set_controller_input = function (...args) {
+      throttle = args[1];
+      return send.apply(sim, args);
+    };
+    const held = new Set();
+    function key(code, down) {
+      if (held.has(code) === down) return;
+      if (down) held.add(code); else held.delete(code);
+      window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code }));
+    }
+    const start = performance.now();
+    try {
+      while (performance.now() - start < 16000) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const { position: p, linear_velocity: v } = sim.get_drone_state(0);
+        const climb = Math.min(1.6, 1.5 * (origin.z + 2 - p.z));
+        const target = 0.404 + 0.085 * (climb - v.z);
+        key('KeyW', throttle < target - 0.006);
+        key('KeyS', throttle > target + 0.006);
+        const roll = v.x + 0.54 * (p.x - origin.x);
+        const pitch = v.y + 0.54 * (p.y - origin.y);
+        key('ArrowLeft', roll > 0.17);
+        key('ArrowRight', roll < -0.17);
+        key('ArrowDown', pitch > 0.17);
+        key('ArrowUp', pitch < -0.17);
+        if (document.querySelector('.tr-result-badge')) break;
+      }
+    } finally {
+      for (const code of held) key(code, false);
+      sim.set_controller_input = send;
+    }
+  });
+}
+
+async function lessons(page, go) {
+  await go();
+  const camera = () => page.evaluate(() => window.fpvRenderer.getCameraAngle());
+  const originalAngle = await camera();
+  const start = (await state(page)).position;
+  await page.locator('#lc-learn').click();
+  await frames(page, 8);
+  assert.equal((await state(page)).flight_mode, 'angle');
+  assert.equal(await camera(), 10);
+  await page.waitForTimeout(5400);
+  assert.equal(await page.locator('#tr-meter-label').innerText(), '0.0 / 5.0 s');
+  assert.equal(await page.locator('#tr-time').innerText(), '60 s');
+  await shot(page, 'takeoff');
+  await press(page, 'Space');
+  await press(page, 'p');
+  await assertFrozen(page, '#tr-time');
+  await press(page, 'p');
+  await press(page, 'r');
+  assert.equal((await state(page)).armed, false);
+  await press(page, 'Space');
+  await flyHover(page);
+  await page.locator('.tr-pass').waitFor();
+  await shot(page, 'hover-pass');
+  assert.ok(await page.evaluate(() => JSON.parse(localStorage.fpvsim_training_hover_hold_1).bestMs >= 5000));
+
+  // Exercise the remaining scoring paths with controlled telemetry. Keep
+  // arming, camera changes, session transitions and all clocks live.
+  await page.evaluate(() => {
+    const sim = window.fpvSim;
+    const read = sim.get_drone_state.bind(sim);
+    sim.get_drone_state = id => {
+      const current = read(id);
+      if (id !== 0 || !current.armed || !window.testPose) return current;
+      return { ...current, ...window.testPose, on_ground: false };
+    };
+  });
+  const inject = async data => {
+    await page.evaluate(pose => { window.testPose = pose; }, data);
+    await frames(page);
+  };
+  for (const stage of DRILL_STAGES.slice(1)) {
+    await inject(null);
+    await page.locator('#tr-next').click();
+    await frames(page, 4);
+    assert.equal(await page.locator('#tr-title').innerText(), stage.title);
+    assert.equal((await state(page)).armed, false);
+    await press(page, 'Space');
+    assert.equal((await state(page)).armed, true);
+    const position = { ...start, z: start.z + 2 };
+    const { requiredGates, waypoints, requiredRotations, minSpeedMs } = stage.params;
+    if (requiredGates) {
+      const gates = await page.evaluate(() => window.fpvRace.gates);
+      assert.ok(gates.length > 0);
+      for (const gate of gates.slice(0, requiredGates)) {
+        const axis = gateNormal(gate);
+        for (const side of [-0.5, 0.5]) {
+          const [x, y, z] = gate.center.map((value, i) => value + side * axis[i]);
+          await inject({ position: { x, y, z } });
+        }
+      }
+    } else if (waypoints) {
+      for (const wp of waypoints) {
+        const x = start.x + wp.x, y = start.y + wp.y;
+        const z = wp.z + await page.evaluate(([x, y]) => window.fpvSim.sample_height(x, y), [x, y]);
+        await inject({ position: { x, y, z } });
+      }
+    } else if (requiredRotations) {
+      const angular_velocity = { x: 0, y: 0, z: 2 * Math.PI };
+      await inject({ position: { ...position, x: start.x + 8 }, angular_velocity });
+      await page.waitForTimeout(450);
+      assert.equal(await page.locator('#tr-meter-label').innerText(), '0° / 720°');
+      await inject({ position, angular_velocity });
+      await page.waitForTimeout(700);
+      await shot(page, 'spin');
+    } else if (minSpeedMs) {
+      await inject({ position, linear_velocity: { x: 0, y: minSpeedMs + 1, z: 0 } });
+    } else {
+      await inject({ position });
+      await page.waitForTimeout(650);
+      await press(page, 'p');
+      await assertFrozen(page, '#tr-meter-label');
+      await press(page, 'p');
+    }
+    await page.locator('.tr-pass').waitFor({ timeout: 18000 });
+    assert.ok(await page.evaluate(id => !!localStorage.getItem('fpvsim_training_' + id), stage.id));
+    console.log('  passed', stage.title);
+  }
+  await page.locator('#tr-quit-result').click();
+  await frames(page, 7);
+  assert.equal(await camera(), originalAngle);
+  assert.equal((await state(page)).flight_mode, 'acro');
+}
+
+async function assertFrozen(page, selector, ms = 1300) {
+  const snapshot = () => page.evaluate(selector => ({
+    time: window.fpvLoopState.flightMs, label: document.querySelector(selector)?.textContent,
+  }), selector);
+  const initial = await snapshot();
+  assert.ok(initial.label);
+  await page.waitForTimeout(ms);
+  assert.deepEqual(await snapshot(), initial);
+}
+
+async function timing(page, go) {
+  await go('?scene=alder');
+  const start = (await state(page)).position;
+  await page.locator('#lc-learn').click();
+  await frames(page, 10);
+  const staged = (await state(page)).position;
+  assert.ok(Math.hypot(staged.x - start.x, staged.y - start.y) < 0.25, 'lesson uses venue launch');
+  await press(page, 'Space');
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('#tr-meter-label').innerText(), '0.0 / 5.0 s');
+  await press(page, 'Space');
+  await page.locator('.tr-fail').waitFor();
+  await page.locator('#tr-quit-result').click();
+  await press(page, 'r');
+  const reset = (await state(page)).position;
+  assert.ok(Math.hypot(reset.x - start.x, reset.y - start.y) < 0.25, 'reset uses venue launch');
+  await page.evaluate(() => window.fpvFreestyle.start());
+  const hud = page.locator('#freestyle-hud');
+  await page.waitForTimeout(1300);
+  assert.match(await hud.innerText(), /Arm to start.*120s/i);
+  await press(page, 'Space');
+  await page.waitForFunction(() => /119s/.test(document.querySelector('#freestyle-hud').textContent));
+  await press(page, 'p');
+  await shot(page, 'paused');
+  await assertFrozen(page, '#freestyle-hud', 10000);
+  await press(page, 'p');
+  await page.waitForFunction(() => /118s/.test(document.querySelector('#freestyle-hud').textContent));
 }

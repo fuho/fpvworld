@@ -36,16 +36,17 @@ export function createFreestyleMode(ctx = {}) {
 
   const scorer = createFreestyleScorer(ctx.groundAlt ? { groundAlt: ctx.groundAlt } : {});
   let active = false;
-  let runEndsAt = 0;       // wall-clock ms when the timed run ends
+  let runEndsAt = null; // first armed frame starts the timed run
 
   function isActive() { return active; }
 
-  function start(nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+  function start() {
+    ctx.onStart?.();
     scorer.reset();
     active = true;
-    runEndsAt = nowMs + RUN_LENGTH_S * 1000;
+    runEndsAt = null;
     showFreestyleHud();
-    flashBanner('freestyle', 'Freestyle run! Stack tricks for the combo multiplier.');
+    updateFreestyleHud({ waiting: true, remainingS: RUN_LENGTH_S }, 0);
   }
 
   // End the run: post the score to the leaderboard and announce the result.
@@ -82,6 +83,10 @@ export function createFreestyleMode(ctx = {}) {
    */
   function update(state, dt, nowMs) {
     if (!active) return [];
+    if (runEndsAt === null) {
+      if (!state?.armed) return [];
+      runEndsAt = nowMs + RUN_LENGTH_S * 1000;
+    }
     const events = scorer.update(state, dt, nowMs);
     for (const ev of events) flashTrickCallout(ev, nowMs);
 

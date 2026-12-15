@@ -18,7 +18,9 @@ function ensureContainer() {
   containerEl.id = 'status-banner-stack';
   Object.assign(containerEl.style, {
     position: 'fixed',
-    top: '10px',
+    bottom: '94px',
+    width: 'min(460px, calc(100vw - 32px))',
+    textAlign: 'center',
     left: '50%',
     transform: 'translateX(-50%)',
     display: 'flex',
@@ -42,8 +44,8 @@ function makeEl(msg) {
     borderRadius: '6px',
     padding: '5px 12px',
     color: '#ffcc66',
-    fontFamily: "'Courier New', monospace",
-    fontSize: '12px',
+    fontFamily: 'var(--ui-font-sans, system-ui)',
+    fontSize: '13px',
     boxShadow: '0 2px 12px rgba(0,0,0,0.5)',
     pointerEvents: 'none',
   });

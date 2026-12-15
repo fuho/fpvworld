@@ -1,13 +1,13 @@
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
-  getActiveGamepad, sampleRcTimestamp, flightDialogOpen,
+  getActiveGamepad, sampleRcTimestamp, flightDialogOpen, setKeyboardPaused, setKeyboardLesson,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { updateTuningRateLive } from './tuning-panel.js';
 import { Renderer } from './renderer.js';
 import { updateUI, initHudWindows } from './ui.js';
-import { initTelemetryChart, updateTelemetryChart } from './telemetry-chart.js';
+import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { emitUiRefresh } from './ui-bus.js';
 import { followMotorMix, isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
 import {
@@ -59,7 +59,7 @@ import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-li
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
-  updateCountdownHud, setRaceModeLabel, updateSectorHud,
+  updateCountdownHud, setRaceModeLabel, updateSectorHud, hideRaceGuidance,
   updateCoachDelta,
   computeGhostDeltaMs, updateGhostDelta,
   computeRivalGapMs, updateRivalGap,
@@ -75,7 +75,7 @@ const FLYBY_DOPPLER_DRAMA = 2.4;
 import { initMenuBar } from './menu-bar.js';
 import { initTuneButton, updateTuneButton } from './tune-button.js';
 import { hydrateFeelOverridesFromStorage } from './feature-flags-panel.js';
-import { registerWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
+import { registerWindow, openWindow, closeWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 // --- Race loop epic ---
 import {
   RaceMode, CountdownTimer, createModeConfig,
@@ -111,7 +111,8 @@ import {
   isFreestyleFlowEnabled,
 } from './freestyle.js';
 // --- Training mode ---
-import { getActiveTrainingSession, updateTraining, stopTraining, isInsideHoverBox, saveDrillBest } from './training.js';
+import { placeDrill, onHoverTarget } from './training-session.js';
+import { getActiveTrainingSession, configureTraining, retryTraining, updateTraining, stopTraining, saveDrillBest } from './training.js';
 import {
   getWaypointPositions, getActiveWaypointIndex, getWaypointCaptureRadius,
   isInSpeedBurst,
@@ -181,8 +182,6 @@ let courseViz = null;      // race-course visualization (gate numbers / next-gat
 let _drillRace = null;     // dedicated gate tracker for an active gate-pass drill
                            // (decoupled from `race` so drills don't drive world-track
                            // lap scoring / PB saves — see runFrame training block)
-let _hoverCenter = null;   // captured spawn XY (physics frame) for the active
-                           // hover drill's target box; null when no hover drill
 let replayRecorder = null; // session ring-buffer recorder (sprint/replay)
 let replayPlayer = null;   // session replay player (sprint/replay)
 let freestyle = null;      // Freestyle Trickline scoring mode (P11)
@@ -201,7 +200,6 @@ let raceCourseName = 'default';                             // for leaderboard k
 let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
 let stagingAltitude = null; // absolute height of the current start, including hillside starts
-let _raceStartLastNow = null; // prev rAF ms, to freeze the start clock while paused (M4)
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let homeCourse;
 let raceWorld = null;
@@ -278,7 +276,6 @@ function _endRaceStart() {
     raceStart = null;
     setActiveRaceStart(null);
   }
-  _raceStartLastNow = null;
   raceModeConfig = createModeConfig(RaceMode.TIME_TRIAL);
   raceCourseTiers = null;
   raceCourseTheme = homeCourse.theme;
@@ -286,6 +283,9 @@ function _endRaceStart() {
   raceRecordKey = null;
   ghost?.setCourseName(raceCourseName);
   setRaceModeLabel('');
+  closeWindow('race-hud');
+  hideRaceGuidance();
+  updateCountdownHud('racing', 0);
   raceGhostBuffer = null;
   rivalGhost?.stop();
   if (raceWorld) {
@@ -321,6 +321,7 @@ let lastMappedCameraAngle = null;
 // fast-forwards through the pause.
 const loopState = {
   paused: false,
+  flightMs: 0, // shared gameplay clock, advanced only by completed physics steps
   predict: false, // Y / menu toggles the trajectory ribbon on and off
   predictionLeadMs: PREDICTION_LEAD_MS,
   predictionDurationMs: PREDICTION_DURATION_MS,
@@ -686,6 +687,7 @@ async function main() {
   // Ghost replay ("race your ghost"): records the active drone's pose stream
   // and replays the best/last run as a translucent clone.
   ghost = new GhostController({
+    now: () => loopState.flightMs,
     renderer,
     getActiveDroneId,
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
@@ -696,6 +698,7 @@ async function main() {
   // P8 rival ghost: imports a shared run blob and renders the magenta rival
   // ghost alongside the self-ghost. Driven via window.fpvRival (see below).
   rivalGhost = new RivalGhostController({
+    now: () => loopState.flightMs,
     renderer,
     getActiveDroneId,
   });
@@ -710,6 +713,14 @@ async function main() {
   // timed run, posts to the freestyle leaderboard, and offers one-button cine
   // capture of the run via the existing cine-director.
   freestyle = createFreestyleMode({
+    onStart() {
+      stopTraining();
+      if (raceStart) _endRaceStart();
+      race.reset();
+      hideRaceGuidance();
+      closeWindow('race-hud');
+      courseViz.setVisible(false);
+    },
     getScene: () => sceneId,
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
     groundAlt: (s) => (s?.position ? s.position.z - sim.sample_height(s.position.x, s.position.y) : 0),
@@ -744,7 +755,7 @@ async function main() {
     toggle: toggleFreestyleFlow,
     isEnabled: isFreestyleFlowEnabled,
     reset: () => freestyleFlow.reset(),
-    getState: (nowMs) => freestyleFlow.getState(nowMs ?? performance.now()),
+    getState: (nowMs) => freestyleFlow.getState(nowMs ?? loopState.flightMs),
   };
   // P8 rival ghost API — wired to menu items via onClick (see menu-bar.js).
   // Also accessible from the console for ad-hoc ghost sharing.
@@ -853,10 +864,64 @@ async function main() {
     stagingAltitude = pose?.z ?? spawnZ();
     sim.set_drone_position(aid, pose?.x ?? spawnX(aid), pose?.y ?? 0, stagingAltitude);
     if (pose) sim.set_drone_yaw(aid, pose.yaw_rad);
+    return pose ?? { x: spawnX(aid), y: 0, z: stagingAltitude };
   }
+
+  function resetAtLaunch(gate) {
+    const id = getActiveDroneId();
+    sim.reset_drone(id);
+    setArmed(false);
+    const origin = stageDrone(id, gate ?? (sceneId === 'alder' ? homeCourse.gates[0] : null));
+    resetTelemetryChart();
+    return origin;
+  }
+
+  let guideWasVisible = false;
+  let lessonCamera = null;
+  configureTraining({
+    prepare(stage, useGuide) {
+      if (raceStart) _endRaceStart();
+      if (freestyle.isActive()) freestyle.stop();
+      guideWasVisible = courseViz.visible;
+      const gateDrill = stage.evalType === 'gate_pass';
+      _drillRace = gateDrill ? new RaceTracker(race.gates, null, { separateStart: true }) : null;
+      race.reset();
+      hideRaceGuidance();
+      closeWindow('race-hud');
+      courseViz.setVisible(gateDrill);
+      const origin = resetAtLaunch(gateDrill ? race.gates[0] : null);
+      if (useGuide && !getActiveGamepad()) {
+        setKeyboardLesson(true);
+        lessonCamera = { id: getActiveDroneId(), angle: renderer.getCameraAngle() };
+        renderer.setCameraAngle(10);
+      }
+      return placeDrill(stage, origin, (x, y) => sim.sample_height(x, y), race.gates.length);
+    },
+    stop() {
+      setKeyboardLesson(false);
+      if (lessonCamera && lessonCamera.id === getActiveDroneId()) renderer.setCameraAngle(lessonCamera.angle);
+      lessonCamera = null;
+      courseViz.setVisible(guideWasVisible);
+      _drillRace = null;
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      renderer.hideSpeedBurstIndicator();
+    },
+  });
+  _actionCtx.reset = () => {
+    if (getActiveTrainingSession()) retryTraining();
+    else if (raceStart) window.fpvQuickRestartRace();
+    else {
+      race.reset();
+      resetAtLaunch();
+    }
+  };
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
   function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null) {
+    stopTraining();
+    if (freestyle.isActive()) freestyle.stop();
+    openWindow('race-hud');
     _applyWorldForRace(customWorld, gates?.[0]);
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
@@ -990,6 +1055,7 @@ async function main() {
   //
   // Used by the quickRestartRace action, menus and the console.
   window.fpvQuickRestartRace = function quickRestartRace() {
+    if (!raceStart) return _actionCtx.reset();
     const aid = getActiveDroneId();
     try {
       sim.reset_drone(aid);  // zero velocity / orientation / disarm in physics
@@ -1135,6 +1201,7 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
   renderer.setPaused(loopState.paused);
+  setKeyboardPaused(loopState.paused);
   setMotorAudioPaused(loopState.paused);
   setWindAudioPaused(loopState.paused);
   if (loopState.paused) {
@@ -1238,7 +1305,7 @@ function _tickRace(activeState, activeConfig, now) {
   // session: the world gates double as an always-on time-trial track, so without
   // this guard a gate-pass drill would silently drive lap scoring in the
   // background (spurious "lap complete" banners + world-track PB saves mid-drill).
-  if (!race || !activeState || getActiveTrainingSession()) return;
+  if (!race || !activeState || getActiveTrainingSession() || freestyle?.isActive()) return;
 
   const droneName = activeConfig?.name || null;
   raceDroneName = droneName;
@@ -1333,14 +1400,6 @@ function _tickRace(activeState, activeConfig, now) {
   // the tone (RaceTracker, not the tone itself).
   let preTone = false;
   if (raceStart) {
-    // Freeze the start sequence while paused: shift its wall-clock schedule
-    // forward by the paused frame's elapsed time so the random hold / GO tone
-    // aren't consumed while physics is frozen (M4). Early-start detection is
-    // also suspended while paused.
-    const lastNow = _raceStartLastNow;
-    _raceStartLastNow = now;
-    const racePaused = loopState.paused;
-    if (racePaused && lastNow != null) raceStart.pauseShift(now - lastNow);
     const ss = raceStart.tick(now);
     // Drive the existing DRL-style countdown HUD off the start phase.
     if (ss.phase === StartPhase.STAGING) {
@@ -1357,7 +1416,7 @@ function _tickRace(activeState, activeConfig, now) {
     // Early-start detection while still pre-tone. The throttle cap is already
     // enforced in the input poll (the pilot physically cannot exceed it), so
     // lift-off altitude above the pad is the meaningful jump-start signal here.
-    if (!racePaused && ss.preTone && activeState.position) {
+    if (ss.preTone && activeState.position) {
       const altAbovePadM = activeState.position.z - (stagingAltitude ?? spawnZ());
       const off = raceStart.checkEarlyStart({ altAbovePadM, gateCrossed: false });
       if (off) {
@@ -1674,49 +1733,23 @@ function _tickTraining(activeState, frameDt, now) {
   let _drillGatePassThisFrame = 0;
   if (!activeState || !getActiveTrainingSession()) return { drillGatePassThisFrame: _drillGatePassThisFrame };
 
-  const frameDtMs = Math.min(frameDt * 1000, 50); // cap at 50 ms to match MAX_FRAME_DT
-  // Gate-pass count: detect gate crossings with a DEDICATED RaceTracker seeded
-  // from the current gate set. Using a private tracker (not the world `race`)
-  // keeps drill scoring independent of the world track's chase/lap state — no
-  // shared `nextGate` carry-over, no background lap events. Lazily created on
-  // the first drill frame and torn down at runFrame top when the drill ends.
-  if (race && race.gates && race.gates.length) {
-    if (!_drillRace) _drillRace = new RaceTracker(race.gates, null);
-    // Guard: skip gate detection when position is missing (pre-arm / mid-crash
-    // frames). Feeding [0,0,0] could register a false gate pass at the origin.
-    if (activeState.position) {
-      const gp = activeState.position;
-      const drillEvent = _drillRace.update([gp.x, gp.y, gp.z], now);
-      if (drillEvent.passedGate !== null) _drillGatePassThisFrame = 1;
-    }
-  }
-  // Drill 3D markers: per-frame visualization for each drill type.
-  //   hover_hold   → green ghost box (existing; see below)
-  //   waypoint_run → cyan spheres at each waypoint; next target highlighted
-  //   speed_burst  → amber/green direction ring 12 m ahead of the drone
-  //   others       → all markers hidden
-  let _hoverOnTarget = false;
+  const frameDtMs = frameDt * 1000;
   const _session = getActiveTrainingSession();
-  const _drillType = _session?.stage?.evalType;
-  if (_session && _drillType === 'hover_hold') {
-    const hp = _session.stage.params;
-    const pos = activeState.position;
-    // Guard: only anchor the hover center and evaluate on-target when position
-    // is available; skip without deferring so the box reappears on next frame.
-    if (pos) {
-      if (!_hoverCenter) _hoverCenter = { x: pos.x, y: pos.y };
-      const box = {
-        cx: _hoverCenter.x, cy: _hoverCenter.y, cz: hp.targetAltM,
-        hx: hp.boxHalfM.x, hy: hp.boxHalfM.y, hz: hp.boxHalfM.z,
-      };
-      _hoverOnTarget = isInsideHoverBox(pos, box);
-      renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
-      renderer.hideWaypointMarkers();
-      renderer.hideSpeedBurstIndicator();
-    }
+  const _drillType = _session.stage.evalType;
+  const pos = activeState.position;
+  if (_session.isDone || !pos) return { drillGatePassThisFrame: 0 };
+  const heightAboveGround = pos.z - sim.sample_height(pos.x, pos.y);
+  if (_drillRace && activeState.armed) {
+    const event = _drillRace.update([pos.x, pos.y, pos.z], now);
+    if (event.passedGate !== null) _drillGatePassThisFrame = 1;
+  }
+  const box = _session.stage.params.box;
+  if (box) {
+    renderer.showHoverTarget(box.cx, box.cy, box.cz, box.hx, box.hy, box.hz);
+    renderer.hideWaypointMarkers();
+    renderer.hideSpeedBurstIndicator();
   } else if (_session && _drillType === 'waypoint_run') {
     // WAYPOINT_RUN: show a sphere at each waypoint; highlight the next target.
-    _hoverCenter = null;
     renderer.hideHoverTarget();
     renderer.hideSpeedBurstIndicator();
     const _waypoints = getWaypointPositions(_session);
@@ -1729,7 +1762,6 @@ function _tickTraining(activeState, frameDt, now) {
     // SPEED_BURST: show a direction ring ahead of the drone so the pilot has
     // a visual cue to chase.  No fixed target position exists for this drill;
     // the ring tracks velocity direction in real-time.
-    _hoverCenter = null;
     renderer.hideHoverTarget();
     renderer.hideWaypointMarkers();
     const _vel = activeState.linear_velocity;
@@ -1741,7 +1773,6 @@ function _tickTraining(activeState, frameDt, now) {
     renderer.showSpeedBurstIndicator(activeState.position, _forward, _drillInBurst);
   } else {
     // No drill or drill type without a dedicated marker — ensure all markers hidden.
-    _hoverCenter = null;
     renderer.hideHoverTarget();
     renderer.hideWaypointMarkers();
     renderer.hideSpeedBurstIndicator();
@@ -1753,7 +1784,9 @@ function _tickTraining(activeState, frameDt, now) {
     ...activeState,
     gatesPassedThisFrame: _drillGatePassThisFrame,
     airspeedMs: drillAirspeedMs,
-    onTarget: _hoverOnTarget,
+    heightAboveGround,
+    keyboard: !getActiveGamepad(),
+    onTarget: onHoverTarget(activeState, box, heightAboveGround),
     // yaw_spin drill: angular velocity z-axis is yaw (vertical axis in this sim).
     // Guard against angular_velocity missing (pre-arm / replay frames).
     yawRateDegSec: activeState.angular_velocity
@@ -1767,8 +1800,9 @@ function _tickTraining(activeState, frameDt, now) {
     (session) => {
       const elapsedMs = session.progress.elapsedMs;
       saveDrillBest(session.stage.id, elapsedMs);
-      triggerTipsEvent('first_pass'); // first drill pass: profile/course-picker coachmarks
-      flashBanner('training-pass', `Drill complete! Time: ${(elapsedMs / 1000).toFixed(1)}s`);
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      renderer.hideSpeedBurstIndicator();
       // Record in career profile
       if (!playerProfile) playerProfile = loadProfile();
       const changed = recordCompletion(playerProfile, session.stage.id, session.stage.title, elapsedMs, session.stage.tiers);
@@ -1776,7 +1810,9 @@ function _tickTraining(activeState, frameDt, now) {
     },
     // onFail — banner only; overlay shows the retry card
     () => {
-      flashBanner('training-fail', 'Drill failed — press Try again');
+      renderer.hideHoverTarget();
+      renderer.hideWaypointMarkers();
+      renderer.hideSpeedBurstIndicator();
     },
   );
 
@@ -1857,7 +1893,7 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
     });
   }
   const linkSignal = renderer._signalSmoother?.value ?? 1;
-  updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal);
+  updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal, now, _actionCtx.throttle);
   updateTuneButton(); // sync active-state CSS class with autotune-panel open state
   updateSignalVfx(linkSignal, renderer.getCameraMode(), frameDt);
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun
@@ -1875,7 +1911,7 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
     const dronePosThree = activeState?.position
       ? { x: activeState.position.x, y: activeState.position.z, z: -activeState.position.y }
       : null;
-    courseViz.update(race ? race.nextGate : 0, now, dronePosThree);
+    courseViz.update(_drillRace?.nextGate ?? race?.nextGate ?? 0, now, dronePosThree);
   }
 
   renderer.render();
@@ -1887,8 +1923,8 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
 
 // ─── runFrame coordinator ─────────────────────────────────────────────────────
 
-function runFrame(now) {
-  const currentTime = now / 1000;
+function runFrame(wallMs) {
+  const currentTime = wallMs / 1000;
   let frameDt = currentTime - lastTime;
   lastTime = currentTime;
 
@@ -1896,7 +1932,6 @@ function runFrame(now) {
   // starts its gate count fresh.
   if (!getActiveTrainingSession()) {
     _drillRace = null;
-    _hoverCenter = null;
     renderer.hideHoverTarget();
     renderer.hideWaypointMarkers();
     renderer.hideSpeedBurstIndicator();
@@ -1912,7 +1947,13 @@ function runFrame(now) {
 
   // 2. Physics: sub-step accumulator loop + trajectory prediction.
   const activeDroneId = getActiveDroneId();
-  const { stepsThisFrame } = _tickPhysics(now, frameDt, activeDroneId);
+  const { stepsThisFrame } = _tickPhysics(wallMs, frameDt, activeDroneId);
+  // Races, drills, ghost poses and scores all follow the same stepped time.
+  // Replay can run while the physics is paused, so it keeps the render delta.
+  const replayDt = frameDt;
+  frameDt = stepsThisFrame * PHYSICS_DT;
+  loopState.flightMs += stepsThisFrame * (PHYSICS_DT * 1000);
+  const now = loopState.flightMs;
 
   // Update all drone mesh poses from the stepped physics state.
   // Perf: capture state + config for the active drone during this loop to avoid
@@ -2009,10 +2050,10 @@ function runFrame(now) {
     // the ground. The seenIds set in tips.js ensures each coachmark only shows
     // once across the full session even if _firstFlightTriggered were reset.
     if (
-      !_firstFlightTriggered &&
+      !_firstFlightTriggered && !raceStart && !getActiveTrainingSession() && !freestyle?.isActive() &&
       activeState.armed &&
       activeState.position &&
-      activeState.position.z > 0.5
+      activeState.position.z - sim.sample_height(activeState.position.x, activeState.position.y) > 0.5
     ) {
       triggerTipsEvent('first_flight');
       _firstFlightTriggered = true;
@@ -2020,21 +2061,21 @@ function runFrame(now) {
   }
 
   // Feed the ghost recorder + advance any active replay (cheap when idle).
-  if (ghost && activeState) {
+  if (stepsThisFrame && ghost && activeState) {
     ghost.onActiveState(activeState, now);
   }
 
   // Session replay: sample live state into the ring buffer; advance the player.
-  if (activeState && replayRecorder && !replayPlayer.isActive()) {
+  if (stepsThisFrame && activeState && replayRecorder && !replayPlayer.isActive()) {
     replayRecorder.sample(activeState, now);
   }
   if (replayPlayer && replayPlayer.isActive()) {
     replayPlayer.setTarget(activeDroneId, getDroneConfig(activeDroneId));
-    replayPlayer.update(now, frameDt);
+    replayPlayer.update(wallMs, replayDt);
   }
 
   // Freestyle Trickline: tick the trick scorer + callouts when a run is live.
-  if (freestyle && activeState) freestyle.update(activeState, frameDt, now);
+  if (stepsThisFrame && freestyle && activeState) freestyle.update(activeState, frameDt, now);
 
   // Passive Free Flight Freestyle Flow detector + unobtrusive HUD pill.
   if (freestyleFlow && activeState) {
@@ -2045,7 +2086,7 @@ function runFrame(now) {
       tricklineActive: !!freestyle?.isActive?.(),
     });
     if (showFlow) {
-      freestyleFlow.update(activeState, frameDt, now);
+      if (stepsThisFrame) freestyleFlow.update(activeState, frameDt, now);
       updateFreestyleFlowHud(freestyleFlow.getState(now), { visible: true });
     } else {
       updateFreestyleFlowHud(null, { visible: false });
@@ -2053,10 +2094,10 @@ function runFrame(now) {
   }
 
   // 3. Race: lap timing, countdown, leaderboard, finish-screen.
-  _tickRace(activeState, activeConfig, now);
+  if (stepsThisFrame) _tickRace(activeState, activeConfig, now);
 
   // 4. Training: drill eval, HUD, 3-D markers.
-  _tickTraining(activeState, frameDt, now);
+  if (stepsThisFrame) _tickTraining(activeState, frameDt, now);
 
   // 5. Render: UI readouts, audio, OSD, sky, minimap, final draw calls.
   _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsThisFrame, frameDt, now);

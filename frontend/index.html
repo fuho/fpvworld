@@ -126,6 +126,18 @@
       white-space: nowrap;
       text-shadow: 0 1px 2px rgba(0,0,0,0.7);
     }
+    #pause-notice {
+      position: absolute;
+      bottom: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #ffe4a3;
+      background: rgba(15, 20, 29, .94);
+      padding: 9px 16px;
+      border: 1px solid #ffc96c70;
+      border-radius: 8px;
+      font: 600 14px var(--ui-font-sans, system-ui);
+    }
     #controls-help {
       position: absolute;
       bottom: 8px;
@@ -743,6 +755,7 @@
       <div class="motor-rpm" id="rpm-bl" style="bottom: 8px; left: 10px;">BL —</div>
       <div class="motor-rpm" id="rpm-br" style="bottom: 8px; right: 10px;">BR —</div>
     </div>
+    <div id="pause-notice" role="status" hidden></div>
     <div id="controls-help"><strong>?</strong> controls &nbsp;·&nbsp; <strong>K</strong> rebind</div>
     <div id="sticks">
       <div class="stick-container">

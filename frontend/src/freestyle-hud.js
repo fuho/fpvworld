@@ -24,7 +24,7 @@ function ensureDom() {
   overlayEl = document.createElement('div');
   overlayEl.id = 'freestyle-overlay';
   overlayEl.style.cssText =
-    'position:fixed;top:44px;left:0;right:0;text-align:center;pointer-events:none;z-index:40;display:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
+    'position:fixed;top:68px;left:0;right:0;text-align:center;pointer-events:none;z-index:40;display:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
   calloutEl = document.createElement('div');
   calloutEl.id = 'freestyle-callout';
   calloutEl.style.cssText =
@@ -33,8 +33,8 @@ function ensureDom() {
   hudEl.id = 'freestyle-hud';
   hudEl.style.cssText =
     'display:inline-block;margin-top:6px;padding:5px 14px;border-radius:999px;background:rgba(15,19,26,0.82);backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.22);font-size:13px;font-weight:600;letter-spacing:0.04em;color:#5eead4;font-variant-numeric:tabular-nums';
-  overlayEl.appendChild(calloutEl);
   overlayEl.appendChild(hudEl);
+  overlayEl.appendChild(calloutEl);
   document.body.appendChild(overlayEl);
 }
 
@@ -47,6 +47,7 @@ export function showFreestyleHud() {
 /** Hide the overlay (called when a run ends). */
 export function hideFreestyleHud() {
   if (overlayEl) overlayEl.style.display = 'none';
+  if (calloutEl) calloutEl.style.opacity = '0';
   calloutHideAt = 0;
 }
 
@@ -75,7 +76,7 @@ export function updateFreestyleHud(info, nowMs) {
   }
   if (hudEl) {
     const mult = info.multiplier;
-    hudEl.textContent =
+    hudEl.textContent = info.waiting ? `FREESTYLE  ·  Arm to start  ·  ${info.remainingS}s` :
       `FREESTYLE  ${info.score} pts  ${mult > 1 ? `combo x${mult}  ` : ''}${info.remainingS}s`;
   }
 }

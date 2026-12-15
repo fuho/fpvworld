@@ -86,10 +86,11 @@ describe('DRILL_STAGES', () => {
   // BUG-4 sizing regressions: hover-hold boxes and Gate Sprint config
   // ---------------------------------------------------------------------------
 
-  it('hover_hold_1 has the correct target box half-extents (3.0, 3.0, 2.0)', () => {
+  it('hover_hold_1 has the takeoff clearance below its target box', () => {
     const stage = DRILL_STAGES.find((s) => s.id === 'hover_hold_1');
     expect(stage).toBeTruthy();
-    expect(stage.params.boxHalfM).toEqual({ x: 3.0, y: 3.0, z: 2.0 });
+    expect(stage.params.boxHalfM).toEqual({ x: 3.0, y: 3.0, z: 1.25 });
+    expect(stage.params.targetAltM - stage.params.boxHalfM.z).toBeGreaterThan(0.5);
   });
 
   it('hover_hold_2 has the correct target box half-extents (1.6, 1.6, 1.0)', () => {

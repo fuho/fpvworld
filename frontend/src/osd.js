@@ -45,11 +45,12 @@ export function formatTimer(seconds) {
   return `${mm}:${ss}`;
 }
 
-// Throttle % from motor commands. DroneState carries no throttle channel, so we
-// proxy it with the mean motor target_rpm against a running peak — monotonic
-// with the stick and stable once the drone has spun up. peakRpm is threaded
-// back in by the caller so the proxy survives across frames.
-export function throttlePercent(motors, peakRpm) {
+// Live flight uses the actual stick command, including when a high throttle
+// blocks arming. Fall back to an RPM estimate for recordings without RC data.
+export function throttlePercent(motors, peakRpm, stick) {
+  if (Number.isFinite(stick)) {
+    return { pct: Math.round(Math.max(0, Math.min(1, stick)) * 100), peakRpm };
+  }
   if (!motors || motors.length === 0) return { pct: 0, peakRpm: peakRpm || 0 };
   let sum = 0;
   for (const m of motors) sum += m.target_rpm;
@@ -118,7 +119,7 @@ import { checkBatteryCallout, resetCallouts } from './battery-callout.js';
 let canvas = null;
 let ctx = null;
 let enabled = true;          // starts on; O / the osd role toggle it
-let armStartMs = null;       // performance.now() when the drone was last armed
+let armStartMs = null;       // flight clock at last arm
 let heldTimerS = 0;          // last live timer value, held while disarmed
 let lastArmed = false;
 let peakRpm = 0;             // running throttle-proxy peak (see throttlePercent)
@@ -258,7 +259,7 @@ function drawRssiBars(x, y, bars, color, dimColor) {
 // Draw a full OSD frame from the active drone's state. `config` supplies the
 // battery capacity / cell count the state object doesn't carry; `armed` is the
 // loop's arm flag (kept in sync with the FC, which self-disarms on a crash).
-export function updateOsd(state, config, armed, cameraMode, signal = 1) {
+export function updateOsd(state, config, armed, cameraMode, signal = 1, nowMs = performance.now(), stick) {
   if (!ctx || !canvas) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!enabled || !state || !state.position) return;
@@ -272,10 +273,10 @@ export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   // disarmed so a landing reads as a lap time rather than snapping to zero.
   const isArmed = !!(armed ?? state.armed);
   const wasArmed = lastArmed;
-  if (isArmed && !lastArmed) armStartMs = performance.now();
+  if (isArmed && !lastArmed) armStartMs = nowMs;
   lastArmed = isArmed;
   if (isArmed && armStartMs !== null) {
-    heldTimerS = (performance.now() - armStartMs) / 1000;
+    heldTimerS = (nowMs - armStartMs) / 1000;
   }
   const elapsedS = heldTimerS;
 
@@ -285,7 +286,7 @@ export function updateOsd(state, config, armed, cameraMode, signal = 1) {
   const used = mahUsed(capacity, state.battery_remaining_mah);
   const warn = batteryWarning(state.battery_voltage, cells);
   const fraction = batteryFraction(state.battery_remaining_mah, capacity);
-  const thr = throttlePercent(state.motors, peakRpm);
+  const thr = throttlePercent(state.motors, peakRpm, stick);
   peakRpm = thr.peakRpm;
   const { pitch, roll } = quatToPitchRoll(state.orientation);
 
