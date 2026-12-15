@@ -33,8 +33,10 @@ let wasCrashed = false;
 
 // Cached ascending list_drones() result; null = needs recompute.
 let sortedIdsCache = null;
+let onSelect = null;
 
-export function initDroneState(simInstance, rendererInstance) {
+export function initDroneState(simInstance, rendererInstance, afterSelect = null) {
+  onSelect = afterSelect;
   sim = simInstance;
   renderer = rendererInstance;
 }
@@ -122,6 +124,7 @@ export function selectDrone(droneId) {
   refreshDroneManagerPanel();
   resetTelemetryChart();
   wasCrashed = false; // re-arm the crash flash for the new drone
+  onSelect?.(droneId);
 }
 
 // Shared bookkeeping once the sim has accepted a new drone: cache its

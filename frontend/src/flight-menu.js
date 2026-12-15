@@ -1,0 +1,241 @@
+// First flight and pause menu. Preview selections are local until launch, so
+// opening the menu in mid-air and resuming cannot reset a quad or a lap.
+import { setFlightDialog, getDetectedGamepadName, getActiveGamepad, getControllerMapping } from './input.js';
+import { keyLabel } from './keyboard-bindings.js';
+import { loadProfile } from './player-profile.js';
+import { getCampaignStatus } from './campaign.js';
+import { markTutorialSeen } from './tutorial-logic.js';
+import { classForDrone } from './spec-class.js';
+
+export const VENUES = [
+  { id: 'island', name: 'Island', line: 'Coast & village' },
+  { id: 'bando', name: 'Bando', line: 'Warehouse & yard' },
+  { id: 'canyon', name: 'Canyon', line: 'Ravine & overpass' },
+  { id: 'alder', name: 'Alder Valley', line: 'River & farmland' },
+];
+
+const symbols = {
+  learn: '<path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/>',
+  free: '<path d="m3 13 18-10-9 18-2-8zM10 13l5-5"/>',
+  race: '<path d="M5 22V4m0 1q4-3 8-1t8 0v10q-4 2-8 0t-8 1"/><path stroke="none" fill="currentColor" d="M5 5q2-1.6 5-1.6v5Q7 8.5 5 10zm5 3.4q2 0 5 1v5q-3-1-5-1zm5-4q3 1 6 0v5q-3 1-6 0z"/>',
+  freestyle: '<path d="M12 12C8 6 7 6 5 6c-5 0-5 12 0 12 6 0 8-12 14-12 5 0 5 12 0 12-2 0-3-.5-5-3"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>',
+  radio: '<rect x="2" y="6" width="20" height="14" rx="4"/><path d="M8 6 6 2m10 4 2-4"/><circle cx="7" cy="13" r="2.5"/><circle cx="17" cy="13" r="2.5"/>',
+  campaign: '<path d="M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v2q0 5 5 5m9-7h4v2q0 5-5 5m-4 2v6m-4 1h8"/>',
+  next: '<path d="m9 6 6 6-6 6"/>',
+  back: '<path d="m15 6-6 6 6 6"/>',
+  arrow: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  resume: '<path d="M8 5v14l11-7z"/>',
+  check: '<path d="m5 12 4 4 10-10"/>',
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${symbols[name]}</svg>`;
+const modes = [
+  ['learn', 'Learn to fly', 'Take off and hold a steady hover'],
+  ['free', 'Free flight', 'Explore without a timer'],
+  ['race', 'Race', 'Choose a course and beat your best'],
+  ['freestyle', 'Freestyle', 'Link tricks in a two-minute run'],
+];
+
+export function flightUrl(scene, mode, craft) {
+  const params = new URLSearchParams({ scene, flight: mode, craft });
+  return '?' + params;
+}
+
+export function readLaunch(params) {
+  const flight = params.get('flight');
+  if (![...modes.map(([id]) => id), 'campaign'].includes(flight)) return null;
+  return { mode: flight, name: params.get('craft') };
+}
+
+let host = null;
+let menu = null;
+export function configureFlightMenu(callbacks) { host = callbacks; }
+export function isFlightMenuOpen() { return menu !== null; }
+export function closeFlightMenu() {
+  // A hot module reload can leave a mounted, unowned first-flight layer.
+  const root = menu?.root || globalThis.document?.getElementById('landing-card-overlay');
+  if (!root) return;
+  const { viewer, updateId } = menu || {};
+  menu = null;
+  setFlightDialog(root, false);
+  clearInterval(updateId);
+  viewer?.dispose();
+  root.parentNode?.removeChild(root);
+  document.body.classList.remove('flight-menu-open');
+  markTutorialSeen();
+}
+
+export function openFlightMenu(first = false) {
+  if (menu || !host) return;
+  const { venue, drones, activeId, session } = host.snapshot();
+  let selected = venue;
+  let index = Math.max(0, drones.findIndex(item => item.id === activeId));
+  const stages = getCampaignStatus(loadProfile());
+  const completed = stages.filter(s => s.status === 'completed').length;
+  const root = document.createElement('div');
+  root.id = 'landing-card-overlay';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', 'Flight menu');
+  const choices = first ? modes : [modes[1], modes[0], ...modes.slice(2)];
+  root.innerHTML = `
+    <div class="fm-landscape" aria-hidden="true"></div>
+    <div class="fm-frame">
+      <header class="fm-header">
+        <h1 class="fm-brand" tabindex="-1" aria-label="FPV Simulator">
+          <svg viewBox="0 0 46 32" aria-hidden="true"><path fill="currentColor" d="M0 1h46l-6 7H12L7 16h26l-6 7H14L7 31H0l12-15H7z"/></svg>FPV<span>SIM</span>
+        </h1>
+        <div class="fm-nav">
+          <button type="button" id="lc-controls" aria-expanded="false" aria-controls="fm-controls-panel"></button>
+          ${first ? '' : `<button type="button" id="lc-resume">${icon('resume')} Resume <kbd>Esc</kbd></button>`}
+        </div>
+      </header>
+      <div class="fm-main">
+        <section id="fm-mode-panel" aria-label="Flight mode">
+          <div class="fm-section" id="fm-session"></div>
+          <div class="fm-options">
+            ${choices.map(([id, title, caption]) => `
+              <button type="button" id="lc-${id}" class="fm-option" data-mode="${id}">
+                ${icon(id)}
+                <span><strong>${title}</strong><small>${caption}</small></span>
+                ${icon('arrow')}
+              </button>`).join('')}
+            <button type="button" id="lc-campaign" class="fm-campaign" data-mode="campaign">
+              ${icon('campaign')} Azores Circuit <small>${completed} / ${stages.length} stages</small>${icon('next')}
+            </button>
+          </div>
+        </section>
+        <section id="fm-controls-panel" aria-label="Flight controls" hidden>
+          <button type="button" id="fm-back">${icon('back')} Flight modes</button>
+          <h2>Controls</h2>
+          <div id="fm-control-keys"></div>
+          <p>Throttle holds when you release W or S. Hold Shift with either key for smaller adjustments.</p>
+          <div id="fm-radio-hint"></div>
+          <button type="button" id="fm-calibrate" hidden>Calibrate radio ${icon('arrow')}</button>
+        </section>
+        <section class="fm-craft" aria-label="Quad selection">
+          <canvas id="fm-preview" tabindex="0" role="img" aria-label="3D preview. Drag or use arrow keys to rotate."></canvas>
+          <div class="fm-craft-controls">
+            <button type="button" id="fm-prev" aria-label="Previous quad">${icon('back')}</button>
+            <div class="fm-craft-spec" aria-live="polite">
+              <strong id="fm-craft-name"></strong>
+              <span id="fm-craft-data"></span>
+            </div>
+            <button type="button" id="fm-next" aria-label="Next quad">${icon('next')}</button>
+          </div>
+        </section>
+      </div>
+      <section class="fm-sites" aria-label="Flying sites">
+        <div class="fm-section">Flying site</div>
+        <div class="fm-site-list">
+          ${VENUES.map(site => `<button type="button" class="fm-site" data-site="${site.id}" style="background-image:url('/venues/${site.id}.webp')">
+            <strong>${site.name}</strong><small>${site.line}</small>${icon('check')}
+          </button>`).join('')}
+        </div>
+      </section>
+    </div>`;
+  const get = selector => root.querySelector(selector);
+  document.body.appendChild(root);
+  document.body.classList.add('flight-menu-open');
+  setFlightDialog(root, true);
+  menu = { root };
+  get('#fm-session').textContent = first ? 'Flight mode' : `Paused  /  ${session}`;
+  get('.fm-brand').focus({ preventScroll: true });
+
+  function selectSite(id) {
+    selected = id;
+    get('.fm-landscape').style.backgroundImage = `url('/venues/${id}.webp')`;
+    for (const button of root.querySelectorAll('[data-site]')) {
+      button.setAttribute('aria-pressed', String(id === button.dataset.site));
+    }
+  }
+  for (const button of root.querySelectorAll('[data-site]')) {
+    button.addEventListener('click', () => selectSite(button.dataset.site));
+  }
+  selectSite(venue);
+
+  function pickCraft(delta) {
+    index = (index + delta + drones.length) % drones.length;
+    const { config } = drones[index];
+    const cells = config.battery.cell_count;
+    const mass = Math.round(config.total_mass_g);
+    get('#fm-craft-name').textContent = config.name;
+    get('#fm-craft-data').textContent = `${classForDrone(config)}   ·   ${mass} g   ·   ${cells}S   ·   ${Math.round(config.battery.capacity_mah)} mAh`;
+    menu.viewer?.show(config);
+  }
+  get('#fm-prev').onclick = () => pickCraft(-1);
+  get('#fm-next').onclick = () => pickCraft(1);
+  pickCraft(0);
+  import('./quad-preview.js').then(({ mountPreview }) => {
+    if (menu?.root !== root) return;
+    menu.viewer = mountPreview(get('#fm-preview'));
+    menu.viewer.show(drones[index].config);
+  }).catch(err => {
+    // A constrained GPU can still use every mode and the text selector.
+    console.warn('3D preview unavailable', err);
+    get('#fm-preview').hidden = true;
+  });
+
+  const controls = get('#fm-controls-panel');
+  const toggle = get('#lc-controls');
+  function showControls(open) {
+    get('#fm-mode-panel').hidden = open;
+    controls.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    (open ? get('#fm-back') : toggle).focus();
+  }
+  for (const [label, key] of [
+    ['Arm / disarm', keyLabel('toggleArm')], ['Throttle', 'W / S'], ['Yaw', 'A / D'],
+    ['Pitch / roll', '↑ ↓ ← →'], ['Reset', keyLabel('reset')], ['All bindings', keyLabel('toggleHelp')],
+  ]) {
+    const row = document.createElement('div');
+    row.textContent = label;
+    const kbd = document.createElement('kbd');
+    kbd.textContent = key || 'Unbound';
+    row.appendChild(kbd);
+    get('#fm-control-keys').appendChild(row);
+  }
+  toggle.onclick = () => showControls(controls.hidden);
+  get('#fm-back').onclick = () => showControls(false);
+  let currentDevice;
+  function refreshInput() {
+    const name = getDetectedGamepadName();
+    if (currentDevice === name) return;
+    currentDevice = name;
+    toggle.innerHTML = `${icon(name ? 'radio' : 'keyboard')} ${name ? 'Radio' : 'Keyboard'} controls`;
+    get('#fm-radio-hint').textContent = name || 'To connect a USB radio, move a stick or press a button.';
+    get('#fm-calibrate').hidden = !name;
+    get('#lc-learn small').textContent = name ? 'Guided hover with your radio' : 'Angle mode · Gentle keyboard input';
+  }
+  refreshInput();
+  menu.updateId = setInterval(refreshInput, 350);
+  get('#fm-calibrate').onclick = async () => {
+    const { openCalibrationWizard } = await import('./calibration-wizard.js');
+    if (menu?.root === root && getActiveGamepad()) {
+      openCalibrationWizard(getControllerMapping(), getActiveGamepad);
+    }
+  };
+
+  function dismiss() { closeFlightMenu(); }
+  function launch(mode) {
+    const craft = drones[index];
+    dismiss();
+    const site = mode === 'campaign' ? 'island' : selected;
+    if (site !== venue) {
+      window.location.assign(flightUrl(site, mode, craft.config.name));
+      return;
+    }
+    host.launch(mode, craft.id);
+  }
+  for (const button of root.querySelectorAll('[data-mode]')) {
+    button.onclick = () => launch(button.dataset.mode);
+  }
+  if (!first) get('#lc-resume').onclick = dismiss;
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (!controls.hidden) showControls(false);
+    else dismiss();
+  });
+}

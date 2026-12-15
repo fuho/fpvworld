@@ -29,7 +29,7 @@ import { EvalType, DRILL_STAGES } from './training-eval.js';
 export { MEDAL_GLYPH, MEDAL_COLOR, medalFor, nextTierDelta } from './training-medals.js';
 
 // Internal aliases used by _showResult() below.
-import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training-medals.js';
+import { medalFor, nextTierDelta, MEDAL_GLYPH } from './training-medals.js';
 import { loadProfile } from './player-profile.js';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
@@ -46,6 +46,7 @@ export {
   isDrillAvailable,
 } from './training-session.js';
 
+import { closeFlightMenu } from './flight-menu.js';
 import { keyLabel } from './keyboard-bindings.js';
 import { TrainingSession, getDrillSequenceStatus } from './training-session.js';
 
@@ -164,21 +165,7 @@ function _destroyOverlay() {
 function _buildOverlay(stage) {
   _injectStyles();
 
-  // The first-run landing card (tutorial.js) sits at z-index 210 with
-  // pointer-events: auto and inset: 0 — it covers the entire viewport and
-  // will silently swallow every click on the training overlay (z-index 180)
-  // if it is still visible.  Starting a drill is an implicit choice, so
-  // dismiss the card and mark the tutorial seen so it won't reappear.
-  const landingCard = document.getElementById('landing-card-overlay');
-  if (landingCard && landingCard.parentNode) {
-    landingCard.parentNode.removeChild(landingCard);
-    // Mark tutorial seen so the card doesn't re-appear on the next page load.
-    try {
-      if (globalThis.localStorage) {
-        globalThis.localStorage.setItem('fpv_tutorial_seen', '1');
-      }
-    } catch { /* ignore — private-browsing / storage quota */ }
-  }
+  closeFlightMenu();
 
   const stageIndex = DRILL_STAGES.findIndex((s) => s.id === stage.id);
 

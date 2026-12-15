@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts };
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -434,4 +434,125 @@ async function ghosts(page, go) {
   }
   await page.evaluate(() => window.fpvLeaveRace());
   assert.equal(await playing(), false);
+}
+
+async function menu(page, go) {
+  await go();
+  const menuRoot = page.locator('#landing-card-overlay');
+  const preview = page.locator('#fm-preview');
+  await page.waitForFunction(() => document.getElementById('fm-preview')?.width > 350);
+  await page.waitForFunction(() => document.fonts.status === 'loaded');
+  await frames(page, 8);
+  await shot(page, 'fly-menu');
+  assert.equal(await page.locator('.fm-site[aria-pressed=true]').getAttribute('data-site'), 'island');
+  await page.locator('#fm-next').click();
+  await frames(page, 3);
+  assert.match(await page.locator('#fm-craft-name').innerText(), /CineLog/i);
+  await preview.focus();
+  await press(page, 'ArrowRight');
+  await shot(page, 'fly-cine');
+  await page.locator('[data-site=bando]').click();
+  await page.locator('#lc-controls').click();
+  assert.ok(await page.locator('#fm-controls-panel').isVisible());
+  await press(page, 'Escape');
+  assert.ok(await menuRoot.isVisible());
+  await page.setViewportSize({ width: 980, height: 556 });
+  await frames(page, 6);
+  assert.ok(await menuRoot.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1));
+  await shot(page, 'fly-short');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await frames(page, 5);
+  assert.ok(await menuRoot.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.locator('#lc-free').click();
+  await page.waitForURL(/scene=bando/);
+  await page.waitForFunction(() => window.fpvSim && window.fpvActiveDrone && document.querySelector('#loading')?.style.display === 'none');
+  await frames(page, 12);
+  assert.match(await page.evaluate(() => window.fpvActiveDrone().name), /CineLog/i);
+  assert.equal(await menuRoot.count(), 0, 'venue change opens the chosen flight mode');
+  await press(page, 'Space');
+  assert.equal((await state(page, 1)).armed, true);
+  await press(page, 'Escape');
+  await menuRoot.waitFor();
+  const frozen = await state(page, 1);
+  const clock = () => page.evaluate(() => window.fpvLoopState.flightMs);
+  const tick = await clock();
+  await page.locator('#fm-next').click();
+  await page.locator('[data-site=alder]').click();
+  await page.waitForTimeout(500);
+  assert.deepEqual(await state(page, 1), frozen);
+  assert.equal(await clock(), tick);
+  await page.locator('#lc-resume').click();
+  await frames(page, 8);
+  assert.ok((await clock()) > tick, 'flight continues after Resume');
+  assert.match(page.url(), /scene=bando/);
+  assert.match(await page.evaluate(() => window.fpvActiveDrone().name), /CineLog/i);
+  assert.equal((await state(page, 1)).armed, true);
+  await page.locator('#menu-fly').click();
+  await page.locator('#lc-freestyle').click();
+  await frames(page, 8);
+  assert.match(await page.locator('#freestyle-hud').innerText(), /Arm to start/);
+  await press(page, 'Escape');
+  await page.locator('#lc-race').click();
+  await page.locator('#course-picker-panel').waitFor();
+  assert.equal(await page.evaluate(() => window.fpvFreestyle.isActive()), false);
+  await press(page, 'Escape');
+  assert.equal(await menuRoot.count(), 0, 'Escape closes only the picker');
+
+  // Change to a second quad and launch a guided lesson on the same frame.
+  const angles = () => page.evaluate(() => Array.from(window.fpvRenderer.droneMeshes,
+    ([, mesh]) => mesh.userData.targetCameraAngle));
+  const baseline = await angles();
+  await press(page, 'Escape');
+  await page.locator('#fm-next').click();
+  await page.locator('#lc-learn').click();
+  await frames(page);
+  assert.deepEqual(await angles(), baseline.with(2, 10));
+  await press(page, '1');
+  assert.deepEqual(await angles(), baseline.with(0, 10), 'new lesson follows the selected quad');
+  await press(page, 'Escape');
+  await page.locator('#lc-free').click();
+  await frames(page);
+  assert.deepEqual(await angles(), baseline, 'every quad recovers its own tilt');
+}
+
+async function radio(page, go) {
+  await page.addInitScript(() => {
+    const device = {
+      connected: true, index: 0, timestamp: 1,
+      id: 'Radiomaster Pocket Joystick (Vendor: 1209 Product: 4f54)',
+      axes: [0, 0, 0.6, 0, -1, 1, -1, 0],
+      buttons: Array.from({ length: 10 }, () => ({ pressed: false })),
+    };
+    window.testRadio = device;
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [device] });
+  });
+  await go('?scene=canyon');
+  await page.locator('#lc-controls').click();
+  await page.locator('#fm-calibrate').click();
+  await page.locator('#calibration-wizard').waitFor();
+  const axis = async (index, value) => {
+    await page.evaluate(([i, v]) => { window.testRadio.axes[i] = v; }, [index, value]);
+    await frames(page, 4);
+  };
+  await axis(2, -1);
+  await axis(4, 1);
+  await axis(2, 0.8);
+  await page.locator('.cal-next:enabled').waitFor();
+  await page.locator('.cal-next').click();
+  assert.equal(await page.locator('.cal-prog').innerText(), '2 / 5');
+  await press(page, 'Escape');
+  assert.ok(await page.locator('#fm-controls-panel').isVisible());
+  await press(page, 'Escape');
+  await page.locator('#lc-learn').click();
+  await frames(page, 6);
+  const initial = await state(page);
+  assert.equal(initial.armed, false, 'no held arm edge from menu');
+  assert.equal(initial.flight_mode, 'acro', 'guide leaves radio switch in control');
+  await axis(4, -1);
+  assert.equal((await state(page)).armed, false, 'radio refuses to arm at high throttle');
+  await page.locator('text=Lower throttle to zero, then arm again').first().waitFor();
+  await axis(2, -1);
+  await axis(4, 1);
+  assert.equal((await state(page)).armed, true, 'low throttle + fresh switch edge arms');
 }

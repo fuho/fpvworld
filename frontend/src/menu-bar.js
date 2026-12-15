@@ -281,7 +281,7 @@ function sunLabelFromRenderer() {
 }
 
 // Build the bar and attach it to <body>. Idempotent (HMR-safe).
-export function initMenuBar() {
+export function initMenuBar(openMenu) {
   if (document.getElementById('menu-bar')) return;
   const bar = document.createElement('div');
   bar.id = 'menu-bar';
@@ -291,6 +291,13 @@ export function initMenuBar() {
   // creating a clipping context that hides the absolutely-positioned submenus.
   const inner = document.createElement('div');
   inner.id = 'menu-bar-inner';
+
+  const fly = document.createElement('button');
+  fly.id = 'menu-fly';
+  fly.textContent = 'Fly';
+  fly.title = 'Flight menu (Esc)';
+  fly.addEventListener('click', () => { closeAll(); openMenu?.(); });
+  inner.appendChild(fly);
 
   for (const group of MENU) {
     const wrap = document.createElement('div');

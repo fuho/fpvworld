@@ -13,7 +13,7 @@ import { playRaceTone, followMotorMix, isMotorAudioEnabled, updateMotorAudio, se
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
-  addDroneFromLibrary, addDroneFromJson, spawnX, spawnZ,
+  addDroneFromLibrary, addDroneFromJson, spawnX, spawnZ, sortedDroneIds, selectDrone,
 } from './drone-state.js';
 import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
@@ -36,6 +36,10 @@ import {
 } from './ghost.js';
 import { getCuratedGhostForCourse } from './curated-ghosts.js';
 import { initHelpOverlay } from './help-overlay.js';
+import { configureFlightMenu, isFlightMenuOpen, openFlightMenu, readLaunch } from './flight-menu.js';
+import './flight-menu.css';
+import { isPhotoMode } from './photo-mode.js';
+import { showCampaignScreen } from './campaign-screen.js';
 import { maybeShowFirstRun } from './tutorial.js';
 import { initWeather, updateWeather, getWeatherWindSpeed } from './weather.js';
 import { SkyDome, buildRenderQualityPanel } from './sky.js';
@@ -52,7 +56,7 @@ import { gateShape, isTurnMarker } from './gate-types.js';
 import { loadGateCollisionMode, areGatesVirtual } from './gate-collision-mode.js';
 import {
   RaceStart, StartPhase, setActiveRaceStart, getActiveRaceStart,
-  RaceRuleset, missedGateCount, terrainStagePose,
+  RaceRuleset, terrainStagePose,
 } from './race-start.js';
 import { RaceCourseViz } from './race-course-viz.js';
 import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-line.js';
@@ -65,7 +69,7 @@ import {
   computeRivalGapMs, updateRivalGap,
 } from './race-hud.js';
 import { updateAmbientAudio } from './ambient-audio.js';
-import { enableWindAudio, updateWindAudio, setWindAudioPaused, followWindMix } from './wind-audio.js';
+import { updateWindAudio, setWindAudioPaused, followWindMix } from './wind-audio.js';
 import { triggerImpact } from './collision-audio.js';
 import { spawnCrashBurst } from './crash-particles.js';
 import { computeDopplerFactors, setDopplerFactor, getDopplerFactor, dopplerFactor } from './doppler.js';
@@ -78,7 +82,7 @@ import { hydrateFeelOverridesFromStorage } from './feature-flags-panel.js';
 import { registerWindow, openWindow, closeWindow, toggleWindow, wasPersistedOpen } from './window-chrome.js';
 // --- Race loop epic ---
 import {
-  RaceMode, CountdownTimer, createModeConfig,
+  RaceMode, createModeConfig,
   checkRaceFinish, computeSectors, leaderboardMode,
 } from './race-modes.js';
 // FEAT-5 pursuit elimination
@@ -113,7 +117,7 @@ import {
 } from './freestyle.js';
 // --- Training mode ---
 import { placeDrill, onHoverTarget } from './training-session.js';
-import { getActiveTrainingSession, configureTraining, retryTraining, updateTraining, stopTraining, saveDrillBest } from './training.js';
+import { getActiveTrainingSession, startTraining, configureTraining, retryTraining, updateTraining, stopTraining, saveDrillBest } from './training.js';
 import {
   getWaypointPositions, getActiveWaypointIndex, getWaypointCaptureRadius,
   isInSpeedBurst,
@@ -379,7 +383,7 @@ async function main() {
   // '?' opens the controls/keybindings reference; the Radio column reads the
   // live mapping each render, so remaps show without a refresh.
   initHelpOverlay(getControllerMapping);
-  initMenuBar(); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
+  initMenuBar(() => { if (!flightDialogOpen() && !isPhotoMode()) openFlightMenu(); }); // top menu bar / panel launcher (frees the keyboard from panel hotkeys)
   // UX epic: contextual tips + rebindable keymap view
   followMotorMix(emitUiRefresh);
   followWindMix(emitUiRefresh);
@@ -597,7 +601,19 @@ async function main() {
     colliders: layout.colliders,
   });
 
-  initDroneState(sim, renderer);
+  initDroneState(sim, renderer, id => {
+    // A mode can start synchronously from the loadout, before the next frame.
+    // Bind its camera now. Number-row and manager switches restart scored runs
+    // so a finish (and its ghost) can never belong to two different quads.
+    renderer.setActiveDrone(id);
+    if (getActiveTrainingSession()) retryTraining();
+    else if (raceStart) window.fpvQuickRestartRace();
+    else if (freestyle?.isActive()) {
+      freestyle.stop();
+      resetAtLaunch();
+      freestyle.start();
+    }
+  });
 
   // --- Builder test-fly hand-off (strictly additive; no-op when param absent) ---
   // When the Object Builder navigates to /?builder_test=1 it stores the compiled
@@ -907,7 +923,7 @@ async function main() {
     },
     stop() {
       setKeyboardLesson(false);
-      if (lessonCamera && lessonCamera.id === getActiveDroneId()) renderer.setCameraAngle(lessonCamera.angle);
+      if (lessonCamera) renderer.setCameraAngle(lessonCamera.angle, lessonCamera.id);
       lessonCamera = null;
       courseViz.setVisible(guideWasVisible);
       _drillRace = null;
@@ -1099,10 +1115,56 @@ async function main() {
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
 
-  // First-ever visit: pop the onboarding guide once (localStorage flag); later
-  // visits stay quiet (reopen via the 'tutorial' role / TX switch). Defer if
-  // the course picker was explicitly requested via ?courses=1 so modals never stack.
-  maybeShowFirstRun({ suppress: query.has('courses') });
+  function launchFlight(mode, id) {
+    stopTraining();
+    if (freestyle.isActive()) freestyle.stop();
+    if (raceStart) _endRaceStart();
+    if (id !== getActiveDroneId()) selectDrone(id);
+    loopState.paused = false;
+    resetAtLaunch();
+    if (mode === 'learn') startTraining(0, null, !getActiveGamepad());
+    if (mode === 'race') window.fpvOpenCoursePicker();
+    if (mode === 'freestyle') freestyle.start();
+    if (mode === 'campaign') showCampaignScreen();
+  }
+
+  configureFlightMenu({
+    snapshot() {
+      const session = getActiveTrainingSession()?.stage.title || (raceStart && raceCourseName) ||
+        (freestyle.isActive() ? 'Freestyle' : 'Free flight');
+      return {
+        session, venue: sceneId, activeId: getActiveDroneId(),
+        drones: sortedDroneIds().map(id => ({ id, config: getDroneConfig(id) })),
+      };
+    },
+    launch: launchFlight,
+  });
+  // Escape on an otherwise clear flight view opens a reversible pause menu.
+  // Capture before the menu bar closes its own dropdown on the same keystroke.
+  const onEscape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.repeat ||
+        flightDialogOpen() || isPhotoMode() || replayPlayer.isActive() ||
+        event.target?.matches?.('input, textarea, select, [contenteditable=true]') ||
+        document.querySelector('.menu-dropdown.open, #campaign-screen-panel, #player-profile-panel')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openFlightMenu();
+  };
+  document.addEventListener('keydown', onEscape, true);
+  if (import.meta.hot) import.meta.hot.dispose(() => document.removeEventListener('keydown', onEscape, true));
+
+  const direct = query.has('courses') || query.has('customCourse') || query.has('builder_test');
+  const launch = !direct && readLaunch(query);
+  if (launch) {
+    const id = sortedDroneIds().find(id => getDroneConfig(id)?.name === launch.name);
+    launchFlight(launch.mode, id ?? getActiveDroneId());
+    const url = new URL(location.href);
+    url.searchParams.delete('flight');
+    url.searchParams.delete('craft');
+    history.replaceState(null, '', url);
+  } else {
+    maybeShowFirstRun({ suppress: direct });
+  }
 
   // --- Restore previously-open tool panels ----------------------------------
   // Each toggle panel saves its open/closed state via persistOpen: true. Panels
@@ -1211,7 +1273,7 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   const simStart = performance.now();
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
-  const frozen = loopState.paused || raceFinished;
+  const frozen = loopState.paused || raceFinished || flightDialogOpen();
   renderer.setPaused(frozen);
   setKeyboardPaused(frozen);
   setMotorAudioPaused(frozen);
@@ -1339,7 +1401,7 @@ function _beginTimedRun(state, now) {
   if (startGhost && !race.practiceReason) ghost.startRace(startGhost, now);
 }
 
-function _completeLap(event, droneName, now) {
+function _completeLap(event, droneName) {
   if (event.isBest) saveBestLap(raceCourseName, droneName, event.lapMs);
   if (!raceStart) {
     flashLap(event.lapMs, event.isBest);
@@ -1511,7 +1573,7 @@ function _tickRace(activeState, activeConfig, now) {
       appendSample(raceGhostBuffer, pose, event.lapCompleted ? 0 : undefined);
     }
     if (event.lapCompleted) {
-      _completeLap(event, droneName, now);
+      _completeLap(event, droneName);
       if (raceFinished) return;
       if (raceStart && raceModeConfig.mode !== RaceMode.N_LAPS) {
         raceGhostBuffer = null;
@@ -1867,6 +1929,9 @@ function runFrame(wallMs) {
   const { stepsThisFrame } = _tickPhysics(wallMs, frameDt, activeDroneId);
   // Races, drills, ghost poses and scores all follow the same stepped time.
   // Replay can run while the physics is paused, so it keeps the render delta.
+  // Full-screen menu art covers the canvas. Leave input polling and the
+  // pause state live, without spending GPU time on an obscured world.
+  if (isFlightMenuOpen()) return;
   const replayDt = frameDt;
   frameDt = stepsThisFrame * PHYSICS_DT;
   loopState.flightMs += stepsThisFrame * (PHYSICS_DT * 1000);

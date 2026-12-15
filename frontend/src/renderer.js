@@ -1246,8 +1246,8 @@ export class Renderer {
 
   // Commanded camera tilt for the ACTIVE drone (the radio's live adjustment);
   // each drone keeps its own angle, seeded from its config's angle_deg.
-  setCameraAngle(degrees) {
-    const mesh = this.droneMeshes.get(this.activeDroneId);
+  setCameraAngle(degrees, id = this.activeDroneId) {
+    const mesh = this.droneMeshes.get(id);
     if (mesh) mesh.userData.targetCameraAngle = Math.max(-10, Math.min(50, degrees));
   }
 

@@ -17,6 +17,7 @@
 //   closeCalibrationWizard()
 //   isCalibrationWizardOpen()
 
+import { setFlightDialog } from './input.js';
 import { valueToColor, escapeHtml } from './controller-mapping.js';
 
 const WIZARD_STEPS = ['throttle', 'yaw', 'pitch', 'roll', 'arm_button'];
@@ -69,7 +70,7 @@ function injectStyles() {
   stylesInjected = true;
   const css = `
     #calibration-wizard {
-      position: fixed; inset: 0; z-index: 210;
+      position: fixed; inset: 0; z-index: 9900;
       display: flex; align-items: center; justify-content: center;
       background: rgba(8, 8, 18, 0.78);
       pointer-events: auto;
@@ -164,10 +165,8 @@ function buildOverlay() {
   `;
   el.querySelector('.cal-close').addEventListener('click', closeCalibrationWizard);
   el.querySelector('.cal-skip').addEventListener('click', () => advance(true));
-  el.querySelector('.cal-next').addEventListener('click', () => advance(false));
   el.addEventListener('click', (e) => { if (e.target === el) closeCalibrationWizard(); });
-  const host = document.getElementById('ui-overlay') || document.body;
-  host.appendChild(el);
+  document.body.appendChild(el);
   return el;
 }
 
@@ -344,13 +343,17 @@ function onKeyNav(e) {
 
 // ---- public API -------------------------------------------------------------
 
+let previousFocus = null;
 export function openCalibrationWizard(mapping, getGamepad) {
   if (!mapping || typeof getGamepad !== 'function') return;
   currentMapping = mapping;
   getGamepadFn = getGamepad;
   stepIndex = 0;
   if (!wizardEl) wizardEl = buildOverlay();
+  previousFocus = document.activeElement;
   wizardEl.style.display = 'flex';
+  setFlightDialog(wizardEl, true);
+  wizardEl.querySelector('.cal-close').focus();
   // Reset the Done button in case it was re-wired
   const nextBtn = wizardEl.querySelector('.cal-next');
   nextBtn.onclick = () => advance(false);
@@ -360,6 +363,9 @@ export function openCalibrationWizard(mapping, getGamepad) {
 
 export function closeCalibrationWizard() {
   if (wizardEl) wizardEl.style.display = 'none';
+  setFlightDialog(wizardEl, false);
+  previousFocus?.focus?.();
+  previousFocus = null;
   if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
   window.removeEventListener('keydown', onKeyNav, true);
   currentMapping = null;

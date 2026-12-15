@@ -10,11 +10,9 @@
 // in input.js (KEY_MAP) — passed in, never invented — so the guide can never
 // drift from what the sim actually listens for.
 
-// training.js is already in the main bundle (statically imported by flight-actions.js
-// and main.js), so a direct import here is safe — no circular dependency.
-import { startTraining } from './training.js';
+import { openFlightMenu, closeFlightMenu } from './flight-menu.js';
 import { keyLabel } from './keyboard-bindings.js';
-import { setFlightDialog, detectInputMode, getDetectedGamepadName } from './input.js';
+import { setFlightDialog } from './input.js';
 import { isWindowOpen } from './window-chrome.js';
 
 // Pure helpers live in tutorial-logic.js (no DOM, no Three.js). Imported for
@@ -151,16 +149,7 @@ export function toggleTutorial() {
   else openTutorial();
 }
 
-// Auto-show on the very first visit; subsequent visits stay quiet. Closing the
-// guide (any path) sets the seen flag, so this is a true once-ever prompt.
-//
-// On the very first visit we show a LANDING CARD instead of jumping straight
-// into the tutorial: the pilot can choose "Free Flight" (dismiss → fly) or
-// "Learn to Fly" (→ start the hover drill). The tutorial slide-show is still
-// reachable via the Help menu at any time.
-//
-// Suppressed/deferred (without marking seen) when another modal (such as the
-// Course Picker requested via ?courses=1) is already open or requested.
+// Show the flight menu once. Direct links go straight to their own task.
 export function maybeShowFirstRun({ suppress = false } = {}) {
   if (suppress || hasSeenTutorial()) return false;
   if (isWindowOpen('course-picker-panel')) return false;
@@ -169,165 +158,12 @@ export function maybeShowFirstRun({ suppress = false } = {}) {
       return false;
     }
   } catch { /* ignore */ }
-  _showLandingCard(detectInputMode(), getDetectedGamepadName());
+  openFlightMenu(true);
   return true;
 }
 
 export function closeLandingCard() {
-  _closeLandingCard();
-}
-
-// ---------------------------------------------------------------------------
-// First-run landing card (shown once; two choices: free flight or training)
-// ---------------------------------------------------------------------------
-
-let _landingEl = null;
-
-function _showLandingCard(inputMode = 'keyboard', radioName = null) {
-  _injectLandingStyles();
-  const el = document.createElement('div');
-  el.id = 'landing-card-overlay';
-  const isKeyboard = inputMode !== 'gamepad';
-  const subText = isKeyboard
-    ? 'No radio needed — keyboard controls work out of the box!'
-    : (radioName
-      ? `Radio detected (${escapeHtml(radioName)}) — how do you want to start?`
-      : 'Radio detected — how do you want to start?');
-  const keyboardHint = isKeyboard
-    ? `<div class="lc-keyboard-hint">
-        <kbd class="lc-kbd">W/S</kbd> throttle &nbsp;·&nbsp;
-        <kbd class="lc-kbd">Arrows</kbd> pitch/roll &nbsp;·&nbsp;
-        <kbd class="lc-kbd">A/D</kbd> yaw &nbsp;·&nbsp;
-        <kbd class="lc-kbd">${escapeHtml(keyLabel('toggleArm'))}</kbd> arm
-      </div>`
-    : `<div class="lc-keyboard-hint">
-        Keyboard also works anytime:
-        <kbd class="lc-kbd">W/S</kbd> throttle · <kbd class="lc-kbd">Arrows</kbd> pitch/roll · <kbd class="lc-kbd">${escapeHtml(keyLabel('toggleArm'))}</kbd> arm
-      </div>`;
-  el.innerHTML = `
-    <div class="lc-card" role="dialog" aria-modal="true" aria-label="Welcome">
-      <div class="lc-logo">FPV SIM</div>
-      <div class="lc-heading">Welcome aboard</div>
-      <div class="lc-sub">${subText}</div>
-      ${keyboardHint}
-      <div class="lc-choices">
-        <button class="lc-btn lc-btn-learn" id="lc-learn">
-          <span class="lc-btn-title">Learn to Fly</span>
-          <span class="lc-btn-desc">${isKeyboard ? 'Angle mode · gentle keyboard controls' : 'Guided hover drill with your radio'}</span>
-        </button>
-        <button class="lc-btn lc-btn-free" id="lc-free">
-          <span class="lc-btn-title">Free Flight</span>
-          <span class="lc-btn-desc">Jump straight in (reopen guide from Help)</span>
-        </button>
-      </div>
-    </div>
-  `;
-
-  el.querySelector('#lc-learn').addEventListener('click', () => {
-    _closeLandingCard();
-    markTutorialSeen();
-    startTraining(0, null, isKeyboard);
-  });
-
-  el.querySelector('#lc-free').addEventListener('click', () => {
-    _closeLandingCard();
-    markTutorialSeen();
-  });
-
-  el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); _closeLandingCard(); markTutorialSeen(); }
-  });
-
-  const container = document.getElementById('ui-overlay') || document.body;
-  container.appendChild(el);
-  _landingEl = el;
-  setFlightDialog(el, true);
-  const title = el.querySelector('.lc-heading');
-  title.tabIndex = -1;
-  title.focus();
-}
-
-function _closeLandingCard() {
-  if (_landingEl && _landingEl.parentNode) {
-    _landingEl.parentNode.removeChild(_landingEl);
-  }
-  setFlightDialog(_landingEl, false);
-  _landingEl = null;
-}
-
-let _landingStylesInjected = false;
-function _injectLandingStyles() {
-  if (_landingStylesInjected) return;
-  _landingStylesInjected = true;
-  const style = document.createElement('style');
-  style.id = 'landing-card-styles';
-  style.textContent = `
-    #landing-card-overlay {
-      position: fixed; inset: 0; z-index: 210;
-      display: flex; align-items: center; justify-content: center;
-      background: rgba(7, 10, 15, 0.72);
-      backdrop-filter: blur(6px);
-      font-family: var(--ui-font-sans, system-ui, sans-serif);
-      pointer-events: auto;
-    }
-    #landing-card-overlay .lc-card {
-      background: rgba(16, 20, 28, 0.94);
-      border: 1px solid rgba(148, 163, 184, 0.20);
-      border-radius: 14px;
-      padding: 32px 28px 26px;
-      width: min(440px, calc(100vw - 40px));
-      text-align: center;
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.58);
-    }
-    #landing-card-overlay .lc-logo {
-      color: #5eead4; font-size: 11px; font-weight: 600;
-      letter-spacing: 0.32em; margin-bottom: 14px;
-    }
-    #landing-card-overlay .lc-heading {
-      color: #f1f5f9; font-size: 24px; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.01em;
-    }
-    #landing-card-overlay .lc-sub {
-      color: #94a3b8; font-size: 13px; margin-bottom: 24px;
-    }
-    #landing-card-overlay .lc-choices {
-      display: flex; flex-direction: column; gap: 10px;
-    }
-    #landing-card-overlay .lc-btn {
-      display: flex; flex-direction: column; align-items: flex-start;
-      padding: 14px 18px; border-radius: 10px; border: 1px solid;
-      cursor: pointer; text-align: left; font-family: inherit;
-      transition: background 0.14s, border-color 0.14s;
-    }
-    #landing-card-overlay .lc-btn:hover { filter: brightness(1.10); }
-    #landing-card-overlay .lc-btn-learn {
-      background: rgba(94, 234, 212, 0.10);
-      border-color: rgba(94, 234, 212, 0.36);
-    }
-    #landing-card-overlay .lc-btn-free {
-      background: rgba(255, 255, 255, 0.035);
-      border-color: rgba(148, 163, 184, 0.18);
-    }
-    #landing-card-overlay .lc-btn-title {
-      font-size: 15px; font-weight: 600; margin-bottom: 3px;
-    }
-    #landing-card-overlay .lc-btn-learn .lc-btn-title { color: #5eead4; }
-    #landing-card-overlay .lc-btn-free .lc-btn-title { color: #e2e8f0; }
-    #landing-card-overlay .lc-btn-desc {
-      font-size: 11.5px; color: #94a3b8;
-    }
-    #landing-card-overlay .lc-keyboard-hint {
-      font-size: 11.5px; color: #cbd5e1; margin-bottom: 18px;
-      background: rgba(94, 234, 212, 0.07); border: 1px solid rgba(94, 234, 212, 0.16);
-      border-radius: 8px; padding: 8px 12px; line-height: 1.9;
-    }
-    #landing-card-overlay .lc-kbd {
-      display: inline-block; background: rgba(30, 41, 59, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.30); border-bottom-width: 2px;
-      border-radius: 4px; padding: 1px 6px; font-size: 10.5px;
-      color: #5eead4; font-family: var(--ui-font-mono, monospace);
-    }
-  `;
-  document.head.appendChild(style);
+  closeFlightMenu();
 }
 
 function escapeHtml(str) {
