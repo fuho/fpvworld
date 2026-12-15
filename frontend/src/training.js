@@ -91,21 +91,22 @@ export function retryTraining() {
 function switchDrill(index) {
   const cb = _onStopCallback;
   _onStopCallback = null;
-  startTraining(index, cb, guided);
+  startTraining(index, cb, guided, _activeSession?.campaignId);
 }
 
 /// Start the training mode for a given stage index (default 0).
 /// @param {number} stageIndex   — index into DRILL_STAGES
 /// @param {Function} onStop     — called when the session ends (pass/fail/quit)
 /// @returns {TrainingSession}
-export function startTraining(stageIndex = 0, onStop = null, useGuide = false) {
+export function startTraining(stageIndex = 0, onStop = null, useGuide = false, campaignId = null) {
   stopTraining(); // tear down any previous session
 
   const template = DRILL_STAGES[stageIndex] || DRILL_STAGES[0];
   guided = useGuide;
-  const stage = host.prepare?.(template, guided) ?? template;
+  const stage = host.prepare?.(template, guided, campaignId) ?? template;
   lastHudAt = 0;
   _activeSession = new TrainingSession(stage);
+  _activeSession.campaignId = campaignId;
   _onStopCallback = onStop;
   _buildOverlay(stage);
   return _activeSession;
@@ -134,14 +135,16 @@ export function getActiveTrainingSession() {
 /// @param {Function} [onFail]  — optional callback(session) when drill fails
 export function updateTraining(droneState, dtMs, onPass, onFail) {
   if (!_activeSession || _activeSession.isDone) return;
-  const r = _activeSession.tick(droneState, dtMs);
-  if (_activeSession.isDone || !lastHudAt || r.elapsedMs - lastHudAt >= 50 || r.status === 'waiting') {
-    _updateHud(r, _activeSession.stage.params, droneState);
-    lastHudAt = r.elapsedMs;
+  const session = _activeSession;
+  const r = session.tick(droneState, dtMs);
+  // Persist the result before rendering the campaign's next available stage.
+  if (session.isDone) {
+    if (session.passed && typeof onPass === 'function') onPass(session);
+    if (!session.passed && typeof onFail === 'function') onFail(session);
   }
-  if (_activeSession.isDone) {
-    if (_activeSession.passed && typeof onPass === 'function') onPass(_activeSession);
-    if (!_activeSession.passed && typeof onFail === 'function') onFail(_activeSession);
+  if (_activeSession === session && (session.isDone || !lastHudAt || r.elapsedMs - lastHudAt >= 50 || r.status === 'waiting')) {
+    _updateHud(r, session.stage.params, droneState);
+    lastHudAt = r.elapsedMs;
   }
 }
 
@@ -168,6 +171,7 @@ function _buildOverlay(stage) {
   closeFlightMenu();
 
   const stageIndex = DRILL_STAGES.findIndex((s) => s.id === stage.id);
+  const circuit = host.circuit?.(_activeSession.campaignId);
 
   // Build drill ladder from the canonical player profile (loadProfile reads the
   // correct versioned storage key + guards corrupt/absent data → { records: {} }).
@@ -201,7 +205,7 @@ function _buildOverlay(stage) {
   _panelEl.innerHTML = `
     <div class="tr-card">
       <div class="tr-header">
-        <span class="tr-badge">${stageIndex + 1} / ${DRILL_STAGES.length}</span>
+        <span class="tr-badge">${circuit?.number ?? stageIndex + 1} / ${circuit?.total ?? DRILL_STAGES.length}</span>
         <strong class="tr-title" id="tr-title"></strong>
         <span id="tr-time"></span>
       </div>
@@ -214,7 +218,7 @@ function _buildOverlay(stage) {
         </div>
         <div class="tr-meter-label" id="tr-meter-label">0.0 / 5.0 s</div>
       </div>
-      <details class="tr-ladder-section">
+      <details class="tr-ladder-section" ${circuit ? 'hidden' : ''}>
         <summary>Drill sequence</summary>
         <div class="tr-brief" id="tr-brief"></div>
         <div id="tr-drill-ladder">${ladderHtml}</div>
@@ -311,26 +315,35 @@ function _showResult(status, evalResult) {
   // Build a drill-type-appropriate result line via the pure helper — never shows NaN.
   const resultLine = evalResult.reason || resultLineText(evalType, isPass, evalResult);
   const nextIndex = DRILL_STAGES.findIndex(s => s.id === stage.id) + 1;
-  const next = isPass && DRILL_STAGES[nextIndex];
+  const circuit = host.circuit?.(_activeSession.campaignId);
+  const qualified = isPass && tiers && medalFor(evalResult.elapsedMs, tiers);
+  const next = circuit ? (qualified && circuit.nextTitle) : (isPass && DRILL_STAGES[nextIndex]?.title);
+  const badge = circuit && isPass && !qualified ? 'Bronze required' : isPass ? 'PASS' : 'FAIL';
 
   card.innerHTML = `
     <div class="tr-result-badge ${isPass ? 'tr-pass' : 'tr-fail'}">
-      ${isPass ? 'PASS' : 'FAIL'}
+      ${badge}
     </div>
     ${medalHtml}
     <div class="tr-result-line">
       ${resultLine}
     </div>
-    ${next ? `<button id="tr-next">Next · ${next.title}</button>` : ''}
+    ${circuit?.milestone && qualified ? `<div>Earned · ${circuit.milestone}</div>` : ''}
+    ${next ? `<button id="tr-next">Next · ${next}</button>` : ''}
     <button id="tr-retry">Try again</button>
-    <button class="tr-quit-result" id="tr-quit-result">Exit training</button>
+    <button class="tr-quit-result" id="tr-quit-result">${circuit ? 'View circuit' : 'Exit training'}</button>
   `;
 
-  if (next) card.querySelector('#tr-next').addEventListener('click', () => switchDrill(nextIndex));
+  if (next) card.querySelector('#tr-next').addEventListener('click', () => {
+    if (circuit) circuit.advance();
+    else switchDrill(nextIndex);
+  });
   card.querySelector('#tr-retry').addEventListener('click', retryTraining);
   card.querySelector('#tr-quit-result').addEventListener('click', () => {
     stopTraining();
+    if (circuit) host.leaveCircuit();
   });
+  card.querySelector(next ? '#tr-next' : '#tr-retry')?.focus?.({ preventScroll: true });
 }
 
 let _stylesInjected = false;

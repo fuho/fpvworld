@@ -9,19 +9,7 @@
 
 import { DRILL_STAGES } from './training-eval.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
-import { medalFor, MEDAL_GLYPH } from './training-medals.js';
-
-// ---------------------------------------------------------------------------
-// Drone reward milestones: key = stage id where, after clearing it to ANY
-// medal, a drone reward unlocks. Keys are stage ids defined in CAMPAIGN_STAGES.
-// Drone keys map to frontend/drones/*.json filenames.
-// ---------------------------------------------------------------------------
-
-const DRONE_REWARDS = {
-  'campaign_stage_04': 'toothpick_3in',
-  'campaign_stage_08': 'mini_freestyle',
-  'campaign_stage_12': 'nazgul5_v3',
-};
+import { MEDAL_GLYPH } from './training-medals.js';
 
 // ---------------------------------------------------------------------------
 // Campaign stage manifest
@@ -42,11 +30,11 @@ export const CAMPAIGN_STAGES = [
     requiredTier: 'bronze' },
   { id: 'campaign_stage_02', type: 'drill', ref: 'hover_hold_2',
     title: 'Hover Hold — Precision',
-    brief: 'Tighter box, longer hold.',
+    brief: 'Hold the smaller box at 2 m for 8 seconds.',
     requiredTier: 'bronze' },
   { id: 'campaign_stage_03', type: 'drill', ref: 'gate_pass_1',
     title: 'Gate Sprint',
-    brief: 'Five gates, thirty seconds.',
+    brief: 'Fly through 8 gates in sequence within 45 seconds.',
     requiredTier: 'bronze' },
   { id: 'campaign_stage_04', type: 'drill', ref: 'speed_burst_1',
     title: 'Speed Burst',
@@ -72,7 +60,7 @@ export const CAMPAIGN_STAGES = [
     requiredTier: 'bronze' },
   { id: 'campaign_stage_08', type: 'challenge', ref: 'MultiGP UTT',
     title: 'MultiGP UTT',
-    brief: 'The standard candle: one timed lap on the UTT layout.',
+    brief: 'Keep your turns tight through ten gates on a timed lap.',
     requiredTier: 'bronze',
     droneReward: 'mini_freestyle' },
 
@@ -83,7 +71,7 @@ export const CAMPAIGN_STAGES = [
     requiredTier: 'bronze' },
   { id: 'campaign_stage_10', type: 'challenge', ref: 'Allianz Stadium',
     title: 'Allianz Stadium',
-    brief: 'DRL stadium archetype — blast and climb.',
+    brief: 'Accelerate along the pitch, then climb into the stadium stands.',
     requiredTier: 'bronze' },
   { id: 'campaign_stage_11', type: 'challenge', ref: 'Technical Slalom',
     title: 'Technical Slalom',
@@ -154,16 +142,16 @@ export function saveCampaignData(data, store = globalThis.localStorage) {
 ///     earnedMedal: string|null, droneReward: string|undefined,
 ///     droneUnlocked: boolean }
 export function getCampaignStatus(profile, campaignData = { unlockedDrones: [] }) {
-  const records = (profile && typeof profile.records === 'object') ? profile.records : {};
+  const records = (profile?.records && typeof profile.records === 'object') ? profile.records : {};
   const unlockedDrones = campaignData.unlockedDrones || [];
   const result = [];
   let allPrevCleared = true; // previous stage cleared to requiredTier
 
   for (const stage of CAMPAIGN_STAGES) {
     // Look up the best record for this stage's underlying drill or challenge.
-    // Drills are keyed by their DRILL_STAGES id; challenges by their BUNDLED_CHALLENGES id.
+    // Drills use their stable id. Challenges use the course name.
     const record = records[stage.ref] || null;
-    const earnedMedal = record?.medal ?? null;
+    const earnedMedal = Object.hasOwn(TIER_RANK, record?.medal) ? record.medal : null;
     const cleared = tierMeetsRequired(earnedMedal, stage.requiredTier);
 
     let status;
@@ -184,6 +172,7 @@ export function getCampaignStatus(profile, campaignData = { unlockedDrones: [] }
       requiredTier: stage.requiredTier,
       status,
       earnedMedal,
+      bestMs: record?.bestMs ?? null,
       droneReward: stage.droneReward,
       droneUnlocked: stage.droneReward ? unlockedDrones.includes(stage.droneReward) : false,
     });
@@ -232,3 +221,36 @@ export function getCampaignSummary(stageStatuses) {
 // ---------------------------------------------------------------------------
 
 export { MEDAL_GLYPH };
+
+// Resolve the same drill or challenge that normal play uses, including its
+// tiers. The campaign never keeps its own copy of timing thresholds.
+export function campaignTarget(stage) {
+  if (!stage) return null;
+  if (stage.type === 'drill') {
+    const index = DRILL_STAGES.findIndex(d => d.id === stage.ref);
+    if (index < 0) return null;
+    return { index, drill: DRILL_STAGES[index], tiers: DRILL_STAGES[index].tiers };
+  }
+  const challenge = BUNDLED_CHALLENGES.find(c => c.course.name === stage.ref);
+  if (!challenge || (challenge.scene && challenge.scene !== 'island')) return null;
+  return { challenge, tiers: challenge.tiers };
+}
+
+export function campaignProgress(profile, store = globalThis.localStorage) {
+  const data = loadCampaignData(store);
+  const statuses = getCampaignStatus(profile, data);
+  const earned = applyDroneRewards(statuses, data);
+  if (earned.length) {
+    saveCampaignData(data, store);
+    for (const stage of statuses) if (earned.includes(stage.droneReward)) stage.droneUnlocked = true;
+  }
+  return statuses;
+}
+
+// A stand-alone challenge may already have earned a medal. Advance past
+// previously cleared stages to the first outstanding objective.
+export function nextCampaignStage(statuses, id) {
+  const current = statuses.find(s => s.id === id);
+  if (current?.status !== 'completed') return null;
+  return statuses.find(s => s.status === 'next') ?? null;
+}

@@ -77,8 +77,8 @@ function segmentCrossesGate(gate, axis, prev, cur) {
 ///   { crossed:true, correct:false }       — crossed on the WRONG side (a cut)
 ///
 /// "Left" is the pilot's left for the travel heading: leftVector(yaw). A
-/// gate.side of 'left' means the marker must be on the pilot's RIGHT, i.e. the
-/// drone passes to the marker's LEFT → positive projection on leftVector.
+/// gate.side of 'left' leaves the marker to the pilot's left, so the drone
+/// passes to its right → negative projection on leftVector.
 function segmentRoundsMarker(gate, axis, prev, cur) {
   const dPrev = planeSignedDistance(gate, axis, prev);
   const dCur = planeSignedDistance(gate, axis, cur);

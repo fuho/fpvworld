@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  CAMPAIGN_STAGES,
+  CAMPAIGN_STAGES, campaignTarget, campaignProgress, nextCampaignStage,
   getCampaignStatus,
   isCampaignComplete,
   getCampaignSummary,
@@ -267,5 +267,45 @@ describe('loadCampaignData / saveCampaignData', () => {
   it('handles null store gracefully', () => {
     expect(() => loadCampaignData(null)).not.toThrow();
     expect(() => saveCampaignData({ unlockedDrones: [] }, null)).not.toThrow();
+  });
+});
+
+describe('playing the circuit', () => {
+  it('resolves every objective to the actual playable manifest and time limits', () => {
+    for (const stage of CAMPAIGN_STAGES) {
+      const t = campaignTarget(stage);
+      expect(t.drill?.id || t.challenge?.course.name).toBe(stage.ref);
+      expect(t.tiers).toBe((t.drill || t.challenge).tiers);
+      expect(t.tiers.bronze).toBeGreaterThan(t.tiers.gold);
+      if (stage.type === 'challenge') expect(t.challenge.course.gates.length).toBeGreaterThan(1);
+    }
+    expect(campaignTarget(undefined)).toBeNull();
+    expect(campaignTarget({type:'drill', ref:'unknown'})).toBeNull();
+    expect(campaignTarget({type:'challenge', ref:'unknown'})).toBeNull();
+  });
+
+  it('skips previous standalone successes and requires a medal to advance', () => {
+    const records = { hover_hold_1: { medal: 'bronze' }, hover_hold_2: { medal: 'silver' },
+      gate_pass_1: { medal: null }, speed_burst_1: { medal: 'gold' } };
+    const stages = getCampaignStatus({ records });
+    expect(nextCampaignStage(stages, stages[0].id)).toBe(stages[2]);
+    expect(nextCampaignStage(stages, stages[2].id)).toBeNull();
+    records.gate_pass_1.medal = 'bronze';
+    expect(nextCampaignStage(getCampaignStatus({records}), stages[2].id).ref).toBe('Shoreline Sprint');
+  });
+
+  it('awards each milestone immediately and persists only newly earned rewards', () => {
+    let cached = null, writes = 0;
+    const store = { getItem: () => cached, setItem: (key, value) => { cached = value; writes++; } };
+    const profile = { records: {} };
+    for (const [i, stage] of CAMPAIGN_STAGES.entries()) {
+      profile.records[stage.ref] = { medal: 'bronze' };
+      const stages = campaignProgress(profile, store);
+      expect(stages[i].droneUnlocked).toBe(!!stage.droneReward);
+      expect(nextCampaignStage(stages, stage.id)).toBe(stages[i + 1] ?? null);
+    }
+    const last = campaignProgress(profile, store);
+    expect(writes).toBe(3);
+    expect(getCampaignSummary(last).droneUnlocks).toEqual(['toothpick_3in', 'mini_freestyle', 'nazgul5_v3']);
   });
 });

@@ -36,10 +36,11 @@ import {
 } from './ghost.js';
 import { getCuratedGhostForCourse } from './curated-ghosts.js';
 import { initHelpOverlay } from './help-overlay.js';
-import { configureFlightMenu, isFlightMenuOpen, openFlightMenu, readLaunch } from './flight-menu.js';
+import { flightUrl, configureFlightMenu, isFlightMenuOpen, openFlightMenu, readLaunch } from './flight-menu.js';
 import './flight-menu.css';
 import { isPhotoMode } from './photo-mode.js';
-import { showCampaignScreen } from './campaign-screen.js';
+import { showCampaignScreen, configureCampaign, startCampaignStage, campaignResult } from './campaign-screen.js';
+import { campaignProgress } from './campaign.js';
 import { maybeShowFirstRun } from './tutorial.js';
 import { initWeather, updateWeather, getWeatherWindSpeed } from './weather.js';
 import { SkyDome, buildRenderQualityPanel } from './sky.js';
@@ -907,10 +908,18 @@ async function main() {
   let guideWasVisible = false;
   let lessonCamera = null;
   configureTraining({
-    prepare(stage, useGuide) {
+    circuit: id => campaignResult(id, playerProfile),
+    leaveCircuit() {
+      resetAtLaunch();
+      showCampaignScreen();
+    },
+    prepare(stage, useGuide, campaignId) {
       if (raceStart) _endRaceStart();
       if (freestyle.isActive()) freestyle.stop();
       guideWasVisible = courseViz.visible;
+      // A campaign drill always uses Island's canonical sequence, even if a
+      // pilot previously edited or opened a shorter personal course.
+      if (campaignId) installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
       const gateDrill = stage.evalType === 'gate_pass';
       _drillRace = gateDrill ? new RaceTracker(race.gates, null, { separateStart: true }) : null;
       race.reset();
@@ -1119,7 +1128,24 @@ async function main() {
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
 
-  function launchFlight(mode, id) {
+  configureCampaign((stage, target) => {
+    if (sceneId !== 'island') {
+      const craft = getDroneConfig(getActiveDroneId()).name;
+      location.assign(flightUrl('island', 'campaign', craft) + '&stage=' + encodeURIComponent(stage.id));
+      return;
+    }
+    loopState.paused = false;
+    if (target.drill) {
+      startTraining(target.index, null, !getActiveGamepad(), stage.id);
+    } else {
+      const { course, category, tiers } = target.challenge;
+      _armRace(course.name, course.gates, {
+        mode: RaceMode.TIME_TRIAL, laps: 1, ruleset: RaceRuleset.STRICT, category, campaignId: stage.id,
+      }, tiers, course.theme);
+    }
+  });
+
+  function launchFlight(mode, id, stageId = null) {
     stopTraining();
     if (freestyle.isActive()) freestyle.stop();
     if (raceStart) _endRaceStart();
@@ -1129,7 +1155,7 @@ async function main() {
     if (mode === 'learn') startTraining(0, null, !getActiveGamepad());
     if (mode === 'race') window.fpvOpenCoursePicker();
     if (mode === 'freestyle') freestyle.start();
-    if (mode === 'campaign') showCampaignScreen();
+    if (mode === 'campaign' && !startCampaignStage(stageId)) showCampaignScreen();
   }
 
   configureFlightMenu({
@@ -1162,10 +1188,11 @@ async function main() {
   const launch = !direct && readLaunch(query);
   if (launch) {
     const id = sortedDroneIds().find(id => getDroneConfig(id)?.name === launch.name);
-    launchFlight(launch.mode, id ?? getActiveDroneId());
+    launchFlight(launch.mode, id ?? getActiveDroneId(), query.get('stage'));
     const url = new URL(location.href);
     url.searchParams.delete('flight');
     url.searchParams.delete('craft');
+    if (launch.mode === 'campaign') url.searchParams.delete('stage');
     history.replaceState(null, '', url);
   } else {
     maybeShowFirstRun({ suppress: direct });
@@ -1278,7 +1305,7 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   const simStart = performance.now();
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
-  const frozen = loopState.paused || raceFinished || flightDialogOpen();
+  const frozen = loopState.paused || raceFinished || !!getActiveTrainingSession()?.isDone || flightDialogOpen();
   renderer.setPaused(frozen);
   setKeyboardPaused(frozen);
   setMotorAudioPaused(frozen);
@@ -1381,6 +1408,7 @@ function _finishRace(result) {
   updateCountdownHud('racing', 0);
   showFinishScreen({
     ...result,
+    circuit: campaignResult(raceModeConfig.campaignId, playerProfile),
     courseCtx: {
       courseName: raceCourseName, gates: race.gates.slice(), modeConfig: { ...raceModeConfig },
       tiers: raceCourseTiers, theme: raceCourseTheme, world: raceWorld, selectedGhost,
@@ -1438,6 +1466,7 @@ function _completeLap(event, droneName) {
     if (!playerProfile) playerProfile = loadProfile();
     if (recordCompletion(playerProfile, raceCourseName, raceCourseName, result.lapMs, raceCourseTiers)) {
       saveProfile(playerProfile);
+      campaignProgress(playerProfile);
     }
   }
   if (!done) return;
@@ -1790,7 +1819,10 @@ function _tickTraining(activeState, frameDt, now) {
       // Record in career profile
       if (!playerProfile) playerProfile = loadProfile();
       const changed = recordCompletion(playerProfile, session.stage.id, session.stage.title, elapsedMs, session.stage.tiers);
-      if (changed) saveProfile(playerProfile);
+      if (changed) {
+        saveProfile(playerProfile);
+        campaignProgress(playerProfile);
+      }
     },
     // onFail — banner only; overlay shows the retry card
     () => {

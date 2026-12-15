@@ -2,7 +2,7 @@
 // Optional argument selects a single group, e.g. node tools/e2e/pilot.mjs controls.
 import assert from 'node:assert/strict';
 import { DRILL_STAGES } from '../../frontend/src/training-eval.js';
-import { gateNormal } from '../../frontend/src/gate-types.js';
+import { gateNormal, isTurnMarker, leftVector, normalizeSide } from '../../frontend/src/gate-types.js';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance };
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -320,8 +320,11 @@ async function positionAt(page, x, y, z) {
 }
 async function crossGate(page, gate) {
   const axis = gateNormal(gate);
+  // A turn marker is rounded with the flag on the specified side.
+  const offset = isTurnMarker(gate) ? (normalizeSide(gate.side) === 'left' ? -2 : 2) : 0;
+  const left = leftVector(gate.yaw_rad);
   for (const side of [-0.5, 0.5]) {
-    await positionAt(page, ...gate.center.map((value, i) => value + side * axis[i]));
+    await positionAt(page, ...gate.center.map((value, i) => value + offset * left[i] + side * axis[i]));
   }
 }
 
@@ -735,7 +738,6 @@ async function calibration(page, go) {
   await button(false);
   await button(true);
   assert.equal((await state(page)).armed, true);
-  await page.waitForTimeout(100);
   await go('?scene=canyon');
   assert.deepEqual(await saved(), remap);
   await button(true);
@@ -762,4 +764,76 @@ async function calibration(page, go) {
   assert.equal(await select.inputValue(), 'keyboard', 'device choice persists across venue reload');
   await select.selectOption('auto');
   assert.ok(await page.locator('#fm-calibrate').isVisible());
+}
+
+async function campaign(page, go) {
+  await go();
+  await page.locator('#lc-campaign').click();
+  const start = page.locator('#cs-start');
+  const stage = n => page.locator(`.cs-row[data-stage="campaign_stage_${String(n).padStart(2, '0')}"]`);
+  assert.equal(await page.locator('.cs-row').count(), 12);
+  await stage(5).click();
+  assert.ok(await start.isDisabled(), 'preview locked stages without bypassing bronze');
+  await page.locator('#cs-details svg').waitFor();
+  await shot(page, 'circuit-preview');
+  await stage(1).click();
+  await press(page, 'Enter');
+  assert.equal(await page.locator('.tr-badge').innerText(), '1 / 12');
+  await racePoses(page);
+  const p = (await state(page)).position;
+  await press(page, 'Space');
+  await positionAt(page, p.x, p.y, p.z + 2);
+  await page.locator('#tr-next').waitFor({ timeout: 12000 });
+  await page.locator('#tr-next').click();
+  assert.equal(await page.locator('.tr-badge').innerText(), '2 / 12');
+  await press(page, 'r');
+  assert.equal(await page.locator('.tr-badge').innerText(), '2 / 12', 'retry retains circuit');
+  await go('?scene=island&flight=campaign');
+  assert.ok(await stage(2).evaluate(el => el.classList.contains('next')));
+  await shot(page, 'circuit');
+  // Set up an existing training record and launch from a different venue.
+  const key = 'fpvsim_player_profile_v1';
+  await page.evaluate(key => {
+    const data = JSON.parse(localStorage.getItem(key));
+    for (const id of ['hover_hold_2', 'gate_pass_1', 'speed_burst_1']) {
+      data.records[id] = { bestMs: 14150, medal: 'bronze' };
+    }
+    localStorage.setItem(key, JSON.stringify(data));
+  }, key);
+  await go('?scene=bando&flight=campaign');
+  assert.ok(await stage(5).evaluate(el => el.classList.contains('next')));
+  await stage(4).click();
+  assert.match(await page.locator('.cs-record').innerText(), /Earned/i);
+  await stage(5).click();
+  await shot(page, 'circuit-race');
+  await start.click();
+  await page.waitForURL(/scene=island/, { timeout: 20000 });
+  await page.locator('#race-countdown').waitFor({ timeout: 22000 });
+  assert.equal(new URL(page.url()).searchParams.get('stage'), null);
+  await racePoses(page);
+  await startCountdown(page);
+  for (const gate of await page.evaluate(() => window.fpvRace.gates)) await crossGate(page, gate);
+  const next = page.locator('#finish-next-stage');
+  assert.match(await next.innerText(), /Flag Chicane/);
+  const best = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).records['Shoreline Sprint'], key);
+  assert.equal(best.medal, 'gold');
+  await shot(page, 'circuit-finish');
+  await page.evaluate(() => { window.testPosition = null; });
+  await next.click();
+  await page.locator('#race-countdown').waitFor();
+  await press(page, 'r');
+  await startCountdown(page);
+  for (const gate of await page.evaluate(() => window.fpvRace.gates)) await crossGate(page, gate);
+  assert.match(await next.innerText(), /Power Loop Pier/);
+  await page.locator('#finish-circuit').click();
+  assert.ok(await stage(7).evaluate(el => el.classList.contains('next')));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await shot(page, 'circuit-small');
+  for (const [width, height] of [[844,390],[390,844],[980,556]]) {
+    await page.setViewportSize({ width, height });
+    const button = await start.boundingBox();
+    assert.ok(button.y >= 0 && button.y + button.height <= height, 'start stays within the viewport');
+  }
+  await press(page, 'Escape');
+  await page.locator('#campaign-screen-panel').waitFor({ state: 'detached' });
 }

@@ -63,7 +63,7 @@ export function showFinishScreen(result, onDismiss) {
   overlayEl.setAttribute?.('role', 'dialog');
   overlayEl.setAttribute?.('aria-modal', 'true');
   overlayEl.setAttribute?.('aria-label', 'Race results');
-  if (result.courseCtx) overlayEl.querySelector?.('#finish-retry')?.focus();
+  if (result.courseCtx) (overlayEl.querySelector?.('#finish-next-stage') || overlayEl.querySelector?.('#finish-retry'))?.focus();
 
   // Key handler — stored so we can remove it on programmatic hide.
   // NOTE: must NOT use { once: true } — the handler ignores bare modifier keys
@@ -208,8 +208,11 @@ function _buildOverlay(result, onDismiss) {
   });
 
   // --- Mode + lap label ---
+  const { circuit } = result;
+  const cleared = circuit && !dnf && result.tiers && medalFor(lapMs, result.tiers);
   const modeDiv = document.createElement('div');
-  modeDiv.textContent = (courseCtx?.courseName ? courseCtx.courseName + '  ·  ' : '') +
+  modeDiv.textContent = (circuit ? `Circuit ${circuit.number} / ${circuit.total}  ·  ` : '') +
+    (courseCtx?.courseName ? courseCtx.courseName + '  ·  ' : '') +
     _modeLabel(mode, lapCount).toUpperCase();
   Object.assign(modeDiv.style, {
     color: '#c0d8ed',
@@ -452,7 +455,17 @@ function _buildOverlay(result, onDismiss) {
   // Retry this course (re-arm exact same course + mode). Offered on a normal
   // finish AND on a DNF — retrying is the most common post-crash action.
   if (courseCtx) {
-    const retryBtn = _makeBtn('Retry this course', true);
+    if (cleared && circuit.advance) {
+      const advance = _makeBtn(`Next · ${circuit.nextTitle}`, true);
+      advance.id = 'finish-next-stage';
+      advance.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onDismiss();
+        circuit.advance();
+      });
+      btnDiv.appendChild(advance);
+    }
+    const retryBtn = _makeBtn('Retry this course', !cleared);
     retryBtn.id = 'finish-retry';
     retryBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -468,7 +481,23 @@ function _buildOverlay(result, onDismiss) {
   }
 
   // Next course (open the course picker).
-  if (!dnf && courseCtx) {
+  if (circuit) {
+    if (cleared && circuit.milestone) {
+      const reward = document.createElement('div');
+      reward.textContent = `Earned · ${circuit.milestone}`;
+      Object.assign(reward.style, { color: '#bdf4e9', fontSize: '15px', marginTop: '7px', letterSpacing: 'normal' });
+      medalDiv.appendChild(reward);
+    }
+    const complete = cleared && !circuit.advance;
+    const overview = _makeBtn(complete ? 'Circuit complete · View results' : 'View circuit', complete);
+    overview.id = 'finish-circuit';
+    overview.addEventListener('click', e => {
+      e.stopPropagation();
+      onDismiss();
+      circuit.overview();
+    });
+    btnDiv.appendChild(overview);
+  } else if (!dnf && courseCtx) {
     const nextBtn = _makeBtn('Next course…');
     nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
