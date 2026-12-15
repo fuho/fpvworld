@@ -987,11 +987,17 @@ export class Renderer {
 
   switchCamera() {
     this.cameraIndex = (this.cameraIndex + 1) % this.cameraOrder.length;
-    this.cameraMode = this.cameraOrder[this.cameraIndex];
-    this.activeCamera = this.cameras[this.cameraMode];
-    this.orbitControls.enabled = this.cameraMode === 'global';
-    // Re-arm the cine cam so it snaps onto the drone instead of sailing in.
-    if (this.cameraMode === 'cine') this.cineCam.reset();
+    return this.setCameraMode(this.cameraOrder[this.cameraIndex]);
+  }
+
+  setCameraMode(mode) {
+    const idx = this.cameraOrder.indexOf(mode);
+    if (idx < 0) return this.cameraMode;
+    this.cameraIndex = idx;
+    this.cameraMode = mode;
+    this.activeCamera = this.cameras[mode];
+    this.orbitControls.enabled = mode === 'global';
+    if (mode === 'cine') this.cineCam.reset();
     return this.cameraMode;
   }
 

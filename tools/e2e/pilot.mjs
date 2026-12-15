@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, sectors, heats, menu, radio, calibration, clearance, campaign, fleet, courses };
+const groups = { controls, lessons, timing, scoring, ghosts, sectors, heats, menu, radio, calibration, clearance, campaign, fleet, courses, lines };
 const selected = process.argv[2] ? process.argv.slice(2) : Object.keys(groups);
 for (const name of selected) assert.ok(Object.hasOwn(groups, name), 'Unknown pilot test group ' + name);
 const browser = await chromium.launch({
@@ -1170,4 +1170,81 @@ async function courses(page, go) {
   await panel.locator('#cp-start').click();
   await page.locator('#race-countdown').waitFor();
   assert.match(await page.locator('#race-countdown').innerText(), /Test <hill>/);
+}
+
+async function lines(page, go) {
+  // 1. Flight menu shows each venue's signature freestyle line when switching sites.
+  await go();
+  await page.locator('#landing-card-overlay').waitFor();
+  const expectLine = async (site, pattern) => {
+    await page.locator(`[data-site="${site}"]`).click();
+    assert.match(await page.locator('#fm-line-name').innerText(), pattern);
+  };
+  await expectLine('island', /Cove pier.*Power loop/i);
+  await expectLine('bando', /Roof gap.*Power loop/i);
+  await expectLine('canyon', /Bridge dive.*Low pass/i);
+  await expectLine('alder', /River dive.*Bank skim/i);
+
+  // 2. Launch Bando Roof Gap -> Power Loop from the Flight Menu.
+  await page.locator('[data-site="bando"]').click();
+  await page.locator('#lc-line').click();
+  await page.waitForURL(/scene=bando/);
+  await page.waitForFunction(() => window.fpvFreestyleLine?.isActive?.() && document.querySelector('#loading')?.style.display === 'none');
+  await page.locator('#freestyle-line-playback').waitFor({ state: 'visible' });
+  await frames(page, 18);
+  await shot(page, 'line-bando-demo-chase');
+
+  // Toggle demonstration view to FPV to inspect the Bando roof gap sightline.
+  await page.locator('#fline-pb-cam').click();
+  assert.match(await page.locator('#fline-pb-cam').innerText(), /FPV/);
+  await frames(page, 8);
+  await shot(page, 'line-bando-demo-fpv');
+
+  // Transition into live air-start flight, inspect trick list and retry with R.
+  await page.locator('#fline-pb-fly').click();
+  await page.locator('#freestyle-line-hud').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#freestyle-line-hud').innerText(), /Roof Gap to Power Loop/);
+  assert.match(await page.locator('#freestyle-line-hud').innerText(), /to arm/i);
+  await page.locator('#fline-tricks-btn').click();
+  assert.equal(await page.locator('#fline-tricks-panel .fline-trick-item').count(), 7);
+  await shot(page, 'line-bando-hud');
+  await page.locator('#fline-tricks-btn').click();
+
+  // Arm and lift throttle past air-start target, then verify clean-line save & replay UI.
+  await press(page, 'Space');
+  assert.equal((await state(page)).armed, true);
+  assert.match(await page.locator('#freestyle-line-hud').innerText(), /Hold W to \d+% to launch/);
+  await press(page, 'r');
+  assert.equal((await state(page)).armed, false, 'R resets freestyle line to air-start');
+
+  // Seed a clean line completion and verify Replay best clean line works across reload.
+  await page.evaluate(() => {
+    const sess = window.fpvFreestyleLine.getSession();
+    const demo = sess.line.demo;
+    localStorage.setItem('fpvsim_freestyle_line_v1:' + sess.line.id, JSON.stringify({
+      score: 460, durationMs: 5400, tricks: ['POWER LOOP'], droneName: 'Nazgul5 V3', samples: demo,
+    }));
+  });
+  await go('?scene=bando&flight=line&craft=' + encodeURIComponent('iFlight Nazgul5 V3'));
+  await page.locator('#fline-pb-fly').click();
+  await page.locator('#fline-replay-btn').waitFor({ state: 'visible' });
+  await page.locator('#fline-replay-btn').click();
+  assert.match(await page.locator('#freestyle-line-playback').innerText(), /BEST CLEAN LINE/);
+  assert.match(await page.locator('#freestyle-line-playback').innerText(), /460 pts/);
+  await frames(page, 10);
+  await page.locator('#fline-pb-exit').click();
+  assert.equal(await page.evaluate(() => window.fpvFreestyleLine.isActive()), false);
+
+  // 3. Visual FPV-at-speed inspection of Canyon strata, Island lighthouse/pier/buoys, and Alder Valley crossing.
+  for (const [site, tag, steps] of [
+    ['canyon', 'fpv-canyon-strata', 36],
+    ['island', 'fpv-island-cove', 24],
+    ['alder', 'fpv-alder-bridge', 28],
+  ]) {
+    await go(`?scene=${site}&flight=line&craft=` + encodeURIComponent('iFlight Nazgul5 V3'));
+    await page.locator('#freestyle-line-playback').waitFor({ state: 'visible' });
+    await page.locator('#fline-pb-cam').click();
+    await frames(page, steps);
+    await shot(page, tag);
+  }
 }

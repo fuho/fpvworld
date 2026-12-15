@@ -8,7 +8,7 @@ describe('flight menu handoff', () => {
   it('carries scene, mode and exact craft name across venue changes', () => {
     const name = 'Pocket 3" + HD & GPS #1';
     for (const { id } of VENUES) {
-      for (const mode of ['learn', 'free', 'race', 'freestyle', 'campaign']) {
+      for (const mode of ['learn', 'free', 'race', 'freestyle', 'line', 'campaign']) {
         const params = new URLSearchParams(flightUrl(id, mode, name));
         expect(params.get('scene')).toBe(id);
         expect(readLaunch(params)).toEqual({ mode, name });

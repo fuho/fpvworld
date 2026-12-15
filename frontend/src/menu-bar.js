@@ -177,8 +177,11 @@ export const MENU = [
       onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.stopRival(); } },
     { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Cinematic capture (last flight)', action: 'cineCapture' },
-    // Freestyle Trickline (P11) — scored trick run. onClick avoids a ROLE_ACTIONS
+    // Freestyle venue line & Trickline (P11). onClick avoids a ROLE_ACTIONS
     // entry; active() lights up while a run is live.
+    { label: 'Freestyle venue line (demo + goal)',
+      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleLine?.toggle(); },
+      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleLine?.isActive?.()) },
     { label: 'Freestyle Trickline (scored run)',
       onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.toggle(); },
       active: () => (typeof window !== 'undefined' && !!window.fpvFreestyle?.isActive?.()) },

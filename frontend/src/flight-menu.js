@@ -10,6 +10,7 @@ import { loadProfile } from './player-profile.js';
 import { campaignProgress } from './campaign.js';
 import { markTutorialSeen } from './tutorial-logic.js';
 import { classForDrone } from './spec-class.js';
+import { lineForVenue } from './freestyle-lines.js';
 
 export const VENUES = [
   { id: 'island', name: 'Island', line: 'Coast & village' },
@@ -47,7 +48,7 @@ export function flightUrl(scene, mode, craft) {
 
 export function readLaunch(params) {
   const flight = params.get('flight');
-  if (![...modes.map(([id]) => id), 'campaign'].includes(flight)) return null;
+  if (![...modes.map(([id]) => id), 'line', 'campaign'].includes(flight)) return null;
   return { mode: flight, name: params.get('craft') };
 }
 
@@ -106,6 +107,9 @@ export function openFlightMenu(first = false) {
                 <span><strong>${title}</strong><small>${caption}</small></span>
                 ${icon('arrow')}
               </button>`).join('')}
+            <button type="button" id="lc-line" class="fm-campaign" data-mode="line">
+              ${icon('freestyle')} Venue line <small id="fm-line-name"></small>${icon('next')}
+            </button>
             <button type="button" id="lc-campaign" class="fm-campaign" data-mode="campaign">
               ${icon('campaign')} Azores Circuit <small>${completed} / ${stages.length} stages</small>${icon('next')}
             </button>
@@ -159,6 +163,7 @@ export function openFlightMenu(first = false) {
     selected = id;
     error.textContent = '';
     get('.fm-landscape').style.backgroundImage = `url('/venues/${id}.webp')`;
+    get('#fm-line-name').textContent = lineForVenue(id).short;
     for (const button of root.querySelectorAll('[data-site]')) {
       button.setAttribute('aria-pressed', String(id === button.dataset.site));
     }

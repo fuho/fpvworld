@@ -115,6 +115,9 @@ import { createPlayer } from './replay-player.js';
 import { initReplayPanel, updateReplayPanel } from './replay-panel.js';
 import { initSignalVfx, updateSignalVfx } from './signal-vfx.js';
 import { createFreestyleMode } from './freestyle-mode.js';
+import { lineForVenue, FreestyleLineSession, LinePlayback } from './freestyle-lines.js';
+import { FreestyleLineView } from './freestyle-line-view.js';
+import './freestyle-line.css';
 import {
   createFreestyleFlowDetector,
   minDistanceToColliders,
@@ -216,6 +219,11 @@ let stagingAltitude = null; // absolute height of the current start, including h
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
 let practice = null;
 let practiceView = null;
+let freestyleLine = null;
+let freestyleLineView = null;
+let linePlayback = null;
+let linePrevCamera = null;
+let lineGhostStarted = false;
 let homeCourse;
 let raceWorld = null;
 let restoreHomeWorld;
@@ -764,6 +772,7 @@ async function main() {
     onStart() {
       freestyleFlow?.reset();
       stopTraining();
+      stopFreestyleLine();
       if (raceStart) _endRaceStart();
       race.reset();
       hideRaceGuidance();
@@ -942,6 +951,7 @@ async function main() {
     hideRaceGuidance();
   }
   _actionCtx.startSector = (plan, index) => {
+    stopFreestyleLine();
     race.reset();
     race.markPractice('Sector');
     setActiveRaceStart(null);
@@ -956,6 +966,118 @@ async function main() {
     placeSector();
   };
 
+  function stopLinePlayback(restoreCamera = true) {
+    if (!linePlayback) return;
+    linePlayback = null;
+    if (restoreCamera && linePrevCamera) {
+      renderer.setCameraMode(linePrevCamera);
+      linePrevCamera = null;
+    }
+    freestyleLineView?.hidePlayback();
+  }
+
+  function startLinePlayback(kind) {
+    if (!freestyleLine) return;
+    const samples = kind === 'best' ? freestyleLine.best?.samples : freestyleLine.line.demo;
+    if (!samples?.length) return;
+    ghost.stopRace();
+    setKeyboardLaunchTarget(null);
+    if (!linePrevCamera) linePrevCamera = renderer.getCameraMode();
+    renderer.setCameraMode('spv');
+    const title = kind === 'best'
+      ? `${freestyleLine.line.title} (${freestyleLine.best.score} pts)`
+      : freestyleLine.line.title;
+    linePlayback = new LinePlayback(samples, kind, title);
+    freestyleLineView.showPlayback(kind, title, 'Chase');
+    renderer.hideWaypointMarkers();
+  }
+
+  function placeFreestyleLine() {
+    if (!freestyleLine) return;
+    stopLinePlayback(true);
+    freestyleLineView.reset();
+    ghost.stopRace();
+    lineGhostStarted = false;
+    loopState.paused = raceFinished = false;
+    const pose = freestyleLine.line.start;
+    resetAtLaunch();
+    if (!getActiveGamepad()) setKeyboardLaunchTarget(freestyleLine.launchThrottle);
+    const id = getActiveDroneId();
+    sim.set_drone_position(id, pose.x, pose.y, pose.z);
+    sim.set_drone_yaw(id, pose.yaw_rad);
+    courseViz.setVisible(false);
+    hideRaceGuidance();
+    closeWindow('race-hud');
+    const [fx, fy, fz] = freestyleLine.line.feature.center;
+    renderer.showWaypointMarkers([{ x: fx, y: fy, z: fz }], 0, Math.min(1.8, freestyleLine.line.feature.radius * 0.35));
+    freestyleLineView.update(freestyleLine, loopState.flightMs, false, _actionCtx.throttle, !!getActiveGamepad());
+  }
+
+  function stageFreestyleLine() {
+    if (!freestyleLine) return;
+    freestyleLine.stage();
+    placeFreestyleLine();
+  }
+
+  function stopFreestyleLine() {
+    if (!freestyleLine) return;
+    stopLinePlayback(true);
+    setKeyboardLaunchTarget(null);
+    freestyleLineView?.destroy();
+    freestyleLine = freestyleLineView = null;
+    lineGhostStarted = false;
+    ghost.stopRace();
+    renderer.hideWaypointMarkers();
+  }
+
+  function startFreestyleLine({ showDemo = true } = {}) {
+    stopSectorPractice();
+    stopTraining();
+    stopFreestyleLine();
+    if (freestyle.isActive()) freestyle.stop();
+    if (raceStart) _endRaceStart();
+    race.reset();
+    const line = lineForVenue(sceneId);
+    const launchThrottle = airStartThrottle(sim.constructor, getDroneConfig(getActiveDroneId()));
+    freestyleLine = new FreestyleLineSession(line, launchThrottle, {
+      ...freestyleWorld,
+      getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
+    });
+    freestyleLineView = new FreestyleLineView(line, {
+      retry: () => stageFreestyleLine(),
+      demo: () => startLinePlayback('demo'),
+      replayBest: () => startLinePlayback('best'),
+      fly: () => stageFreestyleLine(),
+      restartPlayback: () => linePlayback?.restart(),
+      toggleCamera: () => {
+        const next = renderer.getCameraMode() === 'fpv' ? 'spv' : 'fpv';
+        renderer.setCameraMode(next);
+        freestyleLineView?.updatePlayback(linePlayback?.step(0), next === 'fpv' ? 'FPV' : 'Chase');
+      },
+      trickline: () => {
+        stopFreestyleLine();
+        resetAtLaunch();
+        freestyle.start();
+      },
+      leave: () => {
+        stopFreestyleLine();
+        resetAtLaunch();
+      },
+    });
+    placeFreestyleLine();
+    if (showDemo) startLinePlayback('demo');
+  }
+
+  window.fpvFreestyleLine = {
+    start: startFreestyleLine,
+    stop: stopFreestyleLine,
+    toggle: () => (freestyleLine ? stopFreestyleLine() : startFreestyleLine()),
+    isActive: () => !!freestyleLine,
+    watchDemo: () => freestyleLine && startLinePlayback('demo'),
+    replayBest: () => freestyleLine?.best && startLinePlayback('best'),
+    getSession: () => freestyleLine,
+  };
+
   let guideWasVisible = false;
   let lessonCamera = null;
   configureTraining({
@@ -965,6 +1087,7 @@ async function main() {
       showCampaignScreen();
     },
     prepare(stage, useGuide, campaignId) {
+      stopFreestyleLine();
       if (raceStart) _endRaceStart();
       if (freestyle.isActive()) freestyle.stop();
       guideWasVisible = courseViz.visible;
@@ -997,6 +1120,7 @@ async function main() {
     },
   });
   _actionCtx.reset = () => {
+    if (freestyleLine) return stageFreestyleLine();
     if (practice) return stageSector();
     if (getActiveTrainingSession()) retryTraining();
     else if (raceStart) window.fpvQuickRestartRace();
@@ -1008,6 +1132,7 @@ async function main() {
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
   function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null, samples = null) {
+    stopFreestyleLine();
     stopSectorPractice();
     stopTraining();
     if (freestyle.isActive()) freestyle.stop();
@@ -1236,6 +1361,7 @@ async function main() {
 
   function launchFlight(mode, id, stageId = null, selection = null) {
     stopTraining();
+    stopFreestyleLine();
     if (freestyle.isActive()) freestyle.stop();
     if (raceStart) _endRaceStart();
     if (id !== getActiveDroneId()) selectDrone(id);
@@ -1247,12 +1373,14 @@ async function main() {
       else window.fpvOpenCoursePicker();
     }
     if (mode === 'freestyle') freestyle.start();
+    if (mode === 'line') startFreestyleLine({ showDemo: true });
     if (mode === 'campaign' && !startCampaignStage(stageId)) showCampaignScreen();
   }
 
   configureFlightMenu({
     snapshot() {
       const session = getActiveTrainingSession()?.stage.title ||
+        (freestyleLine && `Line · ${freestyleLine.line.title}`) ||
         (practice && 'Practice · G' + (practice.index + 1) + ' → G' + (practice.index + 2)) ||
         (raceStart && raceCourseName) ||
         (freestyle.isActive() ? 'Freestyle' : 'Free flight');
@@ -1278,6 +1406,10 @@ async function main() {
         document.querySelector('.menu-dropdown.open, #campaign-screen-panel, #player-profile-panel')) return;
     event.preventDefault();
     event.stopPropagation();
+    if (linePlayback) {
+      stageFreestyleLine();
+      return;
+    }
     openFlightMenu();
   };
   document.addEventListener('keydown', onEscape, true);
@@ -1406,11 +1538,15 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   const simStart = performance.now();
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
-  const frozen = loopState.paused || raceFinished || !!getActiveTrainingSession()?.isDone || flightDialogOpen();
-  // Hold a mid-air sector start without dropping the drone or charging
-  // flight time. W/S must still work while the pilot sets launch throttle.
+  const frozen = loopState.paused || raceFinished || !!getActiveTrainingSession()?.isDone ||
+    !!linePlayback || !!freestyleLine?.result || flightDialogOpen();
+  // Hold a mid-air sector or freestyle-line start without dropping the drone or
+  // charging flight time. W/S must still work while the pilot sets launch throttle.
   setKeyboardPaused(frozen);
-  const holding = !frozen && practice?.hold(isArmed(), _actionCtx.throttle);
+  const holding = !frozen && (
+    practice?.hold(isArmed(), _actionCtx.throttle) ||
+    freestyleLine?.hold(isArmed(), _actionCtx.throttle)
+  );
   renderer.setPaused(frozen || !!holding);
   setMotorAudioPaused(frozen);
   setWindAudioPaused(frozen);
@@ -1510,6 +1646,27 @@ function stopSectorPractice() {
   practice = practiceView = null;
   ghost.stopRace();
   hideRaceGuidance();
+}
+
+function tickFreestyleLine(state, frameDt, now, stepped) {
+  if (!state || !freestyleLine || freestyleLine.result || linePlayback) return;
+  if (freestyleLine.started && !lineGhostStarted) {
+    lineGhostStarted = true;
+    const guide = freestyleLine.best?.samples ?? freestyleLine.line.demo;
+    if (guide?.length >= 2) ghost.startRace(guide, now, now);
+  }
+  const events = stepped ? freestyleLine.update(state, frameDt, now) : [];
+  for (const ev of events) freestyleLineView.flashTrick(ev, now);
+  if (freestyleLine.featureHit) {
+    renderer.hideWaypointMarkers();
+  }
+  if (freestyleLine.result) {
+    ghost.stopRace();
+    renderer.hideWaypointMarkers();
+    freestyleLineView.finish(freestyleLine);
+    return;
+  }
+  freestyleLineView.update(freestyleLine, now, state.armed, _actionCtx.throttle, !!getActiveGamepad());
 }
 
 function tickSectorPractice(state, now, stepped) {
@@ -1624,7 +1781,7 @@ function _tickRace(activeState, activeConfig, now) {
   // session: the world gates double as an always-on time-trial track, so without
   // this guard a gate-pass drill would silently drive lap scoring in the
   // background (spurious "lap complete" banners + world-track PB saves mid-drill).
-  if (!race || !activeState || raceFinished || getActiveTrainingSession() || freestyle?.isActive()) return;
+  if (!race || !activeState || raceFinished || getActiveTrainingSession() || freestyle?.isActive() || freestyleLine) return;
 
   const droneName = activeConfig?.name || 'drone';
   raceDroneName = droneName;
@@ -2083,7 +2240,7 @@ function runFrame(wallMs) {
   if (!getActiveTrainingSession()) {
     _drillRace = null;
     renderer.hideHoverTarget();
-    renderer.hideWaypointMarkers();
+    if (!freestyleLine) renderer.hideWaypointMarkers();
     renderer.hideSpeedBurstIndicator();
   }
 
@@ -2203,7 +2360,7 @@ function runFrame(wallMs) {
     // the ground. The seenIds set in tips.js ensures each coachmark only shows
     // once across the full session even if _firstFlightTriggered were reset.
     if (
-      !_firstFlightTriggered && !raceStart && !getActiveTrainingSession() && !freestyle?.isActive() &&
+      !_firstFlightTriggered && !raceStart && !getActiveTrainingSession() && !freestyle?.isActive() && !freestyleLine &&
       activeState.armed &&
       activeState.position &&
       activeState.position.z - sim.sample_height(activeState.position.x, activeState.position.y) > 0.5
@@ -2227,6 +2384,27 @@ function runFrame(wallMs) {
     replayPlayer.update(wallMs, replayDt);
   }
 
+  if (linePlayback && activeConfig) {
+    const frame = linePlayback.step(replayDt);
+    if (frame?.pose) {
+      const motorCount = activeConfig.motors?.length || 4;
+      const synthState = {
+        ...activeState,
+        position: frame.pose.position,
+        orientation: frame.pose.orientation,
+        linear_velocity: frame.velocity,
+        angular_velocity: { x: 0, y: 0, z: 0 },
+        motors: Array.from({ length: motorCount }, () => ({ current_rpm: 18000, target_rpm: 18000 })),
+        armed: true,
+        crashed: false,
+      };
+      renderer.updateDrone(activeDroneId, synthState, activeConfig);
+      activeState = synthState;
+      const camLabel = renderer.getCameraMode() === 'fpv' ? 'FPV' : 'Chase';
+      freestyleLineView?.updatePlayback(frame, camLabel);
+    }
+  }
+
   // Freestyle Trickline: tick the trick scorer + callouts when a run is live.
   if (stepsThisFrame && freestyle && activeState) freestyle.update(activeState, frameDt, now);
 
@@ -2236,7 +2414,7 @@ function runFrame(wallMs) {
       enabled: isFreestyleFlowEnabled(),
       raceActive: !!(raceStart || race?.running),
       trainingActive: !!getActiveTrainingSession(),
-      tricklineActive: !!freestyle?.isActive?.(),
+      tricklineActive: !!freestyle?.isActive?.() || !!freestyleLine,
     });
     if (showFlow) {
       if (stepsThisFrame) freestyleFlow.update(activeState, frameDt, now);
@@ -2246,8 +2424,9 @@ function runFrame(wallMs) {
     }
   }
 
-  // 3. Race: lap timing, countdown, leaderboard, finish-screen.
-  if (practice) tickSectorPractice(activeState, now, stepsThisFrame);
+  // 3. Race / Freestyle Line / Sector Practice.
+  if (freestyleLine) tickFreestyleLine(activeState, frameDt, now, stepsThisFrame);
+  else if (practice) tickSectorPractice(activeState, now, stepsThisFrame);
   else if (stepsThisFrame) _tickRace(activeState, activeConfig, now);
 
   // 4. Training: drill eval, HUD, 3-D markers.
