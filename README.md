@@ -26,12 +26,19 @@ Rust/WASM and Three.js.
   orientation-dependent drag
 - Predicted-trajectory ribbon (Y): forward-sims the engine under held
   sticks — attitude band, chevrons, impact marks
-- Eleven drones as JSON configs (`frontend/drones/*.json`) — whoops to a
-  7.5" long-range — fitted from factory thrust tables where published;
-  nine spawn at startup on keys 1–9 (max nine live at once — swap the
-  rest in via the drone manager), and every parameter is live-editable
-  (tuning panel + configurator with auto-apply, per-field reset to spawn
-  config, JSON import/export)
+- Eleven presets in `frontend/drones/*.json`, fitted from factory thrust
+  tables where available. Edit them live in Tuning and the Configurator,
+  reset individual fields, or import and export JSON.
+- Nine quads load on keys **1–9**. In **Fly**, click the quad name or use
+  the arrows to preview any preset and its slot. ★ Circuit marks earned
+  rewards. Launching a new quad fills a free slot first, then reuses the
+  highest inactive, untouched stock slot. Fly keeps tuned quads, Builder
+  designs and Drone Manager additions. If all slots are protected, free
+  one in **Tools → Drone manager**.
+- Change sites in Fly to bring the roster, tuning edits and original reset
+  values along in the same tab. This uses session storage once per move.
+  A normal refresh starts from the defaults. Export your config as JSON
+  in the Configurator to keep it for another session.
 - Tune profiles: save named PID+rates snapshots per drone and swap
   between them in flight (J to cycle, a TX switch, or the tuning panel);
   persisted per drone and bundled into the config JSON export

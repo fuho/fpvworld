@@ -7,7 +7,7 @@ import {
 import { STICK_ROLES, findControl } from './radio-calibration.js';
 import { keyLabel } from './keyboard-bindings.js';
 import { loadProfile } from './player-profile.js';
-import { getCampaignStatus } from './campaign.js';
+import { campaignProgress } from './campaign.js';
 import { markTutorialSeen } from './tutorial-logic.js';
 import { classForDrone } from './spec-class.js';
 
@@ -75,7 +75,8 @@ export function openFlightMenu(first = false) {
   const { venue, drones, activeId, session } = host.snapshot();
   let selected = venue;
   let index = Math.max(0, drones.findIndex(item => item.id === activeId));
-  const stages = getCampaignStatus(loadProfile());
+  const stages = campaignProgress(loadProfile());
+  const earned = new Set(stages.filter(s => s.droneUnlocked).map(s => s.droneReward));
   const completed = stages.filter(s => s.status === 'completed').length;
   const root = document.createElement('div');
   root.id = 'landing-card-overlay';
@@ -120,15 +121,20 @@ export function openFlightMenu(first = false) {
           <button type="button" id="fm-calibrate" hidden>Calibrate radio ${icon('arrow')}</button>
         </section>
         <section class="fm-craft" aria-label="Quad selection">
+          <span id="fm-slot" aria-live="polite"></span>
           <canvas id="fm-preview" tabindex="0" role="img" aria-label="3D preview. Drag or use arrow keys to rotate."></canvas>
           <div class="fm-craft-controls">
             <button type="button" id="fm-prev" aria-label="Previous quad">${icon('back')}</button>
             <div class="fm-craft-spec" aria-live="polite">
-              <strong id="fm-craft-name"></strong>
+              <label class="fm-model">
+                <strong id="fm-craft-name"></strong>
+                <select id="fm-choose" aria-label="Choose quad"></select>
+              </label>
               <span id="fm-craft-data"></span>
             </div>
             <button type="button" id="fm-next" aria-label="Next quad">${icon('next')}</button>
           </div>
+          <div id="fm-error" role="alert"></div>
         </section>
       </div>
       <section class="fm-sites" aria-label="Flying sites">
@@ -148,8 +154,10 @@ export function openFlightMenu(first = false) {
   get('#fm-session').textContent = first ? 'Flight mode' : `Paused  /  ${session}`;
   get('.fm-brand').focus({ preventScroll: true });
 
+  const error = get('#fm-error');
   function selectSite(id) {
     selected = id;
+    error.textContent = '';
     get('.fm-landscape').style.backgroundImage = `url('/venues/${id}.webp')`;
     for (const button of root.querySelectorAll('[data-site]')) {
       button.setAttribute('aria-pressed', String(id === button.dataset.site));
@@ -160,9 +168,22 @@ export function openFlightMenu(first = false) {
   }
   selectSite(venue);
 
+  const choose = get('#fm-choose');
+  const launchButtons = root.querySelectorAll('[data-mode]');
+  for (const [i, { id, slot, config, key }] of drones.entries()) {
+    const label = typeof id === 'number' ? 'Slot ' + slot : 'Library';
+    choose.add(new Option(`${label} · ${config.name}${earned.has(key) ? ' ★ Circuit' : ''}`, String(i)));
+  }
+  choose.onchange = () => pickCraft(choose.selectedIndex - index);
   function pickCraft(delta) {
     index = (index + delta + drones.length) % drones.length;
-    const { config } = drones[index];
+    const { config, id, key, slot } = drones[index];
+    choose.selectedIndex = index;
+    error.textContent = '';
+    for (const button of launchButtons) button.disabled = slot === null;
+    const slotLabel = typeof id === 'number' ? 'Slot ' + slot :
+      slot === null ? 'Free a slot in Drone Manager' : 'Library → slot ' + slot;
+    get('#fm-slot').textContent = earned.has(key) ? '★ Circuit  ·  ' + slotLabel : slotLabel;
     const cells = config.battery.cell_count;
     const mass = Math.round(config.total_mass_g);
     get('#fm-craft-name').textContent = config.name;
@@ -272,16 +293,12 @@ export function openFlightMenu(first = false) {
 
   function dismiss() { closeFlightMenu(); }
   function launch(mode) {
-    const craft = drones[index];
-    dismiss();
     const site = mode === 'campaign' ? 'island' : selected;
-    if (site !== venue) {
-      window.location.assign(flightUrl(site, mode, craft.config.name));
-      return;
-    }
-    host.launch(mode, craft.id);
+    const message = host.launch(mode, drones[index], site);
+    if (message) error.textContent = message;
+    else dismiss();
   }
-  for (const button of root.querySelectorAll('[data-mode]')) {
+  for (const button of launchButtons) {
     button.onclick = () => launch(button.dataset.mode);
   }
   if (!first) get('#lc-resume').onclick = () => {

@@ -13,7 +13,8 @@ import { playRaceTone, followMotorMix, isMotorAudioEnabled, updateMotorAudio, se
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
-  addDroneFromLibrary, addDroneFromJson, spawnX, spawnZ, sortedDroneIds, selectDrone,
+  flightChoices, prepareFlightDrone, saveFlightRoster, takeFlightRoster,
+  addDroneFromLibrary, addDroneFromJson, spawnX, spawnZ, selectDrone,
 } from './drone-state.js';
 import { listJsonDrones } from './drone-library.js';
 import { handleActions } from './flight-actions.js';
@@ -399,6 +400,8 @@ async function main() {
   renderer = new Renderer(canvas);
   const query = new URLSearchParams(window.location.search);
   const sceneId = sceneFromQuery(query);
+  const direct = query.has('courses') || query.has('customCourse') || query.has('builder_test');
+  const launch = !direct && readLaunch(query);
   let alderCourse = null;
   if (sceneId === 'alder') {
     const [{ alderValley }, { buildRaceCourse }] = await Promise.all([
@@ -643,28 +646,25 @@ async function main() {
     }
   }
 
-  // Every drone is a frontend/drones/*.json config; the library spawns into
-  // the number-row slots in order until MAX_DRONES (9) is reached (any extras
-  // are added on demand via the drone manager). The classic trio keeps slots
-  // 1-3 (muscle memory), the rest follow alphabetically.
-  const classics = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
-  const spawnOrder = [
-    ...classics.filter((k) => listJsonDrones().includes(k)),
-    ...listJsonDrones().filter((k) => !classics.includes(k)),
-  ];
-  for (const key of spawnOrder) {
-    addDroneFromLibrary(key);
+  const transferred = launch ? takeFlightRoster(query.get('roster')) : null;
+  if (transferred === null) {
+    // Keep the familiar first three slots. Other library presets can be
+    // selected in Fly, even when all nine number keys have assignments.
+    const classics = ['micro_whoop', 'cinelog35', 'mini_freestyle'];
+    const order = [...classics, ...listJsonDrones().filter(k => !classics.includes(k))];
+    for (const key of order) addDroneFromLibrary(key, { stock: true });
   }
 
   setControllerId(sim.add_controller());
-  sim.bind_controller(getControllerId(), 0);
-  // On Alder Valley, stage drone 0 on the flat approach facing Gate 1 instead of
+  const firstDrone = getActiveDroneId();
+  sim.bind_controller(getControllerId(), firstDrone);
+  // On Alder Valley, stage the first quad on the flat approach facing Gate 1 instead of
   // the ungraded origin pad.
   if (sceneId === 'alder' && gates?.[0]) {
     const pose = terrainStagePose(gates[0], sim, terrain);
     if (pose) {
-      sim.set_drone_position(0, pose.x, pose.y, pose.z);
-      sim.set_drone_yaw(0, pose.yaw_rad);
+      sim.set_drone_position(firstDrone, pose.x, pose.y, pose.z);
+      sim.set_drone_yaw(firstDrone, pose.yaw_rad);
     }
   }
 
@@ -1128,10 +1128,20 @@ async function main() {
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
 
+  function changeSite(site, mode, craft, stageId = null) {
+    const token = saveFlightRoster(craft.id);
+    if (token === null) return 'Cannot move your quads. Enable session storage or fly at this site.';
+    const url = new URL(flightUrl(site, mode, craft.config.name), location.href);
+    if (token) url.searchParams.set('roster', token);
+    if (stageId) url.searchParams.set('stage', stageId);
+    location.assign(url);
+  }
+
   configureCampaign((stage, target) => {
     if (sceneId !== 'island') {
-      const craft = getDroneConfig(getActiveDroneId()).name;
-      location.assign(flightUrl('island', 'campaign', craft) + '&stage=' + encodeURIComponent(stage.id));
+      const id = getActiveDroneId();
+      const error = changeSite('island', 'campaign', { id, config: getDroneConfig(id) }, stage.id);
+      if (error) flashBanner('roster', error, 4500);
       return;
     }
     loopState.paused = false;
@@ -1164,10 +1174,15 @@ async function main() {
         (freestyle.isActive() ? 'Freestyle' : 'Free flight');
       return {
         session, venue: sceneId, activeId: getActiveDroneId(),
-        drones: sortedDroneIds().map(id => ({ id, config: getDroneConfig(id) })),
+        drones: flightChoices(),
       };
     },
-    launch: launchFlight,
+    launch(mode, craft, site) {
+      if (site !== sceneId) return changeSite(site, mode, craft);
+      const id = prepareFlightDrone(craft.id);
+      if (id === null) return 'No spare slot. Remove a quad in Drone Manager.';
+      launchFlight(mode, id);
+    },
     resume() { loopState.paused = false; },
   });
   // Escape on an otherwise clear flight view opens a reversible pause menu.
@@ -1184,14 +1199,14 @@ async function main() {
   document.addEventListener('keydown', onEscape, true);
   if (import.meta.hot) import.meta.hot.dispose(() => document.removeEventListener('keydown', onEscape, true));
 
-  const direct = query.has('courses') || query.has('customCourse') || query.has('builder_test');
-  const launch = !direct && readLaunch(query);
   if (launch) {
-    const id = sortedDroneIds().find(id => getDroneConfig(id)?.name === launch.name);
+    const choice = flightChoices().find(c => c.config.name === launch.name);
+    const id = transferred ?? prepareFlightDrone(choice?.id);
     launchFlight(launch.mode, id ?? getActiveDroneId(), query.get('stage'));
     const url = new URL(location.href);
     url.searchParams.delete('flight');
     url.searchParams.delete('craft');
+    url.searchParams.delete('roster');
     if (launch.mode === 'campaign') url.searchParams.delete('stage');
     history.replaceState(null, '', url);
   } else {

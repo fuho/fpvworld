@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign };
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign, fleet };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -26,6 +26,10 @@ try {
     for (const name of selected) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       page.setDefaultTimeout(7500);
+      // Keep local USB devices out of keyboard runs. Radio groups supply their own gamepads.
+      if (name !== 'radio' && name !== 'calibration') {
+        await page.addInitScript(() => localStorage.setItem('fpv_input_device', 'keyboard'));
+      }
       const failures = [];
       page.on('pageerror', err => failures.push(err.message));
       page.on('console', msg => { if (msg.type() === 'error') failures.push(msg.text()); });
@@ -836,4 +840,111 @@ async function campaign(page, go) {
   }
   await press(page, 'Escape');
   await page.locator('#campaign-screen-panel').waitFor({ state: 'detached' });
+}
+
+async function fleet(page, go) {
+  await go();
+  const options = page.locator('#fm-choose option');
+  const pick = async pattern => {
+    const n = (await options.allTextContents()).findIndex(name => pattern.test(name));
+    assert.ok(n >= 0, 'quad available in Fly');
+    await page.locator('#fm-choose').selectOption({ index: n });
+    await frames(page);
+  };
+  const config = () => page.evaluate(() => window.fpvActiveDrone());
+  const slot = id => page.evaluate(id => window.fpvSim.get_drone_config(id), id);
+  const loaded = () => page.evaluate(() => window.fpvSim.drone_count());
+  const mass = page.locator('#cfg-total_mass_g');
+  const edit = async () => {
+    if (await mass.isVisible()) return;
+    await page.getByText('Tools', { exact: true }).click();
+    await page.locator('.mi-label').filter({ hasText: /^Configurator$/ }).click();
+    await mass.waitFor();
+  };
+  assert.equal(await options.count(), 11);
+  assert.equal(await loaded(), 9);
+  assert.ok((await options.allTextContents()).every(text => !text.includes('★')));
+  const original = await slot(8);
+  await pick(/Nazgul5 V3/);
+  assert.match(await page.locator('#fm-slot').innerText(), /slot 9/i);
+  assert.deepEqual(await slot(8), original, 'preview leaves the aircraft intact');
+  await shot(page, 'fly-nazgul');
+  await page.locator('#lc-free').click();
+  assert.equal(await loaded(), 9);
+  assert.equal((await config()).name, 'iFlight Nazgul5 V3');
+  assert.equal((await state(page, 8)).armed, false);
+  await edit();
+  const factory = (await config()).total_mass_g;
+  await mass.fill('695');
+  await mass.press('Tab');
+  await frames(page);
+  assert.equal((await config()).total_mass_g, 695);
+  await page.evaluate(() => localStorage.setItem('fpvsim_campaign_v1', JSON.stringify({
+    unlockedDrones: ['toothpick_3in'],
+  })));
+  await page.locator('#menu-fly').click();
+  assert.equal((await options.allTextContents()).filter(name => name.includes('Nazgul5 V3')).length, 2);
+  await pick(/Toothpick.*★ Circuit/);
+  assert.match(await page.locator('#fm-slot').innerText(), /★ Circuit.*slot 8/i);
+  await page.locator('[data-site=canyon]').click();
+  const before = await slot(7);
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key !== 'fpvsim_site_transfer_v1') return setItem.call(this, key, value);
+      Storage.prototype.setItem = setItem;
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    };
+  });
+  await page.locator('#lc-free').click();
+  assert.match(await page.locator('#fm-error').innerText(), /storage/);
+  assert.deepEqual(await slot(7), before, 'failed transfer leaves original slot intact');
+  assert.equal((await config()).total_mass_g, 695);
+  await shot(page, 'fly-transfer-error');
+  await page.locator('#lc-free').click();
+  await page.waitForURL(/scene=canyon/);
+  await page.waitForFunction(() => window.fpvActiveDrone?.() && document.querySelector('#loading')?.style.display === 'none');
+  assert.match((await config()).name, /Toothpick/);
+  assert.equal((await slot(8)).total_mass_g, 695, 'edits on inactive slot travel');
+  assert.equal(await loaded(), 9);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('fpvsim_site_transfer_v1')), null);
+  assert.equal(new URL(page.url()).searchParams.has('roster'), false);
+  await press(page, 'Escape');
+  assert.match(await page.locator('#fm-slot').innerText(), /★ Circuit.*Slot 8/);
+  await pick(/Helion/);
+  assert.match(await page.locator('#fm-slot').innerText(), /slot 7/i, 'tuned and active quads protected');
+  await page.locator('#lc-free').click();
+  await press(page, '9');
+  assert.equal((await config()).total_mass_g, 695);
+  await edit();
+  await page.locator('.config-row-reset[data-field="cfg-total_mass_g"]').click();
+  assert.equal((await config()).total_mass_g, factory, 'factory baseline travelled separately');
+  await go('?scene=alder&flight=free&craft=' + encodeURIComponent('iFlight Nazgul5 V3'));
+  assert.equal((await config()).name, 'iFlight Nazgul5 V3', 'direct link resolves presets outside initial nine');
+
+  // Give a Builder quad the same name as a preset, then fill every other
+  // slot via the Manager. No library launch should displace this roster.
+  await page.evaluate(() => sessionStorage.setItem('builder_test_drone',
+    JSON.stringify({ ...window.fpvActiveDrone(), total_mass_g: 700 })));
+  await go('?builder_test=1');
+  await page.getByText('Tools', { exact: true }).click();
+  await page.locator('.mi-label').filter({ hasText: /^Drone manager$/ }).click();
+  for (let id = 1; id < 9; id++) {
+    await page.locator(`.drone-remove[data-drone-id="${id}"]`).click();
+    await page.locator('.drone-add[data-key="air65"]').click();
+  }
+  await page.locator('#menu-fly').click();
+  await pick(/Library.*Nazgul5 V3/);
+  assert.match(await page.locator('#fm-slot').innerText(), /Free a slot/);
+  assert.ok(await page.locator('#lc-free').isDisabled());
+  assert.equal(await loaded(), 9);
+  await pick(/Slot 1 .*Nazgul5 V3/);
+  await page.locator('[data-site=bando]').click();
+  await page.locator('#lc-free').click();
+  await page.waitForURL(/scene=bando/);
+  await page.waitForFunction(() => window.fpvActiveDrone?.() && document.querySelector('#loading')?.style.display === 'none');
+  assert.equal((await config()).total_mass_g, 700, 'selected Builder copy survives a duplicate name');
+  await page.locator('#menu-fly').click();
+  await pick(/Library.*Nazgul5 V3/);
+  assert.ok(await page.locator('#lc-free').isDisabled(), 'Manager slots remain protected at the new venue');
 }

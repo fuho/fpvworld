@@ -14,7 +14,7 @@ import { refreshTuningPanel } from './tuning-panel.js';
 import { refreshConfiguratorPanel } from './configurator-panel.js';
 import { refreshDroneManagerPanel, MAX_DRONES } from './drone-manager-panel.js';
 import { resetTelemetryChart } from './telemetry-chart.js';
-import { getJsonDrone } from './drone-library.js';
+import { getJsonDrone, listJsonDrones } from './drone-library.js';
 import { getDramaticRatesOverride } from './feel-overrides.js';
 
 let sim = null;
@@ -27,6 +27,9 @@ const droneConfigs = new Map();
 // The config each drone spawned with, frozen at registration: the "factory"
 // state the configurator's per-row R and Reset All buttons return to.
 const baselineConfigs = new Map();
+// Track unmodified presets by library key, never by display name. Manager
+// additions retain their identity but only automatic stock can be recycled.
+const presets = new Map();
 // Set true after a crash so the UI flash fires once per crash, reset on
 // (re)selection. Tracked here because selectDrone re-arms it.
 let wasCrashed = false;
@@ -36,6 +39,14 @@ let sortedIdsCache = null;
 let onSelect = null;
 
 export function initDroneState(simInstance, rendererInstance, afterSelect = null) {
+  if (sim !== simInstance) {
+    droneConfigs.clear();
+    baselineConfigs.clear();
+    presets.clear();
+    activeDroneId = 0;
+    padTop = null;
+    invalidateSortedIds();
+  }
   onSelect = afterSelect;
   sim = simInstance;
   renderer = rendererInstance;
@@ -104,6 +115,7 @@ export function applyActiveConfig(cfg) {
     }
   }
   sim.set_drone_config(activeDroneId, JSON.stringify(cfg));
+  presets.delete(activeDroneId);
   const fresh = sim.get_drone_config(activeDroneId);
   droneConfigs.set(activeDroneId, fresh);
   renderer.removeDrone(activeDroneId);
@@ -132,6 +144,7 @@ export function selectDrone(droneId) {
 function registerNewDrone(droneId) {
   invalidateSortedIds(); // list_drones() membership changed
   const config = sim.get_drone_config(droneId);
+  if (!droneConfigs.size) activeDroneId = droneId;
   droneConfigs.set(droneId, config);
   baselineConfigs.set(droneId, structuredClone(config));
   renderer.addDrone(droneId, config);
@@ -143,12 +156,14 @@ function registerNewDrone(droneId) {
 // Add a drone (disarmed) from a bundled frontend/drones/*.json config
 // (drone-library); returns its id, or null when the number row is full.
 // Every drone — including the former wasm presets — spawns this way now.
-export function addDroneFromLibrary(key) {
+export function addDroneFromLibrary(key, { stock = false } = {}) {
   if (sim.drone_count() >= MAX_DRONES) return null;
   const config = getJsonDrone(key);
   if (!config) return null;
   try {
-    return registerNewDrone(sim.add_drone_from_json(JSON.stringify(config)));
+    const id = registerNewDrone(sim.add_drone_from_json(JSON.stringify(config)));
+    presets.set(id, { key, stock });
+    return id;
   } catch (e) {
     console.error(`Failed to add drone from ${key}.json:`, e);
     return null;
@@ -180,13 +195,108 @@ export function removeDroneById(droneId) {
     armed = false;
     selectDrone(ids.find((id) => id !== droneId)); // first remaining drone
   }
+  unregisterDrone(droneId);
+  refreshDroneManagerPanel();
+  return true;
+}
+
+function unregisterDrone(droneId) {
   sim.remove_drone(droneId);
   invalidateSortedIds(); // list_drones() membership changed
   renderer.removeDrone(droneId);
   droneConfigs.delete(droneId);
   baselineConfigs.delete(droneId);
-  refreshDroneManagerPanel();
-  return true;
+  presets.delete(droneId);
+}
+
+// Previewing a preset never spawns a body or alters a key assignment. Use
+// numeric ids for existing slots and stable library keys for other choices.
+export function flightChoices() {
+  const ids = sortedDroneIds();
+  const choices = ids.map((id, i) => ({
+    id, slot: i + 1, config: getDroneConfig(id), key: presets.get(id)?.key,
+  }));
+  const index = ids.length < MAX_DRONES ? ids.length :
+    ids.findLastIndex(id => id !== activeDroneId && presets.get(id)?.stock);
+  const slot = index < 0 ? null : index + 1;
+  for (const key of listJsonDrones()) {
+    if (!choices.some(c => c.key === key)) choices.push({ id: key, key, slot, config: getJsonDrone(key) });
+  }
+  return choices;
+}
+
+// Recheck availability at launch. Repeated requests for a library key can
+// point to a preset which has already been loaded since the menu opened.
+function resolveChoice(choice) {
+  if (typeof choice === 'number') return flightChoices().find(c => c.id === choice);
+  if (typeof choice === 'string') return flightChoices().find(c => c.key === choice);
+}
+
+export function prepareFlightDrone(choice) {
+  const craft = resolveChoice(choice);
+  if (!craft?.slot) return null;
+  if (typeof craft.id === 'number') return craft.id;
+  const { config, key, slot } = craft;
+  const id = sortedDroneIds()[slot - 1];
+  if (id === undefined) return addDroneFromLibrary(key, { stock: true });
+  // set_drone_config normally preserves the previous pilot's state for live
+  // tuning. A whole new quad gets its own fresh battery, pose and baseline.
+  sim.set_drone_config(id, JSON.stringify(config));
+  sim.reset_drone(id);
+  renderer.removeDrone(id);
+  presets.set(id, { key, stock: true });
+  return registerNewDrone(id);
+}
+
+// Carry the pilot's slot order and their edits across a site change in this
+// tab only. A normal reload still boots from factory defaults. Passing slot
+// numbers instead of ids handles sparse ids left by manager removals.
+const TRANSFER = 'fpvsim_site_transfer_v1';
+export function saveFlightRoster(choice, store) {
+  const craft = resolveChoice(choice);
+  if (!craft?.slot) return null;
+  const selected = craft.slot - 1;
+  const slots = sortedDroneIds().map(id => presets.get(id) ?? {
+    config: droneConfigs.get(id), baseline: baselineConfigs.get(id),
+  });
+  // Apply a library pick only to the destination. If storage is unavailable
+  // or navigation is cancelled, the current flight still has its entire row.
+  if (typeof craft.id === 'string') slots[selected] = { key: craft.key, stock: true };
+  const token = Math.random().toString(36).slice(2);
+  try {
+    (store ?? globalThis.sessionStorage).setItem(TRANSFER, JSON.stringify({ token, slots, selected }));
+    return token;
+  } catch {
+    // When storage is disabled the URL still identifies an unmodified preset.
+    return slots.every(item => item.stock) ? '' : null;
+  }
+}
+
+export function takeFlightRoster(token, store) {
+  if (!token) return null;
+  const restored = [];
+  try {
+    const storage = store ?? globalThis.sessionStorage;
+    const saved = JSON.parse(storage.getItem(TRANSFER));
+    if (saved?.token !== token) return null;
+    storage.removeItem(TRANSFER);
+    const { slots, selected } = saved;
+    if (!Array.isArray(slots) || !slots.length || slots.length > MAX_DRONES ||
+        !Number.isInteger(selected) || selected < 0 || selected >= slots.length ||
+        slots.some(s => s?.key ? !getJsonDrone(s.key) : !s?.config?.name || !s.baseline?.name)) return null;
+    for (const slot of slots) {
+      const id = slot.key ? addDroneFromLibrary(slot.key, { stock: slot.stock === true }) : addDroneFromJson(slot.config);
+      if (id === null) throw new Error('Invalid roster slot');
+      restored.push(id);
+      if (!slot.key) baselineConfigs.set(id, slot.baseline);
+    }
+    return restored[selected];
+  } catch {
+    // A rejected config must not shift later slots or mix a partial roster
+    // with the normal startup presets.
+    for (const id of restored) unregisterDrone(id);
+    return null;
+  }
 }
 
 // Callbacks handed to the drone manager panel. All sim/renderer/bookkeeping
