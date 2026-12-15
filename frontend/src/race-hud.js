@@ -4,6 +4,7 @@
 // ui.js / telemetry-chart.js do. All timing logic lives in race.js; this only
 // renders a snapshot and flashes a banner when a lap completes.
 
+import { keyLabel } from './keyboard-bindings.js';
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
 import { flashBanner } from './status-banner.js';
@@ -69,8 +70,8 @@ function ensureEl() {
     'position:absolute',
     'top:170px',
     'left:10px',
-    'color:#00e0ff',
-    'font:12px "Courier New", monospace',
+    'color:#d8f6fc',
+    'font:13px ui-monospace, monospace',
     'line-height:1.5',
     'text-shadow:1px 1px 2px rgba(0,0,0,0.8)',
     'pointer-events:none',
@@ -79,8 +80,8 @@ function ensureEl() {
   if (overlay) overlay.appendChild(el);
   else document.body.appendChild(el);
   registerWindow(el, {
-    id: 'race-hud', title: 'Race', startOpen: false, defaultBg: 'dim',
-    defaultPos: { left: 10, top: 230 }, defaultSize: { width: 200 },
+    id: 'race-hud', title: 'Race', startOpen: false, defaultBg: 'solid',
+    defaultPos: { left: 16, top: 106 }, defaultSize: { width: 235 },
   });
   return el;
 }
@@ -126,11 +127,18 @@ function ensureCountdownEl() {
   countdownEl.id = 'race-countdown';
   countdownEl.style.cssText = [
     'position:fixed',
-    'top:40%',
+    'bottom:clamp(72px,15vh,155px)',
     'left:50%',
-    'transform:translate(-50%,-50%)',
+    'transform:translateX(-50%)',
+    'width:max-content',
+    'max-width:calc(100vw - 56px)',
+    'padding:13px 22px',
+    'border-radius:14px',
+    'border:1px solid rgba(183,225,249,.24)',
+    'background:rgba(10,18,30,.92)',
+    'box-shadow:0 6px 26px #0004',
     'color:#ffffff',
-    'font-family:"Courier New",monospace',
+    'font-family:system-ui,sans-serif',
     'font-weight:bold',
     'text-align:center',
     'text-shadow:2px 2px 6px rgba(0,0,0,0.9)',
@@ -154,16 +162,16 @@ function ensureProgressEl() {
   progressEl.id = 'race-progress';
   progressEl.style.cssText = [
     'position:fixed',
-    'top:14px',
+    'top:72px',
     'left:50%',
     'transform:translateX(-50%)',
     'color:#ffffff',
-    'font:bold 18px "Courier New", monospace',
+    'font:650 14px system-ui, sans-serif',
     'letter-spacing:0.06em',
     'text-align:center',
     'padding:4px 14px',
     'border-radius:6px',
-    'background:rgba(0,0,0,0.45)',
+    'background:rgba(10,18,30,0.91)',
     'text-shadow:1px 1px 3px rgba(0,0,0,0.9)',
     'z-index:480',
     'pointer-events:none',
@@ -266,13 +274,14 @@ export function updateRaceHud(snap, nowMs, opts) {
   // Mode name row (shown when a mode is active).
   if (raceModeLabel) {
     hudRowMode.style.cssText = 'color:#ffffff;font-weight:bold;letter-spacing:0.08em';
-    hudRowMode.textContent = raceModeLabel.toUpperCase();
+    hudRowMode.textContent = opts?.practiceReason ? `PRACTICE · ${opts.practiceReason}` : raceModeLabel.toUpperCase();
     hudRowMode.style.display = '';
   } else {
     hudRowMode.style.display = 'none';
   }
 
   // Gate status row — show how to start if not yet running, or next gate if running.
+  hudRowGate.style.display = opts?.guidanceOn ? 'none' : '';
   if (!snap.running) {
     hudRowGate.innerHTML = `<span style="color:${COLOR_WARN}">RACE — </span><span style="color:#ffcc00">fly through gate 1 to start</span>`;
   } else {
@@ -342,9 +351,9 @@ export function updateRaceHud(snap, nowMs, opts) {
 /// are still on (3 → all red, 0 → all out, about to go green). Returns markup.
 function _ledRow(lit, green) {
   const dot = (on, color) =>
-    `<span style="display:inline-block;width:34px;height:34px;margin:0 8px;border-radius:50%;` +
+    `<span style="display:inline-block;width:15px;height:15px;margin:0 5px;border-radius:50%;` +
     `background:${on ? color : '#2a2a2a'};` +
-    `box-shadow:${on ? `0 0 16px 4px ${color}` : 'none'};` +
+    `box-shadow:${on ? `0 0 9px 2px ${color}` : 'none'};` +
     `border:2px solid rgba(255,255,255,0.25);"></span>`;
   if (green) return dot(true, '#22ff44') + dot(true, '#22ff44') + dot(true, '#22ff44');
   return [0, 1, 2].map((i) => dot(i < lit, '#ff2222')).join('');
@@ -357,7 +366,7 @@ function _ledRow(lit, green) {
 ///   'countdown' — legacy 3-2-1 digit countdown (CountdownTimer path).
 ///   'go'        — green flash + GO! (the start tone instant).
 ///   'racing'    — hidden.
-export function updateCountdownHud(phase, remaining) {
+export function updateCountdownHud(phase, remaining, courseName = '', hasGhost = false, usingRadio = false) {
   const node = ensureCountdownEl();
 
   if (phase === 'racing') {
@@ -368,24 +377,24 @@ export function updateCountdownHud(phase, remaining) {
   node.style.display = 'block';
 
   if (phase === 'staging') {
-    node.style.fontSize = '40px';
-    const leds = _ledRow(3, false);
-    node.innerHTML =
-      `<div style="margin-bottom:14px">${leds}</div>` +
-      `<div style="font-size:28px;color:#ffcc00">PRESS ARM</div>` +
-      `<div style="font-size:16px;margin-top:6px;color:#aaccff">wait for the tone — no early launch</div>`;
+    node.style.fontSize = '19px';
+    const arm = keyLabel('toggleArm');
+    const instruction = usingRadio || !arm ? 'Arm to begin' : `Press ${_escHtml(arm)} to arm`;
+    const label = _escHtml(courseName) + (hasGhost ? ' · Ghost ready' : '');
+    const markup = `<div style="font-size:13px;color:#a6c5dc;font-weight:550;margin-bottom:3px">${label}</div>` +
+      `<div style="color:#ffdc91">${instruction}</div>`;
+    if (node.innerHTML !== markup) node.innerHTML = markup;
   } else if (phase === 'hold') {
     // Armed, holding for the tone. Map the shrinking remaining window onto the
     // 3 red LEDs extinguishing one by one (DRL countdown look).
-    node.style.fontSize = '40px';
+    node.style.fontSize = '18px';
     // remaining is the ms left in the random hold; clamp to [0, ~3s] for the LED
     // mapping so the lights visibly extinguish toward the tone.
     const frac = Math.max(0, Math.min(1, remaining / 1500));
     const lit = Math.ceil(frac * 3);
     const leds = _ledRow(lit, false);
     node.innerHTML =
-      `<div style="margin-bottom:14px">${leds}</div>` +
-      `<div style="font-size:24px;color:#ff8866">ARMED — hold…</div>`;
+      `<div>${leds}</div><div style="color:#ffbf96">Hold for green</div>`;
   } else if (phase === 'countdown') {
     // remaining counts down from 3000 → 0; display 3, 2, 1.
     const digit = Math.ceil(remaining / 1000);
@@ -395,7 +404,7 @@ export function updateCountdownHud(phase, remaining) {
     node.style.fontSize = '48px';
     const leds = _ledRow(0, true);
     const subtitle = raceModeLabel ? `<div style="font-size:18px;margin-top:8px;color:#aaccff">${_escHtml(raceModeLabel)}</div>` : '';
-    node.innerHTML = `<div style="margin-bottom:14px">${leds}</div>GO!${subtitle}`;
+    node.innerHTML = `<div style="font-size:16px">${leds}</div>GO!${subtitle}`;
   }
 }
 

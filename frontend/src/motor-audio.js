@@ -454,6 +454,23 @@ export function createAnalyser(fftSize = 4096) {
   return an;
 }
 
+// Reuse the unlocked flight bus. Never start or resume audio just for a cue.
+export function playRaceTone() {
+  if (!ctx || ctx.state !== 'running' || !enabled || paused || masterMuted) return;
+  const beep = ctx.createOscillator();
+  const level = ctx.createGain();
+  const t = ctx.currentTime;
+  beep.frequency.value = 880;
+  level.gain.setValueAtTime(0, t);
+  level.gain.linearRampToValueAtTime(0.08, t + 0.008);
+  level.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+  beep.connect(level);
+  level.connect(ctx.destination);
+  beep.onended = () => { beep.disconnect(); level.disconnect(); };
+  beep.start(t);
+  beep.stop(t + 0.33);
+}
+
 export function getAudioContext() {
   if (!ctx) build();
   return ctx;

@@ -9,7 +9,7 @@ import { Renderer } from './renderer.js';
 import { updateUI, initHudWindows } from './ui.js';
 import { initTelemetryChart, updateTelemetryChart, resetTelemetryChart } from './telemetry-chart.js';
 import { emitUiRefresh } from './ui-bus.js';
-import { followMotorMix, isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
+import { playRaceTone, followMotorMix, isMotorAudioEnabled, updateMotorAudio, setMotorAudioPaused } from './motor-audio.js';
 import {
   initDroneState, getActiveDroneId, isArmed, setArmed, getControllerId,
   setControllerId, getDroneConfig, getWasCrashed, setWasCrashed,
@@ -79,14 +79,15 @@ import { registerWindow, openWindow, closeWindow, toggleWindow, wasPersistedOpen
 // --- Race loop epic ---
 import {
   RaceMode, CountdownTimer, createModeConfig,
-  checkRaceFinish, computeSectors,
+  checkRaceFinish, computeSectors, leaderboardMode,
 } from './race-modes.js';
 // FEAT-5 pursuit elimination
 import { checkPursuitElimination, derivePace } from './pursuit.js';
 import {
-  loadLeaderboard, saveLeaderboard, addLeaderboardEntry,
+  loadLeaderboard, saveLeaderboard,
   getTopEntries, getPersonalBest,
 } from './leaderboard.js';
+import { scoreRace, recordRace } from './race-results.js';
 import { showFinishScreen, hideFinishScreen } from './finish-screen.js';
 import { showCoursePicker, getSelectedSpecClass } from './course-picker.js';
 import { classForDrone, filterBySpecClass } from './spec-class.js';
@@ -272,6 +273,11 @@ function _installGateColliders(gates, label) {
 // a later free-fly session (M3): a DQ'd heat otherwise leaves `dq` true and
 // blocks arming forever. Called when a race ends (finish / DNF dismissed).
 function _endRaceStart() {
+  raceFinished = false;
+  racePursuitPace = null;
+  selectedGhost = startGhost = null;
+  ghost?.stopRace();
+  hideFinishScreen();
   if (raceStart) {
     raceStart = null;
     setActiveRaceStart(null);
@@ -297,6 +303,8 @@ function _endRaceStart() {
   installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
   courseViz?.setVisible(false);
 }
+let selectedGhost = null; // explicitly chosen at the picker, retained on Retry
+let startGhost = null;    // selected line or the active drone's best complete run
 let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
@@ -918,11 +926,13 @@ async function main() {
   };
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
-  function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null) {
+  function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null, samples = null) {
     stopTraining();
     if (freestyle.isActive()) freestyle.stop();
-    openWindow('race-hud');
+    hideRaceGuidance();
+    closeWindow('race-hud');
     _applyWorldForRace(customWorld, gates?.[0]);
+    raceDroneName = getDroneConfig(getActiveDroneId())?.name || 'drone';
     raceCourseName = courseName;
     raceCourseTiers = tiers || null;
     raceCourseTheme = theme;
@@ -949,7 +959,8 @@ async function main() {
     // Load PB splits for the live sector delta HUD. Use the leaderboard (which
     // stores splits) rather than course-store (which only stores bestLapMs).
     if (!leaderboard) leaderboard = loadLeaderboard();
-    const pbEntry = getPersonalBest(leaderboard, courseName, modeConfig.mode, raceDroneName);
+    const mode = leaderboardMode(modeConfig);
+    const pbEntry = getPersonalBest(leaderboard, courseName, mode, raceDroneName);
     racePbSplits = (pbEntry && Array.isArray(pbEntry.splits) && pbEntry.splits.length > 0)
       ? pbEntry.splits.slice()
       : null;
@@ -964,19 +975,12 @@ async function main() {
     raceGhostBuffer = null;
     resetRaceHud(); // zero throttle timestamps so first update renders immediately
     hideFinishScreen();
-    // Tell the ghost controller which course we're on and auto-spawn any saved PB ghost.
+    ghost.stopRace();
     ghost.setCourseName(courseName);
-    ghost.startBestIfAvailable();
-
-    // Stage behind the first gate, disarmed until the pilot starts the hold.
-    const aid = getActiveDroneId();
-    try {
-      sim.reset_drone(aid);
-      setArmed(false);
-      stageDrone(aid, gates?.[0]);
-    } catch (e) {
-      console.error('Race staging teleport failed:', e); // don't abort arm setup
-    }
+    selectedGhost = samples;
+    startGhost = samples ?? getTopEntries(leaderboard, courseName, mode, raceDroneName)
+      .find(row => row.ghost?.length >= 2)?.ghost ?? null;
+    resetAtLaunch(gates?.[0]);
     raceStart = new RaceStart({ ruleset: modeConfig.ruleset });
     setActiveRaceStart(raceStart); // flight-actions canArm() + input-poll throttleCap()
     raceCountdown = null;          // superseded by RaceStart's staging→tone→live
@@ -1012,6 +1016,18 @@ async function main() {
   // Expose arm-race so finish-screen buttons can re-arm without going through
   // the picker modal (used by Retry and Next-course affordances).
   window.fpvArmRace = _armRace;
+  _actionCtx.resetLap = () => {
+    race.reset();
+    ghost.stopRace();
+    raceGhostBuffer = null;
+    _coachStartMs = null;
+    if (raceStart) raceStart.timePenaltyMs = 0;
+  };
+  window.fpvLeaveRace = () => {
+    if (!raceStart) return;
+    _endRaceStart();
+    resetAtLaunch();
+  };
 
   // Rewind to just before the last passed gate, facing the next gate.
   // Race progress (nextGate / splits / lapStartMs) is NOT reset — the pilot
@@ -1028,6 +1044,10 @@ async function main() {
     }
     const aid = getActiveDroneId();
     try {
+      race.markPractice('Rewind');
+      ghost.stopRace();
+      raceGhostBuffer = null;
+      flashBanner('practice', 'Practice · Rewind used · Restart for a ranked run');
       // Teleport: reset velocity/orientation first, then place at the rewind pose.
       sim.reset_drone(aid);
       setArmed(false);
@@ -1056,25 +1076,16 @@ async function main() {
   // Used by the quickRestartRace action, menus and the console.
   window.fpvQuickRestartRace = function quickRestartRace() {
     if (!raceStart) return _actionCtx.reset();
-    const aid = getActiveDroneId();
-    try {
-      sim.reset_drone(aid);  // zero velocity / orientation / disarm in physics
-      setArmed(false);       // mirror disarm in JS state
-    } catch (e) {
-      console.error('quickRestartRace: reset_drone failed:', e);
-      return; // can't safely continue if reset failed
-    }
-
-    try {
-      stageDrone(aid, race?.gates?.[0]);
-    } catch (e) {
-      console.error('quickRestartRace: teleport failed:', e);
-    }
+    resetAtLaunch(race?.gates?.[0]);
+    ghost.stopRace();
+    raceGhostBuffer = null;
+    _coachStartMs = null;
 
     // Zero the lap timer and restart the start sequence.
     if (race) race.reset();
     raceFinished = false;
     hideFinishScreen();
+    closeWindow('race-hud');
     resetRaceHud(); // zero throttle timestamps so first update renders immediately
 
     // Re-create the RaceStart (fresh Staging state, no DQ carry-over).
@@ -1082,7 +1093,7 @@ async function main() {
     setActiveRaceStart(raceStart);
     raceCountdown = null;
 
-    flashBanner('quick-restart', 'Restarting — press ARM to stage');
+    hideRaceGuidance();
   };
 
   const loadingEl = document.getElementById('loading');
@@ -1200,11 +1211,12 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   const simStart = performance.now();
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
-  renderer.setPaused(loopState.paused);
-  setKeyboardPaused(loopState.paused);
-  setMotorAudioPaused(loopState.paused);
-  setWindAudioPaused(loopState.paused);
-  if (loopState.paused) {
+  const frozen = loopState.paused || raceFinished;
+  renderer.setPaused(frozen);
+  setKeyboardPaused(frozen);
+  setMotorAudioPaused(frozen);
+  setWindAudioPaused(frozen);
+  if (frozen) {
     // Freeze the sim without banking time: otherwise unpausing would fast-
     // forward through the entire pause in one frame.
     accumulator = 0;
@@ -1291,6 +1303,87 @@ function _updateRacingLine(activeDroneId) {
   }
 }
 
+// Route all finishes, including DNF, through the same cleanup. A result stays
+// frozen until Retry, Next course or free flight returns control to the pilot.
+function _finishRace(result) {
+  raceFinished = true;
+  ghost.stopRace();
+  raceGhostBuffer = null;
+  hideRaceGuidance();
+  closeWindow('race-hud');
+  updateCountdownHud('racing', 0);
+  showFinishScreen({
+    ...result,
+    courseCtx: {
+      courseName: raceCourseName, gates: race.gates.slice(), modeConfig: { ...raceModeConfig },
+      tiers: raceCourseTiers, theme: raceCourseTheme, world: raceWorld, selectedGhost,
+    },
+  }, window.fpvLeaveRace);
+}
+
+function _finishDnf(reason) {
+  race.dnf();
+  if (!raceStart) {
+    race.reset();
+    return;
+  }
+  _finishRace({
+    lapMs: null, isBest: false, deltaMs: null, mode: raceModeConfig.mode, lapCount: race.lapCount,
+    leaderboard: [], dnf: true, dnfReason: reason,
+  });
+}
+
+function _beginTimedRun(state, now) {
+  raceGhostBuffer = newBuffer(now / 1000);
+  appendSample(raceGhostBuffer, poseFromState(state, now / 1000));
+  if (startGhost && !race.practiceReason) ghost.startRace(startGhost, now);
+}
+
+function _completeLap(event, droneName, now) {
+  if (event.isBest) saveBestLap(raceCourseName, droneName, event.lapMs);
+  if (!raceStart) {
+    flashLap(event.lapMs, event.isBest);
+    return;
+  }
+  const done = !!raceCourseTiers || !!checkRaceFinish(race, raceModeConfig);
+  if (event.missedGates) raceStart.applyMissedGatePenalty(event.missedGates);
+  if (!done) flashLap(event.lapMs, event.isBest);
+  // A three- or five-lap heat has one result. Free-form time trials
+  // keep running and record each completed lap without a finish dialog.
+  if (!done && raceModeConfig.mode === RaceMode.N_LAPS) return;
+  const result = scoreRace(race, event, raceModeConfig, raceStart.lapPenalty);
+  const samples = decimateRun(raceGhostBuffer, LEADERBOARD_GHOST_MAX_SAMPLES);
+  const record = recordRace(leaderboard, result, raceModeConfig, {
+    courseName: raceCourseName, droneName, specClass: raceSpecClass, samples,
+  });
+  if (record.added && !saveLeaderboard(leaderboard)) {
+    flashBanner('score-save', 'Leaderboard storage full · result available for this session');
+  }
+  if (record.ghost) {
+    if (!selectedGhost) startGhost = record.ghost;
+    // Keep quick replay / share usable without overwriting manual recordings.
+    ghost.lastSavedRuns = { ...ghost.lastSavedRuns, best: {
+      droneName, duration: result.rawMs / 1000, samples: record.ghost,
+    } };
+  }
+  if (record.isBest) racePbSplits = result.splits;
+  if (raceCourseTiers && !result.practiceReason) {
+    if (!playerProfile) playerProfile = loadProfile();
+    if (recordCompletion(playerProfile, raceCourseName, raceCourseName, result.lapMs, raceCourseTiers)) {
+      saveProfile(playerProfile);
+    }
+  }
+  if (!done) return;
+  const entries = getTopEntries(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), droneName);
+  _finishRace({
+    ...result, isBest: record.isBest, deltaMs: record.deltaMs,
+    leaderboard: filterBySpecClass(entries, raceSpecClass).slice(0, 3),
+    specClass: raceSpecClass,
+    tiers: result.practiceReason ? null : raceCourseTiers,
+    splits: { current: result.splits, pb: record.pb?.splits ?? [] },
+  });
+}
+
 /**
  * _tickRace — Lap timing, countdown gating, ghost buffering, finish-screen,
  * and race HUD / sector updates. Suppressed while a training drill is active.
@@ -1305,9 +1398,9 @@ function _tickRace(activeState, activeConfig, now) {
   // session: the world gates double as an always-on time-trial track, so without
   // this guard a gate-pass drill would silently drive lap scoring in the
   // background (spurious "lap complete" banners + world-track PB saves mid-drill).
-  if (!race || !activeState || getActiveTrainingSession() || freestyle?.isActive()) return;
+  if (!race || !activeState || raceFinished || getActiveTrainingSession() || freestyle?.isActive()) return;
 
-  const droneName = activeConfig?.name || null;
+  const droneName = activeConfig?.name || 'drone';
   raceDroneName = droneName;
   const recordKey = `${raceCourseName}::${droneName}`;
   if (recordKey !== raceRecordKey) {
@@ -1316,81 +1409,20 @@ function _tickRace(activeState, activeConfig, now) {
     race.bestLapMs = best ? best.bestLapMs : null;
     // Re-seed PB splits for the new drone (each drone has its own leaderboard key).
     if (!leaderboard) leaderboard = loadLeaderboard();
-    const pbEntry = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, droneName);
+    const pbEntry = getPersonalBest(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), droneName);
     racePbSplits = (pbEntry && Array.isArray(pbEntry.splits) && pbEntry.splits.length > 0)
       ? pbEntry.splits.slice()
       : null;
     race.reset();
-  }
-
-  // DNF: crash while a lap is live stops the run immediately.
-  if (activeState.crashed && race.running && !race.isDnf && !raceFinished) {
-    race.dnf();
-    flashBanner('race-dnf', 'DNF — crashed');
-    showFinishScreen({
-      lapMs: null,
-      isBest: false,
-      deltaMs: null,
-      mode: raceModeConfig.mode,
-      lapCount: race.lapCount,
-      leaderboard: [],
-      dnf: true,
-      dnfReason: 'DNF — crashed',
-      // Course context so the DNF screen can offer "Retry this course" — the
-      // most common thing a pilot wants after crashing. (Next-course stays
-      // hidden on a DNF: you didn't finish it.)
-      courseCtx: {
-        courseName: raceCourseName,
-        gates: race.gates ? race.gates.slice() : [],
-        modeConfig: { ...raceModeConfig },
-        tiers: raceCourseTiers,
-        theme: raceCourseTheme,
-        world: raceWorld,
-      },
-    }, () => {
-      race.reset();
-      raceFinished = false;
-      _endRaceStart();
-    });
-    raceFinished = true;
-  }
-
-  // FEAT-5 pursuit elimination: check per-gate pace deficit whenever a lap is
-  // live and the mode is ELIMINATION. The pace was built at arm time in _armRace.
-  // This block fires every frame but is effectively free: checkPursuitElimination
-  // bails early until snap.splits grows (i.e. at least one gate passed). When
-  // the pilot falls behind pace by more than ELIM_MARGIN_MS at any passed gate
-  // the run ends as a DNF mirroring the crash-DNF path above.
-  if (racePursuitPace && race.running && !race.isDnf && !raceFinished) {
-    const elimSnap = race.snapshot(now);
-    const elim = checkPursuitElimination(elimSnap, racePursuitPace);
-    if (elim) {
-      race.dnf();
-      flashBanner('race-dnf', elim.reason);
-      showFinishScreen({
-        lapMs: null,
-        isBest: false,
-        deltaMs: null,
-        mode: raceModeConfig.mode,
-        lapCount: race.lapCount,
-        leaderboard: [],
-        dnf: true,
-        dnfReason: elim.reason,
-        courseCtx: {
-          courseName: raceCourseName,
-          gates: race.gates ? race.gates.slice() : [],
-          modeConfig: { ...raceModeConfig },
-          tiers: raceCourseTiers,
-          theme: raceCourseTheme,
-          world: raceWorld,
-        },
-      }, () => {
-        race.reset();
-        raceFinished = false;
-        _endRaceStart();
-      });
-      raceFinished = true;
+    raceGhostBuffer = null;
+    if (raceStart) {
+      startGhost = selectedGhost ?? pbEntry?.ghost ?? null;
+      window.fpvQuickRestartRace();
     }
+  }
+
+  if (activeState.crashed && race.running && !race.isDnf) {
+    return _finishDnf('DNF — crashed');
   }
 
   // --- Race START gating (B1): staging → armed/hold → tone → live ---
@@ -1400,10 +1432,15 @@ function _tickRace(activeState, activeConfig, now) {
   // the tone (RaceTracker, not the tone itself).
   let preTone = false;
   if (raceStart) {
+    const holding = raceStart.preTone;
     const ss = raceStart.tick(now);
+    if (holding && ss.phase === StartPhase.TONE) {
+      openWindow('race-hud');
+      playRaceTone();
+    }
     // Drive the existing DRL-style countdown HUD off the start phase.
     if (ss.phase === StartPhase.STAGING) {
-      updateCountdownHud('staging', 0);
+      updateCountdownHud('staging', 0, raceCourseName, !!startGhost, !!getActiveGamepad());
     } else if (ss.phase === StartPhase.ARMED) {
       // Holding for the tone: show the LED hold (remaining ms shrinking).
       updateCountdownHud('hold', ss.remaining);
@@ -1428,7 +1465,10 @@ function _tickRace(activeState, activeConfig, now) {
         }
       }
     }
-    if (ss.phase !== StartPhase.LIVE) preTone = true;
+    // The throttle cap lifts at the tone. A fast launch can cross the gate
+    // while the green GO cue is still on screen.
+    if (ss.dq || raceStart.dq) return _finishDnf('Disqualified · Jump start');
+    preTone = ss.preTone;
   } else if (raceCountdown) {
     // Legacy path (kept for any code that still uses the bare CountdownTimer).
     const cdState = raceCountdown.tick(now);
@@ -1445,164 +1485,41 @@ function _tickRace(activeState, activeConfig, now) {
       const w = raceStart.takeWarning();
       if (w) flashBanner('race-jump', w);
     }
-    updateRaceHud(race.snapshot(now), now, { timePenaltyMs: raceStart ? raceStart.timePenaltyMs : 0 });
-    // Track is closed: no gate detection / lap timing until the tone.
+    hideRaceGuidance();
+    // Track is closed until the green lights.
     return;
   }
 
-  // --- Ghost lap recording (for PB auto-ghost) ---
-  if (!raceFinished) {
-    const pose = poseFromState(activeState, now / 1000);
-    if (race.running) {
-      if (!raceGhostBuffer) raceGhostBuffer = newBuffer(now / 1000);
-      appendSample(raceGhostBuffer, pose);
-    } else {
-      raceGhostBuffer = null; // reset if not yet started
+  if (activeState.god_mode) race.markPractice('God mode');
+  if (raceStart?.lapPenalty) race.markPractice('Jump start');
+  if (activeState.armed && activeState.position) {
+    const p = activeState.position;
+    const event = race.update([p.x, p.y, p.z], now, raceStart?.ruleset);
+    if (event.wrongSide) flashBanner('wrong-side', 'Wrong side · Round the marked side of the flag', 1500);
+    if (racePursuitPace && event.passedGate != null) {
+      // Check the final gate too, before any result is saved. The tracker
+      // has already reset live splits on a completed lap.
+      const splits = event.lapCompleted ? race.lastSplits : race.splits;
+      const eliminated = checkPursuitElimination({ running: true, splits }, racePursuitPace);
+      if (eliminated) return _finishDnf(eliminated.reason);
+    }
+    if (raceStart && event.started && !raceGhostBuffer) {
+      _beginTimedRun(activeState, now);
+    } else if (raceGhostBuffer && (race.running || event.lapCompleted)) {
+      const pose = poseFromState(activeState, now / 1000);
+      // Include the finish even if the previous sample was <20 ms ago.
+      appendSample(raceGhostBuffer, pose, event.lapCompleted ? 0 : undefined);
+    }
+    if (event.lapCompleted) {
+      _completeLap(event, droneName, now);
+      if (raceFinished) return;
+      if (raceStart && raceModeConfig.mode !== RaceMode.N_LAPS) {
+        raceGhostBuffer = null;
+        ghost.stopRace();
+        if (race.running) _beginTimedRun(activeState, now);
+      }
     }
   }
-
-  // Guard: skip gate detection when position is missing (pre-arm / mid-crash
-  // frames). Feeding [0,0,0] could register a false gate pass at the origin.
-  if (activeState.position) {
-    const p = activeState.position;
-    const event = race.update([p.x, p.y, p.z], now, raceStart ? raceStart.ruleset : undefined);
-    // Turn-marker cut: crossed a flag/pylon on the wrong side — no credit.
-    // Flash a brief cue so the pilot knows to come back and round it correctly.
-    if (event.wrongSide) {
-      flashBanner('wrong-side', 'WRONG SIDE — round the flag on the correct side!', 1500);
-    }
-    if (event.lapCompleted && !raceFinished) {
-      // One normalized drone name across every record path. Previously
-      // saveBestLap() got the raw (possibly empty) name while the leaderboard
-      // keyed on `droneName || 'drone'`, so an empty name silently skipped the
-      // per-drone PB while still landing in the leaderboard — the two stores
-      // disagreed about identity for the same run.
-      const dn = droneName || 'drone';
-      if (event.isBest) saveBestLap(raceCourseName, dn, event.lapMs);
-      flashLap(event.lapMs, event.isBest);
-
-      // Wire ghost buffer to PB: auto-save the lap ghost on a new record.
-      if (event.isBest && raceGhostBuffer && raceGhostBuffer.length >= 2) {
-        const lapGhost = raceGhostBuffer.slice();
-        lapGhost._t0 = raceGhostBuffer._t0;
-        ghost.lastSavedRuns = {
-          ...ghost.lastSavedRuns,
-          best: {
-            droneName: dn,
-            duration: lapGhost[lapGhost.length - 1]?.t || 0,
-            distance: 0,
-            samples: lapGhost,
-          },
-        };
-      }
-      raceGhostBuffer = null; // reset for next lap
-
-      // Check mode finish condition.
-      const snap = race.snapshot(now);
-      // Update live PB splits so the next lap's sector HUD compares against
-      // the new best instead of the prior one. snap.lastSplits is the just-
-      // completed lap (available immediately after race.update signals lapCompleted).
-      if (event.isBest) racePbSplits = snap.lastSplits.slice();
-      // Bundled time trials have a finish and medal targets. Saved
-      // time trials and free practice remain unlimited.
-      const finish = !!raceCourseTiers || checkRaceFinish(snap, raceModeConfig);
-      if (finish) {
-        raceFinished = true;
-        if (!leaderboard) leaderboard = loadLeaderboard();
-        // On a new PB, include a decimated ghost array in the leaderboard entry
-        // so "race this ghost" can replay it later. Cap to keep localStorage sane.
-        let ghostSamples;
-        if (event.isBest && ghost.bestRun() && ghost.bestRun().length >= 2) {
-          ghostSamples = decimateRun(ghost.bestRun(), LEADERBOARD_GHOST_MAX_SAMPLES);
-        }
-
-        // Snapshot the prior personal best BEFORE inserting this lap, otherwise
-        // getPersonalBest() can return the entry we just added and deltaMs
-        // collapses to ~0 (a lap compared against itself).
-        const pbBefore = getPersonalBest(leaderboard, raceCourseName, raceModeConfig.mode, dn);
-        const { added } = addLeaderboardEntry(leaderboard, {
-          lapMs: event.lapMs,
-          splits: snap.lastSplits.slice(),
-          droneName: dn,
-          courseName: raceCourseName,
-          mode: raceModeConfig.mode,
-          timestamp: Date.now(),
-          specClass: raceSpecClass,  // FEAT-4: stamp chosen spec class for leaderboard filtering
-          ...(ghostSamples ? { ghost: ghostSamples } : {}),
-        });
-        if (added) saveLeaderboard(leaderboard);
-        // Record challenge course result in career profile
-        if (raceCourseTiers) {
-          if (!playerProfile) playerProfile = loadProfile();
-          const profileChanged = recordCompletion(playerProfile, raceCourseName, raceCourseName, event.lapMs, raceCourseTiers);
-          if (profileChanged) saveProfile(playerProfile);
-        }
-        // FEAT-4: fetch a wider set (10) then filter by spec class so the board
-        // shows at most 3 entries from the same class as the active race class.
-        const allTopEntries = getTopEntries(leaderboard, raceCourseName, raceModeConfig.mode, dn, 10);
-        const topEntries = filterBySpecClass(allTopEntries, raceSpecClass).slice(0, 3);
-        const deltaMs = (pbBefore && !event.isBest) ? event.lapMs - pbBefore.lapMs : null;
-
-        // Snapshot the course context so finish-screen buttons can re-arm.
-        const finishCourseCtx = {
-          courseName: raceCourseName,
-          gates: race.gates ? race.gates.slice() : [],
-          modeConfig: { ...raceModeConfig },
-          tiers: raceCourseTiers,
-          theme: raceCourseTheme,
-          world: raceWorld,
-        };
-
-        // Sector splits: pass current-lap splits vs PB splits so the finish
-        // screen can show per-sector deltas. pbBefore.splits is the PB's
-        // cumulative gate times; snap.lastSplits is this lap's cumulative
-        // gate times. Both are available here; omit pb when no prior best.
-        const finishSplits = (pbBefore && Array.isArray(pbBefore.splits) && pbBefore.splits.length > 0)
-          ? { current: snap.lastSplits.slice(), pb: pbBefore.splits.slice() }
-          : undefined;
-
-        // Missed-gate +5s penalty: if the ruleset is '+5s' and the pilot crossed
-        // the finish while skipping gates, apply the time penalty now (m5/m6).
-        if (raceStart && event.missedGates > 0) {
-          const penaltyAdded = raceStart.applyMissedGatePenalty(event.missedGates);
-          if (penaltyAdded > 0) {
-            flashBanner('race-penalty', `+${event.missedGates} gate${event.missedGates > 1 ? 's' : ''} missed — +${(penaltyAdded / 1000).toFixed(0)}s penalty`);
-          }
-        }
-
-        // Jump-start penalty (B1): a 1st-offense early start deducts a lap from
-        // the heat result (research §1.2 / R1). The lap clock / PB are honest
-        // single-lap times; the penalty applies to the heat's scored lap count.
-        const lapPenalty = raceStart ? raceStart.lapPenalty : 0;
-        const scoredLaps = Math.max(0, snap.lapCount - lapPenalty);
-        if (lapPenalty > 0) {
-          flashBanner('race-penalty', `Jump-start penalty: -${lapPenalty} lap`);
-        }
-
-        // Total time penalty (missed-gate +5s) accrued this heat.
-        const timePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
-
-        showFinishScreen({
-          lapMs: event.lapMs,
-          isBest: event.isBest,
-          deltaMs,
-          mode: raceModeConfig.mode,
-          lapCount: scoredLaps,
-          penaltyLaps: lapPenalty,
-          timePenaltyMs,
-          leaderboard: topEntries,
-          specClass: raceSpecClass,  // FEAT-4: shown as a label in the leaderboard header
-          tiers: raceCourseTiers,
-          courseCtx: finishCourseCtx,
-          splits: finishSplits,
-        }, () => {
-          raceFinished = false;
-          race.reset();
-          _endRaceStart();
-        });
-      }
-    }
-  } // end if (activeState.position) — race gate detection
 
   const snap = race.snapshot(now);
   const hudTimePenaltyMs = raceStart ? raceStart.timePenaltyMs : 0;
@@ -1615,8 +1532,8 @@ function _tickRace(activeState, activeConfig, now) {
     if (ng && ng.center) nextGateChevron = renderer.projectGateToScreen(ng.center);
   }
   const totalLaps = raceModeConfig && raceModeConfig.mode === RaceMode.N_LAPS ? raceModeConfig.laps : 0;
-  const guidanceOn = !!(courseViz && courseViz.visible);
-  updateRaceHud(snap, now, { timePenaltyMs: hudTimePenaltyMs, chevron: nextGateChevron, totalLaps, guidanceOn });
+  const guidanceOn = !!courseViz?.visible && (!raceStart || raceStart.isLive);
+  updateRaceHud(snap, now, { practiceReason: race.practiceReason, timePenaltyMs: hudTimePenaltyMs, chevron: nextGateChevron, totalLaps, guidanceOn });
   // Sector display: compare current lap splits vs personal-best splits.
   // racePbSplits is loaded at course-arm time and updated on each new PB,
   // so the first lap after a PB reset gets an accurate reference immediately.
@@ -1679,7 +1596,7 @@ function _tickRace(activeState, activeConfig, now) {
     const ghostDeltaMs = computeGhostDeltaMs(
       ghost.playRun,
       activeState.position,          // {x, y, z} in physics frame
-      snap.currentMs / 1000,         // pilot's lap elapsed (seconds)
+      (now - ghost.playStartMs) / 1000,
     );
     updateGhostDelta(ghostDeltaMs, now);
   } else {
@@ -1741,7 +1658,7 @@ function _tickTraining(activeState, frameDt, now) {
   const heightAboveGround = pos.z - sim.sample_height(pos.x, pos.y);
   if (_drillRace && activeState.armed) {
     const event = _drillRace.update([pos.x, pos.y, pos.z], now);
-    if (event.passedGate !== null) _drillGatePassThisFrame = 1;
+    _drillGatePassThisFrame = event.gateCredits || 0;
   }
   const box = _session.stage.params.box;
   if (box) {

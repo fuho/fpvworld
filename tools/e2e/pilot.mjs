@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing };
+const groups = { controls, lessons, timing, scoring, ghosts };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -292,4 +292,146 @@ async function timing(page, go) {
   await assertFrozen(page, '#freestyle-hud', 10000);
   await press(page, 'p');
   await page.waitForFunction(() => /118s/.test(document.querySelector('#freestyle-hud').textContent));
+}
+
+async function startCountdown(page) {
+  await page.locator('#race-countdown').waitFor();
+  await press(page, 'Space');
+  assert.equal((await state(page)).armed, true, 'arm at the start line');
+  await page.locator('#race-countdown').waitFor({ state: 'hidden' });
+}
+
+async function racePoses(page) {
+  // Isolate gate crossings from vehicle dynamics, without stubbing the armed
+  // state, the simulator clock, any score functions or the ghost controller.
+  await page.evaluate(() => {
+    const sim = window.fpvSim;
+    const read = sim.get_drone_state.bind(sim);
+    sim.get_drone_state = id => {
+      const current = read(id);
+      if (id !== 0 || !current.armed || !window.testPosition) return current;
+      return { ...current, position: window.testPosition, on_ground: false };
+    };
+  });
+}
+async function positionAt(page, x, y, z) {
+  await page.evaluate(p => { window.testPosition = p; }, { x, y, z });
+  await frames(page, 4);
+}
+async function crossGate(page, gate) {
+  const axis = gateNormal(gate);
+  for (const side of [-0.5, 0.5]) {
+    await positionAt(page, ...gate.center.map((value, i) => value + side * axis[i]));
+  }
+}
+
+async function scoring(page, go) {
+  await go('?scene=canyon');
+  await page.locator('#lc-free').click();
+  await racePoses(page);
+  await page.evaluate(() => window.fpvArmRace('Audit', [[0, 0, 3], [8, 3, 3], [0, 6, 3]]
+    .map(center => ({ center, yaw_rad: 0, radius_m: 2, tube_radius_m: 0.1 })),
+  { mode: 'time_trial', laps: 1, ruleset: '+5s', category: 'beginner' },
+  { gold: 3000, silver: 9000, bronze: 15000 }));
+  await frames(page, 8);
+  await shot(page, 'audit-staging');
+  await startCountdown(page);
+  await positionAt(page, 0, -1, 3);
+  await positionAt(page, 0, 1, 3);
+  assert.equal(await page.evaluate(() => window.fpvRace.running), true);
+  await press(page, 'p');
+  const current = () => page.evaluate(() => window.fpvRace.currentLapMs(window.fpvLoopState.flightMs));
+  const paused = await current();
+  await page.waitForTimeout(1200);
+  assert.equal(await current(), paused);
+  await press(page, 'p');
+  await positionAt(page, 0, 7, 3);
+  const finish = page.locator('#finish-screen');
+  await finish.waitFor();
+  await shot(page, 'audit-finish');
+  const result = await finish.innerText();
+  const saved = () => page.evaluate(() => {
+    const entry = Object.values(JSON.parse(localStorage.fpvsim_leaderboard_v1).entries)[0][0];
+    const best = JSON.parse(localStorage['fpvsim_best_lap_Audit_' + entry.droneName]);
+    const profile = JSON.parse(localStorage.fpvsim_player_profile_v1).records.Audit;
+    return { entry, best, profile };
+  });
+  const { entry, best, profile } = await saved();
+  assert.equal(entry.timePenaltyMs, 5000);
+  assert.equal(entry.lapMs, entry.rawMs + 5000);
+  assert.equal(entry.missedGates, 1);
+  assert.equal(profile.bestMs, entry.lapMs);
+  assert.equal(profile.medal, 'silver');
+  assert.equal(best.bestLapMs, entry.lapMs);
+  assert.equal(entry.ghost, undefined);
+  assert.match(result, /Silver/i);
+  assert.ok(result.includes(entry.droneName));
+  assert.ok(result.includes((entry.lapMs / 1000).toFixed(3)));
+  const flight = () => page.evaluate(() => window.fpvLoopState.flightMs);
+  const stopped = await flight();
+  await press(page, 'Tab');
+  assert.equal(await finish.isVisible(), true);
+  assert.equal(await flight(), stopped);
+  await press(page, 'r');
+  assert.equal((await state(page)).armed, false);
+  assert.equal(await finish.isVisible(), false);
+  assert.equal(await page.locator('#race-countdown').isVisible(), true);
+  console.log('  persisted', entry.rawMs, '+', entry.timePenaltyMs, '=', entry.lapMs, profile.medal);
+  await go('?scene=canyon');
+  assert.deepEqual(await saved(), { entry, best, profile });
+}
+
+async function ghosts(page, go) {
+  await go();
+  await page.locator('#lc-free').click();
+  await racePoses(page);
+  await press(page, 'e');
+  const start = page.locator('.cp-challenge-start[data-id="shoreline-sprint"]');
+  await start.click();
+  await frames(page, 6);
+  const gateList = () => page.evaluate(() => window.fpvRace.gates);
+  const gates = await gateList();
+  const staged = (await state(page)).position;
+  await shot(page, 'shoreline-staging');
+  assert.match(await page.locator('#race-countdown').innerText(), /Space/);
+  assert.equal(await page.locator('#race-progress').isVisible(), false);
+  await startCountdown(page);
+  for (const gate of gates) {
+    await crossGate(page, gate);
+    await page.waitForTimeout(250);
+  }
+  await page.locator('#finish-screen').waitFor();
+  const row = await page.evaluate(() => Object.values(JSON.parse(localStorage.fpvsim_leaderboard_v1).entries)[0][0]);
+  assert.equal(row.courseName, 'Shoreline Sprint');
+  assert.equal(row.ghost[0].t, 0);
+  assert.equal(Math.round(row.ghost.at(-1).t * 1000), row.rawMs, 'ghost includes both gate crossings');
+  await go();
+  await racePoses(page);
+  await press(page, 'e');
+  await page.locator('.cp-race-ghost[data-id="shoreline-sprint"]').click();
+  await frames(page, 6);
+  const playing = () => page.evaluate(() => window.fpvGhost.playing);
+  const checkStaged = async () => {
+    assert.equal(await playing(), false, 'no ghost on the pad');
+    const current = await state(page);
+    assert.equal(current.armed, false);
+    assert.ok(Math.hypot(current.position.x - staged.x, current.position.y - staged.y) < 0.25);
+    assert.deepEqual(await gateList(), gates);
+  };
+  await checkStaged();
+  for (const reset of ['r', 'Backspace']) {
+    await page.evaluate(() => { window.testPosition = null; });
+    await startCountdown(page);
+    assert.equal(await playing(), false, 'ghost waits through countdown');
+    await crossGate(page, gates[0]);
+    assert.equal(await playing(), true);
+    assert.equal(await page.evaluate(() => window.fpvGhost.playStartMs - window.fpvRace.lapStartMs), 0);
+    await press(page, 'p');
+    await assertFrozen(page, '#race-progress', 1400);
+    await press(page, 'p');
+    await press(page, reset);
+    await checkStaged();
+  }
+  await page.evaluate(() => window.fpvLeaveRace());
+  assert.equal(await playing(), false);
 }

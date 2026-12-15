@@ -1,3 +1,4 @@
+import { actionForEvent, keyLabel } from './keyboard-bindings.js';
 import { setFlightDialog } from './input.js';
 // finish-screen.js — full-screen overlay shown when a race completes (N_LAPS or
 // GATE_RUSH). Displays the finishing time, a delta to personal best, the last
@@ -59,6 +60,10 @@ export function showFinishScreen(result, onDismiss) {
   const container = document.getElementById('ui-overlay') || document.body;
   container.appendChild(overlayEl);
   setFlightDialog(overlayEl, true);
+  overlayEl.setAttribute?.('role', 'dialog');
+  overlayEl.setAttribute?.('aria-modal', 'true');
+  overlayEl.setAttribute?.('aria-label', 'Race results');
+  if (result.courseCtx) overlayEl.querySelector?.('#finish-retry')?.focus();
 
   // Key handler — stored so we can remove it on programmatic hide.
   // NOTE: must NOT use { once: true } — the handler ignores bare modifier keys
@@ -66,14 +71,27 @@ export function showFinishScreen(result, onDismiss) {
   // that ignored tap, silently killing the keyboard-dismiss path. _cleanup()
   // removes the listener explicitly on every exit, so we manage removal here.
   _keyHandler = (e) => {
+    if (result.courseCtx) {
+      // Keep results still while the pilot reads splits or tabs between
+      // actions. Enter and Space activate the focused button natively.
+      if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault?.();
+        _dismiss(onDismiss);
+      } else if (['reset', 'quickRestartRace'].includes(actionForEvent(e))) {
+        e.preventDefault?.();
+        overlayEl.querySelector?.('#finish-retry')?.click();
+      }
+      return;
+    }
     // Ignore modifier-only keys so a bare Shift/Ctrl tap doesn't close it.
     if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
     _dismiss(onDismiss);
   };
   window.addEventListener('keydown', _keyHandler);
 
-  // Auto-dismiss after 8 s.
-  _dismissTimer = setTimeout(() => _dismiss(onDismiss), AUTO_DISMISS_MS);
+  // Legacy notification-only uses still expire. Race summaries wait for a choice.
+  if (!result.courseCtx) _dismissTimer = setTimeout(() => _dismiss(onDismiss), AUTO_DISMISS_MS);
 }
 
 /**
@@ -155,6 +173,7 @@ function _modeLabel(mode, lapCount) {
   switch (mode) {
     case 'n_laps':    return `${lapCount}-Lap Race`;
     case 'gate_rush': return 'Gate Rush';
+    case 'elimination': return 'Elimination';
     case 'time_trial':
     default:          return 'Time Trial';
   }
@@ -179,20 +198,23 @@ function _buildOverlay(result, onDismiss) {
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    background: 'rgba(0, 0, 0, 0.75)',
+    background: 'rgba(6, 12, 22, 0.57)',
+    backdropFilter: 'blur(6px)',
     zIndex: '9000',
     pointerEvents: 'auto',
-    fontFamily: '"Courier New", monospace',
+    fontFamily: 'system-ui, sans-serif',
+    fontVariantNumeric: 'tabular-nums',
     userSelect: 'none',
   });
 
   // --- Mode + lap label ---
   const modeDiv = document.createElement('div');
-  modeDiv.textContent = _modeLabel(mode, lapCount).toUpperCase();
+  modeDiv.textContent = (courseCtx?.courseName ? courseCtx.courseName + '  ·  ' : '') +
+    _modeLabel(mode, lapCount).toUpperCase();
   Object.assign(modeDiv.style, {
-    color: '#7a9cc2',
-    fontSize: '14px',
-    letterSpacing: '0.15em',
+    color: '#c0d8ed',
+    fontSize: '14px', fontWeight: '650',
+    letterSpacing: '0.05em',
     marginBottom: '12px',
   });
 
@@ -202,7 +224,7 @@ function _buildOverlay(result, onDismiss) {
     timeDiv.textContent = dnfReason || 'DNF';
     Object.assign(timeDiv.style, {
       color: '#ff4455',
-      fontSize: '56px',
+      fontSize: 'clamp(22px, 3.8vw, 36px)',
       fontWeight: 'bold',
       letterSpacing: '0.05em',
       lineHeight: '1',
@@ -212,13 +234,12 @@ function _buildOverlay(result, onDismiss) {
   } else {
     timeDiv.textContent = formatLapTime(lapMs);
     Object.assign(timeDiv.style, {
-      color: '#00e0ff',
-      fontSize: '56px',
+      color: '#f1f8ff',
+      fontSize: 'clamp(38px, 6vw, 58px)',
       fontWeight: 'bold',
-      letterSpacing: '0.05em',
+      letterSpacing: '-0.04em',
       lineHeight: '1',
-      marginBottom: '16px',
-      textShadow: '0 0 20px rgba(0, 224, 255, 0.6)',
+      marginBottom: '10px',
     });
   }
 
@@ -231,18 +252,18 @@ function _buildOverlay(result, onDismiss) {
       fontSize: '15px',
       marginBottom: '20px',
     });
+  } else if (result.practiceReason) {
+    deltaDiv.textContent = `Practice · ${result.practiceReason} · Unranked`;
+    Object.assign(deltaDiv.style, { color: '#ffc579', fontSize: '15px', marginBottom: '18px' });
   } else if (isBest) {
     deltaDiv.textContent = 'NEW RECORD!';
     Object.assign(deltaDiv.style, {
-      color: '#00ff88',
-      fontSize: '22px',
+      color: '#6decd3',
+      fontSize: '14px',
       fontWeight: 'bold',
       letterSpacing: '0.12em',
       marginBottom: '20px',
-      animation: 'fpv-flash 0.6s ease-in-out infinite alternate',
     });
-    // Inject keyframes once.
-    _ensureFlashKeyframes();
   } else if (deltaMs !== null) {
     // slower → red, faster → green, dead-heat tie (0) → neutral. A tie is not an
     // improvement, so it must not borrow the green "faster" colour (matches the
@@ -268,7 +289,9 @@ function _buildOverlay(result, onDismiss) {
   // --- Missed-gate time penalty (shown when +5s ruleset was active and gates were skipped) ---
   const penaltyDiv = document.createElement('div');
   if (!dnf && timePenaltyMs > 0) {
-    penaltyDiv.textContent = `+${(timePenaltyMs / 1000).toFixed(0)}s missed-gate penalty`;
+    const raw = formatLapTime(result.rawMs ?? lapMs - timePenaltyMs);
+    const count = result.missedGates || Math.round(timePenaltyMs / 5000);
+    penaltyDiv.textContent = `${raw} flown + ${(timePenaltyMs / 1000).toFixed(0)}s · ${count} missed gate${count > 1 ? 's' : ''}`;
     Object.assign(penaltyDiv.style, {
       color: '#ff8844',
       fontSize: '15px',
@@ -383,7 +406,7 @@ function _buildOverlay(result, onDismiss) {
     rows.forEach((entry, i) => {
       const row = document.createElement('div');
       const rank = String(i + 1).padStart(2, ' ');
-      const name = (entry.name || 'Unknown').padEnd(12, ' ');
+      const name = (entry.name || entry.droneName || 'Unknown').padEnd(12, ' ');
       const time = formatLapTime(entry.lapMs);
       row.textContent = `${rank}.  ${name}  ${time}`;
       Object.assign(row.style, {
@@ -400,9 +423,10 @@ function _buildOverlay(result, onDismiss) {
   const btnDiv = document.createElement('div');
   Object.assign(btnDiv.style, {
     display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: '6px',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: '8px',
+    width: '100%',
     marginBottom: '10px',
   });
 
@@ -410,16 +434,17 @@ function _buildOverlay(result, onDismiss) {
     const b = document.createElement('button');
     b.textContent = text;
     Object.assign(b.style, {
-      background: primary ? '#1a3a5c' : '#22224a',
-      color: primary ? '#00e0ff' : '#cfe3ff',
-      border: `1px solid ${primary ? '#00e0ff' : '#3a3a6a'}`,
-      borderRadius: '6px',
-      padding: '8px 28px',
+      background: primary ? '#65ead1' : '#213044',
+      color: primary ? '#0d2530' : '#e2effd',
+      border: `1px solid ${primary ? '#65ead1' : '#3a4b60'}`,
+      borderRadius: '9px',
+      padding: '11px 15px',
+      fontWeight: primary ? '750' : '550',
+      flex: primary ? '1 0 100%' : '1 1 124px',
       fontSize: '14px',
       fontFamily: 'inherit',
       cursor: 'pointer',
-      letterSpacing: '0.08em',
-      minWidth: '180px',
+      outlineOffset: '2px',
     });
     return b;
   };
@@ -428,13 +453,15 @@ function _buildOverlay(result, onDismiss) {
   // finish AND on a DNF — retrying is the most common post-crash action.
   if (courseCtx) {
     const retryBtn = _makeBtn('Retry this course', true);
+    retryBtn.id = 'finish-retry';
     retryBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       _cleanup(null); // dismiss without calling onDismiss (we're re-arming, not freeing)
       const armRace = typeof window !== 'undefined' && window.fpvArmRace;
       if (armRace) {
         armRace(courseCtx.courseName, courseCtx.gates, courseCtx.modeConfig, courseCtx.tiers, courseCtx.theme,
-          ...(courseCtx.world ? [courseCtx.world] : []));
+          ...(courseCtx.selectedGhost ? [courseCtx.world, courseCtx.selectedGhost]
+            : courseCtx.world ? [courseCtx.world] : []));
       }
     });
     btnDiv.appendChild(retryBtn);
@@ -464,10 +491,12 @@ function _buildOverlay(result, onDismiss) {
 
   // --- Dismiss hint ---
   const hintDiv = document.createElement('div');
-  hintDiv.textContent = 'Press any key to continue';
+  hintDiv.textContent = courseCtx
+    ? `${keyLabel('reset') || 'Enter'} to retry  ·  Esc for free flight`
+    : 'Press any key to continue';
   Object.assign(hintDiv.style, {
-    color: 'rgba(160, 180, 210, 0.5)',
-    fontSize: '11px',
+    color: '#acc1d9',
+    fontSize: '12px',
     letterSpacing: '0.1em',
     marginTop: '4px',
   });
@@ -477,30 +506,25 @@ function _buildOverlay(result, onDismiss) {
     if (e.target === el) onDismiss();
   });
 
-  el.appendChild(modeDiv);
-  el.appendChild(timeDiv);
-  el.appendChild(deltaDiv);
-  if (penaltyDiv.textContent) el.appendChild(penaltyDiv);
-  if (medalDiv.childNodes.length > 0 || medalDiv.textContent) el.appendChild(medalDiv);
-  if (sectorSection.childNodes.length > 0) el.appendChild(sectorSection);
-  if (rows.length > 0) el.appendChild(lbSection);
-  el.appendChild(btnDiv);
-  el.appendChild(hintDiv);
+  const card = courseCtx ? document.createElement('section') : el;
+  if (courseCtx) {
+    Object.assign(card.style, {
+      boxSizing: 'border-box', width: 'min(438px, calc(100vw - 32px))',
+      maxHeight: 'calc(100dvh - 54px)', overflow: 'auto', padding: '26px',
+      background: '#101a28f7', border: '1px solid #3c5166', borderRadius: '18px',
+      boxShadow: '0 18px 78px #06101ccc', textAlign: 'center', overflowWrap: 'anywhere',
+    });
+    el.appendChild(card);
+  }
+  card.appendChild(modeDiv);
+  card.appendChild(timeDiv);
+  card.appendChild(deltaDiv);
+  if (penaltyDiv.textContent) card.appendChild(penaltyDiv);
+  if (medalDiv.childNodes.length > 0 || medalDiv.textContent) card.appendChild(medalDiv);
+  if (sectorSection.childNodes.length > 0) card.appendChild(sectorSection);
+  if (rows.length > 0) card.appendChild(lbSection);
+  card.appendChild(btnDiv);
+  card.appendChild(hintDiv);
 
   return el;
-}
-
-/** Inject the CSS keyframes for the NEW RECORD flash (idempotent). */
-function _ensureFlashKeyframes() {
-  const id = 'finish-screen-styles';
-  if (document.getElementById(id)) return;
-  const style = document.createElement('style');
-  style.id = id;
-  style.textContent = `
-    @keyframes fpv-flash {
-      from { opacity: 1; text-shadow: 0 0 12px rgba(0, 255, 136, 0.8); }
-      to   { opacity: 0.55; text-shadow: 0 0 4px rgba(0, 255, 136, 0.3); }
-    }
-  `;
-  document.head.appendChild(style);
 }

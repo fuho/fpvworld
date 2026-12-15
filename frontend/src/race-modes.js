@@ -62,6 +62,12 @@ export class CountdownTimer {
 // createModeConfig
 // ---------------------------------------------------------------------------
 
+// Keep each race distance on its own leaderboard. Existing undifferentiated
+// n_laps records hold a final lap time, so they cannot seed a full-heat PB.
+export function leaderboardMode({ mode, laps }) {
+  return mode === RaceMode.N_LAPS ? `${mode}-${laps}` : mode;
+}
+
 /// Build a mode config object. RaceTracker still owns all lap timing; this
 /// config describes only the winning / stopping condition.
 ///

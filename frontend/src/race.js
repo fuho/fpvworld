@@ -6,6 +6,7 @@
 //
 // Frame: physics frame — x east, y north, z up (matches rust/src/world.rs).
 // Test forward crossings of the actual aperture, or the required side of a flag.
+import { MISSED_GATE_PENALTY_MS } from './race-start.js';
 import { isTurnMarker, normalizeSide, leftVector, gateNormal, insideOpening } from './gate-types.js';
 
 /// How close to the marker (in the marker plane, metres) the drone must pass
@@ -112,8 +113,7 @@ function segmentRoundsMarker(gate, axis, prev, cur) {
 }
 
 /// Tracks a course run: gates in sequence, lap timer, per-gate splits, and
-/// current / last / best lap. Time is supplied by the caller (seconds) so the
-/// engine stays pure and testable; in the app it's performance.now()/1000.
+/// current / last / best lap. The caller supplies monotonic flight time in milliseconds.
 export class RaceTracker {
   /// gates: array of { center:[x,y,z], yaw_rad, radius_m, tube_radius_m }.
   /// bestLapMs: previously-persisted best (ms) or null.
@@ -137,13 +137,21 @@ export class RaceTracker {
     this.splits = [];             // per-gate cumulative ms for the current lap
     this.lastLapMs = null;        // total ms of the most recent completed lap
     this.lastSplits = [];         // per-gate splits of that lap
-    this.lapCount = 0;            // completed laps this session
+    this.lapCount = 0;
+    this.rawTotalMs = 0;
+    this.missedGates = 0;
+    this.timePenaltyMs = 0;
+    this.practiceReason = null; // a rewind or assist invalidates the run until restart
     this._prevPos = null;         // last frame's position (for segment test)
     this.dnfReason = null;        // non-null string when the run is invalid
   }
 
   get gateCount() {
     return this.gates.length;
+  }
+
+  markPractice(reason) {
+    this.practiceReason ||= reason;
   }
 
   /// True once the first gate is hit and the lap clock is running.
@@ -178,8 +186,8 @@ export class RaceTracker {
   /// drone crossed it on the wrong side (a cut) — no progress is made, but the
   /// caller can flash a "wrong side!" cue. A fly-through gate never sets it.
   /// `missedGates` is nonzero only in '+5s' mode when the pilot crosses the
-  /// finish line while intermediate gates are still outstanding; the caller
-  /// should apply MISSED_GATE_PENALTY_MS × missedGates.
+  /// finish line with intermediate gates outstanding. lapMs always includes
+  /// that lap's penalty. rawMs remains the physical gate-to-gate time.
   ///
   /// @param {string} [ruleset] — 'strict' (default) or '+5s'. When '+5s', a
   ///   finish-gate crossing while gates are outstanding auto-advances the lap
@@ -193,24 +201,6 @@ export class RaceTracker {
     this._prevPos = pos;
     if (!prev) return event; // need two frames to form a segment
 
-    // +5s ruleset: if the pilot is mid-lap with outstanding gates and crosses
-    // the finish gate, advance nextGate to the finish so the standard crossing
-    // loop credits the lap. The skipped gate count is returned in event.missedGates
-    // so main.js can call applyMissedGatePenalty.
-    if (ruleset === '+5s' && this.lapStartMs !== null) {
-      const lastGate = this.gateCount - 1;
-      if (this.nextGate < lastGate) {
-        const finishAxis = this._axes[lastGate];
-        const finishGate = this.gates[lastGate];
-        if (isTurnMarker(finishGate)
-          ? segmentRoundsMarker(finishGate, finishAxis, prev, pos).correct
-          : segmentCrossesGate(finishGate, finishAxis, prev, pos)) {
-          event.missedGates = lastGate - this.nextGate;
-          this.nextGate = lastGate;
-        }
-      }
-    }
-
     // One tick's segment can cross several gate planes in sequence — a lag
     // spike, a fast pass through closely-spaced gates, or a respawn/teleport.
     // Credit every gate the segment crosses, in order, otherwise the lap
@@ -223,14 +213,21 @@ export class RaceTracker {
       const gate = this.gates[this.nextGate];
       const axis = this._axes[this.nextGate];
 
-      if (isTurnMarker(gate)) {
-        // Turn marker: round it on the correct side to advance. Wrong side =
-        // a cut: surface it but make no progress (the marker stays chased).
-        const r = segmentRoundsMarker(gate, axis, prev, pos);
-        if (!r.crossed) break;
-        if (!r.correct) { event.wrongSide = true; break; }
-      } else if (!segmentCrossesGate(gate, axis, prev, pos)) {
-        break;
+      const marker = isTurnMarker(gate) ? segmentRoundsMarker(gate, axis, prev, pos) : null;
+      const hit = marker ? marker.correct : segmentCrossesGate(gate, axis, prev, pos);
+      if (!hit) {
+        if (marker?.crossed) event.wrongSide = true;
+        // Credit every on-course crossing first. Checking the finish before
+        // the next gate used to penalize a single segment through both.
+        const last = this.gateCount - 1;
+        if (ruleset !== '+5s' || !this.running || this.nextGate >= last) break;
+        const finish = this.gates[last], normal = this._axes[last];
+        const finished = isTurnMarker(finish)
+          ? segmentRoundsMarker(finish, normal, prev, pos).correct
+          : segmentCrossesGate(finish, normal, prev, pos);
+        if (!finished) break;
+        event.missedGates = this.advanceToFinish();
+        continue;
       }
 
       // Hit (or correctly rounded) the gate we were chasing.
@@ -241,6 +238,7 @@ export class RaceTracker {
       if (passed === 0 && this.lapStartMs === null) {
         // First gate of a fresh lap starts the clock; no split recorded for the
         // start line itself.
+        event.started = true;
         this.lapStartMs = nowMs;
         this.splits = [];
         this.nextGate = this.gateCount > 1 ? 1 : 0;
@@ -262,14 +260,21 @@ export class RaceTracker {
       const lastGate = this.gateCount - 1;
       if (passed === lastGate) {
         // Lap complete — last gate is the finish line.
-        const lapMs = nowMs - this.lapStartMs;
+        event.rawMs = nowMs - this.lapStartMs;
+        event.timePenaltyMs = event.missedGates * MISSED_GATE_PENALTY_MS;
+        const lapMs = event.rawMs + event.timePenaltyMs;
+        this.rawTotalMs += event.rawMs;
+        this.missedGates += event.missedGates;
+        this.timePenaltyMs += event.timePenaltyMs;
         this.lastLapMs = lapMs;
-        this.lastSplits = this.splits.slice();
+        // A missing gate shifts all later sector indices. Never use such
+        // splits as references for live delta or elimination pace.
+        this.lastSplits = event.missedGates ? [] : this.splits.slice();
         this.lapCount += 1;
         event.lapCompleted = true;
         event.lapMs = lapMs;
 
-        if (this.bestLapMs === null || lapMs < this.bestLapMs) {
+        if (!this.practiceReason && lapMs > 0 && (this.bestLapMs === null || lapMs < this.bestLapMs)) {
           this.bestLapMs = lapMs;
           event.isBest = true;
         }
@@ -287,12 +292,14 @@ export class RaceTracker {
         this.lapStartMs = nowMs;
         this.splits = [];
         this.nextGate = this.gateCount > 1 ? 1 : 0;
-        // A finish back to gate 1 won't re-cross the same planes legitimately;
-        // the `credits < gateCount` bound still caps a teleport spanning a lap.
+        // This segment belongs to the completed lap. Reusing its start
+        // point can credit the same finish twice on a compact track.
+        break;
       } else {
         this.nextGate = passed + 1;
       }
     }
+    event.gateCredits = credits;
     return event;
   }
 

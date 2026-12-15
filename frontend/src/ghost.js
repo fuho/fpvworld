@@ -324,7 +324,8 @@ export class GhostController {
     this.recording = false;
     this.playing = false;
     this.buffer = null;          // active recording buffer
-    this.playStartMs = 0;        // wall-clock when playback began
+    this.playStartMs = 0;        // flight clock when playback began
+    this.racing = false;         // official ghosts play once, manual replays loop
     this._courseName = 'default';
     this.lastSavedRuns = loadRuns(this._courseName); // { last, best }
   }
@@ -453,11 +454,33 @@ export class GhostController {
     return true;
   }
 
-  _stopPlayback() {
+  // Start on the scoring frame, including a retry on the same course.
+  startRace(samples, nowMs) {
+    this.stopRace();
+    if (!Array.isArray(samples) || samples.length < 2 || !(runDuration(samples) > 0)) return false;
+    const valid = samples.every(s => s?.position && s.orientation &&
+      [s.t, s.position.x, s.position.y, s.position.z, s.orientation.x, s.orientation.y,
+        s.orientation.z, s.orientation.w].every(Number.isFinite));
+    if (!valid) return false;
+    if (this.playing) this._stopPlayback(true);
+    if (!this.deps.renderer.addGhostDrone(this.deps.getActiveDroneId())) return false;
+    this.playing = this.racing = true;
+    this.playRun = samples;
+    this.playStartMs = nowMs;
+    this.deps.renderer.updateGhostPose(samples[0]);
+    return true;
+  }
+
+  stopRace() {
+    if (this.racing) this._stopPlayback(true);
+  }
+
+  _stopPlayback(quiet = false) {
+    this.racing = false;
     this.playing = false;
     this.playRun = null;
     this.deps.renderer.removeGhostDrone();
-    flashBanner('ghost', 'Ghost: playback off');
+    if (!quiet) flashBanner('ghost', 'Ghost: playback off');
   }
 
   // Driven every frame with the active drone's state. `now` is the flight clock in ms.
@@ -470,6 +493,10 @@ export class GhostController {
     if (this.playing && this.playRun) {
       const dur = runDuration(this.playRun);
       let t = (now - this.playStartMs) / 1000;
+      if (this.racing && t >= dur) {
+        this.stopRace();
+        return;
+      }
       if (dur > 0) t %= dur; // loop the replay so the ghost laps the course
       const pose = sampleAt(this.playRun, t);
       this.deps.renderer.updateGhostPose(pose);

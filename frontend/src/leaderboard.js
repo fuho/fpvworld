@@ -36,6 +36,9 @@ function sanitizeEntry(raw) {
   if (typeof raw.mode !== 'string' || !raw.mode) return null;
   return {
     lapMs: raw.lapMs,
+    ...(Number.isFinite(raw.rawMs) && raw.rawMs >= 0 ? { rawMs: raw.rawMs } : {}),
+    ...(Number.isFinite(raw.timePenaltyMs) && raw.timePenaltyMs >= 0 ? { timePenaltyMs: raw.timePenaltyMs } : {}),
+    ...(Number.isInteger(raw.missedGates) && raw.missedGates >= 0 ? { missedGates: raw.missedGates } : {}),
     splits: Array.isArray(raw.splits) ? raw.splits.slice() : [],
     droneName: raw.droneName,
     courseName: raw.courseName,

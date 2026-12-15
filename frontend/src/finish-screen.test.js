@@ -199,7 +199,7 @@ describe('time / DNF render branch', () => {
     const el = document.body.childNodes[0];
     // formatLapTime(12345) === '12.345'
     expect(el.childNodes[1].textContent).toBe('12.345');
-    expect(el.childNodes[1].style.color).toBe('#00e0ff');
+    expect(el.childNodes[1].style.color).toBe('#f1f8ff');
   });
 
   it('shows the DNF reason and the red colour on a DNF', () => {
@@ -338,6 +338,16 @@ describe('action buttons (courseCtx gating)', () => {
 // ---------------------------------------------------------------------------
 
 describe('auto-dismiss timer', () => {
+  it('keeps actionable results visible through Tab and idle time until Escape', () => {
+    const onDismiss = vi.fn();
+    showFinishScreen({ ...baseResult, courseCtx: { courseName: 'Valley', gates: [] } }, onDismiss);
+    window._fire('keydown', { key: 'Tab' });
+    vi.advanceTimersByTime(60000);
+    expect(onDismiss).not.toHaveBeenCalled();
+    window._fire('keydown', { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('calls onDismiss after 8000ms', () => {
     const onDismiss = vi.fn();
     showFinishScreen({ ...baseResult }, onDismiss);

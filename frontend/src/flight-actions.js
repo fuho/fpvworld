@@ -458,7 +458,7 @@ export function handleActions(mergedActions, ctx) {
 
   // Restart the lap timer; keeps the standing best lap (ctx.race).
   if (mergedActions.raceReset && race) {
-    race.reset();
+    if (ctx.resetLap) ctx.resetLap(); else race.reset();
   }
 
   // Rewind to just before the last passed gate, facing the next gate.
