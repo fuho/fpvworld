@@ -566,8 +566,12 @@ async function clearance(page, go) {
     const top = [-1, 1].flatMap(x => [-1, 1].map(y => pos.clone().set(x, y, -1).unproject(cam).y));
     return { lens: pos.y, nearTop: Math.max(...top) };
   });
+  // Wait for the contact solver to settle after asynchronous scene loading.
+  await page.waitForFunction(() => {
+    const s = window.fpvSim.get_drone_state(0);
+    return s.on_ground && Math.abs(s.position.z - window.fpvSim.get_launch_pad().top_m - 0.01643) < 0.001;
+  });
   const start = await state(page);
-  assert.ok(Math.abs(start.position.z - 0.3664) < 0.003);
   const height = () => page.evaluate(() => window.fpvRenderer.droneMeshes.get(0).position.y);
   assert.ok(Math.abs(await height() - start.position.z) < 0.001, 'pad contact uses physics centre without a second offset');
   await shot(page, 'bando-launch');
@@ -582,7 +586,10 @@ async function clearance(page, go) {
   await page.keyboard.up('w');
   await press(page, 'r');
   // Stage under the real roof opening. Flight and collisions use WASM.
-  await page.evaluate(() => window.fpvSim.set_drone_position(0, 3.2, 12, 0.02));
+  await page.evaluate(() => {
+    const { x, y } = window.fpvWorldDebug.roofOpening;
+    window.fpvSim.set_drone_position(0, x, y, 0.02);
+  });
   await frames(page, 12);
   await press(page, 'Space');
   await page.keyboard.down('w');

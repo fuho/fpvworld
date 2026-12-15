@@ -4,7 +4,7 @@
 // fly-through openings have none.
 
 import * as THREE from 'three';
-import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
+import { makeRng, range, threeToPhys, mesh } from './_kit.js';
 
 // --------------------------------------------------------------------------
 // Local materials (not in the shared palette)
@@ -178,6 +178,7 @@ export function createConcreteColumn(seed, { height = 5, radius = 0.35 } = {}) {
     radius,
   });
   colliders.push(cap(0, plinthH / 2, 0, plinthR, plinthH / 2, plinthR));
+  colliders.push(cap(0, plinthH + stepH / 2, 0, stepR, stepH / 2, stepR));
   colliders.push(cap(0, height - capH / 2, 0, capR, capH / 2, capR));
 
   return { group, colliders };
@@ -284,7 +285,7 @@ export function createMetalGirder(seed, { length = 10, height = 0.4, width = 0.3
 // --------------------------------------------------------------------------
 // 3. createWarehouseShell
 // --------------------------------------------------------------------------
-export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 6 } = {}) {
+export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 6, paint = null } = {}) {
   const rng = makeRng(seed);
   const group = new THREE.Group();
   const colliders = [];
@@ -315,18 +316,23 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   }
 
   // ------ roof: mostly intact, one 8×8 collapse section skipped -----------
-  const skipX = range(rng, -w * 0.25, w * 0.25);
-  const skipZ = range(rng, -d * 0.2, d * 0.2);
-  const skipW = 8, skipD = 8;
-  _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, skipD);
+  const skipW = Math.min(8, w * 0.75), skipD = Math.min(8, d * 0.75);
+  const xRoom = Math.min(w * 0.25, (w - skipW) / 2 - t);
+  const zRoom = Math.min(d * 0.2, (d - skipD) / 2 - t);
+  const skipX = range(rng, -xRoom, xRoom);
+  const skipZ = range(rng, -zRoom, zRoom);
+  const roofOpening = { x: skipX, y: -skipZ, bottom: wallH, top: wallH + t, width: skipW, depth: skipD };
+  _roofWithHole(group, colliders, w, d, wallH, t, roofOpening);
 
-  // ------ internal ridge beam running full depth --------------------------
-  // When roofH === 0 (flat roof), tuck the beam cleanly below the roof slab so
-  // it never intersects or Z-fights the flat roof top surface.
+  // Cut the ridge to the same opening as the slab. The seeded collapse in
+  // Mill Run straddles x=0, so a continuous beam used to divide the dive line.
   const ridgeY = roofH > 0 ? wallH + roofH * 0.5 : wallH - t * 0.42;
-  const ridgeGeo = new THREE.BoxGeometry(t * 0.8, t * 0.8, d - t - 0.04);
-  group.add(mesh(ridgeGeo, matConcreteRoof, 0, ridgeY, 0));
-  colliders.push(cap(0, ridgeY, 0, t * 0.4, t * 0.4, d / 2));
+  const end = (d - t - 0.04) / 2;
+  for (const [a, b] of roofSpans(0, end, roofOpening, t * 0.4)) {
+    const geo = new THREE.BoxGeometry(t * 0.8, t * 0.8, b - a);
+    group.add(mesh(geo, matConcreteRoof, 0, ridgeY, (a + b) / 2));
+    colliders.push(cap(0, ridgeY, (a + b) / 2, t * 0.4, t * 0.4, (b - a) / 2));
+  }
 
   // ------ parapet fascia beams on roof perimeter (sit ON TOP of roof slab, no Z-fighting)
   const fasciaH = 0.35;
@@ -335,7 +341,8 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
       new THREE.BoxGeometry(t * 0.6, fasciaH, d - 0.04),
       matConcreteWall, xs * (w / 2 - t * 0.32), wallH + t + fasciaH / 2 + 0.004, 0,
     ));
-    colliders.push(cap(xs * (w / 2 - t / 2), wallH + fasciaH / 2, 0, t * 0.3, fasciaH / 2, d / 2));
+    colliders.push(cap(xs * (w / 2 - t * 0.32), wallH + t + fasciaH / 2 + 0.004,
+      0, t * 0.3, fasciaH / 2, (d - 0.04) / 2));
   }
 
   // ------ interior structural columns along the walls ----------------------
@@ -344,13 +351,19 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   const colCount = Math.floor(d / colSpacing);
   const halfColMat = new THREE.MeshLambertMaterial({ color: 0x8a8078, flatShading: true });
   for (let ci = 0; ci < colCount; ci++) {
-    const cz = -d / 2 + (ci + 0.5) * (d / colCount) + range(rng, -1.5, 1.5);
+    let cz = -d / 2 + (ci + 0.5) * (d / colCount) + range(rng, -1.5, 1.5);
+    for (const windowZ of winZOffsets) {
+      if (Math.abs(cz - windowZ) < winW / 2 + 0.2) {
+        cz = windowZ + (cz < windowZ ? -1 : 1) * (winW / 2 + 0.2);
+      }
+    }
     for (const xs of [-1, 1]) {
       const cx = xs * (w / 2 - t / 2 - 0.1);
       group.add(mesh(
         new THREE.BoxGeometry(0.3, wallH, 0.3),
         halfColMat, cx, wallH / 2, cz,
       ));
+      colliders.push(cap(cx, wallH / 2, cz, 0.15, wallH / 2, 0.15));
     }
   }
 
@@ -397,7 +410,7 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
   const tagCount = 3 + Math.floor(rng() * 4);
   for (let tg = 0; tg < tagCount; tg++) {
     const xs = rng() < 0.5 ? -1 : 1;
-    const tx = xs * (w / 2 - t / 2);
+    const tx = xs * (w / 2 - t / 2 - 0.012);
     const tz = range(rng, -d / 2 + 2, d / 2 - 2);
     const ty = range(rng, 1.5, wallH * 0.7);
     const gm = matGraffiti[Math.floor(rng() * matGraffiti.length)];
@@ -406,11 +419,12 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
       const sw = range(rng, 0.6, 2.2);
       const sh = range(rng, 0.4, 1.4);
       const decal = noShadow(mesh(new THREE.BoxGeometry(0.02, sh, sw), gm,
-        tx - xs * (t / 2 + 0.012),
+        tx,
         ty + range(rng, -0.6, 0.6),
         tz + range(rng, -0.8, 0.8)));
       decal.rotation.x = range(rng, -0.25, 0.25);
-      group.add(decal);
+      // Keep marks flush and off the side window bores.
+      if (!winZOffsets.some(z => Math.abs(z - decal.position.z) < winW/2 + sw/2 + 0.15)) group.add(decal);
     }
   }
 
@@ -434,7 +448,7 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
           continue;
         }
       }
-      group.add(noShadow(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
+      if (!paint) group.add(noShadow(mesh(new THREE.BoxGeometry(gw, gh, 0.02),
         gb % 2 === 0 ? matSoot : matGrime,
         gx, gy, zs * (d / 2 - t / 2 - 0.012))));
     }
@@ -452,7 +466,18 @@ export function createWarehouseShell(seed, { w = 40, d = 60, wallH = 8, roofH = 
       mx, range(rng, mh / 2, 1.6), mz)));
   }
 
-  return { group, colliders };
+  paint?.wall(group, matConcreteWall);
+  paint?.roof(group, matConcreteRoof);
+  return { group, colliders, roofOpening };
+}
+
+// Local Z runs south. Any beam intersecting the skylight stops at its edge.
+function roofSpans(x, end, opening, halfWidth) {
+  if (Math.abs(x - opening.x) >= opening.width / 2 + halfWidth) return [[-end, end]];
+  return [
+    [-end, -opening.y - opening.depth / 2],
+    [-opening.y + opening.depth / 2, end],
+  ].filter(([a, b]) => b - a > 0.01);
 }
 
 // --- warehouse helpers -------------------------------------------------------
@@ -567,9 +592,10 @@ function _sideWallWithWindows(group, colliders, d, wallH, t, wx, winZOffsets, wi
   }
 }
 
-function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, skipD) {
+function _roofWithHole(group, colliders, w, d, wallH, t, opening) {
   const roofY = wallH + t / 2;
-  const rx = skipX, rz = skipZ;
+  const { x: rx, width: skipW, depth: skipD } = opening;
+  const rz = -opening.y;
 
   const z1 = -d / 2, z2 = rz - skipD / 2, z3 = rz + skipD / 2, z4 = d / 2;
   const x1 = -w / 2, x2 = rx - skipW / 2, x3 = rx + skipW / 2, x4 = w / 2;
@@ -586,13 +612,13 @@ function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, sk
   }
   if (x2 > x1 + 0.1) {
     const sW = x2 - x1;
-    const sLen = Math.max(0.05, z3 - z2 - 0.008);
+    const sLen = z3 - z2;
     group.add(mesh(new THREE.BoxGeometry(sW, t, sLen), matConcreteRoof, (x1 + x2) / 2, roofY, (z2 + z3) / 2));
     colliders.push(cap((x1 + x2) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, (z3 - z2) / 2));
   }
   if (x4 > x3 + 0.1) {
     const sW = x4 - x3;
-    const sLen = Math.max(0.05, z3 - z2 - 0.008);
+    const sLen = z3 - z2;
     group.add(mesh(new THREE.BoxGeometry(sW, t, sLen), matConcreteRoof, (x3 + x4) / 2, roofY, (z2 + z3) / 2));
     colliders.push(cap((x3 + x4) / 2, roofY, (z2 + z3) / 2, sW / 2, t / 2, (z3 - z2) / 2));
   }
@@ -611,34 +637,32 @@ function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, sk
     rib.castShadow = false;
     (rib.userData ||= {}).noCastShadow = true;
     group.add(rib);
+    colliders.push(cap(0, rib.position.y, rz2, (w - t * 1.4) / 2, ribH / 2, 0.07));
   }
 
   // Raised skylight curb framing the 8×8 roof collapse hole (sits strictly outside
   // the opening so the dive shaft remains 100% clear) + longitudinal ceiling purlins.
   const curbT = 0.28, curbH = 0.42;
   const curbY = wallH + t + curbH / 2 + 0.004;
-  group.add(mesh(new THREE.BoxGeometry(skipW + curbT * 2, curbH, curbT), matConcreteWall, rx, curbY, z2 - curbT / 2));
-  group.add(mesh(new THREE.BoxGeometry(skipW + curbT * 2, curbH, curbT), matConcreteWall, rx, curbY, z3 + curbT / 2));
-  group.add(mesh(new THREE.BoxGeometry(curbT, curbH, skipD), matConcreteWall, x2 - curbT / 2, curbY, rz));
-  group.add(mesh(new THREE.BoxGeometry(curbT, curbH, skipD), matConcreteWall, x3 + curbT / 2, curbY, rz));
+  for (const [x, z, width, depth] of [
+    [rx, z2 - curbT / 2, skipW + curbT * 2, curbT],
+    [rx, z3 + curbT / 2, skipW + curbT * 2, curbT],
+    [x2 - curbT / 2, rz, curbT, skipD],
+    [x3 + curbT / 2, rz, curbT, skipD],
+  ]) {
+    group.add(mesh(new THREE.BoxGeometry(width, curbH, depth), matConcreteWall, x, curbY, z));
+    colliders.push(cap(x, curbY, z, width / 2, curbH / 2, depth / 2));
+  }
 
-  // Longitudinal steel roof purlins tucked beneath the roof slab for interior depth
+  // Longitudinal steel roof purlins tucked beneath the roof slab.
   const purlinH = 0.22, purlinW = 0.16;
   const purlinY = wallH - purlinH / 2 - 0.02;
   for (const frac of [-0.34, -0.17, 0.17, 0.34]) {
     const px = w * frac;
-    const crossesHole = px > x2 - 0.25 && px < x3 + 0.25;
-    if (!crossesHole) {
-      group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, d - t * 1.2), matGirder, px, purlinY, 0));
-    } else {
-      if (z2 > z1 + 0.4) {
-        const len = z2 - (z1 + t * 0.6);
-        group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, len), matGirder, px, purlinY, z1 + t * 0.6 + len / 2));
-      }
-      if (z4 > z3 + 0.4) {
-        const len = (z4 - t * 0.6) - z3;
-        group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, len), matGirder, px, purlinY, z3 + len / 2));
-      }
+    for (const [start, end] of roofSpans(px, d / 2 - t * 0.6, opening, purlinW / 2)) {
+      const length = end - start, z = (start + end) / 2;
+      group.add(mesh(new THREE.BoxGeometry(purlinW, purlinH, length), matGirder, px, purlinY, z));
+      colliders.push(cap(px, purlinY, z, purlinW / 2, purlinH / 2, length / 2));
     }
   }
 
@@ -646,20 +670,19 @@ function _roofWithHole(group, colliders, w, d, wallH, t, skipX, skipZ, skipW, sk
   const rebarMat = new THREE.MeshLambertMaterial({ color: 0x7a4a28 });
   const holeEdgeStubs = 5 + Math.floor(skipW / 0.8);
   for (let s = 0; s < holeEdgeStubs; s++) {
-    const sx = range_local(-skipW / 2, skipW / 2, s, holeEdgeStubs);
-    const slen = range_local(0.12, 0.4, s * 3, 20);
+    const sx = range_local(-skipW / 2, skipW / 2, s);
+    const slen = range_local(0.12, 0.4, s * 3);
     // North edge of hole
     group.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, slen, 4), rebarMat,
-      rx + sx, wallH + t + slen / 2, rz + skipD / 2));
+      rx + sx, wallH + t + slen / 2, rz + skipD / 2 + curbT / 2));
     // South edge
     group.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, slen * 0.8, 4), rebarMat,
-      rx + sx * 0.7, wallH + t + slen * 0.4, rz - skipD / 2));
+      rx + sx * 0.7, wallH + t + slen * 0.4, rz - skipD / 2 - curbT / 2));
   }
 }
 
 // Simple deterministic lerp helper for _roofWithHole (avoids rng state mutation)
-function range_local(lo, hi, idx, count) {
-  const t = (idx / Math.max(count - 1, 1));
+function range_local(lo, hi, idx) {
   const pseudo = Math.sin(idx * 7.123) * 0.5 + 0.5;
   return lo + pseudo * (hi - lo);
 }
@@ -775,7 +798,6 @@ export function createDebrisPile(seed, { count = 8, spread = 2 } = {}) {
   const colliders = [];
 
   // Extra debris types beyond just box/tet
-  const types = ['box', 'tet', 'slab', 'rod', 'chunk'];
 
   // Remember each piece so decorative wear can be added in a SECOND pass after
   // all colliders are placed — keeps the rng sequence the colliders depend on

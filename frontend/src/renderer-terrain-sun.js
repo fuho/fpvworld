@@ -97,6 +97,7 @@ export function createTerrainSun({
   // Set by addLaunchPad, consumed by addTerrain.
   let _launchPad = null, _padMesh = null;
   let _terrainMesh = null;
+  const millLights = [];
   let _waterMesh = null;
   let _distantSkirtMesh = null;
   let _sceneId = 'island';
@@ -626,6 +627,9 @@ export function createTerrainSun({
   // The default generated terrain is always square (cols === rows, width_m === height_m).
   function addTerrain(terrain) {
     _sceneId = terrain.sceneId ?? 'island';
+    // Flight menus can switch from Bando to a custom map and back repeatedly.
+    for (const light of millLights) scene.remove(light);
+    millLights.length = 0;
     if (_padMesh) _padMesh.visible = _sceneId !== 'custom';
     // Allow hot-swapping terrain at runtime (e.g. launching a Map Editor custom world).
     if (_terrainMesh && typeof scene.remove === 'function') {
@@ -840,8 +844,9 @@ export function createTerrainSun({
     if (terrain.sceneId === 'bando') {
       // Two pools of light beneath the inner rows of strip fixtures.
       for (const side of [-1, 1]) {
-        const light = new THREE.PointLight(side > 0 ? 0xffdb9c : 0xdaf3ff, 95, 17, 2);
-        light.position.set(side * 5, 8.2, side * 7);
+        const light = new THREE.PointLight(side > 0 ? 0xffc28a : 0xa2e1ff, 48, 16, 2);
+        light.position.set(side * 5, 7.6, side * 7);
+        millLights.push(light);
         scene.add(light);
       }
     }

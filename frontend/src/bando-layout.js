@@ -11,6 +11,7 @@ import {
   createRustedPipe, createDebrisPile,
 } from './assets/bando.js';
 import { mesh } from './assets/_kit.js';
+import { createMillPaint } from './assets/mill-paint.js';
 import { mergeStaticMeshes } from './world-merge.js';
 import { makeGroundHSampler } from './world-layout-math.js';
 
@@ -51,7 +52,8 @@ export function buildBandoLayout(terrain = null) {
   // 40 m east-west, 60 m north-south, 9 m wall height.
   // Long axis runs north-south (along py/depth), yaw = 0.
   // roofH = 0 because the shell manages its own roof geometry internally.
-  const warehouse = createWarehouseShell(1, { w: 40, d: 60, wallH: 9, roofH: 0 });
+  const paint = createMillPaint();
+  const warehouse = createWarehouseShell(1, { w: 40, d: 60, wallH: 9, roofH: 0, paint });
   put(warehouse, 0, 0, 0, 0);
 
   // -------------------------------------------------------------------------
@@ -62,6 +64,35 @@ export function buildBandoLayout(terrain = null) {
   const black = new THREE.MeshLambertMaterial({ color: 0x24262a });
   const lamp = new THREE.MeshBasicMaterial({ color: 0xfff5dc });
   const seam = new THREE.MeshLambertMaterial({ color: 0x686663 });
+  const orange = new THREE.MeshLambertMaterial({ color: 0xfd5426 });
+  const chalk = new THREE.MeshLambertMaterial({ color: 0xfff8de });
+  const teal = new THREE.MeshLambertMaterial({ color: 0x049eab });
+  function mark(parent, mat, x, y, z, w, h, d) {
+    parent.add(noShadow(mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z)));
+  }
+
+  // Framing sits on the solid side of each aperture. Both approaches see
+  // the same paint, without a second gate or a direction imposed in free flight.
+  const gap = warehouse.roofOpening;
+  for (const side of [-1, 1]) {
+    const x = gap.x + side * (gap.width / 2 + 0.15);
+    const z = -gap.y + side * (gap.depth / 2 + 0.15);
+    for (const [level, width, material] of [[gap.bottom - 0.012, 0.29, orange], [gap.top + 0.434, 0.28, orange]]) {
+      mark(root, material, x, level, -gap.y, width, 0.016, gap.depth);
+      mark(root, material, gap.x, level, z, gap.width + 0.58, 0.016, width);
+      for (let i = -3; i <= 3; i++) {
+        const h = level + (level > 9 ? 0.011 : -0.011);
+        mark(root, chalk, x, h, -gap.y + i, width, 0.009, 0.32);
+        mark(root, chalk, gap.x + i, h, z, 0.32, 0.009, width);
+      }
+    }
+    for (const [end, half, height, paintColor] of [[-1, 10, 9, teal], [1, 6, 6.3, orange]]) {
+      mark(root, paintColor, side * (half + 0.22), height / 2, end * 30, 0.43, height, 0.47);
+      for (let y = 0.25; y < height; y++) {
+        mark(root, chalk, side * (half + 0.22), y, end * 30, 0.44, 0.32, 0.48);
+      }
+    }
+  }
   // Saw cuts in the concrete and a safety lane through the loading doors
   // (stagger X/Z strips by 2mm in Y so crossings never Z-fight; noCastShadow).
   for (let x = -18; x <= 18; x += 6) {
@@ -85,6 +116,10 @@ export function buildBandoLayout(terrain = null) {
         col.group.add(mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.23, 16),
           j % 2 ? black : yellow, 0, 0.2 + j * 0.23, 0));
       }
+      // A repeated band at eye height picks out the two aisles through the hall.
+      for (const [height, h, material] of [[2.0, 0.12, chalk], [2.4, 0.68, y > 0 ? teal : orange], [2.83, 0.09, chalk]]) {
+        col.group.add(mesh(new THREE.CylinderGeometry(0.378, 0.378, h, 16), material, 0, height, 0));
+      }
       put(col, side * 10, y);
       root.add(noShadow(mesh(new THREE.BoxGeometry(3.2, 0.075, 0.25), lamp, side * 5, 8.46, -y)));
     }
@@ -95,10 +130,25 @@ export function buildBandoLayout(terrain = null) {
   // -------------------------------------------------------------------------
 
   // Bando walls as in-building slalom obstacles.
-  put(createBandoWall(40), -8,  -8, 0,  0.3);
-  put(createBandoWall(41),  8,   8, 0, -0.3);
-  put(createBandoWall(42), -12,  5, 0,  1.0);
-  put(createBandoWall(43),  14, -12, 0,  0.8);
+  const walls = [[40, -8, -8, 0.3], [41, 8, 8, -0.3], [42, -12, 5, 1], [43, 14, -12, 0.8]];
+  for (const [seed, x, y, yaw] of walls) {
+    const wall = createBandoWall(seed, { paint });
+    const { width, height, sill, thickness } = wall.opening;
+    const colour = y > 0 ? teal : orange;
+    for (const side of [-1, 1]) {
+      const px = side * (width / 2 + 0.1);
+      mark(wall.group, colour, px, sill + height/2, 0, 0.2, height, thickness + 0.055);
+      mark(wall.group, colour, 0, sill + height/2 + side*(height/2 + 0.1), 0,
+        width + 0.4, 0.2, thickness + 0.055);
+      for (const top of [-1, 1]) {
+        const py = sill + height/2 + top*(height/2 + 0.1);
+        mark(wall.group, chalk, px, py - top*0.32, 0, 0.2, 0.43, thickness + 0.066);
+        mark(wall.group, chalk, px - side*0.16, py, 0, 0.52, 0.2, thickness + 0.066);
+      }
+    }
+    put(wall, x, y, 0, yaw);
+  }
+  paint?.addDetails(root, colPYs, walls);
 
   // Metal girders — suspended horizontally as course obstacles.
   // Girder origin is at the centre of its bottom flange.
@@ -298,6 +348,6 @@ export function buildBandoLayout(terrain = null) {
   return {
     group: mergeStaticMeshes(root, { cellSize: 80 }),
     colliders,
-    debug: { colliderCount: colliders.length },
+    debug: { colliderCount: colliders.length, roofOpening: gap },
   };
 }

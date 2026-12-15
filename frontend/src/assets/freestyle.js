@@ -1,7 +1,7 @@
 // Freestyle world assets.
 
 import * as THREE from 'three';
-import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
+import { makeRng, range, threeToPhys, mesh } from './_kit.js';
 
 // --- 24. bando wall (abandoned concrete with a dive-hole) ---------------------
 
@@ -9,7 +9,7 @@ import { makeRng, range, threeToPhys, mesh, MAT } from './_kit.js';
 // top lintel — the hole itself has NO collider so pilots can fly through.
 // A fifth thin box caps the top edge. Hole is centred left-right and sits
 // ~1 m off the ground for a low dive-gate feel.
-export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, holeH = 2 } = {}) {
+export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, holeH = 2, paint = null } = {}) {
   const rng = makeRng(seed);
   const t = range(rng, 0.22, 0.30);          // wall thickness (varies per ruin)
   const holeY = range(rng, 0.9, 1.4);        // hole bottom height above ground
@@ -20,11 +20,6 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
   const concretePalette = [0x9a9488, 0x908880, 0xa09a8e, 0x88857c, 0x9a9282, 0x9c9590];
   const baseColor = concretePalette[Math.floor(rng() * concretePalette.length)];
   const conMat = new THREE.MeshLambertMaterial({ color: baseColor });
-
-  // Darker stain / shadow at the base
-  const baseMat = new THREE.MeshLambertMaterial({
-    color: new THREE.Color(baseColor).multiplyScalar(0.75),
-  });
 
   const sideW = (width - holeW) / 2;
 
@@ -159,23 +154,24 @@ export function createBandoWall(seed = 1, { width = 8, height = 5, holeW = 2, ho
     group.add(pock);
   }
 
-  // Hole-edge reveals — thin lips inside the opening framing the bore
+  // Recess shading stays on the solid face so the clear bore agrees with physics.
   const holeRevealMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(baseColor).multiplyScalar(0.6),
   });
-  const revealD = t * 0.6;
+  const revealD = t * 0.45;
   // Side reveals
   for (const xs of [-1, 1]) {
-    group.add(mesh(new THREE.BoxGeometry(revealD, holeH, 0.06), holeRevealMat,
-      xs * (holeW / 2) - xs * revealD / 2, holeY + holeH / 2, -t / 2 - 0.03));
+    group.add(mesh(new THREE.BoxGeometry(revealD, holeH, 0.008), holeRevealMat,
+      xs * (holeW + revealD) / 2, holeY + holeH / 2, -t / 2 - 0.004));
   }
   // Bottom and top reveals
-  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.06), holeRevealMat,
-    0, holeY + revealD / 2, -t / 2 - 0.03));
-  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.06), holeRevealMat,
-    0, holeY + holeH - revealD / 2, -t / 2 - 0.03));
+  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.008), holeRevealMat,
+    0, holeY - revealD / 2, -t / 2 - 0.004));
+  group.add(mesh(new THREE.BoxGeometry(holeW, revealD, 0.008), holeRevealMat,
+    0, holeY + holeH + revealD / 2, -t / 2 - 0.004));
 
-  return { group, colliders };
+  paint?.wall(group, conMat);
+  return { group, colliders, opening: { width: holeW, height: holeH, sill: holeY, thickness: t } };
 }
 
 // --- 25. dive tube (vertical concrete pipe, open bore, dive-in target) ------
