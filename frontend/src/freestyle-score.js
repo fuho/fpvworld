@@ -1,262 +1,366 @@
-// freestyle-score.js — trick detector + combo scoring for Freestyle Trickline mode.
-//
-// The genre is half racing, half freestyle and the sim had no freestyle objective.
-// This module turns the live flight state stream (attitude rates + altitude +
-// airspeed) into recognised tricks, a combo multiplier, and a run score — the
-// freestyle analogue of a lap time.
-//
-// DETECTION STRATEGY — gyro integration, not quaternion decomposition.
-// Real FPV trick recognition (and this sim's own drill detectors) integrate the
-// body angular RATES over time rather than reading absolute Euler angles, which
-// avoids gimbal/wrap ambiguity. Body-frame angular_velocity axis mapping in this
-// sim (confirmed from mixer.rs + the yaw_spin drill):
-//   x = pitch rate (nose up/down)  → a full loop / flip is ±2π about x
-//   y = roll rate  (roll left/right) → a full roll is ±2π about y
-//   z = yaw rate   (vertical axis)
-// Integrating the *signed* accumulated angle and requiring it to reach a full
-// turn IN ONE DIRECTION (sign-consistent) is what separates an intentional roll
-// from a chaotic tumble after a clip: a tumble reverses sign and never banks a
-// clean ±360°.
-//
-// Tricks detected (>= 4 required by the backlog):
-//   - roll       full 360° about the roll axis
-//   - flip       full 360° about the pitch axis (power-loop / flip)
-//   - dive       a steep, fast descent recovered to controlled flight (dive recovery)
-//   - lowpass    sustained fast flight at low altitude (proximity / bando low pass)
-//
-// Pure logic, no DOM / Three.js. Feed it state each frame via update(); read
-// landed tricks off the returned events and the running score off the instance.
-
-// Trick catalogue — base points + display label. Tuning is iterative; these are
-// drama-leaning per the "drama over subtlety" feel note.
+// Shared, telemetry-only scoring for Free Flight, timed Trickline and line practice.
+// Distances use the physics frame (metres, +Z up). Body x is pitch, y is roll.
+// Keep the explanations with the rules so all mode guides use the same values.
 export const TRICK_DEFS = {
-  roll:      { label: 'ROLL',       points: 100 },
-  flip:      { label: 'FLIP',       points: 150 },
-  powerloop: { label: 'POWER LOOP', points: 200 },
-  dive:      { label: 'DIVE',       points: 120 },
-  lowpass:   { label: 'LOW PASS',   points: 80  },
+  power_loop:     { label: 'POWER LOOP',     points: 220, accent: '#5eead4',
+    hint: 'Pitch through a full loop. Carry speed, climb at least 2 m and pull out below the crest.' },
+  roll:           { label: 'ROLL',           points: 120, accent: '#7dd3fc',
+    hint: 'Rotate a full turn around the forward axis.' },
+  flip:           { label: 'FLIP',           points: 150, accent: '#a78bfa',
+    hint: 'Pitch forward or back through a full turn.' },
+  split_s:        { label: 'SPLIT-S',        points: 260, accent: '#fbbf24',
+    hint: 'Roll inverted, then pull through a descending half loop. Lose at least 2.8 m.' },
+  dive_drop:      { label: 'DIVE DROP',      points: 160, accent: '#fb923c',
+    hint: 'Descend faster than 7.5 m/s, drop at least 6 m and recover clear of the ground.' },
+  inverted_hang:  { label: 'INVERTED HANG',  points: 180, accent: '#f472b6',
+    hint: 'Stay upside down for 0.75 s with at least 1.5 m of ground clearance.' },
+  proximity_skim: { label: 'PROXIMITY SKIM', points: 140, accent: '#34d399',
+    hint: 'Fly a low pass under 3.2 m or within 3.5 m of a solid object for 0.8 s at 7.5 m/s or more.' },
 };
 
-// --- detector thresholds (tuned for "intentional, not a tumble") --------------
+const FULL_TURN = Math.PI * 2;
+const HALF_TURN = Math.PI * 0.78;        // ~140° threshold for Split-S half-roll / half-pitch
+const CROSS_AXIS_LIMIT = 0.62 * FULL_TURN;
+const REVERSAL_RATE = 1.2; // ignore small rate-controller corrections at the top of a loop
+const POWER_LOOP_MIN_SPEED = 6.5;
+const LOOP_RISE_M = 2;
+const LOOP_RETURN_M = 1.5;
 
-const FULL_TURN = 2 * Math.PI;            // one complete rotation (rad)
-// Require the off-axis rotation to stay below this fraction of a turn while a
-// roll/flip banks, so a flat spin or chaotic tumble doesn't read as a clean trick.
-const CROSS_AXIS_LIMIT = 0.6 * FULL_TURN; // ~216° of the other axis = reject
-// A reversal larger than this (rad) resets the accumulator — an intentional roll
-// is monotonic; a bounce-back means the pilot wasn't completing the rotation.
-const REVERSAL_RESET = 0.5 * FULL_TURN;
+const SPLIT_S_WINDOW_S = 2.6;            // max seconds between roll-invert and pitch pull-out
+const SPLIT_S_MIN_DROP_M = 2.8;          // minimum altitude lost during the Split-S pull-through
 
-// Dive recovery: must descend fast, then level out without crashing.
-const DIVE_ENTER_VZ = -8;   // m/s downward to start arming a dive (z up)
-const DIVE_MIN_DROP = 6;    // metres lost during the dive to count
-const DIVE_RECOVER_VZ = -2; // descent rate back above this = "recovered"
+const DIVE_ENTER_VZ = -7.5;              // m/s downward
+const DIVE_MIN_DROP_M = 6.0;             // m lost during dive
+const DIVE_RECOVER_VZ = -2.0;            // m/s upward recovery threshold
 
-// Low pass: sustained fast flight close to the ground.
-const LOWPASS_MAX_ALT = 3;    // metres AGL (position.z is altitude here)
-const LOWPASS_MIN_SPEED = 8;  // m/s horizontal — a fly-by, not a hover
-const LOWPASS_MIN_TIME = 0.8; // seconds sustained before it scores
+const INVERTED_UP_Z = -0.50;             // cos(120°): clearly upside down
+const INVERTED_MIN_ALT_M = 1.5;          // must be airborne
+const INVERTED_MIN_TIME_S = 0.75;        // sustained hang time
 
-// Combo: each trick within this window of the last extends the chain and bumps
-// the multiplier. Let the chain breathe so a deliberate trickline links up.
-const COMBO_WINDOW_S = 3.0;
-const COMBO_MAX_MULT = 5;
+const PROX_MAX_OBSTACLE_M = 3.5;         // m to nearest collider surface
+const PROX_MAX_GROUND_M = 3.2;           // m AGL for low ground skim
+const PROX_MIN_ALT_M = 0.35;             // must be off the ground
+const PROX_MIN_SPEED = 7.5;              // m/s total speed
+const PROX_MIN_TIME_S = 0.8;            // seconds sustained proximity
 
-const RAD = Math.PI / 180;
+export const COMBO_WINDOW_S = 4.0;
+export const COMBO_MAX_MULT = 8;
+const CALLOUT_DURATION_S = 2.6;
 
-function speedXY(v) {
-  return Math.hypot(v.x || 0, v.y || 0);
+/**
+ * Compute world-Z component of the drone's local +Z (up) axis from its
+ * physics orientation quaternion { x, y, z, w }. Returns +1 upright, -1 inverted.
+ */
+export function computeBodyUpZ(orientation) {
+  if (!orientation) return 1;
+  const { x = 0, y = 0, z = 0, w = 1 } = orientation;
+  const len2 = x * x + y * y + z * z + w * w;
+  if (len2 < 1e-8) return 1;
+  return 1 - (2 * (x * x + y * y)) / len2;
+}
+
+// The relative orientation q0^-1 * q1 gives the actual turn in body
+// axes between telemetry frames. q and -q represent the same attitude.
+// Rate-only traces and rotations beyond a half turn in one tick fall
+// back to the gyro, which also supplies the very first frame.
+function frameRates(previous, q, gyro, dt) {
+  if (!previous || !q || Math.hypot(gyro.x, gyro.y, gyro.z) * dt > Math.PI) return gyro;
+  const a = previous;
+  const w = a.w*q.w + a.x*q.x + a.y*q.y + a.z*q.z;
+  const x = a.w*q.x - a.x*q.w - a.y*q.z + a.z*q.y;
+  const y = a.w*q.y - a.y*q.w - a.z*q.x + a.x*q.z;
+  const z = a.w*q.z - a.z*q.w - a.x*q.y + a.y*q.x;
+  const n = Math.hypot(x, y, z);
+  if (!Number.isFinite(n + w)) return gyro;
+  const scale = n < 1e-10 ? 0 : (w < 0 ? -2 : 2) * Math.atan2(n, Math.abs(w)) / (n * dt);
+  return { x: x * scale, y: y * scale };
 }
 
 /**
- * Create a freestyle trick scorer.
+ * Create a pure telemetry-driven FPV Freestyle Flow & Trick Detector.
  *
  * @param {object} [opts]
- *   @param {(angleRad:number)=>number} [opts.groundAlt] — optional override that
- *     maps a sample to altitude-above-ground; defaults to position.z (the sim's
- *     vertical axis), which is correct over the flat island spawn plane.
- * @returns scorer with { update, reset, getScore, getCombo, getMultiplier,
- *   getTrickCounts, getRunSummary }
+ *   @param {(x:number, y:number)=>number} [opts.groundHeightAt]
+ *   @param {(pos:{x:number,y:number,z:number})=>number} [opts.nearestObstacleDist]
  */
 export function createFreestyleScorer(opts = {}) {
-  const groundAlt = opts.groundAlt || ((s) => (s.position ? s.position.z : 0));
+  const groundHeightAt = typeof opts.groundHeightAt === 'function' ? opts.groundHeightAt : (() => 0);
+  const nearestObstacleDist = typeof opts.nearestObstacleDist === 'function' ? opts.nearestObstacleDist : (() => Infinity);
 
-  // accumulated signed body-frame rotation since the last completed turn (rad)
   let rollAccum = 0;
   let pitchAccum = 0;
-  // cross-axis travel banked while the current roll/flip is in progress
-  let rollCrossAxis = 0;
-  let pitchCrossAxis = 0;
-  let lastRollRate = 0;
-  let lastPitchRate = 0;
+  let rollCross = 0;
+  let pitchCross = 0;
+  let arc = null;
+  let previousOrientation = null;
 
-  // dive state machine
+  // Split-S phase tracker: roll ~180° inverted → pitch ~180° pull-out with drop
+  let splitSArmed = false;
+  let splitSTimeS = 0;
+  let splitSStartAlt = 0;
+  let splitSPitchAccum = 0;
+
+  // Dive Drop tracker
   let diving = false;
   let diveStartAlt = 0;
 
-  // low-pass dwell timer
-  let lowpassTime = 0;
+  // Inverted Hang tracker
+  let invertedTime = 0;
+  let invertedScored = false;
 
-  // scoring
+  // Proximity Skim tracker
+  let proximityTime = 0;
+  let skimScored = false;
+  let clearTime = 0;
+
+  // Flow & combo state
   let score = 0;
-  let combo = 0;            // current chain length
+  let combo = 0;
+  let bestCombo = 0;
   let lastTrickT = -Infinity;
-  const counts = { roll: 0, flip: 0, powerloop: 0, dive: 0, lowpass: 0 };
+  let lastTrick = null;
+  const counts = {};
+  for (const key of Object.keys(TRICK_DEFS)) counts[key] = 0;
 
   function multiplierFor(chain) {
-    // 1×, 2×, 3× … capped. chain=0/1 → 1×, chain=2 → 2×, etc.
     return Math.min(Math.max(1, chain), COMBO_MAX_MULT);
   }
 
-  function getMultiplier() {
-    return multiplierFor(combo);
-  }
-
-  // Register a landed trick: bumps combo if within the window, scores it with
-  // the (post-bump) multiplier, returns the event for the caller to call out.
   function land(type, tSec) {
-    const inWindow = tSec - lastTrickT <= COMBO_WINDOW_S;
+    const def = TRICK_DEFS[type];
+    const inWindow = (tSec - lastTrickT) <= COMBO_WINDOW_S;
     combo = inWindow ? combo + 1 : 1;
+    if (combo > bestCombo) bestCombo = combo;
     lastTrickT = tSec;
-    const mult = getMultiplier();
-    const base = TRICK_DEFS[type].points;
-    const points = base * mult;
+    const multiplier = multiplierFor(combo);
+    const points = def.points * multiplier;
     score += points;
     counts[type] += 1;
-    return {
-      type,
-      label: TRICK_DEFS[type].label,
-      points,
-      multiplier: mult,
-      combo,
-      t: tSec,
-    };
+    const ev = { type, label: def.label, accent: def.accent, points, multiplier, combo, t: tSec };
+    lastTrick = ev;
+    return ev;
   }
 
-  // Accumulate signed rotation about one axis; emit true when a full sign-
-  // consistent turn completes (and the off-axis stayed bounded). Mutates via the
-  // returned new state object to keep the two axes symmetric.
-  function stepAxis(accum, cross, lastRate, rate, otherRate, dt) {
-    // A hard reversal means the pilot bailed the rotation — reset the chain so a
-    // bounce-back tumble can't accumulate to a full turn over time.
-    if (Math.sign(rate) !== Math.sign(lastRate) && Math.abs(accum) > REVERSAL_RESET) {
+  function clearMotionState() {
+    rollAccum = 0;
+    pitchAccum = 0;
+    rollCross = 0;
+    pitchCross = 0;
+    previousOrientation = null;
+    arc = null;
+    splitSArmed = false;
+    splitSTimeS = 0;
+    splitSPitchAccum = 0;
+    diving = false;
+    invertedTime = 0;
+    invertedScored = false;
+    proximityTime = clearTime = 0;
+    skimScored = false;
+  }
+
+  function stepFullTurn(accum, cross, rate, otherRate, dt) {
+    // Drop the shallow approach tilt before a loop, and discard abandoned
+    // turns. A brief rate correction while inverted must not lose the arc.
+    const reversed = Math.abs(rate) > REVERSAL_RATE && rate * accum < 0 && Math.abs(accum) > 0.15;
+    const settled = Math.abs(accum) < 1.3 && Math.abs(rate) < 0.25;
+    if (reversed || settled) {
       accum = 0;
       cross = 0;
     }
     accum += rate * dt;
-    cross += Math.abs(otherRate) * dt;
+    // Only accrue cross-axis penalty while actively rotating on this axis
+    if (Math.abs(accum) > 0.15) {
+      cross += Math.abs(otherRate) * dt;
+    } else {
+      cross = 0;
+    }
     let completed = false;
-    if (Math.abs(accum) >= FULL_TURN && cross <= CROSS_AXIS_LIMIT) {
-      completed = true;
-      // carry the remainder so a continuous multi-rotation banks each turn
+    // About 6° of tolerance lets a pilot settle just short of level.
+    // Carry the remainder so repeated turns still require 360° apiece.
+    if (Math.abs(accum) >= FULL_TURN - 0.10) {
+      completed = cross <= CROSS_AXIS_LIMIT;
       accum -= Math.sign(accum) * FULL_TURN;
       cross = 0;
     }
-    return { accum, cross, completed };
+    return { accum, cross, completed, restarted: reversed || settled };
   }
 
-  /**
-   * Feed one live frame.
-   *
-   * @param {object} state  drone state (position, orientation, linear/angular velocity, crashed)
-   * @param {number} dt     seconds since last update
-   * @param {number} nowMs  wall clock ms (for combo timing)
-   * @returns {Array<object>} trick events that landed THIS frame (usually 0 or 1)
-   */
   function update(state, dt, nowMs) {
     const events = [];
-    if (!state || !state.angular_velocity || !state.position || dt <= 0) return events;
-    // A crash voids any in-flight rotation and breaks the combo — you can't link
-    // a trick through the dirt.
-    if (state.crashed) {
-      rollAccum = pitchAccum = rollCrossAxis = pitchCrossAxis = 0;
-      diving = false;
-      lowpassTime = 0;
-      combo = 0;
+    if (!state || !state.position || !state.angular_velocity || !Number.isFinite(dt) || dt <= 0) {
       return events;
     }
-    const tSec = nowMs / 1000;
-    const av = state.angular_velocity;
+    const tSec = (nowMs ?? 0) / 1000;
+
+    // Expire combo chain after quiet window
+    if (combo > 0 && (tSec - lastTrickT) > COMBO_WINDOW_S) {
+      combo = 0;
+    }
+
+    if (state.crashed || state.armed === false || state.on_ground) {
+      clearMotionState();
+      combo = 0;
+      lastTrick = null;
+      lastTrickT = -Infinity;
+      return events;
+    }
+
+    const pos = state.position;
     const vel = state.linear_velocity || { x: 0, y: 0, z: 0 };
-    const rollRate = av.y;   // roll axis
-    const pitchRate = av.x;  // pitch axis
-    const alt = groundAlt(state);
+    const av = frameRates(previousOrientation, state.orientation, state.angular_velocity, dt);
+    previousOrientation = state.orientation;
+    const pitchRate = av.x || 0;
+    const rollRate = av.y || 0;
+    const speedXY = Math.hypot(vel.x || 0, vel.y || 0);
+    const agl = opts.groundAlt ? opts.groundAlt(state) :
+      pos.z - groundHeightAt(pos.x, pos.y);
+    const upZ = computeBodyUpZ(state.orientation);
 
-    // --- rolls ---------------------------------------------------------------
-    const r = stepAxis(rollAccum, rollCrossAxis, lastRollRate, rollRate, pitchRate, dt);
-    rollAccum = r.accum; rollCrossAxis = r.cross;
-    if (r.completed) events.push(land('roll', tSec));
-    lastRollRate = rollRate;
-
-    // --- flips / power loops -------------------------------------------------
-    const p = stepAxis(pitchAccum, pitchCrossAxis, lastPitchRate, pitchRate, rollRate, dt);
-    pitchAccum = p.accum; pitchCrossAxis = p.cross;
-    if (p.completed) {
-      // Forward-moving pitch loop = POWER LOOP; stationary pitch rotation = FLIP.
-      events.push(land(speedXY(vel) >= 7.0 ? 'powerloop' : 'flip', tSec));
-    }
-    lastPitchRate = pitchRate;
-
-    // --- dive recovery -------------------------------------------------------
-    if (!diving && vel.z <= DIVE_ENTER_VZ) {
-      diving = true;
-      diveStartAlt = alt;
-    } else if (diving) {
-      const dropped = diveStartAlt - alt;
-      if (vel.z >= DIVE_RECOVER_VZ) {
-        // levelled out — score only if it was a committed dive (real drop)
-        if (dropped >= DIVE_MIN_DROP) events.push(land('dive', tSec));
-        diving = false;
-      } else if (alt < 0.4) {
-        // hit the ground before recovering — no trick, drop the dive.
-        diving = false;
-      }
-    }
-
-    // --- sustained low pass (proximity) --------------------------------------
-    if (alt <= LOWPASS_MAX_ALT && alt > 0.4 && speedXY(vel) >= LOWPASS_MIN_SPEED) {
-      lowpassTime += dt;
-      if (lowpassTime >= LOWPASS_MIN_TIME) {
-        events.push(land('lowpass', tSec));
-        lowpassTime = 0; // re-arm; a long pass scores repeatedly
+    // --- 1. Split-S detection (half-roll to inverted → half-pitch pull-through with drop) ---
+    if (!splitSArmed) {
+      if (upZ < -0.45 && Math.abs(rollAccum) >= HALF_TURN && Math.abs(rollAccum) < FULL_TURN * 0.85 && agl >= 3.0) {
+        splitSArmed = true;
+        splitSTimeS = 0;
+        splitSStartAlt = pos.z;
+        splitSPitchAccum = 0;
       }
     } else {
-      lowpassTime = 0;
+      splitSTimeS += dt;
+      splitSPitchAccum += pitchRate * dt;
+      if (splitSTimeS > SPLIT_S_WINDOW_S || agl < 0.4) {
+        splitSArmed = false;
+        splitSPitchAccum = 0;
+      } else if (upZ > 0.45 && Math.abs(splitSPitchAccum) >= HALF_TURN && (splitSStartAlt - pos.z) >= SPLIT_S_MIN_DROP_M) {
+        events.push(land('split_s', tSec));
+        arc = null;
+        diving = false;
+        splitSArmed = false;
+        splitSPitchAccum = 0;
+        // Consume the half-roll + half-pitch so Split-S doesn't double-count as Roll/Flip.
+        rollAccum = 0;
+        pitchAccum = 0;
+        rollCross = 0;
+        pitchCross = 0;
+      }
+    }
+
+    // --- 2. Full 360° Roll ---
+    const r = stepFullTurn(rollAccum, rollCross, rollRate, pitchRate, dt);
+    rollAccum = r.accum;
+    rollCross = r.cross;
+    if (r.completed) {
+      splitSArmed = false;
+      pitchCross = 0;
+      events.push(land('roll', tSec));
+    }
+
+    // --- 3. Full 360° Power Loop vs Flip ---
+    // A flat flip at speed is still a flip. Look for an ascending arc,
+    // inversion and descent within this turn, even if exit speed is low.
+    const p = stepFullTurn(pitchAccum, pitchCross, pitchRate, rollRate, dt);
+    if (p.restarted) arc = null;
+    if (!arc && Math.abs(pitchRate) >= 0.6) {
+      arc = { start: pos.z, peak: pos.z, speed: 0, inverted: false };
+    }
+    if (arc) {
+      arc.peak = Math.max(arc.peak, pos.z);
+      arc.speed = Math.max(arc.speed, speedXY);
+      arc.inverted ||= upZ < -0.5;
+    }
+    pitchAccum = p.accum;
+    pitchCross = p.cross;
+    if (p.completed) {
+      rollCross = 0;
+      const loop = arc?.inverted && arc.speed >= POWER_LOOP_MIN_SPEED &&
+        arc.peak - arc.start >= LOOP_RISE_M && arc.peak - pos.z >= LOOP_RETURN_M;
+      events.push(land(loop ? 'power_loop' : 'flip', tSec));
+      arc = null;
+    } else if (Math.abs(pitchAccum) < 0.1 && Math.abs(pitchRate) < 0.6) {
+      arc = null;
+    }
+
+    // --- 4. Dive Drop (steep fast descent + clean pull-out) ---
+    if (!diving && (vel.z || 0) <= DIVE_ENTER_VZ) {
+      diving = true;
+      diveStartAlt = pos.z;
+    } else if (diving) {
+      const dropped = diveStartAlt - pos.z;
+      if (agl < 0.4) {
+        diving = false;
+      } else if ((vel.z || 0) >= DIVE_RECOVER_VZ) {
+        if (dropped >= DIVE_MIN_DROP_M) events.push(land('dive_drop', tSec));
+        diving = false;
+      }
+    }
+
+    // --- 5. Inverted Hang (sustained upside-down hangtime while airborne) ---
+    if (upZ <= INVERTED_UP_Z && agl >= INVERTED_MIN_ALT_M) {
+      invertedTime += dt;
+      if (invertedTime >= INVERTED_MIN_TIME_S && !invertedScored) {
+        events.push(land('inverted_hang', tSec));
+        invertedScored = true;
+      }
+    } else {
+      invertedTime = 0;
+      if (upZ > -0.25) invertedScored = false;
+    }
+
+    // One score per sustained pass. Clear the surface briefly to rearm.
+    // Vertical freefall alone is not a low pass.
+    const moving = speedXY >= PROX_MIN_SPEED && agl >= PROX_MIN_ALT_M;
+    const near = moving && (agl <= PROX_MAX_GROUND_M || nearestObstacleDist(pos) <= PROX_MAX_OBSTACLE_M);
+    if (near) {
+      clearTime = 0;
+      proximityTime += dt;
+      if (proximityTime >= PROX_MIN_TIME_S && !skimScored) {
+        events.push(land('proximity_skim', tSec));
+        skimScored = true;
+      }
+    } else {
+      clearTime += dt;
+      proximityTime = 0;
+      if (clearTime >= 0.3) skimScored = false;
     }
 
     return events;
   }
 
   function reset() {
-    rollAccum = pitchAccum = rollCrossAxis = pitchCrossAxis = 0;
-    lastRollRate = lastPitchRate = 0;
-    diving = false;
-    diveStartAlt = 0;
-    lowpassTime = 0;
+    clearMotionState();
     score = 0;
     combo = 0;
+    bestCombo = 0;
     lastTrickT = -Infinity;
-    counts.roll = counts.flip = counts.powerloop = counts.dive = counts.lowpass = 0;
+    lastTrick = null;
+    for (const key of Object.keys(counts)) counts[key] = 0;
   }
 
-  function getRunSummary() {
+  function getState(nowMs = 0) {
+    const tSec = nowMs / 1000;
+    const activeCombo = (combo > 0 && (tSec - lastTrickT) <= COMBO_WINDOW_S) ? combo : 0;
+    const activeCallout = (lastTrick && (tSec - lastTrick.t) <= CALLOUT_DURATION_S) ? lastTrick : null;
     return {
       score: Math.round(score),
+      combo: activeCombo,
+      multiplier: multiplierFor(activeCombo),
+      bestCombo,
+      comboRemaining: activeCombo ? Math.max(0, 1 - (tSec - lastTrickT) / COMBO_WINDOW_S) : 0,
       counts: { ...counts },
-      totalTricks: counts.roll + counts.flip + counts.powerloop + counts.dive + counts.lowpass,
+      lastTrick: activeCallout,
+      proximityProgress: Math.min(1, proximityTime / PROX_MIN_TIME_S),
     };
   }
 
+  function getRunSummary() {
+    return { score, counts: { ...counts }, bestCombo, totalTricks: Object.values(counts).reduce((a, b) => a + b, 0) };
+  }
+
   return {
-    update,
-    reset,
-    getScore: () => Math.round(score),
+    update, reset, getState, getRunSummary,
+    getScore: () => score,
     getCombo: () => combo,
-    getMultiplier,
-    getProximityProgress: () => Math.min(1, lowpassTime / LOWPASS_MIN_TIME),
+    getMultiplier: () => multiplierFor(combo),
+    getProximityProgress: () => Math.min(1, proximityTime / PROX_MIN_TIME_S),
     getTrickCounts: () => ({ ...counts }),
-    getRunSummary,
-    // exposed for tests / tuning of detector thresholds without re-importing
-    _consts: { FULL_TURN, COMBO_WINDOW_S, COMBO_MAX_MULT, RAD },
   };
 }

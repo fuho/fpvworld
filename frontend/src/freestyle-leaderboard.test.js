@@ -69,6 +69,19 @@ describe('freestyle leaderboard', () => {
     const board = { entries: {} };
     addFreestyleEntry(board, run({ counts: { roll: 2.7, flip: undefined } }));
     const e = getFreestyleTop(board, 'island', 'Squirt')[0];
-    expect(e.counts).toEqual({ roll: 2, flip: 0, dive: 0, lowpass: 0 });
+    expect(e.counts).toEqual({ roll: 2, flip: 0, dive_drop: 0, proximity_skim: 0,
+      power_loop: 0, split_s: 0, inverted_hang: 0 });
+  });
+
+  it('reads legacy counts and preserves all seven moves after saving a run', () => {
+    const store = memStore();
+    const board = loadFreestyleBoard(store);
+    addFreestyleEntry(board, run({ bestCombo: 3, counts: {
+      roll: 1, flip: 2, dive: 3, lowpass: 4, powerloop: 5, split_s: 6, inverted_hang: 7,
+    } }));
+    saveFreestyleBoard(board, store);
+    expect(getFreestyleTop(loadFreestyleBoard(store), 'island', 'Squirt')[0]).toMatchObject({
+      bestCombo: 3, counts: { roll: 1, flip: 2, dive_drop: 3, proximity_skim: 4, power_loop: 5, split_s: 6, inverted_hang: 7 },
+    });
   });
 });

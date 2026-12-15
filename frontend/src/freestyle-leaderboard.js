@@ -12,6 +12,10 @@
 //
 // Stored shape:  { entries: { [key]: Entry[] } }  key = `${scene}::${droneName}`
 
+import { TRICK_DEFS } from './freestyle-score.js';
+
+const LEGACY_KEYS = { power_loop: 'powerloop', dive_drop: 'dive', proximity_skim: 'lowpass' };
+const count = n => Number.isSafeInteger(Math.floor(n)) && n > 0 ? Math.floor(n) : 0;
 const STORAGE_KEY = 'fpvsim_freestyle_leaderboard_v1';
 const MAX_ENTRIES = 10;
 
@@ -27,12 +31,9 @@ function sanitizeEntry(raw) {
   const c = raw.counts && typeof raw.counts === 'object' ? raw.counts : {};
   return {
     score: Math.round(raw.score),
-    counts: {
-      roll: c.roll | 0,
-      flip: c.flip | 0,
-      dive: c.dive | 0,
-      lowpass: c.lowpass | 0,
-    },
+    counts: Object.fromEntries(Object.keys(TRICK_DEFS).map(type =>
+      [type, count(c[type] ?? c[LEGACY_KEYS[type]])])),
+    bestCombo: count(raw.bestCombo),
     droneName: raw.droneName,
     scene: raw.scene,
     timestamp: Number.isFinite(raw.timestamp) ? raw.timestamp : 0,

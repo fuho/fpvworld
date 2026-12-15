@@ -5,7 +5,6 @@ import { createFreestyleScorer, TRICK_DEFS } from './freestyle-score.js';
 function state({ roll = 0, pitch = 0, vz = 0, vx = 0, alt = 50, crashed = false } = {}) {
   return {
     position: { x: 0, y: 0, z: alt },
-    orientation: { x: 0, y: 0, z: 0, w: 1 },
     linear_velocity: { x: vx, y: 0, z: vz },
     angular_velocity: { x: pitch, y: roll, z: 0 },
     crashed,
@@ -39,11 +38,11 @@ describe('freestyle trick detector', () => {
     expect(ev.filter((e) => e.type === 'flip').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('credits a forward-moving 360 pitch loop as a powerloop and tracks proximity progress', () => {
+  it('keeps a flat moving flip distinct from a loop and tracks terrain-relative proximity', () => {
     const s = createFreestyleScorer({ groundAlt: (st) => st.position.z - 10 });
     const ev = spin(s, { pitch: Math.PI, vx: 12, alt: 25 }, 2.1);
-    expect(ev.filter((e) => e.type === 'powerloop').length).toBeGreaterThanOrEqual(1);
-    expect(s.getTrickCounts().powerloop).toBeGreaterThanOrEqual(1);
+    expect(ev.map(e => e.type)).toEqual(['flip']);
+    expect(s.getTrickCounts().power_loop).toBe(0);
     // Low pass at 11.5 m over a 10 m hill (AGL = 1.5 m) builds proximity progress
     s.update(state({ vx: 12, alt: 11.5 }), 0.4, 3000);
     expect(s.getProximityProgress()).toBeCloseTo(0.5, 2);
@@ -85,7 +84,7 @@ describe('freestyle trick detector', () => {
       t += 20;
       ev.push(...s.update(state({ vz: 0, alt }), 0.02, t));
     }
-    expect(ev.filter((e) => e.type === 'dive').length).toBe(1);
+    expect(ev.filter((e) => e.type === 'dive_drop').length).toBe(1);
   });
 
   it('does not score a dive that hits the ground before recovering', () => {
@@ -97,16 +96,16 @@ describe('freestyle trick detector', () => {
       t += 20; alt = Math.max(0.1, alt - 12 * 0.02);
       ev.push(...s.update(state({ vz: -12, alt }), 0.02, t));
     }
-    expect(ev.filter((e) => e.type === 'dive').length).toBe(0);
+    expect(ev.filter((e) => e.type === 'dive_drop').length).toBe(0);
   });
 
   it('scores a sustained low pass (fast + low) but not a slow low hover', () => {
     const fast = createFreestyleScorer();
-    expect(spin(fast, { alt: 2, vx: 15 }, 1.0).filter((e) => e.type === 'lowpass').length)
+    expect(spin(fast, { alt: 2, vx: 15 }, 1.0).filter((e) => e.type === 'proximity_skim').length)
       .toBeGreaterThanOrEqual(1);
 
     const slow = createFreestyleScorer();
-    expect(spin(slow, { alt: 2, vx: 2 }, 1.5).filter((e) => e.type === 'lowpass').length)
+    expect(spin(slow, { alt: 2, vx: 2 }, 1.5).filter((e) => e.type === 'proximity_skim').length)
       .toBe(0);
   });
 
@@ -137,5 +136,50 @@ describe('freestyle trick detector', () => {
     s.reset();
     expect(s.getScore()).toBe(0);
     expect(s.getRunSummary().totalTricks).toBe(0);
+  });
+});
+
+describe('clean lines and combos', () => {
+  it('does not turn a rising hillside into extra dive height', () => {
+    let terrain = 0;
+    const s = createFreestyleScorer({ groundHeightAt: () => terrain });
+    s.update(state({ vz: -9, alt: 20 }), 0.02, 0);
+    terrain = 10;
+    expect(s.update(state({ vz: 0, alt: 18 }), 0.02, 200)).toEqual([]);
+  });
+
+  it('requires a clean recovery above the ground', () => {
+    const s = createFreestyleScorer();
+    s.update(state({ vz: -12, alt: 10 }), 0.02, 0);
+    expect(s.update(state({ vz: 0, alt: 0.1 }), 0.02, 900)).toEqual([]);
+  });
+
+  it('scores one continuous skim once, then rearms after leaving the surface', () => {
+    const s = createFreestyleScorer();
+    expect(spin(s, { alt: 1, vx: 10 }, 4)).toHaveLength(1);
+    spin(s, { alt: 6, vx: 10 }, 0.4, 4000);
+    expect(spin(s, { alt: 2, vx: 10 }, 0.9, 4400)).toHaveLength(1);
+    expect(s.getRunSummary().counts.proximity_skim).toBe(2);
+  });
+
+  it('ignores disarmed motion and expires the multiplier on the HUD without another trick', () => {
+    const s = createFreestyleScorer();
+    spin(s, { roll: 4 * Math.PI }, 1.1);
+    expect(s.getCombo()).toBe(2);
+    s.update(state(), 0.1, 6000);
+    expect(s.getMultiplier()).toBe(1);
+    expect(s.getState(6000).comboRemaining).toBe(0);
+    s.update({ ...state({ roll: 6 * Math.PI }), armed: false }, 0.5, 6500);
+    expect(s.getTrickCounts().roll).toBe(2);
+  });
+
+  it('is invariant to quaternion sign and rejects an attitude that never actually rotates', () => {
+    const s = createFreestyleScorer();
+    for (let i = 0; i < 80; i++) {
+      const frame = state({ roll: Math.PI * 4 });
+      frame.orientation = { x: 0, y: 0, z: 0, w: i % 2 ? 1 : -1 };
+      s.update(frame, 0.02, i * 20);
+    }
+    expect(s.getScore()).toBe(0);
   });
 });

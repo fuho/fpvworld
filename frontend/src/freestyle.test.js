@@ -16,11 +16,20 @@ function makeState(overrides = {}) {
     armed: true,
     crashed: false,
     position: { x: 0, y: 0, z: 12 },
-    orientation: UPRIGHT,
     linear_velocity: { x: 0, y: 0, z: 0 },
     angular_velocity: { x: 0, y: 0, z: 0 },
     ...overrides,
   };
+}
+
+function looping(i) {
+  const pitch = (i + 1) * Math.PI * 4 * 0.01;
+  return makeState({
+    position: { x: 0, y: 1.5 * Math.sin(pitch), z: 12 + 1.5 * (1 - Math.cos(pitch)) },
+    orientation: { x: Math.sin(pitch/2), y: 0, z: 0, w: Math.cos(pitch/2) },
+    linear_velocity: { x: 0, y: 18.85 * Math.cos(pitch), z: 18.85 * Math.sin(pitch) },
+    angular_velocity: { x: Math.PI * 4, y: 0, z: 0 },
+  });
 }
 
 function stepFrames(detector, count, dt, startMs, fn) {
@@ -79,7 +88,7 @@ describe('createFreestyleFlowDetector — all 7 maneuvers', () => {
     expect(events[0].points).toBe(FLOW_TRICKS.roll.points);
   });
 
-  it('distinguishes Flip (stationary pitch 360°) from Power Loop (fast forward pitch 360°)', () => {
+  it('distinguishes a flip from a climbing and descending power loop', () => {
     const detFlip = createFreestyleFlowDetector();
     const rate = Math.PI * 4;
     const flipRes = stepFrames(detFlip, 52, 0.01, 0, () =>
@@ -88,9 +97,7 @@ describe('createFreestyleFlowDetector — all 7 maneuvers', () => {
     expect(flipRes.events.map(e => e.type)).toEqual(['flip']);
 
     const detLoop = createFreestyleFlowDetector();
-    const loopRes = stepFrames(detLoop, 52, 0.01, 0, () =>
-      makeState({ linear_velocity: { x: 0, y: 12.0, z: 0 }, angular_velocity: { x: rate, y: 0, z: 0 } }),
-    );
+    const loopRes = stepFrames(detLoop, 52, 0.01, 0, looping);
     expect(loopRes.events.map(e => e.type)).toEqual(['power_loop']);
   });
 
@@ -100,7 +107,7 @@ describe('createFreestyleFlowDetector — all 7 maneuvers', () => {
     const p1 = stepFrames(det, 25, 0.01, 0, (i) =>
       makeState({
         position: { x: 0, y: 0, z: 22 },
-        orientation: i >= 20 ? INVERTED : UPRIGHT,
+        orientation: { x: 0, y: Math.sin((i+1)*Math.PI/50), z: 0, w: Math.cos((i+1)*Math.PI/50) },
         angular_velocity: { x: 0, y: Math.PI * 4, z: 0 },
       }),
     );
@@ -108,7 +115,7 @@ describe('createFreestyleFlowDetector — all 7 maneuvers', () => {
     const p2 = stepFrames(det, 30, 0.01, p1.endMs, (i) =>
       makeState({
         position: { x: 0, y: i * 0.2, z: 22 - i * 0.25 },
-        orientation: i >= 22 ? UPRIGHT : INVERTED,
+        orientation: { x: 0, y: Math.cos((i+1)*Math.PI/50), z: -Math.sin((i+1)*Math.PI/50), w: 0 },
         angular_velocity: { x: Math.PI * 4, y: 0, z: 0 },
       }),
     );
@@ -169,9 +176,7 @@ describe('createFreestyleFlowDetector — all 7 maneuvers', () => {
     expect(r1.events[0].multiplier).toBe(1);
 
     // Trick 2 within 1 s: Power Loop -> 2x (440)
-    const r2 = stepFrames(det, 52, 0.01, r1.endMs + 400, () =>
-      makeState({ linear_velocity: { x: 0, y: 12, z: 0 }, angular_velocity: { x: rate, y: 0, z: 0 } }),
-    );
+    const r2 = stepFrames(det, 52, 0.01, r1.endMs + 400, looping);
     expect(r2.events[0].multiplier).toBe(2);
     expect(r2.events[0].points).toBe(FLOW_TRICKS.power_loop.points * 2);
     expect(det.getState(r2.endMs).score).toBe(FLOW_TRICKS.roll.points + FLOW_TRICKS.power_loop.points * 2);

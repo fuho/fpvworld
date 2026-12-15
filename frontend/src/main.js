@@ -627,6 +627,7 @@ async function main() {
     // Bind its camera now. Number-row and manager switches restart scored runs
     // so a finish (and its ghost) can never belong to two different quads.
     renderer.setActiveDrone(id);
+    freestyleFlow?.reset();
     if (getActiveTrainingSession()) retryTraining();
     else if (raceStart) window.fpvQuickRestartRace();
     else if (freestyle?.isActive()) {
@@ -754,8 +755,14 @@ async function main() {
   // Freestyle Trickline mode (P11): scores rolls/flips/dives/low-passes during a
   // timed run, posts to the freestyle leaderboard, and offers one-button cine
   // capture of the run via the existing cine-director.
+  const freestyleWorld = {
+    groundHeightAt: (x, y) => Math.max(sim.sample_height(x, y), activeTerrain.water_level_m ?? -Infinity),
+    nearestObstacleDist: pos => minDistanceToColliders(pos, window.fpvShowcaseColliders ?? layout.colliders),
+  };
   freestyle = createFreestyleMode({
+    ...freestyleWorld,
     onStart() {
+      freestyleFlow?.reset();
       stopTraining();
       if (raceStart) _endRaceStart();
       race.reset();
@@ -765,7 +772,6 @@ async function main() {
     },
     getScene: () => sceneId,
     getDroneName: () => getDroneConfig(getActiveDroneId())?.name || 'drone',
-    groundAlt: (s) => (s?.position ? s.position.z - sim.sample_height(s.position.x, s.position.y) : 0),
     cineCtx: {
       renderer, replayPlayer, replayRecorder, loopState,
       getLabel: () => getDroneConfig(getActiveDroneId())?.name || 'freestyle',
@@ -789,10 +795,7 @@ async function main() {
   // Free Flight Freestyle Flow detector + unobtrusive toggleable HUD pill
   // (quiet during active races, training drills, and timed Trickline runs).
   initFreestyleFlowHud();
-  freestyleFlow = createFreestyleFlowDetector({
-    groundHeightAt: (x, y) => (sim?.sample_height ? sim.sample_height(x, y) : 0),
-    nearestObstacleDist: (pos) => minDistanceToColliders(pos, window.fpvShowcaseColliders || layout.colliders),
-  });
+  freestyleFlow = createFreestyleFlowDetector(freestyleWorld);
   window.fpvFreestyleFlow = {
     toggle: toggleFreestyleFlow,
     isEnabled: isFreestyleFlowEnabled,
@@ -910,6 +913,7 @@ async function main() {
   }
 
   function resetAtLaunch(gate) {
+    freestyleFlow?.reset();
     const id = getActiveDroneId();
     sim.reset_drone(id);
     setArmed(false);

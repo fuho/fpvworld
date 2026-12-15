@@ -34,7 +34,8 @@ export function createFreestyleMode(ctx = {}) {
   const getDroneName = ctx.getDroneName || (() => 'drone');
   const store = ctx.store; // undefined → scorer/board use localStorage default
 
-  const scorer = createFreestyleScorer(ctx.groundAlt ? { groundAlt: ctx.groundAlt } : {});
+  const scorer = createFreestyleScorer(ctx);
+  let pilot, scene;
   let active = false;
   let runEndsAt = null; // first armed frame starts the timed run
 
@@ -42,6 +43,10 @@ export function createFreestyleMode(ctx = {}) {
 
   function start() {
     ctx.onStart?.();
+    // A number-row change has already selected the next aircraft by the
+    // time the old run stops. Credit the one that actually flew it.
+    pilot = getDroneName();
+    scene = getScene();
     scorer.reset();
     active = true;
     runEndsAt = null;
@@ -60,13 +65,13 @@ export function createFreestyleMode(ctx = {}) {
       const res = addFreestyleEntry(board, {
         score: summary.score,
         counts: summary.counts,
-        droneName: getDroneName(),
-        scene: getScene(),
+        droneName: pilot, scene, bestCombo: summary.bestCombo,
         timestamp: Date.now(),
       });
-      saveFreestyleBoard(board, store);
+      const saved = !res.added || saveFreestyleBoard(board, store);
       const tag = res.isNewRecord ? 'NEW BEST! ' : (res.rank ? `#${res.rank} ` : '');
-      flashBanner('freestyle', `${tag}${summary.score} pts — ${summary.totalTricks} tricks`, 6000);
+      const note = saved ? '' : ' · Storage full, score unsaved';
+      flashBanner('freestyle', tag + summary.score + ' pts · ' + summary.totalTricks + ' tricks' + note, 6000);
     } else {
       flashBanner('freestyle', 'Freestyle run ended — no tricks scored');
     }
