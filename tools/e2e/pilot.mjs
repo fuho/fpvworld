@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, sectors, menu, radio, calibration, clearance, campaign, fleet, courses };
+const groups = { controls, lessons, timing, scoring, ghosts, sectors, heats, menu, radio, calibration, clearance, campaign, fleet, courses };
 const selected = process.argv[2] ? process.argv.slice(2) : Object.keys(groups);
 for (const name of selected) assert.ok(Object.hasOwn(groups, name), 'Unknown pilot test group ' + name);
 const browser = await chromium.launch({
@@ -413,6 +413,14 @@ async function ghosts(page, go) {
   assert.equal(row.courseName, 'Shoreline Sprint');
   assert.equal(row.ghost[0].t, 0);
   assert.equal(Math.round(row.ghost.at(-1).t * 1000), row.rawMs, 'ghost includes both gate crossings');
+  for (const [i, gate] of gates.entries()) {
+    const ms = i ? row.splits[i - 1] : 0;
+    const pose = row.ghost.find(s => Math.round(s.t * 1000) === ms);
+    assert.ok(pose, 'recorded gate ' + (i + 1));
+    const { x, y, z } = pose.position;
+    const distance = gateNormal(gate).reduce((d, n, j) => d + n * ([x, y, z][j] - gate.center[j]), 0);
+    assert.ok(Math.abs(distance) < 0.0001, 'ghost is on gate plane at split ' + i);
+  }
   await go();
   await racePoses(page);
   await press(page, 'e');
@@ -442,6 +450,43 @@ async function ghosts(page, go) {
   }
   await page.evaluate(() => window.fpvLeaveRace());
   assert.equal(await playing(), false);
+}
+
+async function heats(page, go) {
+  await go('?scene=island&flight=free');
+  await racePoses(page);
+  const gates = await page.evaluate(() => {
+    const { gates } = window.fpvRace;
+    window.fpvArmRace('Home heat', gates, { mode: 'n_laps', laps: 3, ruleset: 'strict' });
+    return gates;
+  });
+  assert.equal(await page.evaluate(() => window.fpvRace.separateStart), true);
+  await startCountdown(page);
+  for (let lap = 0; lap < 3; lap++) {
+    for (const gate of gates) await crossGate(page, gate);
+    assert.equal(await page.evaluate(() => window.fpvRace.lapCount), lap + 1);
+    await page.waitForTimeout(300);
+  }
+  await page.locator('#finish-screen').waitFor();
+  assert.equal(await page.locator('#practice-sector').count(), 0, 'a whole heat has no single-lap target');
+  const row = await page.evaluate(() => Object.values(JSON.parse(localStorage.fpvsim_leaderboard_v1).entries)[0][0]);
+  assert.equal(row.mode, 'n_laps-3');
+  assert.equal(Math.round(row.ghost.at(-1).t * 1000), row.rawMs, 'heat ghost excludes transit');
+  assert.equal(row.ghost.filter((pose, i, all) => i && pose.t === all[i - 1].t).length, 2);
+  await page.evaluate(() => { window.testPosition = null; });
+  await press(page, 'r');
+  assert.equal(await page.evaluate(() => window.fpvRace.separateStart), true, 'retry keeps the original course rules');
+  await startCountdown(page);
+  await crossGate(page, gates[0]);
+  assert.equal(await page.evaluate(() => window.fpvGhost.playing), true);
+  await page.evaluate(() => window.fpvOnGateCollisionModeChange());
+  assert.equal(await page.evaluate(() => window.fpvRace.running), true, 'updating gate materials keeps the running lap');
+  for (const gate of gates.slice(1)) await crossGate(page, gate);
+  assert.equal(await page.evaluate(() => window.fpvGhost.playing), false, 'heat ghost waits between laps');
+  await page.waitForTimeout(450);
+  await crossGate(page, gates[0]);
+  assert.equal(await page.evaluate(() => window.fpvGhost.playing), true);
+  assert.equal(await page.evaluate(() => window.fpvRace.lapStartMs - window.fpvGhost.playStartMs - window.fpvRace.rawTotalMs), 0);
 }
 
 async function sectors(page, go) {

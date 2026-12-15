@@ -12,6 +12,8 @@ const trial = { mode: RaceMode.TIME_TRIAL };
 const pilot = { droneName: 'Whoop', courseName: 'Check', samples: [{ t: 0 }, { t: 1 }] };
 
 function begin(race) {
+  // Cross the start plane at 750 ms. A pass from y=1 at 1000 ms
+  // to y=7 at 2167 ms crosses y=6 at 1972.5 ms, rounded to 1973.
   race.update([0, -1, 3], 500);
   expect(race.update([0, 1, 3], 1000).started).toBe(true);
 }
@@ -21,9 +23,9 @@ describe('official race results', () => {
     const race = new RaceTracker(gates, 7000);
     begin(race);
     const event = race.update([0, 7, 3], 2167, '+5s');
-    expect(event).toMatchObject({ missedGates: 1, rawMs: 1167, timePenaltyMs: 5000, lapMs: 6167, isBest: true });
-    expect(race.bestLapMs).toBe(6167);
-    expect(race.lastLapMs).toBe(6167);
+    expect(event).toMatchObject({ missedGates: 1, rawMs: 1223, timePenaltyMs: 5000, lapMs: 6223, isBest: true });
+    expect(race.bestLapMs).toBe(6223);
+    expect(race.lastLapMs).toBe(6223);
     const score = scoreRace(race, event, trial);
     expect(medalFor(score.lapMs, { gold: 3000, silver: 9000, bronze: 15000 })).toBe('silver');
     const board = loadLeaderboard(null);
@@ -32,7 +34,7 @@ describe('official race results', () => {
     const store = { setItem(_, value) { this.value = value; }, getItem() { return this.value; } };
     expect(saveLeaderboard(board, store)).toBe(true);
     const persisted = getPersonalBest(loadLeaderboard(store), 'Check', trial.mode, 'Whoop');
-    expect(persisted).toMatchObject({ lapMs: 6167, rawMs: 1167, timePenaltyMs: 5000, missedGates: 1, splits: [] });
+    expect(persisted).toMatchObject({ lapMs: 6223, rawMs: 1223, timePenaltyMs: 5000, missedGates: 1, splits: [] });
   });
 
   it('does not replace a faster clean time, and strict still requires the skipped gate', () => {
@@ -49,7 +51,7 @@ describe('official race results', () => {
     const race = new RaceTracker([gate(0, 0), gate(0, 3), gate(0, 6)]);
     begin(race);
     const event = race.update([0, 7, 3], 2167, '+5s');
-    expect(event).toMatchObject({ gateCredits: 2, missedGates: 0, timePenaltyMs: 0, lapMs: 1167 });
+    expect(event).toMatchObject({ gateCredits: 2, missedGates: 0, timePenaltyMs: 0, lapMs: 1223 });
   });
 
   it('sums laps and their penalties, isolates race distances and clears totals on reset', () => {
@@ -63,13 +65,15 @@ describe('official race results', () => {
     race.update([0, 7, 3], 4000);
     race.update([0, 2, 3], 4300);
     const event = race.update([0, 7, 3], 5500, '+5s');
-    expect(event.lapMs).toBe(6500);
-    expect(race.bestLapMs).toBe(2000);
+    // Crossings at 750, 1833, 3550 and 5260 ms. Only laps 1 and 3
+    // skip a gate, so the clean middle lap sets the individual record.
+    expect(event.lapMs).toBe(6710);
+    expect(race.bestLapMs).toBe(1717);
     const total = scoreRace(race, event, config);
-    expect(total).toMatchObject({ lapMs: 14500, rawMs: 4500, timePenaltyMs: 10000, missedGates: 2, lapCount: 3 });
+    expect(total).toMatchObject({ lapMs: 14510, rawMs: 4510, timePenaltyMs: 10000, missedGates: 2, lapCount: 3 });
     const board = loadLeaderboard(null);
     recordRace(board, total, config, pilot);
-    expect(getPersonalBest(board, 'Check', leaderboardMode(config), 'Whoop').lapMs).toBe(14500);
+    expect(getPersonalBest(board, 'Check', leaderboardMode(config), 'Whoop').lapMs).toBe(14510);
     expect(getPersonalBest(board, 'Check', leaderboardMode({ ...config, laps: 5 }), 'Whoop')).toBeNull();
     race.reset();
     expect(race).toMatchObject({ timePenaltyMs: 0, rawTotalMs: 0, missedGates: 0 });

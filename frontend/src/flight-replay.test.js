@@ -307,7 +307,7 @@ describe('input-driven collision-enabled flight replays', () => {
     for (const r of [r30, r60, r120]) {
       expect(r.crashed).toBe(false);
       expect(r.completed).toBe(true);
-      expect(Math.abs(r.lapTimeMs - slow.lapTimeMs)).toBeLessThan(60);
+      expect(Math.abs(r.lapTimeMs - slow.lapTimeMs)).toBeLessThanOrEqual(1);
     }
   });
 
@@ -324,7 +324,7 @@ describe('input-driven collision-enabled flight replays', () => {
       const replay = replayStickTape('shoreline-sprint', 'cinelog35', fast.tape, hz);
       expect(replay.crashed, `renderHz=${hz}`).toBe(false);
       expect(replay.completed, `renderHz=${hz}`).toBe(true);
-      expect(Math.abs(replay.lapTimeMs - fast.lapTimeMs)).toBeLessThan(60);
+      expect(Math.abs(replay.lapTimeMs - fast.lapTimeMs)).toBeLessThanOrEqual(1);
     }
   });
 

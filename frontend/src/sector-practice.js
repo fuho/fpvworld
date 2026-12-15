@@ -1,7 +1,8 @@
 // A sector is one interval between successive gate crossings. Practice has
 // its own tracker and session records. Nothing here writes a lap or medal.
 import { gateNormal } from './gate-types.js';
-import { appendSample, decimateRun, newBuffer, poseFromState, sampleAt } from './ghost.js';
+import { sampleAt } from './ghost.js';
+import { RaceTrace } from './race-trace.js';
 import { RaceTracker } from './race.js';
 import { computeSectors } from './race-modes.js';
 import { computeRacingLine } from './racing-line.js';
@@ -97,7 +98,8 @@ export class SectorPractice {
     this.ghost = this.record.ghost ?? sectorGhost(this.sector);
     this.assisted = false;
     this.holding = true;
-    this.buffer = this.result = null;
+    this.trace = new RaceTrace();
+    this.result = null;
   }
 
   get nextGate() { return this.index + this.tracker.nextGate; }
@@ -113,8 +115,7 @@ export class SectorPractice {
     if (state.god_mode) this.assisted = true;
     const failed = state.crashed || !state.armed;
     const event = failed ? {} : this.tracker.update([p.x, p.y, p.z], now);
-    if (event.started) this.buffer = newBuffer(now / 1000);
-    if (this.buffer) appendSample(this.buffer, poseFromState(state, now / 1000), event.lapCompleted ? 0 : undefined);
+    if (!failed) this.trace.update(state, now, event);
     if (failed || event.lapCompleted) {
       const ms = event.rawMs;
       const clean = ms > 0 && !this.assisted;
@@ -124,7 +125,7 @@ export class SectorPractice {
       const improved = clean && (record.bestMs === null || ms < record.bestMs);
       if (improved) {
         record.bestMs = ms;
-        if (ms < this.targetMs) record.ghost = decimateRun(this.buffer);
+        if (ms < this.targetMs) record.ghost = this.trace.compact();
       }
       this.result = {
         ms, improved, deltaMs: clean ? ms - this.targetMs : null,

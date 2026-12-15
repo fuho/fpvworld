@@ -36,80 +36,38 @@ function planeSignedDistance(gate, axis, p) {
 // Guide vertices are Float32. Allow rounding at a final vertex on the plane.
 const PLANE_EPS = 1e-5;
 
-/// Did the segment prev->cur cross gate's plane in the FORWARD direction (from
-/// the -axis side to the +axis side, i.e. flying the way the gate opening
-/// faces), and land in the clear opening?
-///
-/// Forward-only on purpose: on a closed course you fly the loop back to the
-/// start, which re-crosses gate planes from behind — those must NOT count, or a
-/// single-gate "finish line" (and any tight course) would double-trigger. The
-/// gate's +axis is its opening direction (rust/src/world.rs), so "forward" is
-/// the natural racing line.
-function segmentCrossesGate(gate, axis, prev, cur) {
+// The same plane intersection determines direction, aperture, passage
+// order and time. Only allocate a hit for an actual gate/flag crossing.
+function crossing(gate, axis, prev, cur) {
   const dPrev = planeSignedDistance(gate, axis, prev);
   const dCur = planeSignedDistance(gate, axis, cur);
-  // Forward crossing: started behind the plane, ended in front of it.
-  if (!(dPrev < -PLANE_EPS && dCur >= -PLANE_EPS)) return false;
-
-  // Parametric crossing point on the segment.
-  const t = Math.min(1, dPrev / (dPrev - dCur));
-  if (t < 0 || t > 1) return false;
-  const hit = [
-    prev[0] + (cur[0] - prev[0]) * t,
-    prev[1] + (cur[1] - prev[1]) * t,
-    prev[2] + (cur[2] - prev[2]) * t,
+  if (!(dPrev < -PLANE_EPS && dCur >= -PLANE_EPS)) return null;
+  const fraction = Math.min(1, dPrev / (dPrev - dCur));
+  const offset = [
+    prev[0] + (cur[0] - prev[0]) * fraction - gate.center[0],
+    prev[1] + (cur[1] - prev[1]) * fraction - gate.center[1],
+    prev[2] + (cur[2] - prev[2]) * fraction - gate.center[2],
   ];
+  if (!isTurnMarker(gate)) return insideOpening(gate, offset) ? { fraction, correct: true } : null;
 
-  return insideOpening(gate, hit.map((v, i) => v - gate.center[i]));
+  // A turn leaves the marker to the specified side of the pilot. Passing
+  // on the correct side at a great distance is not rounding the marker.
+  const [x, y, z] = offset;
+  const axial = x * axis[0] + y * axis[1] + z * axis[2];
+  if (x*x + y*y + z*z - axial*axial > MARKER_PASS_RADIUS_M ** 2) return null;
+  const left = leftVector(gate.yaw_rad);
+  const lateral = x * left[0] + y * left[1] + z * left[2];
+  const correct = normalizeSide(gate.side) === 'left' ? lateral < 0 : lateral > 0;
+  return { fraction, correct };
 }
 
-/// Turn-marker scoring (flag / pylon). The marker has no opening; the pilot
-/// must round it on the required `side` (left|right). We reuse the SAME forward
-/// plane crossing as a fly-through gate (the plane perpendicular to the travel
-/// heading at the marker), but instead of an in-ring radial test we check the
-/// crossing point is (a) within MARKER_PASS_RADIUS_M of the marker in the plane
-/// (the drone actually rounded it, not flew past in the next county) and
-/// (b) on the correct side.
-///
-/// Returns one of:
-///   { crossed:false }                     — segment didn't cross the plane forward
-///   { crossed:true, correct:true  }       — rounded the marker on the right side
-///   { crossed:true, correct:false }       — crossed on the WRONG side (a cut)
-///
-/// "Left" is the pilot's left for the travel heading: leftVector(yaw). A
-/// gate.side of 'left' leaves the marker to the pilot's left, so the drone
-/// passes to its right → negative projection on leftVector.
+function segmentCrossesGate(gate, axis, prev, cur) {
+  return !!crossing(gate, axis, prev, cur)?.correct;
+}
+
 function segmentRoundsMarker(gate, axis, prev, cur) {
-  const dPrev = planeSignedDistance(gate, axis, prev);
-  const dCur = planeSignedDistance(gate, axis, cur);
-  if (!(dPrev < -PLANE_EPS && dCur >= -PLANE_EPS)) return { crossed: false };
-
-  const t = Math.min(1, dPrev / (dPrev - dCur));
-  if (t < 0 || t > 1) return { crossed: false };
-  const hit = [
-    prev[0] + (cur[0] - prev[0]) * t,
-    prev[1] + (cur[1] - prev[1]) * t,
-    prev[2] + (cur[2] - prev[2]) * t,
-  ];
-
-  // Lateral (in-plane) offset of the hit from the marker center.
-  const rx = hit[0] - gate.center[0];
-  const ry = hit[1] - gate.center[1];
-  const rz = hit[2] - gate.center[2];
-  const axial = rx * axis[0] + ry * axis[1] + rz * axis[2];
-  const lateralSq = rx * rx + ry * ry + rz * rz - axial * axial;
-  if (lateralSq > MARKER_PASS_RADIUS_M * MARKER_PASS_RADIUS_M) {
-    return { crossed: false }; // flew past way too far away to count as rounding it
-  }
-
-  // Which side did the drone pass on? Project the offset onto the pilot's left.
-  const left = leftVector(gate.yaw_rad);
-  const lateral = rx * left[0] + ry * left[1] + rz * left[2];
-  // side 'left'  ⇒ marker must be to the pilot's left  ⇒ drone passes RIGHT ⇒ lateral < 0
-  // side 'right' ⇒ marker must be to the pilot's right ⇒ drone passes LEFT  ⇒ lateral > 0
-  const side = normalizeSide(gate.side);
-  const correct = side === 'left' ? lateral < 0 : lateral > 0;
-  return { crossed: true, correct };
+  const hit = crossing(gate, axis, prev, cur);
+  return hit ? { crossed: true, correct: hit.correct } : { crossed: false };
 }
 
 /// Tracks a course run: gates in sequence, lap timer, per-gate splits, and
@@ -142,8 +100,14 @@ export class RaceTracker {
     this.missedGates = 0;
     this.timePenaltyMs = 0;
     this.practiceReason = null; // a rewind or assist invalidates the run until restart
-    this._prevPos = null;         // last frame's position (for segment test)
+    this.breakSegment();
     this.dnfReason = null;        // non-null string when the run is invalid
+  }
+
+  // A disarm, rewind or teleport is not part of the flown path.
+  breakSegment() {
+    this._prevPos = null;
+    this._prevMs = null;
   }
 
   get gateCount() {
@@ -197,49 +161,41 @@ export class RaceTracker {
     if (this.isDnf) return event; // no gate scoring after DNF
     if (this.gateCount === 0) return event;
 
-    const prev = this._prevPos;
+    const prev = this._prevPos, prevMs = this._prevMs;
     this._prevPos = pos;
+    this._prevMs = nowMs;
     if (!prev) return event; // need two frames to form a segment
 
-    // One tick's segment can cross several gate planes in sequence — a lag
-    // spike, a fast pass through closely-spaced gates, or a respawn/teleport.
-    // Credit every gate the segment crosses, in order, otherwise the lap
-    // silently stalls forever (only `nextGate` was ever re-tested, and once
-    // `_prevPos` is past gate N+1 its forward-crossing test can never fire
-    // again). Bound the work to one lap (`gateCount` credits) so a single-gate
-    // course or a course-spanning teleport can't double-credit / loop.
-    let credits = 0;
+    // A long frame can contain several crossings. Test them in the order
+    // they happened, so a gate already behind us cannot be credited later.
+    let credits = 0, after = -1;
+    const last = this.gateCount - 1;
+    const finish = ruleset === '+5s' ? crossing(this.gates[last], this._axes[last], prev, pos) : null;
     while (credits < this.gateCount) {
-      const gate = this.gates[this.nextGate];
-      const axis = this._axes[this.nextGate];
-
-      const marker = isTurnMarker(gate) ? segmentRoundsMarker(gate, axis, prev, pos) : null;
-      const hit = marker ? marker.correct : segmentCrossesGate(gate, axis, prev, pos);
-      if (!hit) {
-        if (marker?.crossed) event.wrongSide = true;
-        // Credit every on-course crossing first. Checking the finish before
-        // the next gate used to penalize a single segment through both.
-        const last = this.gateCount - 1;
-        if (ruleset !== '+5s' || !this.running || this.nextGate >= last) break;
-        const finish = this.gates[last], normal = this._axes[last];
-        const finished = isTurnMarker(finish)
-          ? segmentRoundsMarker(finish, normal, prev, pos).correct
-          : segmentCrossesGate(finish, normal, prev, pos);
-        if (!finished) break;
+      let hit = crossing(this.gates[this.nextGate], this._axes[this.nextGate], prev, pos);
+      if (hit && hit.fraction <= after) hit = null;
+      if (hit && !hit.correct) event.wrongSide = true;
+      if (this.running && this.nextGate < last && finish?.correct && finish.fraction > after &&
+          (!hit?.correct || finish.fraction < hit.fraction)) {
         event.missedGates = this.advanceToFinish();
-        continue;
+        hit = finish;
       }
+      if (!hit?.correct) break;
 
-      // Hit (or correctly rounded) the gate we were chasing.
       const passed = this.nextGate;
+      after = hit.fraction;
+      // The physics clock has 1 ms resolution. Round the absolute crossing
+      // once, so splits, the lap, the HUD and the ghost agree exactly.
+      const at = Math.round(prevMs + (nowMs - prevMs) * after);
+      (event.crossings ??= []).push({ index: passed, fraction: after, ms: at });
       event.passedGate = passed;
-      credits += 1;
+      credits++;
 
       if (passed === 0 && this.lapStartMs === null) {
         // First gate of a fresh lap starts the clock; no split recorded for the
         // start line itself.
         event.started = true;
-        this.lapStartMs = nowMs;
+        this.lapStartMs = at;
         this.splits = [];
         this.nextGate = this.gateCount > 1 ? 1 : 0;
         // Single-gate course: gate 0 is also the finish line — one plane
@@ -255,12 +211,12 @@ export class RaceTracker {
       }
 
       // Record the cumulative split at this gate.
-      this.splits.push(nowMs - this.lapStartMs);
+      this.splits.push(at - this.lapStartMs);
 
       const lastGate = this.gateCount - 1;
       if (passed === lastGate) {
         // Lap complete — last gate is the finish line.
-        event.rawMs = nowMs - this.lapStartMs;
+        event.rawMs = at - this.lapStartMs;
         event.timePenaltyMs = event.missedGates * MISSED_GATE_PENALTY_MS;
         const lapMs = event.rawMs + event.timePenaltyMs;
         this.rawTotalMs += event.rawMs;
@@ -289,7 +245,7 @@ export class RaceTracker {
         // Immediately roll into the next lap: crossing the finish is also
         // crossing the start (gate 0 is implicitly the same line on a closed
         // course). Restart the clock and chase gate 1.
-        this.lapStartMs = nowMs;
+        this.lapStartMs = at;
         this.splits = [];
         this.nextGate = this.gateCount > 1 ? 1 : 0;
         // This segment belongs to the completed lap. Reusing its start

@@ -455,7 +455,7 @@ export class GhostController {
   }
 
   // Start on the scoring frame, including a retry on the same course.
-  startRace(samples, nowMs) {
+  startRace(samples, startMs, nowMs = startMs) {
     this.stopRace();
     if (!Array.isArray(samples) || samples.length < 2 || !(runDuration(samples) > 0)) return false;
     const valid = samples.every(s => s?.position && s.orientation &&
@@ -466,8 +466,8 @@ export class GhostController {
     if (!this.deps.renderer.addGhostDrone(this.deps.getActiveDroneId())) return false;
     this.playing = this.racing = true;
     this.playRun = samples;
-    this.playStartMs = nowMs;
-    this.deps.renderer.updateGhostPose(samples[0]);
+    this.playStartMs = startMs;
+    this.deps.renderer.updateGhostPose(sampleAt(samples, (nowMs - startMs) / 1000));
     return true;
   }
 

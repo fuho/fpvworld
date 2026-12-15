@@ -33,7 +33,6 @@ import { areCrashesSuppressed } from './crash-mode.js';
 import { initMinimap, drawMinimap, setRadarTerrain } from './minimap.js';
 import {
   GhostController,
-  newBuffer, appendSample, poseFromState, decimateRun, LEADERBOARD_GHOST_MAX_SAMPLES,
   exportRunBlob, RivalGhostController,
 } from './ghost.js';
 import { getCuratedGhostForCourse } from './curated-ghosts.js';
@@ -52,6 +51,7 @@ import {
 } from './render-quality.js';
 import { initGateEditor, loadCourses, deserializeCourse } from './gate-editor.js';
 import { buildCustomWorldLayout, raceTerrain } from './custom-world.js';
+import { RaceTrace } from './race-trace.js';
 import { RaceTracker } from './race.js';
 import { sectorPlan, SectorPractice } from './sector-practice.js';
 import { SectorView } from './sector-practice-view.js';
@@ -229,10 +229,8 @@ function _resolveCategoryForCourse(courseName, explicitCategory) {
   return match?.category || 'freefly';
 }
 
-function installCourse(gates, theme, { category = activeCourseCategory } = {}) {
-  activeCourseGates = gates || [];
-  activeCourseTheme = theme;
-  activeCourseCategory = category || 'freefly';
+function refreshCourseGates() {
+  const gates = activeCourseGates;
   const virtual = areGatesVirtual(loadGateCollisionMode(), activeCourseCategory);
   if (virtual) {
     if (typeof sim?.set_gates === 'function') {
@@ -241,10 +239,17 @@ function installCourse(gates, theme, { category = activeCourseCategory } = {}) {
   } else {
     _installGateColliders(gates, 'Course');
   }
-  renderer.setGateTheme(theme);
+  renderer.setGateTheme(activeCourseTheme);
   renderer.setGatesVirtual(virtual);
   renderer.setGates(gates);
-  race.setGates(gates, { separateStart: !!raceCourseTiers || !!raceWorld?.infrastructure || gates === homeCourse.gates });
+}
+
+function installCourse(gates, theme, { category = activeCourseCategory, separateStart = false } = {}) {
+  activeCourseGates = gates || [];
+  activeCourseTheme = theme;
+  activeCourseCategory = category || 'freefly';
+  refreshCourseGates();
+  race.setGates(gates, { separateStart });
   courseViz?.setGates(gates);
   minimapGates = gates;
   _drillRace = null;
@@ -307,7 +312,7 @@ function _endRaceStart() {
   closeWindow('race-hud');
   hideRaceGuidance();
   updateCountdownHud('racing', 0);
-  raceGhostBuffer = null;
+  raceTrace.reset();
   rivalGhost?.stop();
   if (raceWorld) {
     restoreHomeWorld();
@@ -315,12 +320,12 @@ function _endRaceStart() {
     sim.reset_drone(id);
     setArmed(false);
   }
-  installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
+  installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly', separateStart: true });
   courseViz?.setVisible(false);
 }
 let selectedGhost = null; // explicitly chosen at the picker, retained on Retry
 let startGhost = null;    // selected line or the active drone's best complete run
-let raceGhostBuffer = null; // pose buffer for the in-progress lap (→ ghost PB on new record)
+const raceTrace = new RaceTrace();
 let raceCourseTiers = null; // tiers from challenge course; null for non-challenge
 let raceCourseTheme = undefined; // optional LED accent theme (0xRRGGBB) for gate frames
 let leaderboard = null;     // loaded lazily on first finish
@@ -443,7 +448,10 @@ async function main() {
   renderer.addGates(gates);
   window.fpvOnGateCollisionModeChange = () => {
     if (!activeCourseGates?.length) return;
-    installCourse(activeCourseGates, activeCourseTheme, { category: activeCourseCategory });
+    // A settings change only swaps the physical frames and their material.
+    // Reinstalling the course would reset the lap and desync its ghost.
+    refreshCourseGates();
+    if (raceStart) refreshModeLabel(raceModeConfig);
   };
   initGateEditor(sim, renderer, edited => {
     if (raceStart) _endRaceStart();
@@ -958,7 +966,7 @@ async function main() {
       guideWasVisible = courseViz.visible;
       // A campaign drill always uses Island's canonical sequence, even if a
       // pilot previously edited or opened a shorter personal course.
-      if (campaignId) installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly' });
+      if (campaignId) installCourse(homeCourse.gates, homeCourse.theme, { category: homeCourse.category || 'freefly', separateStart: true });
       const gateDrill = stage.evalType === 'gate_pass';
       _drillRace = gateDrill ? new RaceTracker(race.gates, null, { separateStart: true }) : null;
       race.reset();
@@ -1009,8 +1017,9 @@ async function main() {
     raceModeConfig = modeConfig;
     loopState.paused = false;
     const resolvedCategory = _resolveCategoryForCourse(courseName, modeConfig?.category);
-    installCourse(gates, theme, { category: resolvedCategory });
-    const virtualGates = areGatesVirtual(loadGateCollisionMode(), resolvedCategory);
+    const separateStart = modeConfig.separateStart ??
+      (!!raceCourseTiers || !!raceWorld?.infrastructure || gates === homeCourse.gates);
+    installCourse(gates, theme, { category: resolvedCategory, separateStart });
     courseViz?.setVisible(true);
     // Re-seed the PB for THIS course × the current drone (records are per
     // course, so switching courses must not inherit/overwrite another's best).
@@ -1033,7 +1042,7 @@ async function main() {
       : null;
     race.reset();
     raceFinished = false;
-    raceGhostBuffer = null;
+    raceTrace.reset();
     resetRaceHud(); // zero throttle timestamps so first update renders immediately
     hideFinishScreen();
     ghost.stopRace();
@@ -1045,6 +1054,11 @@ async function main() {
     raceStart = new RaceStart({ ruleset: modeConfig.ruleset });
     setActiveRaceStart(raceStart); // flight-actions canArm() + input-poll throttleCap()
     raceCountdown = null;          // superseded by RaceStart's staging→tone→live
+    refreshModeLabel(modeConfig);
+  }
+
+  function refreshModeLabel(modeConfig) {
+    const virtualGates = areGatesVirtual(loadGateCollisionMode(), activeCourseCategory);
     const penaltySuffix = modeConfig.ruleset === RaceRuleset.PLUS_5S ? ' (+5s)' : '';
     const modeLabels = {
       [RaceMode.TIME_TRIAL]:  `Time Trial${penaltySuffix}`,
@@ -1096,7 +1110,7 @@ async function main() {
     if (practice) return stageSector();
     race.reset();
     ghost.stopRace();
-    raceGhostBuffer = null;
+    raceTrace.reset();
     _coachStartMs = null;
     if (raceStart) raceStart.timePenaltyMs = 0;
   };
@@ -1123,8 +1137,9 @@ async function main() {
     const aid = getActiveDroneId();
     try {
       race.markPractice('Rewind');
+      race.breakSegment();
       ghost.stopRace();
-      raceGhostBuffer = null;
+      raceTrace.reset();
       flashBanner('practice', 'Practice · Rewind used · Restart for a ranked run');
       // Teleport: reset velocity/orientation first, then place at the rewind pose.
       sim.reset_drone(aid);
@@ -1157,7 +1172,7 @@ async function main() {
     stopSectorPractice();
     resetAtLaunch(race?.gates?.[0]);
     ghost.stopRace();
-    raceGhostBuffer = null;
+    raceTrace.reset();
     _coachStartMs = null;
 
     // Zero the lap timer and restart the start sequence.
@@ -1502,7 +1517,7 @@ function tickSectorPractice(state, now, stepped) {
     practiceView.finish(practice);
     return;
   }
-  if (event?.started && practice.ghost) ghost.startRace(practice.ghost, now);
+  if (event?.started && practice.ghost) ghost.startRace(practice.ghost, practice.trace.originMs, now);
   if (event?.wrongSide) flashBanner('wrong-side', 'Wrong side · Round the marked side of the flag', 1500);
   const gate = race.gates[practice.nextGate];
   updateGateChevron(courseViz.visible && gate ? renderer.projectGateToScreen(gate.center) : null);
@@ -1512,7 +1527,7 @@ function tickSectorPractice(state, now, stepped) {
 function _finishRace(result) {
   raceFinished = true;
   ghost.stopRace();
-  raceGhostBuffer = null;
+  raceTrace.reset();
   hideRaceGuidance();
   closeWindow('race-hud');
   updateCountdownHud('racing', 0);
@@ -1520,7 +1535,8 @@ function _finishRace(result) {
     ...result,
     circuit: campaignResult(raceModeConfig.campaignId, playerProfile),
     courseCtx: {
-      courseName: raceCourseName, gates: race.gates.slice(), modeConfig: { ...raceModeConfig },
+      courseName: raceCourseName, gates: race.gates.slice(),
+      modeConfig: { ...raceModeConfig, separateStart: race.separateStart },
       tiers: raceCourseTiers, theme: raceCourseTheme, world: raceWorld, selectedGhost,
     },
   }, window.fpvLeaveRace);
@@ -1538,12 +1554,6 @@ function _finishDnf(reason) {
   });
 }
 
-function _beginTimedRun(state, now) {
-  raceGhostBuffer = newBuffer(now / 1000);
-  appendSample(raceGhostBuffer, poseFromState(state, now / 1000));
-  if (startGhost && !race.practiceReason) ghost.startRace(startGhost, now);
-}
-
 function _completeLap(event, droneName) {
   if (event.isBest) saveBestLap(raceCourseName, droneName, event.lapMs);
   if (!raceStart) {
@@ -1557,7 +1567,7 @@ function _completeLap(event, droneName) {
   // keep running and record each completed lap without a finish dialog.
   if (!done && raceModeConfig.mode === RaceMode.N_LAPS) return;
   const result = scoreRace(race, event, raceModeConfig, raceStart.lapPenalty);
-  const samples = decimateRun(raceGhostBuffer, LEADERBOARD_GHOST_MAX_SAMPLES);
+  const samples = raceTrace.compact();
   // Find the last clean reference before inserting this finish. The overall
   // PB may be a +5s lap with no valid sector splits.
   const prior = done && getTopEntries(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), droneName)
@@ -1626,7 +1636,7 @@ function _tickRace(activeState, activeConfig, now) {
       ? pbEntry.splits.slice()
       : null;
     race.reset();
-    raceGhostBuffer = null;
+    raceTrace.reset();
     if (raceStart) {
       startGhost = selectedGhost ?? pbEntry?.ghost ?? null;
       window.fpvQuickRestartRace();
@@ -1715,22 +1725,26 @@ function _tickRace(activeState, activeConfig, now) {
       const eliminated = checkPursuitElimination({ running: true, splits }, racePursuitPace);
       if (eliminated) return _finishDnf(eliminated.reason);
     }
-    if (raceStart && event.started && !raceGhostBuffer) {
-      _beginTimedRun(activeState, now);
-    } else if (raceGhostBuffer && (race.running || event.lapCompleted)) {
-      const pose = poseFromState(activeState, now / 1000);
-      // Include the finish even if the previous sample was <20 ms ago.
-      appendSample(raceGhostBuffer, pose, event.lapCompleted ? 0 : undefined);
+    if (raceStart && !race.practiceReason) {
+      raceTrace.update(activeState, now, event);
+      if (event.started && startGhost) ghost.startRace(startGhost, raceTrace.originMs, now);
     }
     if (event.lapCompleted) {
       _completeLap(event, droneName);
       if (raceFinished) return;
-      if (raceStart && raceModeConfig.mode !== RaceMode.N_LAPS) {
-        raceGhostBuffer = null;
+      if (raceStart && raceModeConfig.mode === RaceMode.N_LAPS && !race.running) {
+        raceTrace.pauseBetweenLaps();
         ghost.stopRace();
-        if (race.running) _beginTimedRun(activeState, now);
+      } else if (raceStart && raceModeConfig.mode !== RaceMode.N_LAPS) {
+        ghost.stopRace();
+        if (race.running && !race.practiceReason) {
+          raceTrace.rollover(race.lapStartMs);
+          if (startGhost) ghost.startRace(startGhost, race.lapStartMs, now);
+        } else raceTrace.reset();
       }
     }
+  } else {
+    race.breakSegment();
   }
 
   const snap = race.snapshot(now);
