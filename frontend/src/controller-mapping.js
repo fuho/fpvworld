@@ -3,6 +3,8 @@ import { flashBanner } from './status-banner.js';
 import { registerWindow } from './window-chrome.js';
 import {
   BUILTIN_CONTROLLER_PRESETS,
+  THROTTLE_MODES,
+  normalizeThrottleMode,
   defaultPresetForController,
   listPresets,
   getPreset,
@@ -173,6 +175,7 @@ export class ControllerMapping {
     // First getButtonActions poll only records switch positions (see below).
     this.axisButtonsPrimed = false;
     this.cameraAngle = 30;
+    this.throttleMode = THROTTLE_MODES.FULL;
     this.activePresetId = null;
     this.load();
   }
@@ -208,6 +211,7 @@ export class ControllerMapping {
     if (typeof data.cameraAngle === 'number' && Number.isFinite(data.cameraAngle)) {
       this.cameraAngle = Math.max(-10, Math.min(50, data.cameraAngle));
     }
+    this.throttleMode = normalizeThrottleMode(data.throttleMode);
     // Reset liveness / edge priming so switching presets never fires stale
     // switches or forces Horizon/tilt from unmoved channels.
     this.axisLive = Array.from({ length: this.axisCount }, () => false);
@@ -240,7 +244,18 @@ export class ControllerMapping {
       axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted, ...copyRange(a) })),
       buttons: this.buttons.map(b => ({ role: b.role })),
       cameraAngle: this.cameraAngle,
+      throttleMode: this.throttleMode,
     };
+  }
+
+  setThrottleMode(mode) {
+    this.throttleMode = normalizeThrottleMode(mode);
+    this.onRemap?.();
+    this.save();
+  }
+
+  getThrottleMode() {
+    return this.throttleMode;
   }
 
   applyPreset(preset) {
@@ -384,7 +399,13 @@ export class ControllerMapping {
 
       switch (role) {
         case 'throttle':
-          input.throttle = (val + 1) / 2;
+          if (this.throttleMode === THROTTLE_MODES.CENTERED) {
+            // Spring-centered gaming stick: center (<=0.04) = 0% idle throttle,
+            // pushing up (0.04..1) maps smoothly to 0..100%.
+            input.throttle = val <= 0.04 ? 0 : Math.min(1, (val - 0.04) / 0.96);
+          } else {
+            input.throttle = (val + 1) / 2;
+          }
           break;
         case 'yaw':
           input.yaw = applyDeadzone(val);
@@ -560,8 +581,11 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   html += `</select></label>`;
   html += '</div>';
 
-  // Calibration wizard launcher
-  html += '<div class="panel-section"><button id="ctrl-calibrate-btn" class="preset-btn preset-btn-primary" style="padding:5px 12px;font-size:11px;">Calibration wizard…</button></div>';
+  // Calibration wizard + Visual 5-controller diagram launchers
+  html += '<div class="panel-section" style="display:flex;gap:6px;flex-wrap:wrap;">'
+    + '<button id="ctrl-diagram-btn" class="preset-btn preset-btn-primary" style="padding:5px 12px;font-size:11px;">Visual controller diagram…</button>'
+    + '<button id="ctrl-calibrate-btn" class="preset-btn" style="padding:5px 12px;font-size:11px;">Calibration wizard…</button>'
+    + '</div>';
 
   panel.innerHTML = html;
 
@@ -798,8 +822,16 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
     });
   }
 
-  // Lazy-import the calibration wizard so controller-mapping stays self-contained
-  // for tests and can be imported without pulling in wizard DOM code.
+  // Lazy-import the calibration wizard and visual controller diagram so
+  // controller-mapping stays self-contained for tests.
+  const diagramBtn = panel.querySelector('#ctrl-diagram-btn');
+  if (diagramBtn) {
+    diagramBtn.addEventListener('click', () => {
+      import('./controller-diagram.js').then(({ openControllerDiagramModal }) => {
+        openControllerDiagramModal();
+      });
+    });
+  }
   const calibBtn = panel.querySelector('#ctrl-calibrate-btn');
   if (calibBtn) {
     calibBtn.addEventListener('click', () => {

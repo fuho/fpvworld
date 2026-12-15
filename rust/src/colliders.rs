@@ -23,6 +23,7 @@ pub enum ColliderShape {
         b: [f64; 3],
         radius: f64,
     },
+    Tunnel(Tunnel),
     Sphere {
         center: [f64; 3],
         radius: f64,
@@ -49,9 +50,45 @@ pub struct PointHit {
     pub depth: f64,
 }
 
+#[derive(Debug,Clone,Deserialize)]
+pub struct Tunnel {
+    entry:[f64;3], exit:[f64;3], radius:f64, clearance:f64,
+}
+
+impl Tunnel {
+    // Signed lateral offset and height in a road-aligned vertical section.
+    // Include a narrow shell for the maximum motion of a 1 ms hull step.
+    fn section(&self,p:DVec3)->Option<(f64,f64,DVec3,DVec3)> {
+        let a=DVec3::from(self.entry);
+        let delta=DVec3::from(self.exit)-a;
+        let len=delta.truncate().length();
+        if len<1e-6 {return None;}
+        let axis=delta.with_z(0.)/len;
+        let side=DVec3::Z.cross(axis);
+        let along=(p-a).dot(axis);
+        let w=(p-a).dot(side);
+        let up=DVec3::Z-axis*(delta.z/len);
+        let h=(p-a).dot(up);
+        let rise=(h-self.clearance+self.radius).max(0.);
+        if along<0. || along>len || h< -0.5 || w.hypot(rise)>self.radius+0.5 {return None;}
+        Some((w,h,side,up))
+    }
+    fn hit(&self,p:DVec3,skin:f64)->Option<PointHit>{
+        let (w,h,side,up)=self.section(p)?;
+        let rise=(h-self.clearance+self.radius).max(0.);
+        let wall=self.radius-w.hypot(rise);
+        let floor=h/up.length();
+        let depth=skin-floor.min(wall);
+        if depth<=0. {return None;}
+        let normal=if floor<wall {up.normalize()} else {(-side*w-up*rise).normalize_or_zero()};
+        Some(PointHit{normal,depth})
+    }
+}
+
 impl ColliderShape {
     fn xy_aabb(&self) -> (f64, f64, f64, f64) {
         match self {
+            ColliderShape::Tunnel(Tunnel{entry:a,exit:b,radius,..}) |
             ColliderShape::Cylinder { a, b, radius, .. } | ColliderShape::Capsule { a, b, radius } => (
                 a[0].min(b[0]) - radius,
                 a[1].min(b[1]) - radius,
@@ -75,6 +112,7 @@ impl ColliderShape {
     /// Penetration of point `p` (with `skin` radius) into this shape.
     pub fn point_penetration(&self, p: DVec3, skin: f64) -> Option<PointHit> {
         match self {
+            ColliderShape::Tunnel(t)=>t.hit(p,skin),
             ColliderShape::Sphere { center, radius } => {
                 let c = DVec3::from(*center);
                 let d = p - c;
@@ -211,6 +249,14 @@ impl ColliderSet {
 
     pub fn is_empty(&self) -> bool {
         self.shapes.is_empty()
+    }
+
+    pub fn bore_floor(&self,p:DVec3)->Option<f64>{
+        let key=((p.x/self.cell_m).floor() as i32,(p.y/self.cell_m).floor() as i32);
+        self.grid.get(&key)?.iter().find_map(|&id| match &self.shapes[id as usize] {
+            ColliderShape::Tunnel(t)=>t.section(p).map(|(_,h,_,_)|p.z-h),
+            _=>None,
+        })
     }
 
     /// Deepest penetration of a skinned point into any nearby shape.

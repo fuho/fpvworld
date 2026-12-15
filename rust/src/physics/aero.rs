@@ -261,7 +261,7 @@ impl RealisticPhysics {
     pub(in crate::physics) fn ground_effect_boost(&self) -> f64 {
         let ground = self
             .terrain
-            .height_at(self.state.position.x, self.state.position.y);
+            .support_at(&self.world_colliders, self.state.position);
         // The terrain surface is the resting CoG plane; the prop discs sit
         // roughly half a frame height closer to the dirt than the CoG.
         let h = self.state.position.z - ground - FRAME_HALF_HEIGHT_M;

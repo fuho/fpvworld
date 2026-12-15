@@ -17,6 +17,7 @@ import { setFlightDialog } from './input.js';
 // splits.pb:      cumulative gate times (ms) from the previous personal best
 //                 (omit or pass null/undefined when no PB exists)
 
+import { getRuntime } from './app-runtime.js';
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
 import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training.js';
@@ -485,7 +486,7 @@ function _buildOverlay(result, onDismiss) {
     retryBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       _cleanup(null); // dismiss without calling onDismiss (we're re-arming, not freeing)
-      const armRace = typeof window !== 'undefined' && window.fpvArmRace;
+      const armRace = getRuntime('fpvArmRace');
       if (armRace) {
         armRace(courseCtx.courseName, courseCtx.gates, courseCtx.modeConfig, courseCtx.tiers, courseCtx.theme,
           ...(courseCtx.selectedGhost ? [courseCtx.world, courseCtx.selectedGhost]
@@ -518,8 +519,9 @@ function _buildOverlay(result, onDismiss) {
       e.stopPropagation();
       onDismiss();
       // Open picker — this is always available as a global; avoids circular import.
-      if (typeof window !== 'undefined' && typeof window.fpvOpenCoursePicker === 'function') {
-        window.fpvOpenCoursePicker();
+      const openPicker = getRuntime('fpvOpenCoursePicker');
+      if (typeof openPicker === 'function') {
+        openPicker();
       }
     });
     btnDiv.appendChild(nextBtn);

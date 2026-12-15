@@ -56,9 +56,27 @@ describe('defaultPresetForController', () => {
     }
   });
 
+  it('auto-matches RadioMaster Boxer/TX16S, DJI FPV, Xbox, and PlayStation controllers', () => {
+    expect(defaultPresetForController('RadioMaster Boxer EdgeTX')?.id).toBe('builtin:radiomaster-boxer-aetr');
+    expect(defaultPresetForController('DJI FPV Remote Controller 2')?.id).toBe('builtin:dji-fpv-controller');
+    expect(defaultPresetForController('Xbox Wireless Controller')?.id).toBe('builtin:xbox-gamepad');
+    expect(defaultPresetForController('DualSense Wireless Controller (Vendor: 054c)')?.id).toBe('builtin:playstation-gamepad');
+  });
+
+  it('uses centered throttle mode for spring-centered gamepads (0% at rest, 100% full up)', () => {
+    const m = new ControllerMapping('Xbox Wireless Controller', 4, 16);
+    expect(m.throttleMode).toBe('centered');
+    // Left stick centered (raw=0) -> 0% throttle (safe idle for arming!)
+    expect(m.getMappedInput(makeGamepad({ axes: [0, 0, 0, 0] })).throttle).toBe(0);
+    // Left stick pushed full up (raw=-1, inverted -> val=+1) -> 100% throttle
+    expect(m.getMappedInput(makeGamepad({ axes: [0, -1, 0, 0] })).throttle).toBeCloseTo(1, 5);
+    // Left stick pulled down (raw=+1, inverted -> val=-1) -> still 0% idle
+    expect(m.getMappedInput(makeGamepad({ axes: [0, 1, 0, 0] })).throttle).toBe(0);
+  });
+
   it('returns null for unknown controllers or non-string inputs', () => {
     expect(defaultPresetForController('test-controller')).toBeNull();
-    expect(defaultPresetForController('Xbox Wireless Controller')).toBeNull();
+    expect(defaultPresetForController('Unknown Custom HID Device')).toBeNull();
     expect(defaultPresetForController('')).toBeNull();
     expect(defaultPresetForController(null)).toBeNull();
   });

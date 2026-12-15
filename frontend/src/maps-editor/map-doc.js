@@ -409,9 +409,13 @@ export function toTerrainSpec(doc) {
   // PlaneGeometry enumerates vertices north to south, while physics
   // indexes rows by increasing northing. Preserve east-west order.
   const heights = new Array(doc.heights.length);
+  const surface = doc.surface_h ? new Array(heights.length) : null;
   for (let row = 0; row < doc.rows; row++) {
     const src = (doc.rows - 1 - row) * doc.cols;
-    for (let col = 0; col < doc.cols; col++) heights[row * doc.cols + col] = doc.heights[src + col];
+    for (let col = 0; col < doc.cols; col++) {
+      heights[row * doc.cols + col] = doc.heights[src + col];
+      if (surface) surface[row * doc.cols + col] = doc.surface_h[src + col];
+    }
   }
   return {
     width_m:       doc.width_m,
@@ -421,6 +425,7 @@ export function toTerrainSpec(doc) {
     rows:          doc.rows,
     heights,
     water_level_m: doc.water_level_m,
+    ...(surface && { surface_h: surface }),
     origin:        { ...doc.origin },
     lakes:         [],
     rivers:        [],

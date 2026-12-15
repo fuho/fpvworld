@@ -1,0 +1,31 @@
+{
+  "hosting": {
+    "public": "frontend/dist",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "cleanUrls": true,
+    "rewrites": [
+      { "source": "/audiolab{,/}", "destination": "/audiolab.html" },
+      { "source": "/filterlab{,/}", "destination": "/filterlab.html" },
+      { "source": "/library{,/}", "destination": "/assets.html" },
+      { "source": "/assets{,/}", "destination": "/assets.html" },
+      { "source": "/maps/editor{,/}", "destination": "/maps/editor.html" },
+      { "source": "/builder{,/}", "destination": "/builder.html" }
+    ],
+    "headers": [
+      {
+        "source": "/assets/**",
+        "headers": [
+          { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        ]
+      },
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+          { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+        ]
+      }
+    ]
+  }
+}

@@ -7,6 +7,7 @@
 // small mutable `loopState` object so this module doesn't have to own the
 // render cadence; everything drone-related lives in drone-state.js.
 
+import { getRuntime } from './app-runtime.js';
 import {
   getSimRef, getActiveDroneId, isArmed, setArmed, getBaselineConfig,
   selectDrone, spawnX, spawnZ, sortedDroneIds, applyActiveConfig, droneManagerCtx,
@@ -352,7 +353,7 @@ export function handleActions(mergedActions, ctx) {
   // Owned by main.js and exposed on window.fpvCourseViz; toggled here so it
   // flows through the same hotkey/menu/TX path as every other overlay.
   if (mergedActions.toggleCourseViz) {
-    const viz = (typeof window !== 'undefined') ? window.fpvCourseViz : null;
+    const viz = getRuntime('fpvCourseViz');
     if (viz) flashBanner('course-viz', `Course guide: ${viz.toggle() ? 'ON' : 'OFF'}`);
   }
 
@@ -467,26 +468,22 @@ export function handleActions(mergedActions, ctx) {
   // the actual teleport to window.fpvRewindToGate which is wired in main.js
   // after sim + race + terrain are all initialised.
   if (mergedActions.rewindToGate) {
-    if (typeof window !== 'undefined' && typeof window.fpvRewindToGate === 'function') {
-      window.fpvRewindToGate();
-    }
+    const fn = getRuntime('fpvRewindToGate');
+    if (typeof fn === 'function') fn();
   }
 
   // Quick-restart: re-stage at the start line facing gate 0, zero the timer,
   // disarm (Staging). The pilot must press arm to begin the Armed phase
   // (random hold + tone) exactly as on the initial arm. No menu navigation.
-  // Delegates the actual teleport + RaceStart rebuild to window.fpvQuickRestartRace
-  // which is wired in main.js after sim + race + terrain are all initialised.
   if (mergedActions.quickRestartRace) {
-    if (typeof window !== 'undefined' && typeof window.fpvQuickRestartRace === 'function') {
-      window.fpvQuickRestartRace();
-    }
+    const fn = getRuntime('fpvQuickRestartRace');
+    if (typeof fn === 'function') fn();
   }
 
-  // Open the course picker (E key): delegates to window.fpvOpenCoursePicker
-  // which is wired in main.js after race + minimap are initialised.
-  if (mergedActions.openCoursePicker && window.fpvOpenCoursePicker) {
-    window.fpvOpenCoursePicker();
+  // Open the course picker (E key).
+  if (mergedActions.openCoursePicker) {
+    const fn = getRuntime('fpvOpenCoursePicker');
+    if (typeof fn === 'function') fn();
   }
 
   // Screenshot / clip recorder. capture forces a fresh draw and reads the

@@ -1,4 +1,5 @@
 // Per-motor procedural drone audio for the active drone, adapted from
+import { setRuntime } from './app-runtime.js';
 // cowork/fpv_aeroacoustics_synth.html. Each motor is a voice: a harmonic
 // stack at the blade-passing frequency, bandpass turbulence noise AM-chopped
 // at the same rate, and an electrical whine at eRPM whose level swells with
@@ -544,16 +545,14 @@ export function getMotorAudioState() {
 
 // Console handle, guarded so importing this module under the Node test runner
 // (no window) doesn't throw — menu-bar now imports it for the toggle state.
-if (typeof window !== 'undefined') {
-  window.fpvMotorAudio = {
-    descriptor: MOTOR_PLUGIN_DESCRIPTOR,
-    getState: getMotorAudioState,
-    toggle: toggleMotorAudio,
-    setParam: setAudioParam,
-    getParams: getAudioParamValues,
-    reset: resetAudioParams,
-  };
-}
+setRuntime('fpvMotorAudio', {
+  descriptor: MOTOR_PLUGIN_DESCRIPTOR,
+  getState: getMotorAudioState,
+  toggle: toggleMotorAudio,
+  setParam: setAudioParam,
+  getParams: getAudioParamValues,
+  reset: resetAudioParams,
+});
 
 export function updateMotorAudio(state, config, dopplerFactor = 1.0) {
   if (!enabled || !ctx || ctx.state !== 'running' || !state || !config) return;

@@ -30,6 +30,8 @@
  * ──────────────────────────────────────────────────────────────────────────
  */
 
+import { shouldExposeDebugGlobals } from './app-runtime.js';
+
 // ── DRAMATIC RATES defaults ──────────────────────────────────────────────
 // Raw BF integers. Actual-curve only (the curve string on the per-axis config
 // must be 'actual' for these to have the intended feel; other curves use the
@@ -49,6 +51,7 @@ const DRAMA_SUPER_RATE = 77;  // default: 67 (max rate × 10 deg/s)
  * @returns {*}
  */
 export function getFeelOverride(key) {
+  if (!shouldExposeDebugGlobals()) return undefined;
   const ovr =
     typeof globalThis !== 'undefined' &&
     globalThis.fpvFeelOverride != null &&

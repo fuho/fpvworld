@@ -1,26 +1,32 @@
-// Real-drone DroneConfig JSONs shipped with the app (frontend/drones/*.json),
-// bundled eagerly at build time. Distinct from the wasm presets: presets are
-// baked into the Rust module, these spawn through add_drone_from_json.
+// Factory drone presets compiled directly inside the hardened Rust/WASM binary
+// (rust/src/presets/library.rs). No raw calibrated preset JSON is bundled in JS.
+import {
+  list_library_presets,
+  get_library_preset_name,
+  get_library_preset_json,
+} from '@wasm/fpv_physics.js';
 
-const modules = import.meta.glob('../drones/*.json', { eager: true, import: 'default' });
-
-const library = new Map();
-for (const [path, config] of Object.entries(modules)) {
-  const key = path.split('/').pop().replace(/\.json$/, '');
-  library.set(key, config);
-}
+const configCache = new Map();
 
 /// Library keys (filenames without .json), sorted for a stable button order.
 export function listJsonDrones() {
-  return Array.from(library.keys()).sort();
+  return Array.from(list_library_presets()).sort();
 }
 
 /// Display name shown in the manager (the config's name field).
 export function getJsonDroneName(key) {
-  return library.get(key)?.name || key;
+  return get_library_preset_name(key) || key;
 }
 
-/// The parsed DroneConfig object for a key, or undefined.
+/// Parsed DroneConfig object for a key, or undefined.
 export function getJsonDrone(key) {
-  return library.get(key);
+  if (typeof key !== 'string' || !key) return undefined;
+  let cached = configCache.get(key);
+  if (!cached) {
+    const raw = get_library_preset_json(key);
+    if (!raw) return undefined;
+    cached = JSON.parse(raw);
+    configCache.set(key, cached);
+  }
+  return structuredClone(cached);
 }

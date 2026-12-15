@@ -1,0 +1,378 @@
+/* Game Mode (default) vs. Advanced Mode chrome and layout rules. */
+
+/* Full-bleed viewport canvas in Game Mode (no 26px top menu bar). */
+body.game-mode #canvas {
+  top: 0;
+  height: 100vh;
+}
+
+/* Hide Advanced Mode menus, floating Tune shortcut, legacy controls hint, and engineering HUD windows. */
+body.game-mode #menu-bar,
+body.game-mode #tune-btn,
+body.game-mode #tune-button,
+body.game-mode #controls-hint,
+body.game-mode .fpv-win[data-win-id="telemetry"],
+body.game-mode .fpv-win[data-win-id="debug-info"],
+body.game-mode .fpv-win[data-win-id="debug-view"],
+body.game-mode .fpv-win[data-win-id="telemetry-chart"],
+body.game-mode .fpv-win[data-win-id="right-stack"],
+body.game-mode .fpv-win[data-win-id="sticks"],
+body.game-mode .fpv-win[data-win-id="tuning-panel"],
+body.game-mode .fpv-win[data-win-id="autotune-panel"],
+body.game-mode .fpv-win[data-win-id="config-panel"],
+body.game-mode .fpv-win[data-win-id="blackbox-viewer"],
+body.game-mode .fpv-win[data-win-id="step-response-view"],
+body.game-mode .fpv-win[data-win-id="spectral-view"],
+body.game-mode .fpv-win[data-win-id="feature-flags-panel"],
+body.game-mode .fpv-win[data-win-id="render-quality-panel"],
+body.game-mode .fpv-win[data-win-id="rq-preset-panel"],
+body.game-mode .fpv-win[data-win-id="gate-editor-panel"] {
+  display: none !important;
+}
+
+/* Hide Game Mode chrome whenever in Advanced Mode, inside Flight Menu, or clean feed. */
+body.advanced-mode #game-mode-chrome,
+body.flight-menu-open #game-mode-chrome,
+body.hud-hidden #game-mode-chrome {
+  display: none !important;
+}
+
+#game-mode-chrome {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 420;
+  font-family: var(--ui-font-sans, system-ui, -apple-system, sans-serif);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Top-left compact floating pill bar (clears top-left OSD text below cleanly) */
+#gm-top-bar {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  flex-wrap: wrap;
+}
+
+.gm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 232, 246, 0.18);
+  background: rgba(11, 18, 28, 0.68);
+  backdrop-filter: blur(10px);
+  color: #e6f2fa;
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+
+.gm-pill:hover {
+  background: rgba(24, 46, 58, 0.86);
+  border-color: rgba(94, 234, 212, 0.5);
+  color: #7ef7e1;
+}
+
+.gm-pill.gm-primary {
+  border-color: rgba(94, 234, 212, 0.36);
+  background: rgba(14, 34, 42, 0.78);
+}
+
+.gm-pill.gm-active {
+  border-color: rgba(94, 234, 212, 0.55);
+  color: #5eead4;
+}
+
+.gm-pill kbd {
+  font: 600 10px var(--ui-font-mono, ui-monospace, monospace);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #d6ecf7;
+}
+
+.gm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f87171;
+  box-shadow: 0 0 6px rgba(248, 113, 113, 0.65);
+  flex: none;
+}
+
+.gm-dot.armed {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+}
+
+#gm-status-pill {
+  color: #cbe0ee;
+  font-weight: 500;
+}
+
+#gm-status-pill .gm-sep {
+  opacity: 0.4;
+}
+
+/* Bottom-center subtle flight hints strip */
+#gm-hint-strip {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 232, 246, 0.14);
+  background: rgba(10, 16, 25, 0.62);
+  backdrop-filter: blur(8px);
+  color: #bfd4e3;
+  font-size: 11.5px;
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+  white-space: nowrap;
+  overflow-x: auto;
+  transition: opacity 220ms ease;
+}
+
+#gm-hint-strip.collapsed {
+  padding: 4px 10px;
+  gap: 6px;
+  opacity: 0.55;
+}
+
+#gm-hint-strip.collapsed:hover {
+  opacity: 0.95;
+}
+
+#gm-hint-strip .gm-hint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#gm-hint-strip kbd {
+  font: 600 10.5px var(--ui-font-mono, ui-monospace, monospace);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #eef8ff;
+}
+
+#gm-hint-strip .gm-hint-arm.is-armed kbd {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+}
+
+#gm-hint-toggle {
+  border: 0;
+  background: transparent;
+  color: #93b0c4;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+#gm-hint-toggle:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Short first-flight interactive Quick-Start card (below top bar & OSD mode badge) */
+#gm-quick-guide {
+  position: fixed;
+  top: 72px;
+  left: 12px;
+  width: 286px;
+  padding: 13px 14px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(94, 234, 212, 0.28);
+  background: rgba(11, 19, 30, 0.82);
+  backdrop-filter: blur(12px);
+  color: #e6f2fa;
+  pointer-events: auto;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+  transition: opacity 320ms ease, transform 320ms ease;
+}
+
+#gm-quick-guide[hidden] {
+  display: none !important;
+}
+
+#gm-quick-guide.fading {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+
+.gm-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.gm-guide-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5eead4;
+}
+
+.gm-guide-close {
+  border: 0;
+  background: transparent;
+  color: #8fa9bc;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+
+.gm-guide-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.gm-guide-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.gm-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.38;
+  color: #d6e7f4;
+}
+
+.gm-guide-step.done {
+  color: #86b6aa;
+  text-decoration: line-through;
+  text-decoration-color: rgba(94, 234, 212, 0.45);
+}
+
+.gm-step-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(148, 180, 200, 0.45);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  flex: none;
+  margin-top: 1px;
+  color: transparent;
+}
+
+.gm-guide-step.done .gm-step-check {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.2);
+  color: #34d399;
+}
+
+.gm-guide-step kbd {
+  font: 600 10.5px var(--ui-font-mono, ui-monospace, monospace);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f0f9ff;
+}
+
+.gm-guide-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gm-guide-btn {
+  flex: 1;
+  min-width: 100px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(203, 232, 246, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4f3fc;
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  text-align: center;
+}
+
+.gm-guide-btn:hover {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.5);
+  color: #7ef7e1;
+}
+
+/* Flight Menu segmented mode switch (Game vs Advanced) */
+.fm-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--fm-line, rgba(215, 241, 252, 0.19));
+  background: rgba(7, 17, 29, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+#landing-card-overlay .fm-mode-switch button {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #b7ccd9;
+  font-size: 0.9em;
+  font-weight: 600;
+  gap: 6px;
+}
+
+#landing-card-overlay .fm-mode-switch button[aria-pressed="true"] {
+  background: var(--fm-accent, #65f3d9);
+  color: #092530;
+}
+
+#landing-card-overlay .fm-mode-switch button:hover:not([aria-pressed="true"]) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 720px) {
+  #gm-hint-strip {
+    font-size: 10.5px;
+    gap: 8px;
+    padding: 5px 10px;
+  }
+  #gm-quick-guide {
+    width: calc(100vw - 24px);
+    max-width: 300px;
+  }
+}

@@ -1,4 +1,5 @@
 // In-sim gate / course editor (I key, or a mapped TX switch via the
+import { getRuntime } from './app-runtime.js';
 // `gateEditor` role). Add, move, delete and reorder race gates, then save the
 // arrangement as a named course in localStorage or export/import it as JSON.
 //
@@ -315,7 +316,7 @@ function highlightSelection() {
 // Best-effort active-drone position (physics frame) for spawn placement.
 function spawnCenter() {
   try {
-    const id = window.fpvSim && window.fpvRenderer ? ctx.renderer.activeDroneId : 0;
+    const id = getRuntime('fpvSim') && getRuntime('fpvRenderer') ? ctx.renderer.activeDroneId : 0;
     const st = ctx.sim.get_drone_state(id);
     if (st && st.position) {
       return [st.position[0], st.position[1] + SPAWN_AHEAD_M, st.position[2]];

@@ -298,6 +298,9 @@ pub struct Terrain {
     pub lakes: Vec<LakeRegion>,
     /// River segments, each at their own local water-surface elevation.
     pub rivers: Vec<RiverSegment>,
+    /// Optional north-increasing water raster. Its presence selects mesh-exact contacts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub surface_h: Vec<f32>,
     /// Geo / local-frame origin metadata (physics ignores lat/lon).
     pub origin: TerrainOrigin,
 }
@@ -308,6 +311,15 @@ fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
 }
 
 impl Terrain {
+    /// None delegates the complete contact (including the floor) to the liner.
+    pub fn contact_ground(&self, shapes:&crate::colliders::ColliderSet, p:DVec3)->Option<f64>{
+        if shapes.bore_floor(p).is_some(){None}else{Some(self.height_at(p.x,p.y))}
+    }
+
+    pub fn support_at(&self, shapes:&crate::colliders::ColliderSet,p:DVec3)->f64{
+        shapes.bore_floor(p).unwrap_or_else(||self.height_at(p.x,p.y))
+    }
+
     fn analytic_height(x: f64, y: f64) -> f64 {
         // The slab plateau wins outright; the grid samples it exactly, and
         // bilinear interpolation bevels only the one-cell skirt around it.
@@ -406,6 +418,7 @@ impl Terrain {
             water_level_m: WATER_LEVEL_M,
             lakes,
             rivers: Vec::new(),
+            surface_h: Vec::new(),
             origin: TerrainOrigin::default(),
         }
     }
@@ -424,6 +437,7 @@ impl Terrain {
             water_level_m: -100.0,
             lakes: Vec::new(),
             rivers: Vec::new(),
+            surface_h: Vec::new(),
             origin: TerrainOrigin::default(),
         }
     }
@@ -440,6 +454,9 @@ impl Terrain {
     /// segments (oriented bounding rectangle), then the global ocean applies.
     /// A contact is a splash when the contact z is below this value.
     pub fn splash_level_at(&self, x: f64, y: f64) -> f64 {
+        if !self.surface_h.is_empty() {
+            return self.sample_grid(&self.surface_h, x, y);
+        }
         for lake in &self.lakes {
             if lake.contains(x, y) {
                 return lake.surface_z;
@@ -458,6 +475,10 @@ impl Terrain {
     /// Supports non-square grids: x maps to cols (width_m), y maps to rows (height_m).
     /// Index formula: iy * cols + ix.
     pub fn height_at(&self, x: f64, y: f64) -> f64 {
+        self.sample_grid(&self.heights, x, y)
+    }
+
+    fn sample_grid(&self, grid: &[f32], x: f64, y: f64) -> f64 {
         let half_w = self.width_m  / 2.0;
         let half_h = self.height_m / 2.0;
         let max_col = (self.cols - 1) as f64;
@@ -469,11 +490,19 @@ impl Terrain {
         let iy = (gy as usize).min(self.rows - 2);
         let fx = gx - ix as f64;
         let fy = gy - iy as f64;
-        let h = |jx: usize, jy: usize| self.heights[jy * self.cols + jx] as f64;
+        let h = |jx: usize, jy: usize| grid[jy * self.cols + jx] as f64;
         let h00 = h(ix,     iy);
         let h10 = h(ix + 1, iy);
         let h01 = h(ix,     iy + 1);
         let h11 = h(ix + 1, iy + 1);
+        if !self.surface_h.is_empty() {
+            // PlaneGeometry splits each quad SW to NE in physics space.
+            return if fx >= fy {
+                h00 + fx * (h10 - h00) + fy * (h11 - h10)
+            } else {
+                h00 + fy * (h01 - h00) + fx * (h11 - h01)
+            };
+        }
         h00 * (1.0 - fx) * (1.0 - fy) + h10 * fx * (1.0 - fy)
             + h01 * (1.0 - fx) * fy + h11 * fx * fy
     }
@@ -1437,6 +1466,7 @@ mod tests {
             water_level_m: 0.0,
             lakes: vec![],
             rivers: vec![],
+            surface_h: vec![],
             origin: TerrainOrigin::default(),
         };
         // Centre should be exactly 5.0
@@ -1477,6 +1507,7 @@ mod tests {
             water_level_m: -10.0,
             lakes: vec![],
             rivers: vec![],
+            surface_h: vec![],
             origin: TerrainOrigin::default(),
         };
 

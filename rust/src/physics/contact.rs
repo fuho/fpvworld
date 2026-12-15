@@ -76,21 +76,27 @@ impl RealisticPhysics {
         for p in &self.contact_points {
             let r = rot * p.pos;
             let world = self.state.position + r;
-            let ground = self.terrain.height_at(world.x, world.y);
-            let depth = ground - world.z;
-            if depth > 0.0 {
-                max_depth = max_depth.max(depth);
-                // Splash when the contact hits terrain that is under the
-                // effective water surface at this (x, y): either the global
-                // ocean (ground < water_level_m) or an inland lake whose own
-                // surface_z is above the terrain floor at that point.
-                let splash_level = self.terrain.splash_level_at(world.x, world.y);
-                contacts.push(Contact {
-                    r,
-                    n: self.terrain.normal_at(world.x, world.y),
-                    prop: p.prop,
-                    splash: ground < splash_level,
-                });
+            if let Some(ground) = self.terrain.contact_ground(&self.world_colliders,world) {
+                let surface = if self.terrain.surface_h.is_empty() {
+                    ground
+                } else {
+                    ground.max(self.terrain.splash_level_at(world.x, world.y))
+                };
+                let depth = surface - world.z;
+                if depth > 0.0 {
+                    max_depth = max_depth.max(depth);
+                    // Splash when the contact hits terrain that is under the
+                    // effective water surface at this (x, y): either the global
+                    // ocean (ground < water_level_m) or an inland lake whose own
+                    // surface_z is above the terrain floor at that point.
+                    let splash_level = self.terrain.splash_level_at(world.x, world.y);
+                    contacts.push(Contact {
+                        r,
+                        n: self.terrain.normal_at(world.x, world.y),
+                        prop: p.prop,
+                        splash: ground < splash_level,
+                    });
+                }
             }
             if let Some(hit) =
                 self.world_colliders.point_hit(world, crate::colliders::POINT_SKIN_M)

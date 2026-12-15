@@ -1085,7 +1085,7 @@ impl PhysicsEngine for RealisticPhysics {
     fn set_position(&mut self, position: DVec3) {
         self.state.position = position;
         self.state.on_ground = position.z
-            <= self.terrain.height_at(position.x, position.y)
+            <= self.terrain.support_at(&self.world_colliders, position)
                 + self.config.resting_cog_height_m();
     }
 
@@ -2120,6 +2120,27 @@ mod tests {
             rate < 450.0,
             "rates should settle after flip, got {rate} deg/s"
         );
+    }
+
+    #[test]
+    fn tunnel_floor_and_mountain_both_support_soft_landings() {
+        let mut terrain = Terrain::flat();
+        terrain.heights.fill(16.);
+        terrain.surface_h = vec![15.; 9];
+        let shapes = serde_json::from_str(r#"[{"type":"tunnel","entry":[-10,0,0],"exit":[10,0,0],"radius":4.4,"clearance":6.4}]"#).unwrap();
+        let colliders = std::rc::Rc::new(crate::colliders::ColliderSet::new(shapes));
+        let terrain = std::rc::Rc::new(terrain);
+        for z in [0., 16.] {
+            let mut p = RealisticPhysics::new(create_micro_whoop_config());
+            p.set_terrain(terrain.clone());
+            p.set_static_colliders(colliders.clone());
+            p.set_position(DVec3::new(0., 0., z + 0.3));
+            for _ in 0..1000 {
+                p.step(0.001, &ControllerInput::default());
+            }
+            assert!(p.state.on_ground && !p.state.crashed);
+            assert!((p.state.position.z - z).abs() < 0.1);
+        }
     }
 
     #[test]

@@ -11,6 +11,10 @@ import { campaignProgress } from './campaign.js';
 import { markTutorialSeen } from './tutorial-logic.js';
 import { classForDrone } from './spec-class.js';
 import { lineForVenue } from './freestyle-lines.js';
+import { getUiMode, setUiMode, UI_MODES } from './ui-mode.js';
+import { mountControllerDiagram } from './controller-diagram.js';
+import { copyDiagnosticsReport } from './release-ops.js';
+import { getRuntime } from './app-runtime.js';
 
 export const VENUES = [
   { id: 'island', name: 'Island', line: 'Coast & village' },
@@ -60,11 +64,12 @@ export function closeFlightMenu() {
   // A hot module reload can leave a mounted, unowned first-flight layer.
   const root = menu?.root || globalThis.document?.getElementById('landing-card-overlay');
   if (!root) return;
-  const { viewer, updateId, meterId } = menu || {};
+  const { viewer, updateId, meterId, diagram } = menu || {};
   menu = null;
   setFlightDialog(root, false);
   clearInterval(updateId);
   clearInterval(meterId);
+  diagram?.dispose();
   viewer?.dispose();
   root.parentNode?.removeChild(root);
   document.body.classList.remove('flight-menu-open');
@@ -93,7 +98,12 @@ export function openFlightMenu(first = false) {
           <svg viewBox="0 0 46 32" aria-hidden="true"><path fill="currentColor" d="M0 1h46l-6 7H12L7 16h26l-6 7H14L7 31H0l12-15H7z"/></svg>FPV<span>SIM</span>
         </h1>
         <div class="fm-nav">
+          <div class="fm-mode-switch" role="group" aria-label="Interface mode">
+            <button type="button" id="lc-mode-game" aria-pressed="${String(getUiMode() === UI_MODES.GAME)}" title="Clean, distraction-free flying mode">Game</button>
+            <button type="button" id="lc-mode-advanced" aria-pressed="${String(getUiMode() === UI_MODES.ADVANCED)}" title="Full menus, PID tuning, blackbox, and labs">Advanced</button>
+          </div>
           <button type="button" id="lc-controls" aria-expanded="false" aria-controls="fm-controls-panel"></button>
+          <button type="button" id="lc-bug-report" title="Copy offline diagnostics report">Bug report</button>
           ${first ? '' : `<button type="button" id="lc-resume">${icon('resume')} Resume <kbd>Esc</kbd></button>`}
         </div>
       </header>
@@ -118,6 +128,7 @@ export function openFlightMenu(first = false) {
         <section id="fm-controls-panel" aria-label="Flight controls" hidden>
           <button type="button" id="fm-back">${icon('back')} Flight modes</button>
           <label class="fm-input-label">Input <select id="fm-input-device"></select></label>
+          <div id="fm-controller-diagram"></div>
           <div id="fm-control-keys"></div>
           <p id="fm-key-tip">Throttle holds when you release W or S. Hold Shift with either key for smaller adjustments.</p>
           <div id="fm-radio-values" hidden></div>
@@ -210,13 +221,39 @@ export function openFlightMenu(first = false) {
 
   const controls = get('#fm-controls-panel');
   const toggle = get('#lc-controls');
+  const modeGameBtn = get('#lc-mode-game');
+  const modeAdvBtn = get('#lc-mode-advanced');
+  function syncModeButtons(mode) {
+    modeGameBtn?.setAttribute('aria-pressed', String(mode === UI_MODES.GAME));
+    modeAdvBtn?.setAttribute('aria-pressed', String(mode === UI_MODES.ADVANCED));
+  }
+  modeGameBtn?.addEventListener('click', () => syncModeButtons(setUiMode(UI_MODES.GAME)));
+  modeAdvBtn?.addEventListener('click', () => syncModeButtons(setUiMode(UI_MODES.ADVANCED)));
+
+  const bugBtn = get('#lc-bug-report');
+  bugBtn?.addEventListener('click', async () => {
+    const ctx = getRuntime('fpvDiagCtx')?.() || {};
+    const res = await copyDiagnosticsReport(ctx);
+    bugBtn.textContent = res.copied ? 'Report copied ✓' : 'Logged to console';
+    if (!res.copied) console.info(res.text);
+    setTimeout(() => { if (bugBtn.isConnected) bugBtn.textContent = 'Bug report'; }, 2400);
+  });
+
   function showControls(open) {
     get('#fm-mode-panel').hidden = open;
     controls.hidden = !open;
     clearInterval(menu.meterId);
     if (open) {
       refreshInput();
+      if (!menu.diagram) {
+        menu.diagram = mountControllerDiagram(get('#fm-controller-diagram'), { compact: true });
+      } else {
+        menu.diagram.refresh();
+      }
       menu.meterId = setInterval(updateMeters, 66);
+    } else if (menu.diagram) {
+      menu.diagram.dispose();
+      menu.diagram = null;
     }
     toggle.setAttribute('aria-expanded', String(open));
     (open ? get('#fm-back') : toggle).focus();

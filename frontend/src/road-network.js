@@ -1,5 +1,23 @@
 // Terrain routing and geometry for island roads. Coordinates are physics metres.
+import { simplify_polyline_wasm, smooth_road_spline_wasm } from '@wasm/fpv_physics.js';
 import { riverTangentAt } from './rivers.js';
+
+function packPts2D(pts) {
+  const flat = new Float64Array(pts.length * 2);
+  for (let i = 0; i < pts.length; i++) {
+    flat[i * 2] = pts[i][0];
+    flat[i * 2 + 1] = pts[i][1];
+  }
+  return flat;
+}
+
+function unpackPts2D(flat) {
+  const out = new Array(flat.length >>> 1);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = [flat[i * 2], flat[i * 2 + 1]];
+  }
+  return out;
+}
 
 /**
  * Build a unified water-detection helper across sea level, inland lakes, and
@@ -81,34 +99,11 @@ export function createWaterQuery({
 /**
  * Ramer-Douglas-Peucker simplification to clean up raw A* grid paths into
  * minimal anchor waypoints before Catmull-Rom spline smoothing.
+ * Runs in Rust/WASM.
  */
 export function simplifyPolyline(pts, epsilon = 4.5) {
   if (!pts || pts.length <= 2) return pts ? pts.slice() : [];
-  let maxDist = 0;
-  let idx = 0;
-  const [ax, ay] = pts[0];
-  const [bx, by] = pts[pts.length - 1];
-  const dx = bx - ax, dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [px, py] = pts[i];
-    let d;
-    if (lenSq < 1e-8) {
-      d = Math.hypot(px - ax, py - ay);
-    } else {
-      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-      d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-    }
-    if (d > maxDist) { maxDist = d; idx = i; }
-  }
-
-  if (maxDist > epsilon) {
-    const left = simplifyPolyline(pts.slice(0, idx + 1), epsilon);
-    const right = simplifyPolyline(pts.slice(idx), epsilon);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [pts[0], pts[pts.length - 1]];
+  return unpackPts2D(simplify_polyline_wasm(packPts2D(pts), epsilon));
 }
 
 /**
@@ -134,58 +129,11 @@ export function resamplePolyline(pts, stepM = 2.5) {
 /**
  * Centripetal Catmull-Rom spline smoothing (alpha = 0.5).
  * Preserve the control points so cross streets meet at the same coordinates.
+ * Runs in Rust/WASM.
  */
 export function smoothRoadSpline(waypoints, { stepM = 2.5, alpha = 0.5 } = {}) {
   if (!waypoints || waypoints.length < 2) return waypoints ? waypoints.slice() : [];
-  // Deduplicate consecutive identical points
-  const ctrl = [waypoints[0]];
-  for (let i = 1; i < waypoints.length; i++) {
-    const prev = ctrl[ctrl.length - 1];
-    if (Math.hypot(waypoints[i][0] - prev[0], waypoints[i][1] - prev[1]) > 0.25) {
-      ctrl.push(waypoints[i]);
-    }
-  }
-  if (ctrl.length < 2) return ctrl;
-  if (ctrl.length === 2) return resamplePolyline(ctrl, stepM);
-
-  // Phantom mirrored endpoints so tangent starts/ends straight into intersections
-  const first = [2 * ctrl[0][0] - ctrl[1][0], 2 * ctrl[0][1] - ctrl[1][1]];
-  const last = [
-    2 * ctrl[ctrl.length - 1][0] - ctrl[ctrl.length - 2][0],
-    2 * ctrl[ctrl.length - 1][1] - ctrl[ctrl.length - 2][1],
-  ];
-  const ext = [first, ...ctrl, last];
-
-  const dense = [ctrl[0]];
-  const knot = (ti, p0, p1) => ti + Math.pow(Math.max(1e-4, Math.hypot(p1[0] - p0[0], p1[1] - p0[1])), alpha);
-
-  for (let i = 1; i < ext.length - 2; i++) {
-    const p0 = ext[i - 1], p1 = ext[i], p2 = ext[i + 1], p3 = ext[i + 2];
-    const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
-    const steps = Math.max(4, Math.ceil(segLen / Math.max(1.2, stepM * 0.65)));
-
-    const t0 = 0;
-    const t1 = knot(t0, p0, p1);
-    const t2 = knot(t1, p1, p2);
-    const t3 = knot(t2, p2, p3);
-
-    for (let s = 1; s <= steps; s++) {
-      const t = t1 + (t2 - t1) * (s / steps);
-      const blend = (a, b, ta, tb) => {
-        const denom = Math.max(1e-6, tb - ta);
-        const w1 = (tb - t) / denom;
-        const w2 = (t - ta) / denom;
-        return [a[0] * w1 + b[0] * w2, a[1] * w1 + b[1] * w2];
-      };
-      const A1 = blend(p0, p1, t0, t1);
-      const A2 = blend(p1, p2, t1, t2);
-      const A3 = blend(p2, p3, t2, t3);
-      const B1 = blend(A1, A2, t0, t2);
-      const B2 = blend(A2, A3, t1, t3);
-      dense.push(blend(B1, B2, t1, t2));
-    }
-  }
-  return resamplePolyline(dense, stepM);
+  return unpackPts2D(smooth_road_spline_wasm(packPts2D(waypoints), stepM, alpha));
 }
 
 /**

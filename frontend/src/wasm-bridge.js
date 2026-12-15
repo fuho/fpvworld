@@ -4,11 +4,21 @@ import { showFatalError } from './error-overlay.js';
 
 let wasmSim = null;
 let initialized = false;
+let wasmModuleReady = false;
+
+export function markWasmReady() {
+  wasmModuleReady = true;
+}
+
+export function isWasmReady() {
+  return wasmModuleReady || initialized;
+}
 
 export async function initWasm() {
   if (initialized) return wasmSim;
   try {
     await init({ module_or_path: wasmUrl });
+    wasmModuleReady = true;
     wasmSim = new WasmSimulation();
   } catch (e) {
     // A failed wasm fetch/compile/instantiate would otherwise leave a blank

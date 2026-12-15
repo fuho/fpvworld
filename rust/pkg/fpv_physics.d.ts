@@ -1,6 +1,61 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export class Bake {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    cover(): Float32Array;
+    graded(): Float32Array;
+    layers(): Float32Array;
+    layout(): string;
+    trees(): Float32Array;
+}
+
+export class Genesis {
+    free(): void;
+    [Symbol.dispose](): void;
+    advance(steps: number): void;
+    finish(): void;
+    hardness(): Float32Array;
+    heights(): Float32Array;
+    lakes(): Float32Array;
+    constructor(json: string);
+    resculpt(json: string): void;
+    runoff(): Float32Array;
+    settle(json: string): Bake;
+    surface(): Float32Array;
+}
+
+export class WasmFreestyleScorer {
+    free(): void;
+    [Symbol.dispose](): void;
+    get_combo(): number;
+    get_multiplier(): number;
+    get_proximity_progress(): number;
+    get_run_summary(): any;
+    get_score(): number;
+    get_state(now_ms: number): any;
+    constructor();
+    reset(): void;
+    update(pos_z: number, vel_x: number, vel_y: number, vel_z: number, gyro_x: number, gyro_y: number, gyro_z: number, has_quat: boolean, qx: number, qy: number, qz: number, qw: number, agl: number, obstacle_dist: number, crashed: boolean, armed: boolean, on_ground: boolean, dt: number, now_ms: number): any;
+}
+
+export class WasmRaceTracker {
+    free(): void;
+    [Symbol.dispose](): void;
+    advance_to_finish(): number;
+    break_segment(): void;
+    dnf(): string;
+    mark_practice(reason: string): void;
+    constructor(gates_json: string, best_lap_ms: number | null | undefined, separate_start: boolean);
+    reset(): void;
+    set_best_lap_ms(ms?: number | null): void;
+    set_gates(gates_json: string, separate_start: boolean): void;
+    state(): any;
+    update(x: number, y: number, z: number, now_ms: number, plus_5s: boolean): any;
+}
+
 export class WasmSimulation {
     free(): void;
     [Symbol.dispose](): void;
@@ -80,6 +135,7 @@ export class WasmSimulation {
      * (the default before terrain is loaded).
      */
     sample_height(x: number, y: number): number;
+    sample_support(x: number, y: number, z: number): number;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
@@ -155,7 +211,21 @@ export class WasmSimulation {
     unbind_controller(controller_id: number): void;
 }
 
+export function canyon_axis_wasm(y: number): number;
+
+export function compute_body_up_z_wasm(qx: number, qy: number, qz: number, qw: number): number;
+
+export function compute_racing_line_wasm(gates_json: string, config_json: string, samples_per_segment: number, closed: boolean, color_mode: string): any;
+
+export function get_library_preset_json(key: string): string | undefined;
+
+export function get_library_preset_name(key: string): string | undefined;
+
+export function grade_roads_wasm(source_heights: Float64Array, protected_mask: Uint8Array, spec_json: string): Float64Array;
+
 export function init(): void;
+
+export function list_library_presets(): any[];
 
 /**
  * Decode a .bbl exported by this sim into per-frame replay arrays
@@ -163,57 +233,110 @@ export function init(): void;
  */
 export function parse_blackbox(bytes: Uint8Array): any;
 
+export function simplify_polyline_wasm(pts_flat: Float64Array, epsilon: number): Float64Array;
+
+export function smooth_road_spline_wasm(pts_flat: Float64Array, step_m: number, alpha: number): Float64Array;
+
+export function venue_terrain_wasm(scene: string, size: number): any;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_bake_free: (a: number, b: number) => void;
+    readonly __wbg_genesis_free: (a: number, b: number) => void;
+    readonly __wbg_wasmfreestylescorer_free: (a: number, b: number) => void;
+    readonly __wbg_wasmracetracker_free: (a: number, b: number) => void;
     readonly __wbg_wasmsimulation_free: (a: number, b: number) => void;
+    readonly bake_cover: (a: number, b: number) => void;
+    readonly bake_graded: (a: number, b: number) => void;
+    readonly bake_layers: (a: number, b: number) => void;
+    readonly bake_layout: (a: number, b: number) => void;
+    readonly bake_trees: (a: number, b: number) => void;
+    readonly compute_body_up_z_wasm: (a: number, b: number, c: number, d: number) => number;
+    readonly compute_racing_line_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly genesis_advance: (a: number, b: number) => void;
+    readonly genesis_finish: (a: number) => void;
+    readonly genesis_hardness: (a: number, b: number) => void;
+    readonly genesis_heights: (a: number, b: number) => void;
+    readonly genesis_lakes: (a: number, b: number) => void;
+    readonly genesis_new: (a: number, b: number, c: number) => void;
+    readonly genesis_resculpt: (a: number, b: number, c: number, d: number) => void;
+    readonly genesis_runoff: (a: number, b: number) => void;
+    readonly genesis_settle: (a: number, b: number, c: number, d: number) => void;
+    readonly genesis_surface: (a: number, b: number) => void;
+    readonly get_library_preset_json: (a: number, b: number, c: number) => void;
+    readonly get_library_preset_name: (a: number, b: number, c: number) => void;
+    readonly grade_roads_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly init: () => void;
-    readonly parse_blackbox: (a: number, b: number) => [number, number, number];
+    readonly list_library_presets: (a: number) => void;
+    readonly parse_blackbox: (a: number, b: number, c: number) => void;
+    readonly simplify_polyline_wasm: (a: number, b: number, c: number, d: number) => void;
+    readonly smooth_road_spline_wasm: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly venue_terrain_wasm: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmfreestylescorer_get_combo: (a: number) => number;
+    readonly wasmfreestylescorer_get_multiplier: (a: number) => number;
+    readonly wasmfreestylescorer_get_run_summary: (a: number, b: number) => void;
+    readonly wasmfreestylescorer_get_state: (a: number, b: number, c: number) => void;
+    readonly wasmfreestylescorer_new: () => number;
+    readonly wasmfreestylescorer_reset: (a: number) => void;
+    readonly wasmfreestylescorer_update: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number) => void;
+    readonly wasmracetracker_advance_to_finish: (a: number) => number;
+    readonly wasmracetracker_break_segment: (a: number) => void;
+    readonly wasmracetracker_dnf: (a: number, b: number) => void;
+    readonly wasmracetracker_mark_practice: (a: number, b: number, c: number) => void;
+    readonly wasmracetracker_new: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmracetracker_reset: (a: number) => void;
+    readonly wasmracetracker_set_best_lap_ms: (a: number, b: number, c: number) => void;
+    readonly wasmracetracker_set_gates: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmracetracker_state: (a: number, b: number) => void;
+    readonly wasmracetracker_update: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmsimulation_add_controller: (a: number) => number;
-    readonly wasmsimulation_add_drone: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmsimulation_add_drone_from_json: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmsimulation_add_river_segments: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmsimulation_arm_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_add_drone: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_add_drone_from_json: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_add_river_segments: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_arm_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
-    readonly wasmsimulation_disarm_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_disarm_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_drone_count: (a: number) => number;
-    readonly wasmsimulation_export_blackbox: (a: number, b: number) => [number, number, number, number];
-    readonly wasmsimulation_get_blackbox_frames: (a: number, b: number) => [number, number, number];
-    readonly wasmsimulation_get_drone_config: (a: number, b: number) => [number, number, number];
-    readonly wasmsimulation_get_drone_state: (a: number, b: number) => [number, number, number];
-    readonly wasmsimulation_get_gates: (a: number) => [number, number, number];
-    readonly wasmsimulation_get_launch_pad: (a: number) => [number, number, number];
-    readonly wasmsimulation_get_terrain: (a: number) => [number, number, number];
-    readonly wasmsimulation_list_drones: (a: number) => [number, number];
-    readonly wasmsimulation_list_presets: () => [number, number];
+    readonly wasmsimulation_export_blackbox: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_get_blackbox_frames: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_get_drone_config: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_get_drone_state: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_get_gates: (a: number, b: number) => void;
+    readonly wasmsimulation_get_launch_pad: (a: number, b: number) => void;
+    readonly wasmsimulation_get_terrain: (a: number, b: number) => void;
+    readonly wasmsimulation_list_drones: (a: number, b: number) => void;
+    readonly wasmsimulation_list_presets: (a: number) => void;
     readonly wasmsimulation_new: () => number;
-    readonly wasmsimulation_predict_trajectory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly wasmsimulation_predict_trajectory: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsimulation_remove_controller: (a: number, b: number) => number;
     readonly wasmsimulation_remove_drone: (a: number, b: number) => number;
-    readonly wasmsimulation_repair_drone: (a: number, b: number) => [number, number];
-    readonly wasmsimulation_reset_drone: (a: number, b: number) => [number, number];
+    readonly wasmsimulation_repair_drone: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_reset_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_sample_height: (a: number, b: number, c: number) => number;
+    readonly wasmsimulation_sample_support: (a: number, b: number, c: number, d: number) => number;
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
-    readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number) => [number, number];
-    readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly wasmsimulation_set_drone_yaw: (a: number, b: number, c: number) => [number, number];
-    readonly wasmsimulation_set_gates: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number) => [number, number];
-    readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number) => [number, number];
-    readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number) => [number, number];
+    readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmsimulation_set_drone_yaw: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_gates: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_wind: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_wind_turbulence: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly wasmsimulation_set_world_colliders: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmsimulation_set_world_colliders: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_step: (a: number, b: number) => void;
     readonly wasmsimulation_trigger_wind_gust: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
-    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __externref_table_dealloc: (a: number) => void;
-    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly wasmfreestylescorer_get_score: (a: number) => number;
+    readonly wasmfreestylescorer_get_proximity_progress: (a: number) => number;
+    readonly canyon_axis_wasm: (a: number) => number;
+    readonly __wbindgen_export: (a: number, b: number) => number;
+    readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

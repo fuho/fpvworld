@@ -1,5 +1,6 @@
 // Browse local and remote courses without touching the live world. Changing
 // venues is committed only on Start, through the same tab handoff as Fly.
+import { getRuntime } from './app-runtime.js';
 import { setFlightDialog } from './input.js';
 import { loadCourses, deserializeCourse } from './gate-editor.js';
 import { sceneFromQuery } from './venue.js';
@@ -57,7 +58,7 @@ export function showCoursePicker(onStart, onChallenge) {
     e.preventDefault();
     hideCoursePicker();
   });
-  const craft = window.fpvActiveDrone?.();
+  const craft = getRuntime('fpvActiveDrone')?.();
   const spec = classForDrone(craft);
   const draft = {
     onStart, onChallenge, craft, scene: sceneFromQuery(window.location.search),

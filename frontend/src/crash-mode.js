@@ -1,4 +1,5 @@
 // Crash mode — the user-facing "Crashes" toggle.
+import { setRuntime } from './app-runtime.js';
 //
 // DEFAULT = OFF = "no-crash mode": a hard terrain/water contact does NOT pop the
 // "*** CRASH ***" overlay, does NOT DNF a race, does NOT fail a training drill,
@@ -52,11 +53,9 @@ export function toggleCrashes() {
 // Console / verify-sim handle, guarded for the Node test runner (no window).
 // Flip at runtime with e.g. `window.fpvCrashMode.set(true)` /
 // `window.fpvCrashMode.toggle()`; read with `window.fpvCrashMode.isEnabled()`.
-if (typeof window !== 'undefined') {
-  window.fpvCrashMode = {
-    isEnabled: areCrashesEnabled,
-    isSuppressed: areCrashesSuppressed,
-    set: setCrashesEnabled,
-    toggle: toggleCrashes,
-  };
-}
+setRuntime('fpvCrashMode', {
+  isEnabled: areCrashesEnabled,
+  isSuppressed: areCrashesSuppressed,
+  set: setCrashesEnabled,
+  toggle: toggleCrashes,
+});

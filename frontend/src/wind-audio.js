@@ -1,4 +1,5 @@
 // Drone-body airflow, microphone buffeting & environmental gust synthesizer.
+import { setRuntime } from './app-runtime.js';
 // Modeled against CC0 field wind recordings (felix.blume 665641 desert gust,
 // T_Archer 653425 mic buffeting, FunWithSound 390740 rushing airflow):
 //   - Spectral slope: -6 to -12 dB/oct (pink + brown noise beds, not flat white)
@@ -469,13 +470,11 @@ export function getWindAudioState() {
   };
 }
 
-if (typeof window !== 'undefined') {
-  window.fpvWindAudio = {
-    descriptor: WIND_PLUGIN_DESCRIPTOR,
-    getState: getWindAudioState,
-    toggle: toggleWindAudio,
-    setParam: setWindParam,
-    getParams: getWindParamValues,
-    reset: resetWindParams,
-  };
-}
+setRuntime('fpvWindAudio', {
+  descriptor: WIND_PLUGIN_DESCRIPTOR,
+  getState: getWindAudioState,
+  toggle: toggleWindAudio,
+  setParam: setWindParam,
+  getParams: getWindParamValues,
+  reset: resetWindParams,
+});

@@ -1,0 +1,59 @@
+{
+  "initial": "4,039 trees · 48 houses\n5 bridges · 0 tunnels\nWorker 120 ms · Bake 262 ms",
+  "browser": "149.0.7827.55",
+  "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+  "Valley": {
+    "frames": 90,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.1,
+    "max": 17.4,
+    "over20": 0,
+    "draw": "48 calls · 508437 triangles"
+  },
+  "Street": {
+    "frames": 90,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17,
+    "max": 17.5,
+    "over20": 0,
+    "draw": "45 calls · 475989 triangles"
+  },
+  "Grove": {
+    "frames": 90,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.1,
+    "max": 17.5,
+    "over20": 0,
+    "draw": "46 calls · 513813 triangles"
+  },
+  "Aerial": {
+    "frames": 90,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17,
+    "max": 17.6,
+    "over20": 0,
+    "draw": "13 calls · 327637 triangles"
+  },
+  "cpu4x": {
+    "frames": 300,
+    "fps": 59.99,
+    "p50": 16.7,
+    "p95": 17.6,
+    "max": 17.7,
+    "over20": 0,
+    "draw": "54 calls · 516261 triangles"
+  },
+  "telemetry": {
+    "agl": 1.0064522011412649,
+    "position": {
+      "x": 47.038649782294726,
+      "y": 277.5994726935624,
+      "z": 20.866882937551612
+    },
+    "crashed": false
+  }
+}

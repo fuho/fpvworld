@@ -1,4 +1,6 @@
 import { airStartThrottle } from './air-start.js';
+import { setRuntime, getRuntime } from './app-runtime.js';
+import { runStorageMigrations, installGlobalErrorCapture } from './release-ops.js';
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
@@ -28,7 +30,7 @@ import { showFatalError, isFatalErrorShown } from './error-overlay.js';
 import { showBanner, clearBanner, flashBanner } from './status-banner.js';
 import { recordFrame, getPerf } from './perf-meter.js';
 // --- Sprint features ---
-import { initOsd, updateOsd } from './osd.js';
+import { initOsd, updateOsd, isOsdEnabled } from './osd.js';
 import { areCrashesSuppressed } from './crash-mode.js';
 import { initMinimap, drawMinimap, setRadarTerrain } from './minimap.js';
 import {
@@ -39,6 +41,11 @@ import { getCuratedGhostForCourse } from './curated-ghosts.js';
 import { initHelpOverlay } from './help-overlay.js';
 import { flightUrl, configureFlightMenu, isFlightMenuOpen, openFlightMenu, readLaunch } from './flight-menu.js';
 import './flight-menu.css';
+import { initUiMode, isGameMode, onUiModeChange } from './ui-mode.js';
+import { initGameModeHud, updateGameModeHud } from './game-mode-hud.js';
+import './game-mode.css';
+import { openControllerDiagramModal } from './controller-diagram.js';
+import './controller-diagram.css';
 import { isPhotoMode } from './photo-mode.js';
 import { showCampaignScreen, configureCampaign, startCampaignStage, campaignResult } from './campaign-screen.js';
 import { campaignProgress } from './campaign.js';
@@ -398,7 +405,10 @@ function installGlobalErrorHandlers() {
 }
 
 async function main() {
+  installGlobalErrorCapture();
   installGlobalErrorHandlers();
+  runStorageMigrations();
+  initUiMode();
 
   sim = await initWasm();
   hydrateFeelOverridesFromStorage(); // apply persisted feature flags to fpvFeelOverride before first config apply
@@ -420,14 +430,18 @@ async function main() {
 
   const canvas = document.getElementById('canvas');
   renderer = new Renderer(canvas);
+  onUiModeChange(() => {
+    renderer?.onResize?.();
+  });
   const query = new URLSearchParams(window.location.search);
   const sceneId = sceneFromQuery(query);
-  const direct = query.has('courses') || query.has('customCourse') || query.has('builder_test');
+  const studioMode = query.get('studio');
+  const direct = !!studioMode || query.has('courses') || query.has('customCourse') || query.has('builder_test');
   const launch = !direct && readLaunch(query);
   let alderCourse = null;
   if (sceneId === 'alder') {
     alderCourse = await loadAlderCourse();
-    window.fpvAlderCourse = alderCourse;
+    setRuntime('fpvAlderCourse', alderCourse);
     sim.set_terrain_from_json(JSON.stringify(raceTerrain(alderCourse.world)));
   } else if (sceneId !== 'island') {
     sim.set_terrain_from_json(JSON.stringify(venueTerrain(sceneId)));
@@ -454,13 +468,13 @@ async function main() {
   renderer.setGateTheme(homeCourse.theme);
   renderer.setGatesVirtual(initialVirtual);
   renderer.addGates(gates);
-  window.fpvOnGateCollisionModeChange = () => {
+  setRuntime('fpvOnGateCollisionModeChange', () => {
     if (!activeCourseGates?.length) return;
     // A settings change only swaps the physical frames and their material.
     // Reinstalling the course would reset the lap and desync its ghost.
     refreshCourseGates();
     if (raceStart) refreshModeLabel(raceModeConfig);
-  };
+  });
   initGateEditor(sim, renderer, edited => {
     if (raceStart) _endRaceStart();
     raceCourseName = 'Editor practice';
@@ -546,8 +560,8 @@ async function main() {
     sim.add_river_segments(JSON.stringify(layout.riverSegments));
     console.log(`Rivers: ${layout.riverSegments.length} splash segments live`);
   }
-  window.fpvShowcaseColliders = layout.colliders;
-  window.fpvWorldDebug = layout.debug;
+  setRuntime('fpvShowcaseColliders', layout.colliders);
+  setRuntime('fpvWorldDebug', layout.debug);
 
   let activeTerrain = terrain;
   let activeLayoutGroup = layout.group;
@@ -564,9 +578,13 @@ async function main() {
   function removeCustomLayout() {
     if (!raceWorld) return;
     renderer.scene.remove(activeLayoutGroup);
+    if (raceWorld.layout) raceWorld.dispose();
     activeLayoutGroup.traverse(o => {
       o.geometry?.dispose();
-      if (o.material?.vertexColors) o.material.dispose();
+      if (raceWorld.layout) {
+        o.material?.dispose();
+        if (o.isInstancedMesh) o.dispose();
+      } else if (o.material?.vertexColors) o.material.dispose();
     });
     raceWorld = null;
   }
@@ -589,7 +607,7 @@ async function main() {
       ({ minimapPad, minimapPois, minimapLakes, minimapRiver } = baseWorldLayout);
       setRadarTerrain(null);
       renderer.setLinkWorld({ station: { x: 0, y: 0, z: minimapPad?.top_m ?? 0 }, colliders: layout.colliders });
-      window.fpvShowcaseColliders = layout.colliders;
+      setRuntime('fpvShowcaseColliders', layout.colliders);
     }
     if (customWorld && (customWorld.terrain || (customWorld.objects && customWorld.objects.length > 0))) {
       // Remove current venue layout & inland lakes before installing custom map
@@ -601,9 +619,9 @@ async function main() {
       if (customWorld.terrain && typeof sim.set_terrain_from_json === 'function') {
         sim.set_terrain_from_json(JSON.stringify(raceTerrain(customWorld)));
         activeTerrain = sim.get_terrain();
-        renderer.addTerrain({ ...activeTerrain, sceneId: 'custom', surfaces: customWorld.surfaces });
+        renderer.addTerrain({ ...activeTerrain, sceneId: 'custom', externalGround: !!customWorld.layout, surfaces: customWorld.surfaces });
       }
-      const customLayout = buildCustomWorldLayout(customWorld, activeTerrain);
+      const customLayout = customWorld.layout ?? buildCustomWorldLayout(customWorld, activeTerrain);
       renderer.setGrassCarpetMask(customLayout.acceptGrass ?? null);
       activeLayoutGroup = customLayout.group;
       renderer.scene.add(activeLayoutGroup);
@@ -617,7 +635,7 @@ async function main() {
       const pose = terrainStagePose(firstGate, sim, activeTerrain);
       const station = pose ? { x: pose.x, y: pose.y, z: pose.z } : { x: 0, y: 0, z: sim.sample_height(0, 0) };
       renderer.setLinkWorld({ station, colliders: customLayout.colliders });
-      window.fpvShowcaseColliders = customLayout.colliders;
+      setRuntime('fpvShowcaseColliders', customLayout.colliders);
     }
   }
 
@@ -637,7 +655,7 @@ async function main() {
     renderer.setActiveDrone(id);
     freestyleFlow?.reset();
     if (getActiveTrainingSession()) retryTraining();
-    else if (raceStart) window.fpvQuickRestartRace();
+    else if (raceStart) getRuntime('fpvQuickRestartRace')?.();
     else if (freestyle?.isActive()) {
       freestyle.stop();
       resetAtLaunch();
@@ -710,11 +728,10 @@ async function main() {
     defaultPos: { right: 8, top: 60 }, defaultSize: { width: 240 },
     persistOpen: true, startOpen: false, // eager-registered at boot; stay closed unless saved open
   });
-  // Expose on window so the menu / Q key can open it (window.fpvRqPanel).
-  window.fpvRqPanel = {
+  setRuntime('fpvRqPanel', {
     toggle() { toggleWindow('render-quality-panel'); },
     el: rqEl,
-  };
+  });
 
   // Render-quality PRESET panel (Low/Med/High + live FPS + auto-quality toggle).
   // This is the adaptive-perf subsystem. Until now it was never wired at boot:
@@ -765,7 +782,7 @@ async function main() {
   // capture of the run via the existing cine-director.
   const freestyleWorld = {
     groundHeightAt: (x, y) => Math.max(sim.sample_height(x, y), activeTerrain.water_level_m ?? -Infinity),
-    nearestObstacleDist: pos => minDistanceToColliders(pos, window.fpvShowcaseColliders ?? layout.colliders),
+    nearestObstacleDist: pos => minDistanceToColliders(pos, getRuntime('fpvShowcaseColliders') ?? layout.colliders),
   };
   freestyle = createFreestyleMode({
     ...freestyleWorld,
@@ -787,33 +804,36 @@ async function main() {
     },
   });
 
-  // Console/debug handles (HMR-safe, unlike importing the module twice).
-  window.fpvSim = sim;
-  window.fpvRenderer = renderer;
-  window.fpvLoopState = loopState; // menu reads predictionHorizon for its live readout
-  window.fpvGhost = ghost;
-  window.fpvRace = race;
-  window.fpvCourseViz = courseViz; // race-course guide overlay (toggleCourseViz action)
-  // Active drone config getter — the course picker reads this to softly SUGGEST
-  // (never force) the tiny-whoop course when a sub-100 mm class drone is flying.
-  window.fpvActiveDrone = () => getDroneConfig(getActiveDroneId()) || null;
-  window.fpvWeather = { initWeather, updateWeather };
-  window.fpvReplay = { recorder: replayRecorder, player: replayPlayer };
-  window.fpvFreestyle = freestyle; // menu/console: start/stop runs, capture
+  // Internal runtime registry (mirrored to window.fpv* only in dev / ?debug / E2E).
+  setRuntime('fpvSim', sim);
+  setRuntime('fpvRenderer', renderer);
+  setRuntime('fpvLoopState', loopState);
+  setRuntime('fpvGhost', ghost);
+  setRuntime('fpvRace', race);
+  setRuntime('fpvCourseViz', courseViz);
+  setRuntime('fpvActiveDrone', () => getDroneConfig(getActiveDroneId()) || null);
+  setRuntime('fpvWeather', { initWeather, updateWeather });
+  setRuntime('fpvReplay', { recorder: replayRecorder, player: replayPlayer });
+  setRuntime('fpvFreestyle', freestyle);
+  setRuntime('fpvDiagCtx', () => ({
+    venue: sceneId,
+    droneName: getDroneConfig(getActiveDroneId())?.name || 'unknown',
+    renderer,
+    uiMode: document.body?.dataset?.uiMode || 'game',
+  }));
 
   // Free Flight Freestyle Flow detector + unobtrusive toggleable HUD pill
   // (quiet during active races, training drills, and timed Trickline runs).
   initFreestyleFlowHud();
   freestyleFlow = createFreestyleFlowDetector(freestyleWorld);
-  window.fpvFreestyleFlow = {
+  setRuntime('fpvFreestyleFlow', {
     toggle: toggleFreestyleFlow,
     isEnabled: isFreestyleFlowEnabled,
     reset: () => freestyleFlow.reset(),
     getState: (nowMs) => freestyleFlow.getState(nowMs ?? loopState.flightMs),
-  };
+  });
   // P8 rival ghost API — wired to menu items via onClick (see menu-bar.js).
-  // Also accessible from the console for ad-hoc ghost sharing.
-  window.fpvRival = {
+  setRuntime('fpvRival', {
     /** Export the current best run as a shareable base64 blob (copies to clipboard). */
     shareMyRun() {
       const samples = ghost.bestRun() || ghost.lastRun();
@@ -865,7 +885,7 @@ async function main() {
 
     /** Whether the rival ghost is currently active. */
     get playing() { return rivalGhost.playing; },
-  };
+  });
 
   // Wire the stable fields of the hoisted action context now that renderer /
   // ghost / race are all initialized. `mapping` is written each frame in _tickInput.
@@ -914,7 +934,10 @@ async function main() {
 
   // --- Race loop epic wiring ---
   function stageDrone(aid, gate) {
-    const pose = terrainStagePose(gate, sim, activeTerrain);
+    const spawn = raceWorld?.spawn;
+    const pose = !gate && spawn
+      ? { ...spawn, z: sim.sample_height(spawn.x, spawn.y) + 0.06 }
+      : terrainStagePose(gate, sim, activeTerrain);
     stagingAltitude = pose?.z ?? spawnZ();
     sim.set_drone_position(aid, pose?.x ?? spawnX(aid), pose?.y ?? 0, stagingAltitude);
     if (pose) sim.set_drone_yaw(aid, pose.yaw_rad);
@@ -960,8 +983,8 @@ async function main() {
     practiceView = new SectorView({
       retry: () => stageSector(),
       next: stageSector,
-      race: window.fpvQuickRestartRace,
-      leave: window.fpvLeaveRace,
+      race: () => getRuntime('fpvQuickRestartRace')?.(),
+      leave: () => getRuntime('fpvLeaveRace')?.(),
     });
     placeSector();
   };
@@ -1068,7 +1091,7 @@ async function main() {
     if (showDemo) startLinePlayback('demo');
   }
 
-  window.fpvFreestyleLine = {
+  setRuntime('fpvFreestyleLine', {
     start: startFreestyleLine,
     stop: stopFreestyleLine,
     toggle: () => (freestyleLine ? stopFreestyleLine() : startFreestyleLine()),
@@ -1076,7 +1099,7 @@ async function main() {
     watchDemo: () => freestyleLine && startLinePlayback('demo'),
     replayBest: () => freestyleLine?.best && startLinePlayback('best'),
     getSession: () => freestyleLine,
-  };
+  });
 
   let guideWasVisible = false;
   let lessonCamera = null;
@@ -1123,7 +1146,7 @@ async function main() {
     if (freestyleLine) return stageFreestyleLine();
     if (practice) return stageSector();
     if (getActiveTrainingSession()) retryTraining();
-    else if (raceStart) window.fpvQuickRestartRace();
+    else if (raceStart) getRuntime('fpvQuickRestartRace')?.();
     else {
       race.reset();
       resetAtLaunch();
@@ -1215,10 +1238,23 @@ async function main() {
     _armRace(course.name, course.gates, { mode, laps: 1, ruleset, category, boardClass },
       tiers, course.theme, null, ghostLine?.ghost);
   }
-  window.fpvOpenCoursePicker = () => showCoursePicker(_armRace, launchChallenge);
-  if (query.has('courses')) window.fpvOpenCoursePicker();
+  const openCoursePicker = setRuntime('fpvOpenCoursePicker', () => showCoursePicker(_armRace, launchChallenge));
+  if (query.has('courses')) openCoursePicker();
   // Deep-link from Map Editor ("Send to Race"): ?customCourse=<name> loads the
   // saved custom map's terrain, placed solid objects, and gates automatically.
+  if (studioMode) {
+    const { loadStudio } = await import('./maps-editor/v2/runtime.js');
+    const world = await loadStudio();
+    if (studioMode === 'race' && world.gates.length >= 2) {
+      _armRace(world.name, world.gates, createModeConfig(RaceMode.TIME_TRIAL), null, 0xffad39, world);
+    } else {
+      _applyWorldForRace(world, world.gates[0]);
+      installCourse(world.gates, 0xffad39, { category: 'freefly' });
+      loopState.paused = false;
+      resetAtLaunch();
+    }
+    document.body.dataset.studioMode = studioMode;
+  }
   const customCourseParam = query.get('customCourse');
   if (customCourseParam) {
     try {
@@ -1232,9 +1268,7 @@ async function main() {
     }
   }
 
-  // Expose arm-race so finish-screen buttons can re-arm without going through
-  // the picker modal (used by Retry and Next-course affordances).
-  window.fpvArmRace = _armRace;
+  setRuntime('fpvArmRace', _armRace);
   _actionCtx.resetLap = () => {
     if (practice) return stageSector();
     race.reset();
@@ -1243,18 +1277,14 @@ async function main() {
     _coachStartMs = null;
     if (raceStart) raceStart.timePenaltyMs = 0;
   };
-  window.fpvLeaveRace = () => {
+  setRuntime('fpvLeaveRace', () => {
     if (!raceStart) return;
     _endRaceStart();
     resetAtLaunch();
-  };
+  });
 
   // Rewind to just before the last passed gate, facing the next gate.
-  // Race progress (nextGate / splits / lapStartMs) is NOT reset — the pilot
-  // simply gets a second pass at the section they just flew.
-  // Called by: the 'rewindToGate' action in flight-actions.js (hotkey / TX
-  // switch) and directly from verify-sim / the console.
-  window.fpvRewindToGate = function rewindToGate() {
+  setRuntime('fpvRewindToGate', function rewindToGate() {
     if (practice) return stageSector();
     if (!race) return;
     const target = race.rewindTarget();
@@ -1284,7 +1314,7 @@ async function main() {
     } catch (e) {
       console.error('rewindToGate teleport failed:', e);
     }
-  };
+  });
 
   // Quick-restart (Backspace): re-stage at the start line facing gate 0, zero
   // the lap timer, and return to Staging (arm-locked) — no menu navigation.
@@ -1296,7 +1326,7 @@ async function main() {
   // so a failed sim arm never leaves the phase advanced past Staging (stuck-arm).
   //
   // Used by the quickRestartRace action, menus and the console.
-  window.fpvQuickRestartRace = function quickRestartRace() {
+  setRuntime('fpvQuickRestartRace', function quickRestartRace() {
     if (!raceStart) return _actionCtx.reset();
     stopSectorPractice();
     resetAtLaunch(race?.gates?.[0]);
@@ -1317,7 +1347,7 @@ async function main() {
     raceCountdown = null;
 
     hideRaceGuidance();
-  };
+  });
 
   const loadingEl = document.getElementById('loading');
   if (loadingEl) loadingEl.style.display = 'none';
@@ -1336,11 +1366,11 @@ async function main() {
     return changeSite(site, mode, { id, config: getDroneConfig(id) }, params);
   }
 
-  window.fpvChangeVenue = site => {
+  setRuntime('fpvChangeVenue', site => {
     if (site === sceneId) return;
     const error = moveActiveQuad(site, 'free');
     if (error) flashBanner('roster', error, 4500);
-  };
+  });
 
   configureCampaign((stage, target) => {
     if (sceneId !== 'island') {
@@ -1370,7 +1400,7 @@ async function main() {
     if (mode === 'learn') startTraining(0, null, !getActiveGamepad());
     if (mode === 'race') {
       if (selection) launchChallenge(selection.challenge, selection.options);
-      else window.fpvOpenCoursePicker();
+      else getRuntime('fpvOpenCoursePicker')?.();
     }
     if (mode === 'freestyle') freestyle.start();
     if (mode === 'line') startFreestyleLine({ showDemo: true });
@@ -1396,6 +1426,14 @@ async function main() {
       launchFlight(mode, id);
     },
     resume() { loopState.paused = false; },
+  });
+
+  initGameModeHud({
+    openMenu: () => { if (!flightDialogOpen() && !isPhotoMode()) openFlightMenu(); },
+    openCourses: () => getRuntime('fpvOpenCoursePicker')?.(),
+    openController: () => openControllerDiagramModal(),
+    toggleOsd: () => handleActions({ toggleOsd: true }, { renderer, mapping: getControllerMapping(), loopState, ghost, race }),
+    startHoverLesson: () => launchFlight('learn', getActiveDroneId()),
   });
   // Escape on an otherwise clear flight view opens a reversible pause menu.
   // Capture before the menu bar closes its own dropdown on the same keystroke.
@@ -1445,28 +1483,40 @@ async function main() {
   // state; each call is individually try/caught so one bad panel can't break boot.
   {
     const loopStateRef = loopState; // already defined above
-    const bootCtx = { renderer, mapping: getControllerMapping(), loopState: loopStateRef, ghost, race };
-    const panelRestoreMap = [
-      ['tuning-panel',        'toggleTuning'],
-      ['autotune-panel',      'toggleAutotune'],
-      ['config-panel',        'toggleConfigurator'],
-      ['drone-manager-panel', 'toggleDroneManager'],
-      ['sun-panel',           'toggleSunPanel'],
-      ['weather-panel',       'toggleWeatherPanel'],
-      ['settings-panel',      'toggleSettings'],
-      ['feature-flags-panel', 'toggleFeatureFlags'],
-      ['blackbox-viewer',     'toggleBlackboxViewer'],
-      ['step-response-view',  'toggleStepResponseView'],
-      ['spectral-view',       'toggleSpectralView'],
-      ['audio-mixer-panel',   'toggleAudioMixer'],
-    ];
-    for (const [winId, actionKey] of panelRestoreMap) {
-      if (!wasPersistedOpen(winId)) continue;
-      try {
-        handleActions({ [actionKey]: true }, bootCtx);
-      } catch (e) {
-        console.warn(`[boot-restore] failed to reopen ${winId}:`, e);
+    let restoredAdvancedPanels = false;
+    const restoreAdvancedPanels = () => {
+      if (restoredAdvancedPanels) return;
+      restoredAdvancedPanels = true;
+      const bootCtx = { renderer, mapping: getControllerMapping(), loopState: loopStateRef, ghost, race };
+      const panelRestoreMap = [
+        ['tuning-panel',        'toggleTuning'],
+        ['autotune-panel',      'toggleAutotune'],
+        ['config-panel',        'toggleConfigurator'],
+        ['drone-manager-panel', 'toggleDroneManager'],
+        ['sun-panel',           'toggleSunPanel'],
+        ['weather-panel',       'toggleWeatherPanel'],
+        ['settings-panel',      'toggleSettings'],
+        ['feature-flags-panel', 'toggleFeatureFlags'],
+        ['blackbox-viewer',     'toggleBlackboxViewer'],
+        ['step-response-view',  'toggleStepResponseView'],
+        ['spectral-view',       'toggleSpectralView'],
+        ['audio-mixer-panel',   'toggleAudioMixer'],
+      ];
+      for (const [winId, actionKey] of panelRestoreMap) {
+        if (!wasPersistedOpen(winId)) continue;
+        try {
+          handleActions({ [actionKey]: true }, bootCtx);
+        } catch (e) {
+          console.warn(`[boot-restore] failed to reopen ${winId}:`, e);
+        }
       }
+    };
+    if (!isGameMode()) {
+      restoreAdvancedPanels();
+    } else {
+      onUiModeChange((nextMode) => {
+        if (nextMode === 'advanced') restoreAdvancedPanels();
+      });
     }
   }
 
@@ -1700,7 +1750,7 @@ function _finishRace(result) {
       modeConfig: { ...raceModeConfig, separateStart: race.separateStart },
       tiers: raceCourseTiers, theme: raceCourseTheme, world: raceWorld, selectedGhost,
     },
-  }, window.fpvLeaveRace);
+  }, () => getRuntime('fpvLeaveRace')?.());
 }
 
 function _finishDnf(reason) {
@@ -2201,6 +2251,15 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
   }
   const linkSignal = renderer._signalSmoother?.value ?? 1;
   updateOsd(activeState, activeConfig, isArmed(), renderer.getCameraMode(), linkSignal, now, _actionCtx.throttle);
+  updateGameModeHud({
+    venue: raceWorld?.layout ? 'World Studio' : sceneFromQuery(window.location.search),
+    droneName: activeConfig?.name || '',
+    armed: isArmed(),
+    altitudeM: (activeState?.position?.z ?? 0) - (sim?.sample_height?.(activeState?.position?.x ?? 0, activeState?.position?.y ?? 0) ?? 0),
+    gamepadName: getActiveGamepad()?.id || '',
+    osdEnabled: isOsdEnabled(),
+    trainingActive: !!getActiveTrainingSession(),
+  });
   updateTuneButton(); // sync active-state CSS class with autotune-panel open state
   updateSignalVfx(linkSignal, renderer.getCameraMode(), frameDt);
   updateWeather(frameDt); // animate rain + keep weather glued to the moving sun

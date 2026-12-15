@@ -117,6 +117,7 @@
   <header>
     <h1>FPV MAP EDITOR</h1>
     <div class="spacer"></div>
+    <a href="/maps/editor?v2" target="_blank" rel="noopener">World Studio ↗</a>
     <a href="/">&larr; sim</a>
   </header>
 
@@ -193,6 +194,9 @@
     <span id="status-line"></span>
   </div>
 
-  <script type="module" src="/src/maps-editor/main.js"></script>
+  <script type="module">
+    if (new URLSearchParams(location.search).has('v2')) import('/src/maps-editor/v2/studio.js');
+    else import('/src/maps-editor/main.js');
+  </script>
 </body>
 </html>

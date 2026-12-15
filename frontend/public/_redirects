@@ -1,0 +1,13 @@
+# Clean URL rewrites for Cloudflare Pages / Netlify static hosting
+/audiolab       /audiolab.html    200
+/audiolab/      /audiolab.html    200
+/filterlab      /filterlab.html   200
+/filterlab/     /filterlab.html   200
+/library        /assets.html      200
+/library/       /assets.html      200
+/assets         /assets.html      200
+/assets/        /assets.html      200
+/maps/editor    /maps/editor.html 200
+/maps/editor/   /maps/editor.html 200
+/builder        /builder.html     200
+/builder/       /builder.html     200

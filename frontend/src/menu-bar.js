@@ -2,6 +2,10 @@
 // action flag the keyboard does, routed through input.js triggerAction() so it
 // flows through the normal handleActions path (full ctx, no duplicate wiring).
 // This is the "dock" that frees the keyboard from needing a hotkey per panel.
+import { getRuntime } from './app-runtime.js';
+import { setUiMode, isGameMode, UI_MODES } from './ui-mode.js';
+import { copyDiagnosticsReport } from './release-ops.js';
+import { flashBanner } from './status-banner.js';
 import { triggerAction } from './input.js';
 import { keyLabel } from './keyboard-bindings.js';
 export { prettyKey } from './keyboard-bindings.js';
@@ -26,13 +30,13 @@ const hudHidden = () => document.body.classList.contains('hud-hidden');
 // debug handles the loop publishes on window (fpvRenderer / fpvLoopState), so
 // the value reflects the current state each time the dropdown opens.
 const CAM_LABELS = { fpv: 'FPV', spv: 'Chase', global: 'Orbit', cine: 'Cine' };
-const cameraLabel = () => CAM_LABELS[window.fpvRenderer?.getCameraMode?.()] || '';
+const cameraLabel = () => CAM_LABELS[getRuntime('fpvRenderer')?.getCameraMode?.()] || '';
 const fpvFilterLabel = () => {
-  const m = window.fpvRenderer?.getFpvFilterMode?.();
+  const m = getRuntime('fpvRenderer')?.getFpvFilterMode?.();
   return m ? m[0].toUpperCase() + m.slice(1) : '';
 };
 const predictionLabel = () => {
-  const s = window.fpvLoopState;
+  const s = getRuntime('fpvLoopState');
   if (!s?.predict) return 'Off';
   return `${(s.predictionDurationMs / 1000).toFixed(1)}s +${(s.predictionLeadMs / 1000).toFixed(1)}s`;
 };
@@ -85,11 +89,11 @@ export const MENU = [
     { label: 'Radar / minimap', action: 'toggleMinimap', active: () => isWindowOpen('minimap') },
     { label: 'FPV filter', action: 'cycleFpvFilter', info: fpvFilterLabel },
     { label: 'Trajectory predict', action: 'cyclePrediction', info: predictionLabel },
-    { label: 'Optimal racing line', action: 'toggleRacingLine', active: () => !!window.fpvLoopState?.racingLine },
+    { label: 'Optimal racing line', action: 'toggleRacingLine', active: () => !!getRuntime('fpvLoopState')?.racingLine },
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
     { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },
-    { label: 'Render quality / post-FX', onClick: () => { if (typeof window !== 'undefined' && window.fpvRqPanel) window.fpvRqPanel.toggle(); }, active: () => isWindowOpen('render-quality-panel') },
+    { label: 'Render quality / post-FX', onClick: () => { getRuntime('fpvRqPanel')?.toggle?.(); }, active: () => isWindowOpen('render-quality-panel') },
     { label: 'Render quality presets', action: 'toggleRenderQuality', active: () => isWindowOpen('rq-preset-panel') },
     { label: 'Telemetry (left)', action: 'toggleTelemetry', active: () => isWindowOpen('telemetry') },
     { label: 'Flight data (center)', action: 'toggleFlightData', active: () => isWindowOpen('debug-info') },
@@ -98,11 +102,15 @@ export const MENU = [
     { label: 'Battery / power graph', action: 'togglePowerGraph', active: () => isWindowOpen('telemetry-chart') },
     { label: 'Race HUD', action: 'toggleRaceHud', active: () => isWindowOpen('race-hud') },
     { label: 'Freestyle flow HUD',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleFlow?.toggle(); },
-      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleFlow?.isEnabled?.()) },
+      onClick: () => { getRuntime('fpvFreestyleFlow')?.toggle?.(); },
+      active: () => !!getRuntime('fpvFreestyleFlow')?.isEnabled?.() },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
+    { label: 'Game mode (simplified HUD)', onClick: () => {
+      setUiMode(UI_MODES.GAME);
+      flashBanner('ui-mode', 'Game mode — press Esc for maps, drones & Advanced mode');
+    }, active: isGameMode },
     { label: 'Player profile', action: 'togglePlayerProfile', active: () => !!document.getElementById('player-profile-panel') },
   ] },
   { title: 'Tools', items: [
@@ -128,16 +136,16 @@ export const MENU = [
     // These items use onClick only (no action/href); the menu renderer handles them
     // in the same branch as toggleFullscreen (onClick before triggerAction check).
     { label: 'Scene: Island',
-      onClick: () => { window.fpvChangeVenue?.('island'); },
+      onClick: () => { getRuntime('fpvChangeVenue')?.('island'); },
       active: () => (new URLSearchParams(window.location.search).get('scene') ?? 'island') === 'island' },
     { label: 'Scene: Warehouse Bando',
-      onClick: () => { window.fpvChangeVenue?.('bando'); },
+      onClick: () => { getRuntime('fpvChangeVenue')?.('bando'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'bando' },
     { label: 'Scene: Forest Canyon',
-      onClick: () => { window.fpvChangeVenue?.('canyon'); },
+      onClick: () => { getRuntime('fpvChangeVenue')?.('canyon'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'canyon' },
     { label: 'Scene: Alder Valley',
-      onClick: () => { window.fpvChangeVenue?.('alder'); },
+      onClick: () => { getRuntime('fpvChangeVenue')?.('alder'); },
       active: () => new URLSearchParams(window.location.search).get('scene') === 'alder' },
   ] },
   { title: 'Audio', items: [
@@ -153,40 +161,41 @@ export const MENU = [
   { title: 'Race', items: [
     { label: 'Select course & mode…', action: 'openCoursePicker' },
     { label: 'Course guide (gate numbers / path)', action: 'toggleCourseViz',
-      active: () => (typeof window !== 'undefined' && !!window.fpvCourseViz?.visible) },
+      active: () => !!getRuntime('fpvCourseViz')?.visible },
     { label: 'Restart race', action: 'quickRestartRace' },
-    { label: 'Leave race', onClick: () => window.fpvLeaveRace?.() },
+    { label: 'Leave race', onClick: () => getRuntime('fpvLeaveRace')?.() },
     { label: 'Reset lap', action: 'raceReset' },
     { label: 'Ghost: record', action: 'toggleGhostRecord' },
     { label: 'Ghost: play', action: 'toggleGhostPlay' },
     // P8 rival-ghost share/load. onClick avoids a ROLE_ACTIONS entry (same
     // pattern as P11 Freestyle Trickline). active() lights up while rival is live.
     { label: 'Ghost: share my run (copy to clipboard)',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.shareMyRun(); } },
+      onClick: () => { getRuntime('fpvRival')?.shareMyRun?.(); } },
     { label: 'Ghost: load rival ghost…',
       onClick: () => {
-        if (typeof window !== 'undefined' && window.fpvRival) {
+        const rival = getRuntime('fpvRival');
+        if (rival) {
           const blob = window.prompt('Paste rival ghost blob:');
-          if (blob && blob.trim()) window.fpvRival.loadRivalGhost(blob.trim());
+          if (blob && blob.trim()) rival.loadRivalGhost(blob.trim());
         }
       },
-      active: () => (typeof window !== 'undefined' && !!window.fpvRival?.playing) },
+      active: () => !!getRuntime('fpvRival')?.playing },
     { label: 'Ghost: load pro-line ghost',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.loadCuratedGhost(); } },
+      onClick: () => { getRuntime('fpvRival')?.loadCuratedGhost?.(); } },
     { label: 'Ghost: remove rival',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvRival?.stopRival(); } },
+      onClick: () => { getRuntime('fpvRival')?.stopRival?.(); } },
     { label: 'Replay session', action: 'toggleReplayPanel', active: () => isWindowOpen('replay-panel') },
     { label: 'Cinematic capture (last flight)', action: 'cineCapture' },
     // Freestyle venue line & Trickline (P11). onClick avoids a ROLE_ACTIONS
     // entry; active() lights up while a run is live.
     { label: 'Freestyle venue line (demo + goal)',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyleLine?.toggle(); },
-      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyleLine?.isActive?.()) },
+      onClick: () => { getRuntime('fpvFreestyleLine')?.toggle?.(); },
+      active: () => !!getRuntime('fpvFreestyleLine')?.isActive?.() },
     { label: 'Freestyle Trickline (scored run)',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.toggle(); },
-      active: () => (typeof window !== 'undefined' && !!window.fpvFreestyle?.isActive?.()) },
+      onClick: () => { getRuntime('fpvFreestyle')?.toggle?.(); },
+      active: () => !!getRuntime('fpvFreestyle')?.isActive?.() },
     { label: 'Freestyle: cine capture run',
-      onClick: () => { if (typeof window !== 'undefined') window.fpvFreestyle?.captureRun(); } },
+      onClick: () => { getRuntime('fpvFreestyle')?.captureRun?.(); } },
     { label: 'Screenshot', action: 'screenshot' },
     { label: 'Record clip', action: 'toggleClipRecording' },
   ] },
@@ -198,8 +207,8 @@ export const MENU = [
     // Crashes (DEFAULT OFF = no-crash mode): when off, a hard contact won't pop
     // the crash overlay / DNF a race / fail a drill — flight just continues.
     // Check = crashes ENABLED (opt-in to today's behavior).
-    { label: 'Crashes', onClick: () => { if (typeof window !== 'undefined') window.fpvCrashMode?.toggle(); },
-      active: () => (typeof window !== 'undefined' && !!window.fpvCrashMode?.isEnabled?.()) },
+    { label: 'Crashes', onClick: () => { getRuntime('fpvCrashMode')?.toggle?.(); },
+      active: () => !!getRuntime('fpvCrashMode')?.isEnabled?.() },
     { label: 'Turtle mode', action: 'toggleTurtleMode' },
     { label: 'Flight mode', action: 'cycleFlightMode' },
     { label: 'Airmode', action: 'toggleAirmode' },
@@ -218,6 +227,13 @@ export const MENU = [
     { label: 'Controls (all keys)', action: 'toggleHelp' },
     { label: 'Keymap / rebind keys', action: 'toggleKeymapView' },
     { label: 'Tutorial', action: 'toggleTutorial' },
+    { label: 'Copy bug report (offline)', onClick: () => {
+      const ctx = getRuntime('fpvDiagCtx')?.() || {};
+      copyDiagnosticsReport(ctx).then((res) => {
+        flashBanner('diagnostics', res.copied ? 'Bug report copied to clipboard' : 'Bug report printed to console');
+        if (!res.copied) console.info(res.text);
+      });
+    } },
     // Standalone tool pages — open in a new tab so the sim keeps running.
     { label: 'Asset library', href: '/library' },
     { label: 'Audio lab', href: '/audiolab' },
@@ -259,7 +275,7 @@ let _quickSunIdx = 0;
 function cycleQuickSun() {
   _quickSunIdx = (_quickSunIdx + 1) % QUICK_SUN_PRESETS.length;
   const preset = QUICK_SUN_PRESETS[_quickSunIdx];
-  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  const r = getRuntime('fpvRenderer');
   if (r && typeof r.setSunDate === 'function') {
     const base = r.getSunDate?.() ?? new Date();
     const d = new Date(base);
@@ -270,7 +286,7 @@ function cycleQuickSun() {
 }
 
 function sunLabelFromRenderer() {
-  const r = typeof window !== 'undefined' ? window.fpvRenderer : null;
+  const r = getRuntime('fpvRenderer');
   const d = r?.getSunDate?.();
   if (!d) return QUICK_SUN_PRESETS[_quickSunIdx].label;
   const h = d.getUTCHours() + d.getUTCMinutes() / 60;
@@ -400,7 +416,7 @@ export function initMenuBar(openMenu) {
   );
 
   function refreshQuickPills() {
-    const mode = window.fpvRenderer?.getFpvFilterMode?.() || 'none';
+    const mode = getRuntime('fpvRenderer')?.getFpvFilterMode?.() || 'none';
     const linkLabel = mode === 'none' ? 'Clean' : mode[0].toUpperCase() + mode.slice(1);
     pillLink.textContent = `VTX: ${linkLabel}`;
     pillLink.classList.toggle('active', mode !== 'none');

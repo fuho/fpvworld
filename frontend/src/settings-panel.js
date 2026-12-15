@@ -1,4 +1,5 @@
 // Unified Settings panel (I key, or a mapped TX switch via the `settings`
+import { getRuntime } from './app-runtime.js';
 // role): one place to view, reset, export and import every persisted
 // preference the app keeps in localStorage. Back up a setup to a single JSON
 // file, share it, or wipe back to defaults — without hunting through the
@@ -398,8 +399,9 @@ function buildA11ySection() {
   }
   gateSelect.addEventListener('change', () => {
     saveGateCollisionMode(gateSelect.value);
-    if (typeof window !== 'undefined' && typeof window.fpvOnGateCollisionModeChange === 'function') {
-      window.fpvOnGateCollisionModeChange();
+    const onGateModeChange = getRuntime('fpvOnGateCollisionModeChange');
+    if (typeof onGateModeChange === 'function') {
+      onGateModeChange();
     }
   });
 

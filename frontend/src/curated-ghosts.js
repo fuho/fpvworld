@@ -32,11 +32,35 @@ function reference(courseId, seconds) {
   };
 }
 
-export const CURATED_RIVAL_GHOSTS = [
-  reference('shoreline-sprint', 18),
-  reference('island-circuit', 42),
-  reference('technical-slalom', 12),
-];
+// Built lazily on first read so WASM initializes before computeRacingLine() runs.
+let _curatedCache = null;
+function ensureCuratedGhosts() {
+  if (!_curatedCache) {
+    _curatedCache = [
+      reference('shoreline-sprint', 18),
+      reference('island-circuit', 42),
+      reference('technical-slalom', 12),
+    ];
+  }
+  return _curatedCache;
+}
+
+export const CURATED_RIVAL_GHOSTS = new Proxy([], {
+  get(_target, prop) {
+    const arr = ensureCuratedGhosts();
+    const val = Reflect.get(arr, prop, arr);
+    return typeof val === 'function' ? val.bind(arr) : val;
+  },
+  has(_target, prop) {
+    return prop in ensureCuratedGhosts();
+  },
+  ownKeys() {
+    return Reflect.ownKeys(ensureCuratedGhosts());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    return Object.getOwnPropertyDescriptor(ensureCuratedGhosts(), prop);
+  },
+});
 
 /**
  * Resolve a course identifier to a BUNDLED_CHALLENGES id (slug).

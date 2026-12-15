@@ -8,6 +8,7 @@ pub mod controller;
 pub mod drone;
 pub mod esc;
 pub mod filters;
+pub mod freestyle_scoring;
 pub mod imu;
 pub mod mixer;
 pub mod motor;
@@ -15,11 +16,15 @@ pub mod noise;
 pub mod physics;
 pub mod pid;
 pub mod presets;
+pub mod race_scoring;
+pub mod racing_line;
 pub mod rates;
 pub mod simulation;
+pub mod terrain_gen;
 pub mod tuner;
 pub mod wind;
 pub mod world;
+pub mod world_gen;
 
 use wasm_bindgen::prelude::*;
 
@@ -46,6 +51,8 @@ struct TerrainSpec {
     lakes: Vec<crate::world::LakeRegion>,
     #[serde(default)]
     rivers: Vec<crate::world::RiverSegment>,
+    #[serde(default)]
+    surface_h: Vec<f32>,
 }
 
 /// Decode a .bbl exported by this sim into per-frame replay arrays
@@ -401,6 +408,11 @@ impl WasmSimulation {
     pub fn set_terrain_from_json(&mut self, spec_json: &str) -> Result<(), JsValue> {
         let spec: TerrainSpec = serde_json::from_str(spec_json)
             .map_err(|e| JsValue::from_str(&format!("set_terrain_from_json: {}", e)))?;
+        if !spec.surface_h.is_empty() && (spec.cols < 2 || spec.rows < 2
+            || spec.cols.checked_mul(spec.rows) != Some(spec.surface_h.len())
+            || spec.heights.len() != spec.surface_h.len() || spec.spacing_m <= 0.) {
+            return Err(JsValue::from_str("Invalid terrain surface dimensions"));
+        }
         let terrain = crate::world::Terrain {
             width_m: spec.width_m,
             height_m: spec.height_m,
@@ -412,6 +424,7 @@ impl WasmSimulation {
             origin: spec.origin,
             lakes: spec.lakes,
             rivers: spec.rivers,
+            surface_h: spec.surface_h,
         };
         let terrain = std::rc::Rc::new(terrain);
         self.sim.set_terrain(terrain);
@@ -433,12 +446,247 @@ impl WasmSimulation {
         self.sim.world().terrain.height_at(x as f64, y as f64) as f32
     }
 
+    pub fn sample_support(&self, x:f64,y:f64,z:f64)->f64 {
+        let world=self.sim.world();
+        world.terrain.support_at(&world.colliders,glam::DVec3::new(x,y,z))
+    }
+
     pub fn list_presets() -> Vec<JsValue> {
         presets::list_presets()
             .into_iter()
             .map(|s| JsValue::from_str(s))
             .collect()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Tier-1 compiled WASM modules (presets, terrain/roads, racing line, scoring)
+// ---------------------------------------------------------------------------
+
+fn to_js_json<T: serde::Serialize>(value: &T) -> Result<JsValue, JsError> {
+    let ser = serde_wasm_bindgen::Serializer::json_compatible();
+    value
+        .serialize(&ser)
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn list_library_presets() -> Vec<JsValue> {
+    presets::library::list_library_keys()
+        .into_iter()
+        .map(JsValue::from_str)
+        .collect()
+}
+
+#[wasm_bindgen]
+pub fn get_library_preset_name(key: &str) -> Option<String> {
+    presets::library::get_library_name(key)
+}
+
+#[wasm_bindgen]
+pub fn get_library_preset_json(key: &str) -> Option<String> {
+    presets::library::get_library_json(key).map(|s| s.to_string())
+}
+
+#[wasm_bindgen]
+pub fn canyon_axis_wasm(y: f64) -> f64 {
+    terrain_gen::canyon_axis(y)
+}
+
+#[wasm_bindgen]
+pub fn venue_terrain_wasm(scene: &str, size: f64) -> Result<JsValue, JsError> {
+    let t = terrain_gen::generate_venue_terrain(scene, size);
+    to_js_json(&t)
+}
+
+#[wasm_bindgen]
+pub fn simplify_polyline_wasm(pts_flat: &[f64], epsilon: f64) -> Vec<f64> {
+    let pts: Vec<[f64; 2]> = pts_flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    terrain_gen::simplify_polyline(&pts, epsilon)
+        .into_iter()
+        .flat_map(|p| p)
+        .collect()
+}
+
+#[wasm_bindgen]
+pub fn smooth_road_spline_wasm(pts_flat: &[f64], step_m: f64, alpha: f64) -> Vec<f64> {
+    let pts: Vec<[f64; 2]> = pts_flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    terrain_gen::smooth_road_spline(&pts, step_m, alpha)
+        .into_iter()
+        .flat_map(|p| p)
+        .collect()
+}
+
+#[wasm_bindgen]
+pub fn grade_roads_wasm(
+    source_heights: &[f64],
+    protected_mask: &[u8],
+    spec_json: &str,
+) -> Result<Vec<f64>, JsError> {
+    let input: terrain_gen::GradeInput = serde_json::from_str(spec_json)
+        .map_err(|e| JsError::new(&format!("Invalid road-grade spec: {}", e)))?;
+    Ok(terrain_gen::grade_roads_heights(
+        source_heights,
+        protected_mask,
+        &input,
+    ))
+}
+
+#[wasm_bindgen]
+pub fn compute_racing_line_wasm(
+    gates_json: &str,
+    config_json: &str,
+    samples_per_segment: usize,
+    closed: bool,
+    color_mode: &str,
+) -> Result<JsValue, JsError> {
+    let gates: Vec<racing_line::LineGate> = serde_json::from_str(gates_json)
+        .map_err(|e| JsError::new(&format!("Invalid gates JSON: {}", e)))?;
+    let cfg: Option<racing_line::LineDroneConfig> = if config_json.is_empty() || config_json == "null" {
+        None
+    } else {
+        serde_json::from_str(config_json).ok()
+    };
+    match racing_line::compute_racing_line(&gates, cfg.as_ref(), samples_per_segment, closed, color_mode) {
+        Some(out) => to_js_json(&out),
+        None => Ok(JsValue::NULL),
+    }
+}
+
+#[wasm_bindgen]
+pub struct WasmRaceTracker {
+    engine: race_scoring::RaceEngine,
+}
+
+#[wasm_bindgen]
+impl WasmRaceTracker {
+    #[wasm_bindgen(constructor)]
+    pub fn new(gates_json: &str, best_lap_ms: Option<f64>, separate_start: bool) -> Result<WasmRaceTracker, JsError> {
+        let gates: Vec<race_scoring::GateDef> = serde_json::from_str(gates_json)
+            .map_err(|e| JsError::new(&format!("Invalid race gates: {}", e)))?;
+        Ok(Self {
+            engine: race_scoring::RaceEngine::new(gates, best_lap_ms, separate_start),
+        })
+    }
+
+    pub fn set_gates(&mut self, gates_json: &str, separate_start: bool) -> Result<(), JsError> {
+        let gates: Vec<race_scoring::GateDef> = serde_json::from_str(gates_json)
+            .map_err(|e| JsError::new(&format!("Invalid race gates: {}", e)))?;
+        self.engine.set_gates(gates, separate_start);
+        Ok(())
+    }
+
+    pub fn reset(&mut self) {
+        self.engine.reset();
+    }
+
+    pub fn break_segment(&mut self) {
+        self.engine.break_segment();
+    }
+
+    pub fn mark_practice(&mut self, reason: &str) {
+        self.engine.mark_practice(reason.to_string());
+    }
+
+    pub fn set_best_lap_ms(&mut self, ms: Option<f64>) {
+        self.engine.set_best_lap_ms(ms);
+    }
+
+    pub fn dnf(&mut self) -> String {
+        self.engine.dnf().to_string()
+    }
+
+    pub fn advance_to_finish(&mut self) -> usize {
+        self.engine.advance_to_finish()
+    }
+
+    pub fn update(&mut self, x: f64, y: f64, z: f64, now_ms: f64, plus_5s: bool) -> Result<JsValue, JsError> {
+        let ev = self.engine.update([x, y, z], now_ms, plus_5s);
+        to_js_json(&ev)
+    }
+
+    pub fn state(&self) -> Result<JsValue, JsError> {
+        to_js_json(&self.engine.state())
+    }
+}
+
+#[wasm_bindgen]
+pub struct WasmFreestyleScorer {
+    engine: freestyle_scoring::FreestyleEngine,
+}
+
+#[wasm_bindgen]
+impl WasmFreestyleScorer {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self {
+            engine: freestyle_scoring::FreestyleEngine::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        pos_z: f64,
+        vel_x: f64,
+        vel_y: f64,
+        vel_z: f64,
+        gyro_x: f64,
+        gyro_y: f64,
+        gyro_z: f64,
+        has_quat: bool,
+        qx: f64,
+        qy: f64,
+        qz: f64,
+        qw: f64,
+        agl: f64,
+        obstacle_dist: f64,
+        crashed: bool,
+        armed: bool,
+        on_ground: bool,
+        dt: f64,
+        now_ms: f64,
+    ) -> Result<JsValue, JsError> {
+        let evs = self.engine.update(
+            pos_z, vel_x, vel_y, vel_z, gyro_x, gyro_y, gyro_z,
+            has_quat, qx, qy, qz, qw, agl, obstacle_dist,
+            crashed, armed, on_ground, dt, now_ms,
+        );
+        to_js_json(&evs)
+    }
+
+    pub fn reset(&mut self) {
+        self.engine.reset();
+    }
+
+    pub fn get_state(&self, now_ms: f64) -> Result<JsValue, JsError> {
+        to_js_json(&self.engine.state(now_ms))
+    }
+
+    pub fn get_run_summary(&self) -> Result<JsValue, JsError> {
+        to_js_json(&self.engine.summary())
+    }
+
+    pub fn get_score(&self) -> f64 {
+        self.engine.score
+    }
+
+    pub fn get_combo(&self) -> u32 {
+        self.engine.combo
+    }
+
+    pub fn get_multiplier(&self) -> u32 {
+        self.engine.multiplier()
+    }
+
+    pub fn get_proximity_progress(&self) -> f64 {
+        self.engine.proximity_progress()
+    }
+}
+
+#[wasm_bindgen]
+pub fn compute_body_up_z_wasm(qx: f64, qy: f64, qz: f64, qw: f64) -> f64 {
+    freestyle_scoring::compute_body_up_z(qx, qy, qz, qw)
 }
 
 impl Default for WasmSimulation {

@@ -35,6 +35,8 @@
  *   if (tau != null) sim.set_angular_damping(tau);
  */
 
+import { shouldExposeDebugGlobals } from './app-runtime.js';
+
 /**
  * Read a single key from window.fpvPhysicsOverride.
  *
@@ -43,6 +45,7 @@
  *   and the key exists, otherwise null.
  */
 export function getPhysicsOverride(key) {
+  if (!shouldExposeDebugGlobals()) return null;
   // Use globalThis so the guard works in both browser (window) and Node (tests).
   const override = globalThis.fpvPhysicsOverride;
   if (override == null || typeof override !== 'object') {
@@ -59,6 +62,7 @@ export function getPhysicsOverride(key) {
  * @returns {object|null}
  */
 export function getPhysicsOverrides() {
+  if (!shouldExposeDebugGlobals()) return null;
   // Use globalThis so the guard works in both browser (window) and Node (tests).
   const override = globalThis.fpvPhysicsOverride;
   if (override == null || typeof override !== 'object') {

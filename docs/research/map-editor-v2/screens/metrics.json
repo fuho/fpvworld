@@ -1,0 +1,154 @@
+{
+  "initial": "4,039 trees · 48 houses\n5 bridges · 0 tunnels\nWorker 121 ms · Bake 260 ms",
+  "browser": "149.0.7827.55",
+  "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+  "overview": {
+    "frames": 120,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.5,
+    "max": 17.7,
+    "over20": 0,
+    "draw": "13 calls · 327637 triangles"
+  },
+  "Valley": {
+    "frames": 75,
+    "fps": 60.05,
+    "p50": 16.7,
+    "p95": 17.6,
+    "max": 17.6,
+    "over20": 0,
+    "draw": "48 calls · 508437 triangles"
+  },
+  "Street": {
+    "frames": 75,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.6,
+    "max": 17.7,
+    "over20": 0,
+    "draw": "45 calls · 475989 triangles"
+  },
+  "Grove": {
+    "frames": 75,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.5,
+    "max": 17.7,
+    "over20": 0,
+    "draw": "46 calls · 513813 triangles"
+  },
+  "start": {
+    "agl": 1.160112862617492,
+    "position": {
+      "x": 59.999842106278095,
+      "y": 264.00358377147364,
+      "z": 19.87601900580597
+    },
+    "crashed": false
+  },
+  "flight": {
+    "frames": 150,
+    "fps": 60,
+    "p50": 16.7,
+    "p95": 17.6,
+    "max": 17.7,
+    "over20": 0,
+    "draw": "52 calls · 501261 triangles"
+  },
+  "end": {
+    "agl": 1.010767026755932,
+    "position": {
+      "x": 55.35758863938885,
+      "y": 268.78917321279863,
+      "z": 20.112860913902786
+    },
+    "crashed": false
+  },
+  "main": {
+    "geometry": -178007289,
+    "contacts": -1014189317,
+    "count": 4863,
+    "gates": 15,
+    "render": {
+      "fps": 60.02,
+      "p95": 17.5,
+      "calls": 211,
+      "triangles": 940267
+    }
+  },
+  "paintToRafMs": [
+    22.6,
+    14.9,
+    13.4,
+    16.9,
+    14.5,
+    15.8,
+    16.4,
+    15.5,
+    15.7,
+    16.1
+  ],
+  "edit": "4,022 trees · 48 houses\n6 bridges · 0 tunnels\nWorker 17 ms · Bake 69 ms",
+  "move": "4,021 trees · 44 houses\n6 bridges · 0 tunnels\nWorker 15 ms · Bake 75 ms",
+  "recipeBytes": 960,
+  "sculpt": "4,080 trees · 37 houses\n5 bridges · 0 tunnels\nWorker 32 ms · Bake 71 ms",
+  "island": "2,800 trees · 4 houses\n4 bridges · 0 tunnels\nWorker 80 ms · Bake 106 ms",
+  "islandFrames": {
+    "frames": 75,
+    "fps": 59.99,
+    "p50": 16.7,
+    "p95": 17.5,
+    "max": 17.6,
+    "over20": 0,
+    "draw": "12 calls · 276951 triangles"
+  },
+  "entry": {
+    "agl": 1.1499397087097947,
+    "position": {
+      "x": -176.2835817000437,
+      "y": 166.80098185012554,
+      "z": 88.5637999743179
+    },
+    "crashed": false
+  },
+  "inside": {
+    "agl": 1.1582356985906728,
+    "position": {
+      "x": -147.07681157581948,
+      "y": 180.19199958419318,
+      "z": 88.09548117012672
+    },
+    "crashed": false
+  },
+  "bore": {
+    "frames": 90,
+    "fps": 60.02,
+    "p50": 16.7,
+    "p95": 17.4,
+    "max": 17.5,
+    "over20": 0,
+    "draw": "42 calls · 382996 triangles"
+  },
+  "exit": {
+    "agl": 1.388160577915528,
+    "position": {
+      "x": 19.88667380337548,
+      "y": 254.97859442675934,
+      "z": 85.61186610992121
+    },
+    "crashed": false
+  },
+  "race": {
+    "geometry": -2047914830,
+    "contacts": 1570335188,
+    "count": 3049,
+    "gates": 15,
+    "render": {
+      "fps": 59.98,
+      "p95": 16.9,
+      "calls": 224,
+      "triangles": 685794
+    }
+  }
+}

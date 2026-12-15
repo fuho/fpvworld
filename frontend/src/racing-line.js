@@ -1,3 +1,4 @@
+import { compute_racing_line_wasm } from '@wasm/fpv_physics.js';
 import { isTurnMarker, leftVector } from './gate-types.js';
 
 // Optimal racing-line analyzer (toggleable overlay, B4).
@@ -316,30 +317,41 @@ function setBlueRed(colors, i, t) {
 export function computeRacingLine(gates, config, opts = {}) {
   if (!Array.isArray(gates) || gates.length < 2) return null;
   const closed = opts.closed ?? true;
-  const centers = gates.map(g => {
-    if (!isTurnMarker(g)) return g.center;
-    const side = g.side === 'left' ? -1 : 1;
-    const left = leftVector(g.yaw_rad);
-    return g.center.map((v, k) => v + side * left[k] * 2);
-  });
   const samplesPerSegment = opts.samplesPerSegment ?? 16;
   const colorMode = opts.colorMode ?? 'accel';
 
-  const pts = buildSplinePath(centers, samplesPerSegment, closed);
-  const kappa = curvatureProfile(pts);
-  if (!closed) kappa[0] = kappa[pts.length - 1] = 0;
-  const limits = droneLimits(config);
-  const { speed, segLen } = speedProfile(pts, kappa, limits, closed);
-  const colors = colorProfile(speed, segLen, limits, colorMode);
+  const gatePayload = gates.map((g) => ({
+    center: g.center,
+    yaw_rad: g.yaw_rad ?? 0,
+    type: g.type ?? null,
+    side: g.side ?? null,
+  }));
+  const cfgPayload = config ? {
+    total_mass_g: config.total_mass_g,
+    frame: config.frame ? { weight_g: config.frame.weight_g } : undefined,
+    motors: Array.isArray(config.motors) ? config.motors.map((m) => ({ max_thrust: m?.max_thrust ?? 0 })) : [],
+    drag_coefficient: config.drag_coefficient,
+    drag_areas_m2: Array.isArray(config.drag_areas_m2) ? config.drag_areas_m2 : undefined,
+    cross_sectional_area: config.cross_sectional_area,
+  } : null;
 
-  const n = pts.length;
-  const positions = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    positions[i * 3] = pts[i][0];
-    positions[i * 3 + 1] = pts[i][1];
-    positions[i * 3 + 2] = pts[i][2];
-  }
-  return { positions, colors, speed, kappa, segLen, limits, count: n };
+  const raw = compute_racing_line_wasm(
+    JSON.stringify(gatePayload),
+    JSON.stringify(cfgPayload),
+    samplesPerSegment,
+    !!closed,
+    colorMode,
+  );
+  if (!raw) return null;
+  return {
+    positions: Float32Array.from(raw.positions),
+    colors: Float32Array.from(raw.colors),
+    speed: Float64Array.from(raw.speed),
+    kappa: Float64Array.from(raw.kappa),
+    segLen: Float64Array.from(raw.segLen),
+    limits: raw.limits,
+    count: raw.count,
+  };
 }
 
 // --- Optimal lap time + ghost pose ----------------------------------------

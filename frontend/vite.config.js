@@ -1,9 +1,24 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'path';
 
-function serveLibrary(server) {
+const CLEAN_REWRITES = [
+  [/^\/audiolab\/?(\?|$)/, '/audiolab.html'],
+  [/^\/filterlab\/?(\?|$)/, '/filterlab.html'],
+  [/^\/(library|assets)\/?(\?|$)/, '/assets.html'],
+  [/^\/maps\/editor\/?(\?|$)/, '/maps/editor.html'],
+  [/^\/builder\/?(\?|$)/, '/builder.html'],
+];
+
+function applyCleanRewrites(server) {
   server.middlewares.use((req, _res, next) => {
-    if (/^\/(library|assets)\/?(\?|$)/.test(req.url)) req.url = req.url.replace(/^\/[^?]+/, '/assets.html');
+    if (req.url) {
+      for (const [pattern, target] of CLEAN_REWRITES) {
+        if (pattern.test(req.url)) {
+          req.url = req.url.replace(/^\/[^?]+/, target);
+          break;
+        }
+      }
+    }
     next();
   });
 }
@@ -12,58 +27,10 @@ export default defineConfig({
   root: '.',
   plugins: [
     {
-      // Serve the audio lab at /audiolab (the file is audiolab.html).
-      name: 'audiolab-rewrite',
-      configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          if (req.url === '/audiolab' || req.url === '/audiolab/') {
-            req.url = '/audiolab.html';
-          }
-          next();
-        });
-      },
-    },
-    {
-      // Serve the filter lab at /filterlab (the file is filterlab.html).
-      name: 'filterlab-rewrite',
-      configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          if (req.url === '/filterlab' || req.url === '/filterlab/') {
-            req.url = '/filterlab.html';
-          }
-          next();
-        });
-      },
-    },
-    {
-      // Serve the asset library at /assets or /library (the file is assets.html).
-      name: 'asset-library-rewrite',
-      configureServer: serveLibrary,
-      configurePreviewServer: serveLibrary,
-    },
-    {
-      // Serve the map editor at /maps/editor (the file is maps/editor.html).
-      name: 'maps-editor-rewrite',
-      configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          if (req.url === '/maps/editor' || req.url === '/maps/editor/') {
-            req.url = '/maps/editor.html';
-          }
-          next();
-        });
-      },
-    },
-    {
-      // Serve the 3D object builder at /builder (the file is builder.html).
-      name: 'builder-rewrite',
-      configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          if (req.url === '/builder' || req.url === '/builder/') {
-            req.url = '/builder.html';
-          }
-          next();
-        });
-      },
+      // Mirror production clean URL rewrites in both `vite dev` and `vite preview`.
+      name: 'clean-url-rewrites',
+      configureServer: applyCleanRewrites,
+      configurePreviewServer: applyCleanRewrites,
     },
   ],
   resolve: {
@@ -81,9 +48,11 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Keep production artifacts clean — never ship source maps to browsers.
+    sourcemap: false,
     // three.js vendor chunk is ~633 kB minified / ~163 kB gzip — unavoidable
     // for a 3-D sim that uses the full Three.js surface area (geometry,
-    // materials, lights, controls, post-FX, GLTF loader, etc.).  All other
+    // materials, lights, controls, post-FX, GLTF loader, etc.). All other
     // chunks are well under 500 kB after the scene-layout code-split.
     chunkSizeWarningLimit: 700,
     rollupOptions: {
@@ -96,14 +65,6 @@ export default defineConfig({
         builder: resolve(__dirname, 'builder.html'),
       },
       output: {
-        // Split three.js (and its addons) into a shared vendor chunk so it is
-        // not duplicated across the main entry and the lazy-loaded scene chunks.
-        // The scene-layout modules (world-layout, bando-layout, canyon-layout)
-        // and their procedural asset generators are already lazy-imported in
-        // main.js; rollup will collect them into a separate async chunk
-        // automatically.  three.js alone accounts for ~500 kB of the previous
-        // 604 kB bando chunk — pulling it into vendor keeps it cached across
-        // navigations and eliminates the >500 kB warning on individual chunks.
         manualChunks(id) {
           if (id.includes('node_modules/three')) {
             return 'vendor-three';

@@ -1,4 +1,5 @@
 // Doppler pitch correction for non-active drones.
+import { setRuntime } from './app-runtime.js';
 //
 // Physics: when source and listener move relative to each other the perceived
 // frequency is f' = f × (c / (c + v_radial)) where c ≈ 343 m/s (speed of sound)
@@ -120,12 +121,10 @@ export function clearDopplerRegistry() {
   dopplerRegistry.clear();
 }
 
-if (typeof window !== 'undefined') {
-  window.fpvDoppler = {
-    dopplerFactor,
-    radialVelocity,
-    computeDopplerFactors,
-    getDopplerFactor,
-    setDopplerFactor,
-  };
-}
+setRuntime('fpvDoppler', {
+  dopplerFactor,
+  radialVelocity,
+  computeDopplerFactors,
+  getDopplerFactor,
+  setDopplerFactor,
+});

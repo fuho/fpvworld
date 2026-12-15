@@ -50,11 +50,13 @@ const MAX_SIGMA_V = 1.8;  // m/s vertical stddev at turbulence = 1
 const TURB_TAU_H = 1.0;   // s horizontal correlation time
 const TURB_TAU_V = 0.4;   // s vertical correlation time
 
+import { getRuntime } from './app-runtime.js';
+
 // Push the current wind/turbulence into the physics sim (all drones). Safe to
-// call before the sim exists (no-op until window.fpvSim is set at boot).
+// call before the sim exists (no-op until fpvSim is set at boot).
 let _windPushed = false;
 function pushWind() {
-  const sim = typeof window !== 'undefined' ? window.fpvSim : null;
+  const sim = getRuntime('fpvSim');
   if (!sim) return;
   const rad = (state.windDir * Math.PI) / 180;
   // Physics frame: x = right/east, y = forward/north, z = up.
@@ -67,7 +69,7 @@ function pushWind() {
 // Fire a one-cosine gust in the current wind direction (~1.5× the steady speed,
 // floor 4 m/s so it's felt even in calm air).
 function triggerGust() {
-  const sim = typeof window !== 'undefined' ? window.fpvSim : null;
+  const sim = getRuntime('fpvSim');
   if (!sim) return;
   const rad = (state.windDir * Math.PI) / 180;
   const peak = Math.max(state.windSpeed * 1.5, 4.0);

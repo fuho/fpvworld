@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, sectors, heats, menu, radio, calibration, clearance, campaign, fleet, courses, lines };
+const groups = { controls, lessons, timing, scoring, ghosts, sectors, heats, menu, radio, calibration, clearance, campaign, fleet, courses, lines, gamemode };
 const selected = process.argv[2] ? process.argv.slice(2) : Object.keys(groups);
 for (const name of selected) assert.ok(Object.hasOwn(groups, name), 'Unknown pilot test group ' + name);
 const browser = await chromium.launch({
@@ -30,6 +30,10 @@ try {
       // Keep local USB devices out of keyboard runs. Radio groups supply their own gamepads.
       if (name !== 'radio' && name !== 'calibration') {
         await page.addInitScript(() => localStorage.setItem('fpv_input_device', 'keyboard'));
+      }
+      // `fleet` and `courses` exercise Advanced Mode menu-bar dropdowns (Tools / World).
+      if (name === 'fleet' || name === 'courses') {
+        await page.addInitScript(() => localStorage.setItem('fpvsim_ui_mode', 'advanced'));
       }
       const failures = [];
       page.on('pageerror', err => failures.push(err.message));
@@ -640,7 +644,7 @@ async function menu(page, go) {
   assert.match(page.url(), /scene=bando/);
   assert.match(await page.evaluate(() => window.fpvActiveDrone().name), /CineLog/i);
   assert.equal((await state(page, 1)).armed, true);
-  await page.locator('#menu-fly').click();
+  await page.locator('#gm-menu-btn').click();
   await page.locator('#lc-freestyle').click();
   await frames(page, 8);
   assert.match(await page.locator('#freestyle-hud').innerText(), /Arm to start/);
@@ -1247,4 +1251,60 @@ async function lines(page, go) {
     await frames(page, steps);
     await shot(page, tag);
   }
+}
+
+async function gamemode(page, go) {
+  await go('?scene=island');
+  await page.locator('#landing-card-overlay').waitFor();
+  // Default boot is Game Mode (no top menu bar, Game selected in Flight Menu).
+  assert.equal(await page.evaluate(() => document.body.classList.contains('game-mode')), true, 'default boot is game mode');
+  assert.equal(await page.locator('#lc-mode-game').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#menu-bar').isVisible(), false, 'menu bar hidden in game mode');
+  await shot(page, 'gamemode-landing');
+
+  // Enter Free Flight in Game Mode: full-bleed canvas, minimal corner bar, quick guide & hints.
+  await page.locator('#lc-free').click();
+  await frames(page, 6);
+  assert.equal(await page.locator('#game-mode-chrome').isVisible(), true);
+  assert.equal(await page.locator('#gm-quick-guide').isVisible(), true);
+  assert.equal(await page.locator('#gm-hint-strip').isVisible(), true);
+  const canvasTop = await page.evaluate(() => document.getElementById('canvas').getBoundingClientRect().top);
+  assert.equal(canvasTop, 0, 'canvas is full-bleed in game mode');
+  // Arming ticks off step 1 of the quick-start guide live.
+  await press(page, 'Space');
+  await frames(page, 6);
+  assert.equal(await page.locator('#gm-step-arm').evaluate(el => el.classList.contains('done')), true);
+  await shot(page, 'gamemode-flight');
+
+  // Open the interactive 5-controller visual SVG diagram modal.
+  await page.locator('#gm-controller-btn').click();
+  await page.locator('#controller-diagram-modal').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#controller-diagram-modal .cd-tab').count(), 5, '5 featured controllers shown');
+  assert.equal(await page.locator('#controller-diagram-modal .cd-svg').isVisible(), true);
+  await shot(page, 'controller-pocket');
+
+  // Switch across Xbox Gamepad and DualSense to verify centered-stick hint + SVG shapes.
+  await page.locator('#controller-diagram-modal .cd-tab[data-shape="xbox"]').click();
+  await frames(page, 4);
+  assert.match(await page.locator('#controller-diagram-modal').innerText(), /Centered \(Xbox\/PlayStation\)/);
+  await shot(page, 'controller-xbox');
+
+  await page.locator('#controller-diagram-modal .cd-tab[data-shape="playstation"]').click();
+  await frames(page, 4);
+  await page.locator('#controller-diagram-modal .cd-tab[data-shape="dji"]').click();
+  await frames(page, 4);
+  await page.locator('#controller-diagram-modal .cd-tab[data-shape="boxer"]').click();
+  await frames(page, 4);
+  await page.locator('#controller-diagram-modal .cd-modal-close').click();
+  assert.equal(await page.locator('#controller-diagram-modal').count(), 0);
+
+  // Switch to Advanced Mode via Flight Menu and confirm #menu-bar appears immediately.
+  await page.locator('#gm-menu-btn').click();
+  await page.locator('#lc-mode-advanced').click();
+  await page.locator('#lc-resume').click();
+  await frames(page, 6);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('advanced-mode')), true);
+  assert.equal(await page.locator('#menu-bar').isVisible(), true, 'menu bar visible in advanced mode');
+  assert.equal(await page.locator('#game-mode-chrome').isVisible(), false, 'game chrome hidden in advanced mode');
+  await shot(page, 'advanced-mode');
 }

@@ -17,6 +17,7 @@
  */
 
 import * as THREE from 'three';
+import { initWasm } from '../wasm-bridge.js';
 import { rebuild, updateRegion, getTerrainMesh } from './terrain-mesh.js';
 import * as TopDown from './topdown.js';
 import * as Objects3D from './objects-3d.js';
@@ -745,4 +746,4 @@ function _animate() {
 // Auto-init when loaded as a module directly from HTML
 // ---------------------------------------------------------------------------
 
-init();
+initWasm().then(() => init());

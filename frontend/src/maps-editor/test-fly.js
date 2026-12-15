@@ -35,6 +35,7 @@ let _rafId = null;
 let _droneId = null;
 let _controllerId = null;
 let _verticalSpeed = 0;
+let _fpv = null;
 const held = new Set();
 const flightKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const releaseKeys = () => held.clear();
@@ -107,11 +108,12 @@ function _buildDroneMesh() {
  * @param {Function}    onStop       called when the user presses Esc
  * @param {THREE.WebGLRenderer} [renderer]  optional — discovered from container canvas if omitted
  */
-export async function startTestFly(doc, scene, container, onStop, renderer) {
+export async function startTestFly(doc, scene, container, onStop, renderer, fpv = null) {
   // Safeguard: stop any running fly session
   if (_rafId !== null) stopTestFly();
 
   _container = container;
+  _fpv = fpv;
   _onStop = onStop;
   _sim = getSim();
   // The editor page does not boot the physics core, so lazily initialise the
@@ -176,7 +178,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
   let spawnOk = false;
   try {
     _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(gradedMap(doc))));
-    const shapes = [];
+    const shapes = [...(fpv?.colliders ?? [])];
     scene.traverse(o => {
       if (!o.userData.localColliders?.length) return;
       const { x, y, z } = o.position;
@@ -184,9 +186,9 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
     });
     _sim.set_world_colliders(JSON.stringify(shapes));
     const frames = doc.objects.filter(o => o.generator === 'race_frame');
-    const gates = mapDocToGates({ objects: frames });
+    const gates = fpv?.gates ?? mapDocToGates({ objects: frames });
     _sim.set_gates(JSON.stringify(gates));
-    const stage = computeStartStagePose(gates[0]);
+    const stage = fpv?.spawn ?? computeStartStagePose(gates[0]);
     if (stage) {
       spawnX = stage.x;
       spawnY = stage.y;
@@ -194,7 +196,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
     _droneId = _sim.add_drone('cinelog35');
     _controllerId = _sim.add_controller();
     if (!_sim.bind_controller(_controllerId, _droneId)) throw new Error('Failed to bind Test Fly controls');
-    spawnZ = Math.max(_sim.sample_height(spawnX, spawnY), doc.water_level_m) + 2;
+    spawnZ = Math.max(stage?.z ?? _sim.sample_height(spawnX, spawnY), doc.water_level_m) + (fpv ? 1.15 : 2);
     _sim.set_drone_position(_droneId, spawnX, spawnY, spawnZ);
     if (stage) _sim.set_drone_yaw(_droneId, stage.yaw_rad);
     _verticalSpeed = 0;
@@ -209,6 +211,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer) {
   if (_scene) {
     _droneMesh = _buildDroneMesh();
     _droneMesh.position.set(spawnX, spawnZ, -spawnY);  // Three.js y = physics z (up)
+    _droneMesh.visible = !fpv;
     _scene.add(_droneMesh);
   }
 
@@ -238,6 +241,14 @@ function _aspectFromContainer(container) {
 /** Called each frame when fly camera tracks the drone. */
 function _updateFlyCamera(dronePos) {
   if (!_flyCamera || !dronePos) return;
+  if (_fpv) {
+    _flyCamera.position.copy(_droneMesh.position);
+    _flyCamera.quaternion.copy(_droneMesh.quaternion);
+    _flyCamera.rotateX(0.08);
+    _flyCamera.aspect = _aspectFromContainer(_container);
+    _flyCamera.updateProjectionMatrix();
+    return;
+  }
   // Follow the heading without banking the chase camera.
   const forward = chaseHeading.set(0, 0, -1).applyQuaternion(_droneMesh.quaternion);
   forward.y = 0;
@@ -253,6 +264,7 @@ function _startPhysicsLoop() {
   let prev = performance.now();
   let acc = 0;
   let lastReadout = 0;
+  let hover = 0.44, targetHeight = 1.15, agl = targetHeight;
   const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
 
   function loop() {
@@ -265,9 +277,17 @@ function _startPhysicsLoop() {
     // Angle-mode preview with a spring-centred climb command. Release
     // both keys to damp vertical motion around the preset's hover point.
     const climb = axis('KeyW', 'KeyS') * 3;
-    const throttle = Math.min(1, Math.max(0, 0.44 + (climb - _verticalSpeed) * 0.05));
+    // FPV preview uses a ground-following altitude assist. Only controller
+    // inputs change, leaving rigid-body integration and impacts in the sim.
+    let demand = climb;
+    if (_fpv) {
+      targetHeight = Math.max(0.35, targetHeight + climb * delta);
+      demand = Math.max(-4, Math.min(5, climb + (targetHeight - agl) * 2.4));
+      hover = Math.max(0.2, Math.min(0.75, hover + (demand - _verticalSpeed) * delta * 0.14));
+    }
+    const throttle = Math.min(1, Math.max(0, hover + (demand - _verticalSpeed) * (_fpv ? 0.105 : 0.05)));
     _sim.set_controller_input(_controllerId, throttle, axis('KeyD', 'KeyA') * 0.4,
-      axis('ArrowUp', 'ArrowDown') * 0.6, axis('ArrowRight', 'ArrowLeft') * 0.6, true, -1, 1);
+      axis('ArrowUp', 'ArrowDown') * (_fpv ? 0.24 : 0.6), axis('ArrowRight', 'ArrowLeft') * 0.6, true, -1, 1);
     while (acc >= STEP) {
       _sim.step(STEP);
       acc -= STEP;
@@ -276,12 +296,16 @@ function _startPhysicsLoop() {
     const state = _sim.get_drone_state(_droneId);
     const p = state.position, q = state.orientation;
     _verticalSpeed = state.linear_velocity.z;
+    if (_fpv) {
+      agl = p.z - _sim.sample_support(p.x, p.y, p.z);
+      _fpv.onFrame?.({ agl, position: p, crashed: state.crashed });
+    }
     _droneMesh.position.set(p.x, p.z, -p.y);
     _droneMesh.quaternion.set(q.x, q.z, -q.y, q.w);
     if (now - lastReadout > 100) {
       lastReadout = now;
       _overlay.textContent = state.crashed ? 'Crashed · Esc exit'
-        : p.z.toFixed(1) + ' m · W/S climb · A/D yaw · Arrows pitch/roll · Esc exit';
+        : (_fpv ? agl.toFixed(1) + ' m AGL' : p.z.toFixed(1) + ' m') + ' · W/S climb · A/D yaw · Arrows pitch/roll · Esc exit';
     }
     _updateFlyCamera(p);
     _renderFly();
@@ -363,6 +387,7 @@ export function stopTestFly() {
     _droneMesh = null;
   }
   _scene = null;
+  _fpv = null;
   _flyCamera = null;
   _renderer = null;
 

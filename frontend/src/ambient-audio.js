@@ -1,4 +1,5 @@
 // Procedural island soundscape, fully independent of motor-audio.js. Three
+import { setRuntime } from './app-runtime.js';
 // always-on Web Audio voices synthesized from noise + oscillators, no asset
 // files: WIND (filtered noise — a steady island breeze whose level rises with
 // altitude only, NOT airspeed; the airspeed rush is wind-audio's job),
@@ -332,11 +333,9 @@ export function getAmbientAudioState() {
 
 // Console handle for poking the soundscape live. Guarded so the pure helpers
 // stay importable under the Node test runner (no window there).
-if (typeof window !== 'undefined') {
-  window.fpvAmbientAudio = {
-    getState: getAmbientAudioState,
-    toggle: toggleAmbientAudio,
-    setVolume: setAmbientVolume,
-    getVolume: getAmbientVolume,
-  };
-}
+setRuntime('fpvAmbientAudio', {
+  getState: getAmbientAudioState,
+  toggle: toggleAmbientAudio,
+  setVolume: setAmbientVolume,
+  getVolume: getAmbientVolume,
+});

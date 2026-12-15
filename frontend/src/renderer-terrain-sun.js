@@ -654,6 +654,7 @@ export function createTerrainSun({
       _grassGroundH = null;
       _grassMaskFn = null;
     }
+    if (terrain.externalGround) return; // World Studio owns its ground, water and vegetation.
     const cols = terrain.cols ?? terrain.samples;  // compat: old builds used samples
     const spacing = terrain.spacing_m;
     const sizeW = terrain.width_m ?? terrain.size_m;
