@@ -1,7 +1,8 @@
+import { airStartThrottle } from './air-start.js';
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
-  getActiveGamepad, sampleRcTimestamp, flightDialogOpen, setKeyboardPaused, setKeyboardLesson,
+  getActiveGamepad, sampleRcTimestamp, flightDialogOpen, setKeyboardPaused, setKeyboardLesson, setKeyboardLaunchTarget,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { updateTuningRateLive } from './tuning-panel.js';
@@ -52,6 +53,9 @@ import {
 import { initGateEditor, loadCourses, deserializeCourse } from './gate-editor.js';
 import { buildCustomWorldLayout, raceTerrain } from './custom-world.js';
 import { RaceTracker } from './race.js';
+import { sectorPlan, SectorPractice } from './sector-practice.js';
+import { SectorView } from './sector-practice-view.js';
+import './sector-practice.css';
 import { sceneFromQuery, venueTerrain } from './venue.js';
 import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 import { gateShape, isTurnMarker } from './gate-types.js';
@@ -65,7 +69,7 @@ import { computeRacingLine, computeOptimalLapMs, coachPoseAt } from './racing-li
 import { loadBestLap, saveBestLap } from './course-store.js';
 import {
   updateRaceHud, flashLap, initRaceHud, resetRaceHud,
-  updateCountdownHud, setRaceModeLabel, updateSectorHud, hideRaceGuidance,
+  updateCountdownHud, setRaceModeLabel, updateSectorHud, hideRaceGuidance, updateGateChevron,
   updateCoachDelta,
   computeGhostDeltaMs, updateGhostDelta,
   computeRivalGapMs, updateRivalGap,
@@ -210,6 +214,8 @@ let raceCountdown = null;   // CountdownTimer | null while countdown active
 let raceStart = null;       // RaceStart | null — staging/arm-lock/start sequence
 let stagingAltitude = null; // absolute height of the current start, including hillside starts
 let raceFinished = false;   // true after N_LAPS/GATE_RUSH finish (blocks re-trigger)
+let practice = null;
+let practiceView = null;
 let homeCourse;
 let raceWorld = null;
 let restoreHomeWorld;
@@ -281,6 +287,7 @@ function _installGateColliders(gates, label) {
 // a later free-fly session (M3): a DQ'd heat otherwise leaves `dq` true and
 // blocks arming forever. Called when a race ends (finish / DNF dismissed).
 function _endRaceStart() {
+  stopSectorPractice();
   raceFinished = false;
   racePursuitPace = null;
   selectedGhost = startGhost = null;
@@ -903,6 +910,40 @@ async function main() {
     return origin;
   }
 
+  function stageSector(index = practice.index) {
+    practice.stage(index);
+    placeSector();
+  }
+  function placeSector() {
+    practiceView.reset();
+    ghost.stopRace();
+    loopState.paused = raceFinished = false;
+    const pose = practice.approach;
+    resetAtLaunch(race.gates[practice.index]);
+    if (pose) {
+      if (!getActiveGamepad()) setKeyboardLaunchTarget(practice.launchThrottle);
+      const id = getActiveDroneId();
+      sim.set_drone_position(id, pose.x, pose.y, pose.z);
+      sim.set_drone_yaw(id, pose.yaw_rad);
+    }
+    courseViz.setVisible(true);
+    hideRaceGuidance();
+  }
+  _actionCtx.startSector = (plan, index) => {
+    race.reset();
+    race.markPractice('Sector');
+    setActiveRaceStart(null);
+    const launchThrottle = airStartThrottle(sim.constructor, getDroneConfig(getActiveDroneId()));
+    practice = new SectorPractice(plan, index, launchThrottle);
+    practiceView = new SectorView({
+      retry: () => stageSector(),
+      next: stageSector,
+      race: window.fpvQuickRestartRace,
+      leave: window.fpvLeaveRace,
+    });
+    placeSector();
+  };
+
   let guideWasVisible = false;
   let lessonCamera = null;
   configureTraining({
@@ -944,6 +985,7 @@ async function main() {
     },
   });
   _actionCtx.reset = () => {
+    if (practice) return stageSector();
     if (getActiveTrainingSession()) retryTraining();
     else if (raceStart) window.fpvQuickRestartRace();
     else {
@@ -954,6 +996,7 @@ async function main() {
 
   // Shared arm-race helper: called by the picker AND by finish-screen Retry/Next.
   function _armRace(courseName, gates, modeConfig, tiers, theme, customWorld = null, samples = null) {
+    stopSectorPractice();
     stopTraining();
     if (freestyle.isActive()) freestyle.stop();
     hideRaceGuidance();
@@ -1050,6 +1093,7 @@ async function main() {
   // the picker modal (used by Retry and Next-course affordances).
   window.fpvArmRace = _armRace;
   _actionCtx.resetLap = () => {
+    if (practice) return stageSector();
     race.reset();
     ghost.stopRace();
     raceGhostBuffer = null;
@@ -1068,6 +1112,7 @@ async function main() {
   // Called by: the 'rewindToGate' action in flight-actions.js (hotkey / TX
   // switch) and directly from verify-sim / the console.
   window.fpvRewindToGate = function rewindToGate() {
+    if (practice) return stageSector();
     if (!race) return;
     const target = race.rewindTarget();
     if (!target) {
@@ -1109,6 +1154,7 @@ async function main() {
   // Used by the quickRestartRace action, menus and the console.
   window.fpvQuickRestartRace = function quickRestartRace() {
     if (!raceStart) return _actionCtx.reset();
+    stopSectorPractice();
     resetAtLaunch(race?.gates?.[0]);
     ghost.stopRace();
     raceGhostBuffer = null;
@@ -1187,7 +1233,9 @@ async function main() {
 
   configureFlightMenu({
     snapshot() {
-      const session = getActiveTrainingSession()?.stage.title || (raceStart && raceCourseName) ||
+      const session = getActiveTrainingSession()?.stage.title ||
+        (practice && 'Practice · G' + (practice.index + 1) + ' → G' + (practice.index + 2)) ||
+        (raceStart && raceCourseName) ||
         (freestyle.isActive() ? 'Freestyle' : 'Free flight');
       return {
         session, venue: sceneId, activeId: getActiveDroneId(),
@@ -1340,11 +1388,14 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   let stepsThisFrame = 0;
   // Freeze the drone's sound + prop spin in lockstep with the physics clock.
   const frozen = loopState.paused || raceFinished || !!getActiveTrainingSession()?.isDone || flightDialogOpen();
-  renderer.setPaused(frozen);
+  // Hold a mid-air sector start without dropping the drone or charging
+  // flight time. W/S must still work while the pilot sets launch throttle.
   setKeyboardPaused(frozen);
+  const holding = !frozen && practice?.hold(isArmed(), _actionCtx.throttle);
+  renderer.setPaused(frozen || !!holding);
   setMotorAudioPaused(frozen);
   setWindAudioPaused(frozen);
-  if (frozen) {
+  if (frozen || holding) {
     // Freeze the sim without banking time: otherwise unpausing would fast-
     // forward through the entire pause in one frame.
     accumulator = 0;
@@ -1433,6 +1484,31 @@ function _updateRacingLine(activeDroneId) {
 
 // Route all finishes, including DNF, through the same cleanup. A result stays
 // frozen until Retry, Next course or free flight returns control to the pilot.
+function stopSectorPractice() {
+  if (!practice) return;
+  setKeyboardLaunchTarget(null);
+  practiceView.destroy();
+  practice = practiceView = null;
+  ghost.stopRace();
+  hideRaceGuidance();
+}
+
+function tickSectorPractice(state, now, stepped) {
+  if (!state || practice.result) return;
+  const event = stepped && practice.update(state, now);
+  if (practice.result) {
+    ghost.stopRace();
+    hideRaceGuidance();
+    practiceView.finish(practice);
+    return;
+  }
+  if (event?.started && practice.ghost) ghost.startRace(practice.ghost, now);
+  if (event?.wrongSide) flashBanner('wrong-side', 'Wrong side · Round the marked side of the flag', 1500);
+  const gate = race.gates[practice.nextGate];
+  updateGateChevron(courseViz.visible && gate ? renderer.projectGateToScreen(gate.center) : null);
+  practiceView.update(practice, now, state.armed, _actionCtx.throttle, !!getActiveGamepad());
+}
+
 function _finishRace(result) {
   raceFinished = true;
   ghost.stopRace();
@@ -1482,6 +1558,10 @@ function _completeLap(event, droneName) {
   if (!done && raceModeConfig.mode === RaceMode.N_LAPS) return;
   const result = scoreRace(race, event, raceModeConfig, raceStart.lapPenalty);
   const samples = decimateRun(raceGhostBuffer, LEADERBOARD_GHOST_MAX_SAMPLES);
+  // Find the last clean reference before inserting this finish. The overall
+  // PB may be a +5s lap with no valid sector splits.
+  const prior = done && getTopEntries(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), droneName)
+    .find(row => row.splits?.length === race.gates.length - 1 && !row.missedGates);
   const record = recordRace(leaderboard, result, raceModeConfig, {
     courseName: raceCourseName, droneName, specClass: classForDrone(getDroneConfig(getActiveDroneId())), samples,
   });
@@ -1504,11 +1584,13 @@ function _completeLap(event, droneName) {
     }
   }
   if (!done) return;
+  const plan = sectorPlan(race.gates, { ...result, ghost: samples }, prior);
   const specClass = raceModeConfig.boardClass ?? 'All';
   const entries = courseStandings(leaderboard, raceCourseName, leaderboardMode(raceModeConfig), specClass);
   _finishRace({
     ...result, isBest: record.isBest, deltaMs: record.deltaMs,
     leaderboard: entries.slice(0, 3), specClass,
+    practice: plan ? { plan, launch: _actionCtx.startSector } : null,
     tiers: result.practiceReason ? null : raceCourseTiers,
     splits: { current: result.splits, pb: record.pb?.splits ?? [] },
   });
@@ -1961,7 +2043,7 @@ function _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsTh
     const dronePosThree = activeState?.position
       ? { x: activeState.position.x, y: activeState.position.z, z: -activeState.position.y }
       : null;
-    courseViz.update(_drillRace?.nextGate ?? race?.nextGate ?? 0, now, dronePosThree);
+    courseViz.update(practice?.nextGate ?? _drillRace?.nextGate ?? race?.nextGate ?? 0, now, dronePosThree);
   }
 
   renderer.render();
@@ -2147,7 +2229,8 @@ function runFrame(wallMs) {
   }
 
   // 3. Race: lap timing, countdown, leaderboard, finish-screen.
-  if (stepsThisFrame) _tickRace(activeState, activeConfig, now);
+  if (practice) tickSectorPractice(activeState, now, stepsThisFrame);
+  else if (stepsThisFrame) _tickRace(activeState, activeConfig, now);
 
   // 4. Training: drill eval, HUD, 3-D markers.
   if (stepsThisFrame) _tickTraining(activeState, frameDt, now);

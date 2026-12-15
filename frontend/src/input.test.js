@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   detectInputMode,
-  initInput, resetKeyboardFlight, consumeJustPressed, setFlightDialog, setKeyboardLesson, setKeyboardPaused,
+  initInput, resetKeyboardFlight, consumeJustPressed, setFlightDialog, setKeyboardLesson, setKeyboardPaused, setKeyboardLaunchTarget,
   readInput,
   getStickPositions,
   getControllerMapping,
@@ -215,6 +215,23 @@ describe('focus-loss clears stale keyboard state', () => {
     setKeyboardPaused(false);
     setKeyboardLesson(false);
     expect(readInput().aux1).toBe(before.aux1);
+    resetKeyboardFlight();
+  });
+
+  it('limits just the first W press when launching a held mid-air start', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    resetKeyboardFlight();
+    setKeyboardLaunchTarget(0.27);
+    readInput();
+    win.fire('keydown', { code: 'KeyW' });
+    for (let i = 2; i < 7; i++) {
+      now.mockReturnValue(i * 100);
+      expect(readInput().throttle).toBeCloseTo(Math.min(0.27, (i - 1) * 0.12));
+    }
+    win.fire('keyup', { code: 'KeyW' });
+    win.fire('keydown', { code: 'KeyW' });
+    now.mockReturnValue(700);
+    expect(readInput().throttle).toBeCloseTo(0.39);
     resetKeyboardFlight();
   });
 

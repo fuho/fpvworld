@@ -31,6 +31,7 @@ export function flightDialogOpen() {
 export function resetKeyboardFlight() {
   clearKeyboardState();
   keyboardThrottle = 0;
+  keyboardLaunchTarget = null;
   lastReadMs = 0;
 }
 
@@ -112,6 +113,10 @@ let controllerMapping = null;
 let gamepadIndex = -1;
 let onRadioChange;
 let keyboardThrottle = 0;
+let keyboardLaunchTarget = null;
+// For a held mid-air start only. End the first W press at launch power.
+// Further presses have the usual full range. The radio is always untouched.
+export function setKeyboardLaunchTarget(throttle) { keyboardLaunchTarget = throttle; }
 let keyboardPaused = false;
 export function setKeyboardPaused(paused) {
   if (paused !== keyboardPaused) clearKeyboardState();
@@ -330,6 +335,11 @@ export function readInput() {
     ? 0.08 : gentle ? 0.42 : KEYBOARD_THROTTLE_RAMP);
   if (keyboardState['KeyW']) {
     keyboardThrottle = Math.min(1, keyboardThrottle + step);
+    if (keyboardLaunchTarget !== null && keyboardThrottle >= keyboardLaunchTarget) {
+      keyboardThrottle = keyboardLaunchTarget;
+      keyboardState.KeyW = false;
+      keyboardLaunchTarget = null;
+    }
   }
   if (keyboardState['KeyS']) {
     keyboardThrottle = Math.max(0, keyboardThrottle - step);

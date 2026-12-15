@@ -27,6 +27,8 @@ import { terrainStagePose, missedGateCount } from './race-start.js';
 import { alderValley } from './maps-editor/alder-valley.js';
 import { buildRaceCourse } from './maps-editor/send-to-race.js';
 import { buildCustomWorldLayout } from './custom-world.js';
+import { airStartThrottle } from './air-start.js';
+import { sectorApproach } from './sector-practice.js';
 import { RaceTracker } from './race.js';
 
 initSync({ module: readFileSync(new URL('../../rust/pkg/fpv_physics_bg.wasm', import.meta.url)) });
@@ -65,13 +67,13 @@ function flyWithStickInputs({
   maxTilt = 0.72,
   missGateIdx = -1,
   renderHz = 60,
-  maxTimeS = 38,
+  maxTimeS = 38, airStart = null,
 }, { sim, terrain, gates = BUNDLED_CHALLENGES.find(c => c.id === courseId).course.gates } = island) {
   sim.set_gates(JSON.stringify(gates.filter(g => !isTurnMarker(g))));
 
   const drone = sim.add_drone(preset);
   const ctrl = sim.add_controller();
-  const pose = terrainStagePose(gates[0], sim, terrain);
+  const pose = airStart ?? terrainStagePose(gates[0], sim, terrain);
   const tracker = new RaceTracker(gates, null, { separateStart: true });
   const tape = [];
 
@@ -81,6 +83,11 @@ function flyWithStickInputs({
     sim.set_drone_position(drone, pose.x, pose.y, pose.z);
     sim.set_drone_yaw(drone, pose.yaw_rad);
     sim.arm_drone(drone);
+    if (airStart) {
+      const throttle = airStartThrottle(WasmSimulation, sim.get_drone_config(drone));
+      sim.set_controller_input(ctrl, throttle, 0, 0, 0, true, -1, 1);
+      for (let i = 0; i < 500; i++) sim.step(0.001);
+    }
 
     const waypoints = [];
     gates.forEach((g, idx) => {
@@ -272,6 +279,16 @@ function replayStickTape(courseId, preset, tape, renderHz) {
 
 describe('input-driven collision-enabled flight replays', () => {
   const shoreline = BUNDLED_CHALLENGES.find(c => c.id === 'shoreline-sprint');
+
+  it('launches into Shoreline Sprint G2 → G3 and flies through both solid gates from stick input', () => {
+    const gates = shoreline.course.gates;
+    const lap = flyWithStickInputs({ airStart: sectorApproach(gates, 1), cruiseSpeed: 10, maxTimeS: 16 },
+      { sim, terrain, gates: gates.slice(1, 3) });
+    expect(lap.completed).toBe(true);
+    expect(lap.crashed).toBe(false);
+    expect(lap.lapTimeMs).toBeGreaterThan(0);
+    expect(lap.totalSimMs).toBeGreaterThan(lap.lapTimeMs + 500);
+  });
 
   it('Shoreline Sprint: slow approach completes cleanly and matches across 30/60/120 Hz', () => {
     const slow = flyWithStickInputs({

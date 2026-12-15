@@ -14,6 +14,7 @@ import { applyGateOrientation, createGateMesh } from './gate-mesh-factory.js';
 import { gateNormal, isTurnMarker } from './gate-types.js';
 import { computeRacingLine } from './racing-line.js';
 import { terrainStagePose } from './race-start.js';
+import { sectorApproach } from './sector-practice.js';
 import { RaceTracker } from './race.js';
 import { CURATED_RIVAL_GHOSTS } from './curated-ghosts.js';
 import { importRivalBlob } from './ghost.js';
@@ -92,6 +93,21 @@ for (const [scene, build] of Object.entries({
         } finally {
           sim.remove_controller(controller);
           sim.remove_drone(drone);
+        }
+      });
+
+      it(name + ' has a clear approach to each practice sector', () => {
+        for (let i = 1; i < gates.length - 1; i++) {
+          const label = name + ' G' + (i + 1);
+          const pose = sectorApproach(gates, i);
+          expect(pose, label).toBeTruthy();
+          const { x, y, z, yaw_rad } = pose;
+          const p = new THREE.Vector3(x, y, z);
+          const behind = new THREE.Vector3(...gates[i].center).sub(p).dot(new THREE.Vector3(...gateNormal(gates[i])));
+          expect(behind, label).toBeGreaterThan(0.05);
+          expect(Number.isFinite(yaw_rad), label).toBe(true);
+          expect(z, label).toBeGreaterThan(Math.max(sim.sample_height(x, y), terrain.water_level_m) + 0.15);
+          expect(obstacles.findIndex(hit => hit(p)), label).toBe(-1);
         }
       });
 

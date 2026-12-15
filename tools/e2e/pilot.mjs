@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance, campaign, fleet, courses };
+const groups = { controls, lessons, timing, scoring, ghosts, sectors, menu, radio, calibration, clearance, campaign, fleet, courses };
 const selected = process.argv[2] ? process.argv.slice(2) : Object.keys(groups);
 for (const name of selected) assert.ok(Object.hasOwn(groups, name), 'Unknown pilot test group ' + name);
 const browser = await chromium.launch({
@@ -442,6 +442,105 @@ async function ghosts(page, go) {
   }
   await page.evaluate(() => window.fpvLeaveRace());
   assert.equal(await playing(), false);
+}
+
+async function sectors(page, go) {
+  await go('?scene=island&flight=race&challenge=shoreline-sprint');
+  await racePoses(page);
+  const gates = await page.evaluate(() => window.fpvRace.gates);
+  const stored = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
+    .filter(([key]) => /^fpvsim_(leaderboard|best_lap|player_profile|campaign)/.test(key))));
+  const clearPose = () => page.evaluate(() => { window.testPosition = null; });
+  const held = async () => {
+    const clock = () => page.evaluate(() => window.fpvLoopState.flightMs);
+    const time = await clock();
+    const before = (await state(page)).position;
+    await frames(page, 8);
+    assert.deepEqual((await state(page)).position, before);
+    assert.equal(await clock(), time);
+    assert.equal(await page.evaluate(() => window.fpvGhost.playing), false);
+  };
+  const launch = async () => {
+    await press(page, 'Space');
+    assert.equal((await state(page)).armed, true);
+    await held();
+    await page.keyboard.down('w');
+    await page.waitForFunction(() => /to start/.test(document.querySelector('.sector-hud')?.innerText));
+    await page.keyboard.up('w');
+  };
+  for (const delay of [380, 1250]) {
+    await startCountdown(page);
+    for (const [i, gate] of gates.entries()) {
+      if (i === 2) await page.waitForTimeout(delay);
+      await crossGate(page, gate);
+    }
+    await page.locator('#practice-sector').waitFor();
+    await clearPose();
+    assert.match(await page.locator('#practice-sector').innerText(), /G2 → G3/);
+    if (delay === 380) {
+      assert.match(await page.locator('.sector-picker').innerText(), /Longest sector/);
+      await press(page, 'r');
+    }
+  }
+  assert.match(await page.locator('.sector-picker').innerText(), /Most time lost/);
+  const records = await stored();
+  assert.ok(records.fpvsim_leaderboard_v1);
+  await shot(page, 'sector-summary');
+  for (const [width, height] of [[390,844],[844,390],[320,550],[1366,768]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#sector-0').click();
+    assert.match(await page.locator('#practice-sector').innerText(), /G1 → G2/);
+    await page.locator('#sector-1').click();
+    await page.locator('#practice-sector').scrollIntoViewIfNeeded();
+    const card = page.locator('.sector-summary');
+    assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (width === 390) await shot(page, 'sector-mobile');
+  }
+  await page.locator('#practice-sector').click();
+  await frames(page);
+  await held();
+  await shot(page, 'sector-start');
+  const launchHeight = (await state(page)).position.z;
+  await launch();
+  // Exercise an actual WASM release with no position overrides or stick
+  // corrections. The first W press stops at the quad's own launch setting.
+  const start = await page.evaluate(() => window.fpvLoopState.flightMs);
+  await page.waitForFunction(t => window.fpvLoopState.flightMs >= t + 550, start);
+  assert.ok(Math.abs((await state(page)).position.z - launchHeight) < 0.6, 'air start holds altitude');
+  await crossGate(page, gates[1]);
+  assert.equal(await page.evaluate(() => window.fpvGhost.playing), true);
+  assert.equal(await page.evaluate(() => window.fpvRace.running), false, 'full lap tracker bypassed');
+  await press(page, 'p');
+  await shot(page, 'sector-flying');
+  await press(page, 'p');
+  await crossGate(page, gates[2]);
+  await page.locator('#sector-retry').waitFor();
+  await clearPose();
+  await held();
+  await shot(page, 'sector-result');
+  assert.match(await page.locator('.sector-stats').innerText(), /Clean streak\s+1/);
+  assert.deepEqual(await stored(), records);
+  await press(page, 'r');
+  await held();
+  await launch();
+  await press(page, 'Space');
+  await page.locator('#sector-next').waitFor();
+  assert.match(await page.locator('.sector-result').innerText(), /Disarmed/);
+  await page.locator('#sector-next').click();
+  await frames(page);
+  await held();
+  assert.match(await page.locator('.sector-hud').innerText(), /G3 → G4/);
+  await press(page, 'Escape');
+  await page.locator('#lc-resume').click();
+  await held();
+  await press(page, 'Backspace');
+  await page.locator('#race-countdown').waitFor();
+  assert.equal(await page.locator('.sector-hud').count(), 0);
+  assert.equal(await page.evaluate(() => window.fpvRace.practiceReason), null);
+  assert.deepEqual(await stored(), records);
+  await startCountdown(page);
+  await crossGate(page, gates[0]);
+  assert.equal(await page.evaluate(() => window.fpvGhost.playing), true, 'full PB ghost restored');
 }
 
 async function menu(page, go) {

@@ -1,4 +1,5 @@
 import { actionForEvent, keyLabel } from './keyboard-bindings.js';
+import { addSectorPicker } from './sector-practice-view.js';
 import { setFlightDialog } from './input.js';
 // finish-screen.js — full-screen overlay shown when a race completes (N_LAPS or
 // GATE_RUSH). Displays the finishing time, a delta to personal best, the last
@@ -19,7 +20,6 @@ import { setFlightDialog } from './input.js';
 import { formatLapTime } from './race.js';
 import { formatSplitDelta } from './race-modes.js';
 import { medalFor, nextTierDelta, MEDAL_GLYPH, MEDAL_COLOR } from './training.js';
-import { BUNDLED_CHALLENGES } from './bundled-challenges/index.js';
 
 let overlayEl = null;
 let _dismissTimer = null;
@@ -57,8 +57,23 @@ export function showFinishScreen(result, onDismiss) {
 
   overlayEl = _buildOverlay(result, () => _dismiss(onDismiss));
 
-  const container = document.getElementById('ui-overlay') || document.body;
+  // A modal must remain visible and reachable even when the flight HUD
+  // is hidden. Notifications still follow the overlay visibility setting.
+  const container = result.courseCtx ? document.body : document.getElementById('ui-overlay') || document.body;
   container.appendChild(overlayEl);
+  if (result.practice) {
+    const { plan, launch } = result.practice;
+    const card = overlayEl.firstElementChild;
+    const summary = document.createElement('div');
+    summary.append(...card.childNodes);
+    card.appendChild(summary);
+    card.className = 'sector-summary';
+    const centerSelection = addSectorPicker(card, plan, index => {
+      _cleanup(null);
+      launch(plan, index);
+    });
+    centerSelection();
+  }
   setFlightDialog(overlayEl, true);
   overlayEl.setAttribute?.('role', 'dialog');
   overlayEl.setAttribute?.('aria-modal', 'true');
@@ -338,7 +353,7 @@ function _buildOverlay(result, onDismiss) {
   // --- Per-sector split deltas vs PB (only shown when both current + pb splits exist
   //     and have the same sector count — hidden when no PB or layout mismatch) ---
   const sectorSection = document.createElement('div');
-  if (!dnf && splits && Array.isArray(splits.current) && Array.isArray(splits.pb)) {
+  if (!dnf && !result.practice && splits && Array.isArray(splits.current) && Array.isArray(splits.pb)) {
     const sectorRows = computeSectorDeltas(splits.current, splits.pb);
     if (sectorRows.length > 0) {
       Object.assign(sectorSection.style, {

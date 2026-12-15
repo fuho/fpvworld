@@ -332,9 +332,12 @@ export function updateRaceHud(snap, nowMs, opts) {
   // The in-world highlight ring (race-course-viz) marks the next gate, but it's
   // useless when that gate is behind you or off the edge of the frame. Park a
   // chevron on the viewport edge pointing toward it whenever it's off-screen.
+  updateGateChevron(snap.running ? opts?.chevron : null);
+}
+
+export function updateGateChevron(c) {
   const chev = ensureChevronEl();
-  const c = opts && opts.chevron;
-  if (snap.running && c && !c.onScreen) {
+  if (c && !c.onScreen) {
     const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
     const vh = (typeof window !== 'undefined' && window.innerHeight) || 720;
     // edgeX/edgeY are screen fractions [0,1]; place the triangle's pivot there.
