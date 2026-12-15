@@ -249,3 +249,24 @@
   #landing-card-overlay button { transition: none; }
   #landing-card-overlay button:hover { transform: none; }
 }
+
+.fm-input-label { margin: 15px 0; display: flex; align-items: center; gap: 20px; font-size: 15px; font-weight: 600; }
+#fm-input-device {
+  min-width: 0;
+  flex: 1;
+  background: #102331;
+  border: 1px solid var(--fm-line);
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font: inherit;
+}
+#fm-input-device:focus-visible { outline: 2px solid var(--fm-accent); }
+#fm-radio-hint { overflow-wrap: anywhere; }
+#fm-radio-values > div { display: grid; align-items: center; grid-template-columns: 1fr 1fr 1fr; padding: 8px 0; border-top: 1px solid var(--fm-line); }
+#fm-radio-values small { color: #d3e2ef; font-size: .92em; }
+#fm-radio-values output { font-variant-numeric: tabular-nums; justify-self: end; color: var(--fm-accent); }
+@media (max-height: 640px) {
+  #fm-radio-values > div, #fm-control-keys > div { padding: 3px 0; }
+  .fm-input-label { margin: 5px 0; }
+}

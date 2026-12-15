@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../frontend/', import.meta.url));
 const artifacts = fileURLToPath(new URL('./artifacts/pilot/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 
-const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, clearance };
+const groups = { controls, lessons, timing, scoring, ghosts, menu, radio, calibration, clearance };
 const selected = process.argv[2] ? [process.argv[2]] : Object.keys(groups);
 const browser = await chromium.launch({
   channel: 'chromium', headless: true,
@@ -536,11 +536,12 @@ async function radio(page, go) {
     await frames(page, 4);
   };
   await axis(2, -1);
-  await axis(4, 1);
   await axis(2, 0.8);
   await page.locator('.cal-next:enabled').waitFor();
   await page.locator('.cal-next').click();
   assert.equal(await page.locator('.cal-prog').innerText(), '2 / 5');
+  await axis(4, 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('controller_mapping_' + window.testRadio.id)), null);
   await press(page, 'Escape');
   assert.ok(await page.locator('#fm-controls-panel').isVisible());
   await press(page, 'Escape');
@@ -555,6 +556,15 @@ async function radio(page, go) {
   await axis(2, -1);
   await axis(4, 1);
   assert.equal((await state(page)).armed, true, 'low throttle + fresh switch edge arms');
+  await page.evaluate(() => { window.testRadio.connected = false; });
+  await frames(page, 4);
+  const stopped = await state(page);
+  assert.ok(await page.evaluate(() => window.fpvLoopState.paused));
+  await page.evaluate(() => { window.testRadio.connected = true; });
+  await frames(page, 5);
+  assert.deepEqual(await state(page), stopped, 'resume is explicit after a lost radio');
+  await press(page, 'p');
+  assert.equal((await state(page)).armed, true);
 }
 
 async function clearance(page, go) {
@@ -625,4 +635,131 @@ async function clearance(page, go) {
   await page.evaluate(() => window.fpvSim.set_drone_position(0, 80, 14, 130));
   await frames(page, 3);
   assert.equal((await sampleGrass()).visible, false, 'skip grass at altitude');
+}
+
+async function calibration(page, go) {
+  await page.addInitScript(() => {
+    window.testRadio = {
+      connected: true, index: 0, timestamp: 1, id: 'Stick lab',
+      axes: [0.86, 0.02, 0.01, 0, -1, 1, -1, 0],
+      buttons: Array.from({ length: 8 }, () => ({ pressed: false })),
+    };
+    window.sparePad = { ...window.testRadio, index: 1, id: 'Other radio', connected: false };
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [window.testRadio, window.sparePad] });
+  });
+  const axis = async (index, value) => {
+    await page.evaluate(([i, v]) => { window.testRadio.axes[i] = v; }, [index, value]);
+    await frames(page);
+  };
+  const button = async pressed => {
+    await page.evaluate(pressed => { window.testRadio.buttons[0].pressed = pressed; }, pressed);
+    await frames(page, 4);
+  };
+  const next = () => page.locator('.cal-next').click();
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('controller_mapping_Stick lab')));
+  const setup = async () => {
+    await page.locator('#lc-controls').click();
+    await page.locator('#fm-calibrate').click();
+    await page.locator('#calibration-wizard').waitFor();
+  };
+  await go('?scene=canyon');
+  await setup();
+  // Inverted throttle with limited hardware travel.
+  await axis(0, -0.81);
+  await axis(0, 0.86);
+  assert.match(await page.locator('#cal-status').innerText(), /Reversed/);
+  await next();
+  await axis(0, -0.76);
+  assert.ok(await page.locator('.cal-next').isDisabled());
+  assert.match(await page.locator('#cal-status').innerText(), /already controls throttle/);
+  await axis(0, 0.86);
+  await page.locator('.cal-again').click();
+  await page.evaluate(() => {
+    window.testRadio.connected = false;
+    window.sparePad.connected = true;
+  });
+  await page.getByText('Radio disconnected', { exact: true }).waitFor();
+  assert.ok(await page.locator('.cal-next').isDisabled());
+  await page.evaluate(() => {
+    window.testRadio.connected = true;
+  });
+  await page.locator('#cal-title').getByText('Yaw').waitFor();
+  for (const [index, direction] of [[3, 1], [2, -1], [1, 1]]) {
+    await axis(index, direction * 0.91);
+    await axis(index, direction * -0.89);
+    await axis(index, 0);
+    if (index === 2) await shot(page, 'radio-detect');
+    await next();
+  }
+  await axis(4, 1);
+  assert.match(await page.locator('#cal-status').innerText(), /Axis 4 · Arm/);
+  await next();
+  await page.locator('[data-reverse=pitch]').waitFor();
+  assert.ok(await page.locator('[data-reverse=pitch]').isChecked());
+  assert.equal(await saved(), null, 'review is still a draft');
+  await axis(0, -0.81);
+  assert.ok(await page.locator('.cal-next').isDisabled(), 'idle required');
+  await axis(0, 0.86);
+  await axis(2, -0.62);
+  await axis(3, 0.34);
+  await shot(page, 'radio-review');
+  await axis(2, 0);
+  await axis(3, 0);
+  await next();
+  const mapping = await saved();
+  assert.deepEqual(mapping.axes.slice(0,5).map(a => a.role), ['throttle', 'roll', 'pitch', 'yaw', 'arm']);
+  assert.ok(mapping.axes[0].inverted);
+  assert.equal(await page.locator('.axis-role[data-axis="0"]').inputValue(), 'throttle');
+  assert.equal(await page.evaluate(() => localStorage.getItem('controller_mapping_Other radio')), null);
+  await press(page, 'Escape');
+  await page.locator('#lc-free').click();
+  assert.equal((await state(page)).armed, false);
+  await axis(4, -1);
+  assert.equal((await state(page)).armed, true, 'calibrated idle arms at a raw value of +0.86');
+  await press(page, 'r');
+  await press(page, 'Escape');
+  await setup();
+  for (let j = 0; j < 4; j++) await page.locator('.cal-skip').click();
+  await button(true);
+  await next();
+  assert.match(await page.locator('.cal-summary').innerText(), /Button 0/);
+  await next();
+  const remap = await saved();
+  assert.equal(remap.axes[4].role, 'none', 'switch removed when replaced by button');
+  assert.deepEqual(remap.axes.slice(0,4), mapping.axes.slice(0,4), 'skipped roles preserved');
+  assert.equal(remap.buttons[0].role, 'arm');
+  await press(page, 'Escape');
+  await page.locator('#lc-free').click();
+  await frames(page);
+  assert.equal((await state(page)).armed, false, 'held button ignored on apply');
+  await button(false);
+  await button(true);
+  assert.equal((await state(page)).armed, true);
+  await page.waitForTimeout(100);
+  await go('?scene=canyon');
+  assert.deepEqual(await saved(), remap);
+  await button(true);
+  assert.equal((await state(page)).armed, true, 'button arms after a fresh load');
+  await press(page, 'r');
+  await press(page, 'Escape');
+  await page.locator('#lc-controls').click();
+  const select = page.locator('#fm-input-device');
+  await select.selectOption('Stick lab');
+  await page.locator('#fm-radio-values output').first().getByText('0%').waitFor();
+  await shot(page, 'input-device');
+  await select.selectOption('keyboard');
+  assert.ok(await page.locator('#fm-control-keys').isVisible());
+  await press(page, 'Escape');
+  await page.locator('#lc-learn').click();
+  await frames(page, 5);
+  assert.equal((await state(page)).flight_mode, 'angle');
+  await button(false);
+  await button(true);
+  assert.equal((await state(page)).armed, false, 'keyboard-only ignores a connected controller');
+  await go('?scene=canyon');
+  await press(page, 'Escape');
+  await page.locator('#lc-controls').click();
+  assert.equal(await select.inputValue(), 'keyboard', 'device choice persists across venue reload');
+  await select.selectOption('auto');
+  assert.ok(await page.locator('#fm-calibrate').isVisible());
 }

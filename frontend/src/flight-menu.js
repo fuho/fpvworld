@@ -1,6 +1,10 @@
 // First flight and pause menu. Preview selections are local until launch, so
 // opening the menu in mid-air and resuming cannot reset a quad or a lap.
-import { setFlightDialog, getDetectedGamepadName, getActiveGamepad, getControllerMapping } from './input.js';
+import {
+  setFlightDialog, getDetectedGamepadName, getActiveGamepad, getControllerMapping,
+  getInputDevices, selectInputDevice,
+} from './input.js';
+import { STICK_ROLES, findControl } from './radio-calibration.js';
 import { keyLabel } from './keyboard-bindings.js';
 import { loadProfile } from './player-profile.js';
 import { getCampaignStatus } from './campaign.js';
@@ -55,10 +59,11 @@ export function closeFlightMenu() {
   // A hot module reload can leave a mounted, unowned first-flight layer.
   const root = menu?.root || globalThis.document?.getElementById('landing-card-overlay');
   if (!root) return;
-  const { viewer, updateId } = menu || {};
+  const { viewer, updateId, meterId } = menu || {};
   menu = null;
   setFlightDialog(root, false);
   clearInterval(updateId);
+  clearInterval(meterId);
   viewer?.dispose();
   root.parentNode?.removeChild(root);
   document.body.classList.remove('flight-menu-open');
@@ -107,9 +112,10 @@ export function openFlightMenu(first = false) {
         </section>
         <section id="fm-controls-panel" aria-label="Flight controls" hidden>
           <button type="button" id="fm-back">${icon('back')} Flight modes</button>
-          <h2>Controls</h2>
+          <label class="fm-input-label">Input <select id="fm-input-device"></select></label>
           <div id="fm-control-keys"></div>
-          <p>Throttle holds when you release W or S. Hold Shift with either key for smaller adjustments.</p>
+          <p id="fm-key-tip">Throttle holds when you release W or S. Hold Shift with either key for smaller adjustments.</p>
+          <div id="fm-radio-values" hidden></div>
           <div id="fm-radio-hint"></div>
           <button type="button" id="fm-calibrate" hidden>Calibrate radio ${icon('arrow')}</button>
         </section>
@@ -181,6 +187,11 @@ export function openFlightMenu(first = false) {
   function showControls(open) {
     get('#fm-mode-panel').hidden = open;
     controls.hidden = !open;
+    clearInterval(menu.meterId);
+    if (open) {
+      refreshInput();
+      menu.meterId = setInterval(updateMeters, 66);
+    }
     toggle.setAttribute('aria-expanded', String(open));
     (open ? get('#fm-back') : toggle).focus();
   }
@@ -197,16 +208,59 @@ export function openFlightMenu(first = false) {
   }
   toggle.onclick = () => showControls(controls.hidden);
   get('#fm-back').onclick = () => showControls(false);
-  let currentDevice;
-  function refreshInput() {
-    const name = getDetectedGamepadName();
-    if (currentDevice === name) return;
-    currentDevice = name;
-    toggle.innerHTML = `${icon(name ? 'radio' : 'keyboard')} ${name ? 'Radio' : 'Keyboard'} controls`;
-    get('#fm-radio-hint').textContent = name || 'To connect a USB radio, move a stick or press a button.';
-    get('#fm-calibrate').hidden = !name;
-    get('#lc-learn small').textContent = name ? 'Guided hover with your radio' : 'Angle mode · Gentle keyboard input';
+  const picker = get('#fm-input-device');
+  const meters = get('#fm-radio-values');
+  const meterRows = [...STICK_ROLES, 'arm'].map(role => {
+    const row = document.createElement('div');
+    row.innerHTML = `<span>${role[0].toUpperCase() + role.slice(1)}</span><small></small><output></output>`;
+    meters.appendChild(row);
+    return { role, detail: row.querySelector('small'), value: row.querySelector('output') };
+  });
+
+  function updateMeters() {
+    if (meters.hidden || controls.hidden) return;
+    const gp = getActiveGamepad();
+    const mapping = getControllerMapping();
+    if (!gp || !mapping) return;
+    const input = mapping.getMappedInput(gp);
+    for (const { role, detail, value } of meterRows) {
+      const a = findControl(mapping, role);
+      const source = a ? (a.source === 'axes' ? 'Axis ' : 'Button ') + a.index : 'Keyboard';
+      let live = '—';
+      if (role === 'arm') live = !a ? (keyLabel('toggleArm') || 'Unbound')
+        : a.source === 'buttons' ? (gp.buttons[a.index].pressed ? 'On' : 'Off')
+          : gp.axes[a.index] > 0.5 ? 'High' : gp.axes[a.index] < -0.5 ? 'Low' : 'Mid';
+      else if (a) live = Math.round(input[role] * 100) + '%';
+      if (source !== detail.textContent) detail.textContent = source;
+      if (live !== value.textContent) value.textContent = live;
+    }
   }
+
+  let previousState;
+  function refreshInput() {
+    const { preferred, devices } = getInputDevices();
+    const name = getDetectedGamepadName();
+    const state = JSON.stringify([preferred, ...devices, name]);
+    if (previousState === state) return;
+    previousState = state;
+    picker.replaceChildren(...Array.from(devices, ([id, text]) => new Option(text, id)));
+    picker.value = preferred;
+    toggle.innerHTML = `${icon(name ? 'radio' : 'keyboard')} ${name ? 'Radio' : 'Keyboard'} controls`;
+    get('#fm-control-keys').hidden = get('#fm-key-tip').hidden = !!name;
+    meters.hidden = get('#fm-calibrate').hidden = !name;
+    const hint = get('#fm-radio-hint');
+    hint.hidden = !!name && preferred !== 'auto';
+    hint.textContent = name || (preferred === 'keyboard'
+      ? 'Select Automatic to enable USB controls.'
+      : preferred === 'auto' ? 'To connect a USB radio, move a stick or press a button.'
+        : 'Selected radio offline. Keyboard controls are active.');
+    get('#lc-learn small').textContent = name ? 'Guided hover with your radio' : 'Angle mode · Gentle keyboard input';
+    updateMeters();
+  }
+  picker.onchange = () => {
+    selectInputDevice(picker.value);
+    refreshInput();
+  };
   refreshInput();
   menu.updateId = setInterval(refreshInput, 350);
   get('#fm-calibrate').onclick = async () => {
@@ -230,7 +284,10 @@ export function openFlightMenu(first = false) {
   for (const button of root.querySelectorAll('[data-mode]')) {
     button.onclick = () => launch(button.dataset.mode);
   }
-  if (!first) get('#lc-resume').onclick = dismiss;
+  if (!first) get('#lc-resume').onclick = () => {
+    dismiss();
+    host.resume();
+  };
   root.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     e.stopPropagation();

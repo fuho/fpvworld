@@ -379,7 +379,11 @@ async function main() {
   sim = await initWasm();
   hydrateFeelOverridesFromStorage(); // apply persisted feature flags to fpvFeelOverride before first config apply
   initA11y(); // restore UI scale + colorblind palette from localStorage before first frame
-  initInput();
+  initInput((mapping, connected) => {
+    if (!isArmed() || loopState.paused || !mapping.hasAxisRole('throttle')) return;
+    loopState.paused = true;
+    flashBanner('radio-change', connected ? 'Radio connected · Flight paused' : 'Radio disconnected · Flight paused', 5000);
+  });
   // '?' opens the controls/keybindings reference; the Radio column reads the
   // live mapping each render, so remaps show without a refresh.
   initHelpOverlay(getControllerMapping);
@@ -1138,6 +1142,7 @@ async function main() {
       };
     },
     launch: launchFlight,
+    resume() { loopState.paused = false; },
   });
   // Escape on an otherwise clear flight view opens a reversible pause menu.
   // Capture before the menu bar closes its own dropdown on the same keystroke.

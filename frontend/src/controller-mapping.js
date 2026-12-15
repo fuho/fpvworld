@@ -1,3 +1,4 @@
+import { copyRange, readAxis, SINGLE_AXES } from './radio-calibration.js';
 import { flashBanner } from './status-banner.js';
 import { registerWindow } from './window-chrome.js';
 import {
@@ -182,15 +183,25 @@ export class ControllerMapping {
     if (data.axes && Array.isArray(data.axes)) {
       for (let i = 0; i < Math.min(data.axes.length, this.axisCount); i++) {
         this.axes[i] = {
-          role: AXIS_ROLES.includes(data.axes[i].role) ? data.axes[i].role : 'none',
-          inverted: !!data.axes[i].inverted,
+          role: AXIS_ROLES.includes(data.axes[i]?.role) ? data.axes[i].role : 'none',
+          inverted: !!data.axes[i]?.inverted,
+          ...copyRange(data.axes[i]),
         };
       }
+    }
+    // Retain the former last-axis-wins behaviour when importing a legacy
+    // file, but present a single unambiguous owner of each analogue role.
+    const seen = new Set();
+    for (let i = this.axes.length - 1; i >= 0; i--) {
+      const { role } = this.axes[i];
+      if (!SINGLE_AXES.includes(role)) continue;
+      if (seen.has(role)) this.axes[i].role = 'none';
+      seen.add(role);
     }
     if (data.buttons && Array.isArray(data.buttons)) {
       for (let i = 0; i < Math.min(data.buttons.length, this.buttonCount); i++) {
         this.buttons[i] = {
-          role: BUTTON_ROLES.includes(data.buttons[i].role) ? data.buttons[i].role : 'none',
+          role: BUTTON_ROLES.includes(data.buttons[i]?.role) ? data.buttons[i].role : 'none',
         };
       }
     }
@@ -226,7 +237,7 @@ export class ControllerMapping {
 
   exportData() {
     return {
-      axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted })),
+      axes: this.axes.map(a => ({ role: a.role, inverted: a.inverted, ...copyRange(a) })),
       buttons: this.buttons.map(b => ({ role: b.role })),
       cameraAngle: this.cameraAngle,
     };
@@ -236,6 +247,7 @@ export class ControllerMapping {
     if (!preset) return false;
     this._applyData(preset);
     this.activePresetId = typeof preset.id === 'string' ? preset.id : null;
+    this.onRemap?.();
     this.save();
     return true;
   }
@@ -292,7 +304,13 @@ export class ControllerMapping {
 
   setAxisRole(idx, role) {
     if (idx >= 0 && idx < this.axisCount) {
+      if (SINGLE_AXES.includes(role)) {
+        for (const axis of this.axes) if (axis.role === role) axis.role = 'none';
+      }
       this.axes[idx].role = role;
+      this.axisLive[idx] = false;
+      this.axisButtonsPrimed = false;
+      this.onRemap?.();
       this.save();
     }
   }
@@ -300,6 +318,7 @@ export class ControllerMapping {
   setAxisInverted(idx, inverted) {
     if (idx >= 0 && idx < this.axisCount) {
       this.axes[idx].inverted = inverted;
+      this.axisButtonsPrimed = false;
       this.save();
     }
   }
@@ -307,6 +326,7 @@ export class ControllerMapping {
   setButtonRole(idx, role) {
     if (idx >= 0 && idx < this.buttonCount) {
       this.buttons[idx].role = role;
+      this.axisButtonsPrimed = false;
       this.save();
     }
   }
@@ -354,13 +374,13 @@ export class ControllerMapping {
     if (!gamepad) return input;
 
     for (let i = 0; i < this.axisCount; i++) {
-      const { role, inverted } = this.axes[i];
+      const { role } = this.axes[i];
       if (role === 'none') continue;
-      let val = gamepad.axes[i] || 0;
+      const raw = gamepad.axes[i];
+      const val = readAxis(this.axes[i], raw);
       // First non-zero reading means the pilot has moved this control, so the
       // API value is now real rather than a stale post-reload 0.
-      if (!this.axisLive[i] && Math.abs(val) > AXIS_LIVE_EPS) this.axisLive[i] = true;
-      if (inverted) val = -val;
+      if (!this.axisLive[i] && Math.abs(raw) > AXIS_LIVE_EPS) this.axisLive[i] = true;
 
       switch (role) {
         case 'throttle':
@@ -405,9 +425,8 @@ export class ControllerMapping {
     let yawVal = 0, throttleVal = 0, rollVal = 0, pitchVal = 0;
 
     for (let i = 0; i < this.axisCount; i++) {
-      const { role, inverted } = this.axes[i];
-      let val = gamepad.axes[i] || 0;
-      if (inverted) val = -val;
+      const { role } = this.axes[i];
+      const val = readAxis(this.axes[i], gamepad.axes[i]);
 
       switch (role) {
         case 'yaw': yawVal = val; break;
@@ -432,7 +451,7 @@ export class ControllerMapping {
       const previous = this.previousButtons[i];
       this.previousButtons[i] = current;
 
-      if (current && !previous) {
+      if (current && !previous && this.axisButtonsPrimed) {
         const role = this.buttons[i].role;
         const action = ROLE_ACTIONS[role];
         if (action) actions[action] = true;
@@ -443,8 +462,7 @@ export class ControllerMapping {
       const role = this.axes[i].role;
       if (!BUTTON_ROLES.includes(role) || role === 'none') continue;
 
-      let val = gamepad.axes[i] || 0;
-      if (this.axes[i].inverted) val = -val;
+      const val = readAxis(this.axes[i], gamepad.axes[i]);
 
       // Discretize so a 2-position switch flipping -1 <-> +1 still edges:
       // abs() alone never crosses the threshold on such a switch.
@@ -749,6 +767,10 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
     });
   }
 
+  mapping.onRemap = () => {
+    syncMappingControls();
+    renderPresetOptions(mapping.activePresetId);
+  };
   renderPresetOptions(mapping.activePresetId);
 
   panel.querySelectorAll('.axis-role').forEach(sel => {
@@ -782,13 +804,7 @@ export function createControllerPanel(controllerId, axisCount, buttonCount, mapp
   if (calibBtn) {
     calibBtn.addEventListener('click', () => {
       import('./calibration-wizard.js').then(({ openCalibrationWizard }) => {
-        // getGamepadFn reads the live gamepad via the Web Gamepad API; the wizard
-        // never calls navigator.getGamepads() directly — it uses this callback.
-        openCalibrationWizard(mapping, () => {
-          const gpads = navigator.getGamepads ? navigator.getGamepads() : [];
-          for (const gp of gpads) { if (gp) return gp; }
-          return null;
-        });
+        openCalibrationWizard(mapping);
       });
     });
   }
@@ -842,8 +858,7 @@ export function updateControllerPanel(gamepad, mapping) {
     const valEl = panelEl.querySelector(`#axis-val-${i}`);
     if (!bar || !valEl) continue;
 
-    let raw = gamepad.axes[i] || 0;
-    if (mapping.axes[i]?.inverted) raw = -raw;
+    const raw = readAxis(mapping.axes[i], gamepad.axes[i]);
     const pct = ((raw + 1) / 2) * 100;
     bar.style.width = `${pct}%`;
     bar.style.background = valueToColor(raw);

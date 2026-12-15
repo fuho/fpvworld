@@ -11,6 +11,8 @@
  * automatically includes custom presets in Settings Export / Import / Reset.
  */
 
+import { copyRange } from './radio-calibration.js';
+
 export const PRESETS_STORAGE_KEY = 'controller_mapping_presets';
 const MAX_PRESET_NAME_LEN = 48;
 
@@ -114,6 +116,7 @@ export function sanitizePresetPayload(data, { validAxisRoles = null, validButton
         ? a.role
         : 'none',
       inverted: !!a?.inverted,
+      ...copyRange(a),
     }))
     : [];
   const buttons = Array.isArray(data?.buttons)
@@ -193,7 +196,7 @@ function clonePreset(p) {
     name: p.name,
     builtin: !!p.builtin,
     cameraAngle: p.cameraAngle,
-    axes: p.axes.map((a) => ({ role: a.role, inverted: !!a.inverted })),
+    axes: p.axes.map((a) => ({ role: a.role, inverted: !!a.inverted, ...copyRange(a) })),
     buttons: p.buttons.map((b) => ({ role: b.role })),
   };
 }

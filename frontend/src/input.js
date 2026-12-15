@@ -34,26 +34,53 @@ export function resetKeyboardFlight() {
   lastReadMs = 0;
 }
 
-/**
- * Return the first genuinely connected gamepad (non-empty id, connected === true,
- * and at least 2 axes when axes metadata is present), or null if none.
- */
-function findConnectedGamepad() {
+// Poll as well as listening for connection events. The Gamepad API may
+// be unavailable until the pilot interacts with the page or controller.
+function gamepads() {
   try {
-    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
-      const gpads = navigator.getGamepads();
-      for (const gp of gpads) {
-        if (!gp || gp.connected !== true) continue;
-        const id = typeof gp.id === 'string' ? gp.id.trim() : '';
-        if (!id) continue;
-        // Ignore phantom/non-controller HID stubs with < 2 axes when axes is exposed.
-        if (gp.axes !== undefined && gp.axes.length < 2) continue;
-        return gp;
-      }
-    }
-  } catch (_) { /* API unavailable */ }
+    return globalThis.navigator?.getGamepads?.() ?? [];
+  } catch {
+    // A Permissions Policy can disable Gamepad API access. Keep keyboard play.
+    return [];
+  }
+}
+
+function connected(gp) {
+  return gp?.connected === true && typeof gp.id === 'string' && gp.id.trim() &&
+    (gp.axes === undefined || gp.axes.length >= 2);
+}
+
+const DEVICE_KEY = 'fpv_input_device';
+let preferred = 'auto';
+let setupRadio = null;
+const shortName = id => id.replace(/\s*\(Vendor:.*$/i, '').trim() || id.trim();
+
+function findConnectedGamepad(pads = gamepads()) {
+  if (preferred === 'keyboard') return null;
+  const match = setupRadio || (preferred !== 'auto' ? preferred : null);
+  const current = pads[gamepadIndex];
+  if (connected(current) && (!match || current.id === match)) return current;
+  for (const gp of pads) if (connected(gp) && (!match || gp.id === match)) return gp;
   return null;
 }
+
+export function getInputDevices() {
+  const devices = new Map([['auto', 'Automatic'], ['keyboard', 'Keyboard only']]);
+  for (const pad of gamepads()) if (connected(pad)) devices.set(pad.id, shortName(pad.id));
+  if (!devices.has(preferred)) devices.set(preferred, shortName(preferred) + ' · Offline');
+  return { devices, preferred };
+}
+
+export function selectInputDevice(id) {
+  if (!getInputDevices().devices.has(id)) return;
+  preferred = id;
+  try { localStorage.setItem(DEVICE_KEY, preferred); } catch { /* use for this session */ }
+  getActiveGamepad();
+}
+
+// Keep another connected device from inheriting the controls while the
+// pilot unplugs and reconnects the radio they are calibrating.
+export function setSetupRadio(id) { setupRadio = id; }
 
 /**
  * Detect the current input mode. Returns 'gamepad' if a real gamepad/radio is
@@ -72,7 +99,7 @@ export function detectInputMode() {
 export function getDetectedGamepadName() {
   const gp = findConnectedGamepad();
   if (!gp) return null;
-  return gp.id.replace(/\s*\(Vendor:.*$/i, '').trim() || gp.id.trim();
+  return shortName(gp.id);
 }
 
 // Actions injected by the menu bar / UI (not the keyboard). Merged into the
@@ -83,6 +110,7 @@ export function triggerAction(action) { pendingActions[action] = true; }
 
 let controllerMapping = null;
 let gamepadIndex = -1;
+let onRadioChange;
 let keyboardThrottle = 0;
 let keyboardPaused = false;
 export function setKeyboardPaused(paused) {
@@ -151,23 +179,31 @@ function bindGamepad(gp) {
   gamepadIndex = gp.index;
   controllerMapping = new ControllerMapping(gp.id, gp.axes.length, gp.buttons.length);
   createControllerPanel(gp.id, gp.axes.length, gp.buttons.length, controllerMapping);
+  onRadioChange?.(controllerMapping, true);
+}
+
+function releaseGamepad() {
+  resetKeyboardFlight();
+  onRadioChange?.(controllerMapping, false);
+  controllerMapping = null;
+  gamepadIndex = -1;
 }
 
 export function getActiveGamepad() {
-  if (!navigator.getGamepads) return null;
-  const gpads = navigator.getGamepads();
-  if (gamepadIndex < 0) {
-    // Fallback poll: browsers can expose an already-connected gamepad only
-    // after user interaction/focus without re-firing `gamepadconnected`.
-    for (const gp of gpads) {
-      if (gp && gp.connected !== false) {
-        bindGamepad(gp);
-        return gp;
-      }
+  const pads = gamepads();
+  const gp = findConnectedGamepad(pads);
+  if (controllerMapping) {
+    if (gp && gp.index === gamepadIndex && gp.id === controllerMapping.controllerId &&
+        gp.axes.length === controllerMapping.axisCount && gp.buttons.length === controllerMapping.buttonCount) {
+      return gp;
     }
-    return null;
+    releaseGamepad();
+    if (!gp) showNoController();
   }
-  return gpads[gamepadIndex] || null;
+  // Poll as well as listening for events. The first interaction can expose
+  // a device without a connection event, and a slot can be reused on unplug.
+  if (gp) bindGamepad(gp);
+  return gp;
 }
 
 // Don't fly the drone while the user is typing in a form field.
@@ -191,7 +227,9 @@ export function clearKeyboardState() {
   for (const code of Object.keys(keyJustPressed)) delete keyJustPressed[code];
 }
 
-export function initInput() {
+export function initInput(onChange = null) {
+  onRadioChange = onChange;
+  try { preferred = localStorage.getItem(DEVICE_KEY) || 'auto'; } catch { preferred = 'auto'; }
   loadBindings(ROLE_ACTIONS);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && flightDialogOpen()) {
@@ -233,34 +271,15 @@ export function initInput() {
   }
 
   window.addEventListener('gamepadconnected', (e) => {
-    bindGamepad(e.gamepad);
+    // A second device should not take over a live flight or a calibration.
+    if (!controllerMapping && connected(e.gamepad)) getActiveGamepad();
   });
-
   window.addEventListener('gamepaddisconnected', (e) => {
-    if (e.gamepad.index !== gamepadIndex) return;
-    console.log('Gamepad disconnected:', e.gamepad.id);
-    resetKeyboardFlight();
-    controllerMapping = null;
-    gamepadIndex = -1;
-    const remaining = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find(g => g);
-    if (remaining) {
-      bindGamepad(remaining);
-    } else {
-      showNoController();
-    }
+    if (e.gamepad.index !== gamepadIndex || e.gamepad.id !== controllerMapping?.controllerId) return;
+    releaseGamepad();
+    if (!getActiveGamepad()) showNoController();
   });
-
-  const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const gp of gamepads) {
-    if (gp) {
-      bindGamepad(gp);
-      break;
-    }
-  }
-
-  if (!controllerMapping) {
-    showNoController();
-  }
+  if (!getActiveGamepad()) showNoController();
 }
 
 // When set, readInput() returns this function's output verbatim instead of
