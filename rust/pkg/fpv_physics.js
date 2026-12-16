@@ -85,6 +85,38 @@ export class Bake {
         }
     }
     /**
+     * @returns {Uint8Array}
+     */
+    reasons() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.bake_reasons(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 1, 1);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    risk() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.bake_risk(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @returns {Float32Array}
      */
     trees() {
@@ -119,6 +151,22 @@ export class Genesis {
      */
     advance(steps) {
         wasm.genesis_advance(this.__wbg_ptr, steps);
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    balance() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.genesis_balance(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     finish() {
         wasm.genesis_finish(this.__wbg_ptr);
@@ -189,6 +237,38 @@ export class Genesis {
             this.__wbg_ptr = r0;
             GenesisFinalization.register(this, this.__wbg_ptr, this);
             return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    original() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.genesis_original(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    receivers() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.genesis_receivers(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -391,6 +471,109 @@ export class WasmFreestyleScorer {
     }
 }
 if (Symbol.dispose) WasmFreestyleScorer.prototype[Symbol.dispose] = WasmFreestyleScorer.prototype.free;
+
+export class WasmMicroPatch {
+    static __wrap(ptr) {
+        const obj = Object.create(WasmMicroPatch.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmMicroPatchFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmMicroPatchFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmmicropatch_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    get half_extent_m() {
+        const ret = wasm.wasmmicropatch_half_extent_m(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    normals() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmmicropatch_normals(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get origin_x() {
+        const ret = wasm.wasmmicropatch_origin_x(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get origin_y() {
+        const ret = wasm.wasmmicropatch_origin_y(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    positions() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmmicropatch_positions(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    relief() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmmicropatch_relief(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export3(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get side() {
+        const ret = wasm.wasmmicropatch_side(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get step_m() {
+        const ret = wasm.wasmmicropatch_step_m(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) WasmMicroPatch.prototype[Symbol.dispose] = WasmMicroPatch.prototype.free;
 
 export class WasmRaceTracker {
     __destroy_into_raw() {
@@ -653,6 +836,18 @@ export class WasmSimulation {
         return ret !== 0;
     }
     /**
+     * @param {number} focus_x
+     * @param {number} focus_y
+     * @param {number} half_extent_m
+     * @param {number} step_m
+     * @param {boolean} sink_launch_pad
+     * @returns {WasmMicroPatch}
+     */
+    build_micro_terrain_patch(focus_x, focus_y, half_extent_m, step_m, sink_launch_pad) {
+        const ret = wasm.wasmsimulation_build_micro_terrain_patch(this.__wbg_ptr, focus_x, focus_y, half_extent_m, step_m, sink_launch_pad);
+        return WasmMicroPatch.__wrap(ret);
+    }
+    /**
      * @param {number} drone_id
      */
     disarm_drone(drone_id) {
@@ -820,6 +1015,24 @@ export class WasmSimulation {
         }
     }
     /**
+     * @returns {any}
+     */
+    get_truck_state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmsimulation_get_truck_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @returns {Uint32Array}
      */
     list_drones() {
@@ -955,11 +1168,41 @@ export class WasmSimulation {
     /**
      * @param {number} x
      * @param {number} y
+     * @param {number} focus_x
+     * @param {number} focus_y
+     * @param {number} half_extent_m
+     * @returns {number}
+     */
+    sample_micro_height(x, y, focus_x, focus_y, half_extent_m) {
+        const ret = wasm.wasmsimulation_sample_micro_height(this.__wbg_ptr, x, y, focus_x, focus_y, half_extent_m);
+        return ret;
+    }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @returns {number}
+     */
+    sample_micro_height_full(x, y) {
+        const ret = wasm.wasmsimulation_sample_micro_height_full(this.__wbg_ptr, x, y);
+        return ret;
+    }
+    /**
+     * @param {number} x
+     * @param {number} y
      * @param {number} z
      * @returns {number}
      */
     sample_support(x, y, z) {
         const ret = wasm.wasmsimulation_sample_support(this.__wbg_ptr, x, y, z);
+        return ret;
+    }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @returns {number}
+     */
+    sample_surface_type(x, y) {
+        const ret = wasm.wasmsimulation_sample_surface_type(this.__wbg_ptr, x, y);
         return ret;
     }
     /**
@@ -1092,6 +1335,22 @@ export class WasmSimulation {
         }
     }
     /**
+     * @param {Float32Array} flat_xyr
+     */
+    set_road_mask(flat_xyr) {
+        const ptr0 = passArrayF32ToWasm0(flat_xyr, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.wasmsimulation_set_road_mask(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * @param {Float32Array} flat_xyrk
+     */
+    set_surface_zones(flat_xyrk) {
+        const ptr0 = passArrayF32ToWasm0(flat_xyrk, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.wasmsimulation_set_surface_zones(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Replace the world terrain with one built from a TerrainSpec JSON produced
      * by the map editor's `toTerrainSpec(doc)`.  The new terrain is fanned out
      * to every live drone engine immediately, exactly as `set_river_segments` does.
@@ -1112,6 +1371,39 @@ export class WasmSimulation {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+    /**
+     * @param {number} arcade
+     */
+    set_truck_arcade(arcade) {
+        wasm.wasmsimulation_set_truck_arcade(this.__wbg_ptr, arcade);
+    }
+    /**
+     * @param {boolean} running
+     */
+    set_truck_engine(running) {
+        wasm.wasmsimulation_set_truck_engine(this.__wbg_ptr, running);
+    }
+    /**
+     * @param {number} throttle
+     * @param {number} brake
+     * @param {number} steer
+     * @param {boolean} handbrake
+     */
+    set_truck_input(throttle, brake, steer, handbrake) {
+        wasm.wasmsimulation_set_truck_input(this.__wbg_ptr, throttle, brake, steer, handbrake);
+    }
+    /**
+     * @param {boolean} locked
+     */
+    set_truck_low_range(locked) {
+        wasm.wasmsimulation_set_truck_low_range(this.__wbg_ptr, locked);
+    }
+    /**
+     * @param {boolean} parked
+     */
+    set_truck_parked(parked) {
+        wasm.wasmsimulation_set_truck_parked(this.__wbg_ptr, parked);
     }
     /**
      * Turtle (flip-over-after-crash) mode: while armed, stick deflection
@@ -1184,10 +1476,61 @@ export class WasmSimulation {
         }
     }
     /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} yaw_rad
+     * @returns {any}
+     */
+    spawn_truck(x, y, yaw_rad) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmsimulation_spawn_truck(retptr, this.__wbg_ptr, x, y, yaw_rad);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {string} preset_id
+     * @param {number} x
+     * @param {number} y
+     * @param {number} yaw_rad
+     * @returns {any}
+     */
+    spawn_truck_preset(preset_id, x, y, yaw_rad) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(preset_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmsimulation_spawn_truck_preset(retptr, this.__wbg_ptr, ptr0, len0, x, y, yaw_rad);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {
         wasm.wasmsimulation_step(this.__wbg_ptr, dt);
+    }
+    /**
+     * @param {number} dt
+     */
+    step_truck(dt) {
+        wasm.wasmsimulation_step_truck(this.__wbg_ptr, dt);
     }
     /**
      * Arm a one-cosine gust (peak m/s vector, rise s, hold s) on every drone.
@@ -1533,6 +1876,9 @@ const GenesisFinalization = (typeof FinalizationRegistry === 'undefined')
 const WasmFreestyleScorerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmfreestylescorer_free(ptr, 1));
+const WasmMicroPatchFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmmicropatch_free(ptr, 1));
 const WasmRaceTrackerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmracetracker_free(ptr, 1));
@@ -1643,6 +1989,13 @@ function isLikeNone(x) {
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayF32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getFloat32ArrayMemory0().set(arg, ptr / 4);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }

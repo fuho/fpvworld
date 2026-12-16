@@ -28,9 +28,11 @@ import {
   formatAspect,
 } from './fpv-camera-helpers.js';
 import { createDroneRoster } from './drone-roster.js';
+import { updatePropAssembly } from './prop-damage-mesh.js';
 import { createGateMesh, applyGateOrientation } from './gate-mesh-factory.js';
 import { createDebugView, createTextSprite, brightenColor as _brightenColor } from './debug-view.js';
 import { updateSpvCamera } from './spv-camera-helpers.js';
+import { CameraTransition } from './camera-transition.js';
 
 // Physics frame: x = right/east, y = forward/north, z = up.
 // Three.js frame: x = right/east, y = up, z = toward the default camera (south).
@@ -160,6 +162,7 @@ export class Renderer {
     this.cameras = {};
     this.activeCamera = null;
     this.cameraMode = 'fpv';
+    this._camTransition = new CameraTransition();
 
     this.droneMeshes = new Map();
     this.droneConfigs = new Map();
@@ -993,6 +996,11 @@ export class Renderer {
   setCameraMode(mode) {
     const idx = this.cameraOrder.indexOf(mode);
     if (idx < 0) return this.cameraMode;
+    const prevCam = this.activeCamera;
+    const changed = mode !== this.cameraMode;
+    if (changed && !this._externalCamera && prevCam) {
+      this._camTransition.begin(prevCam);
+    }
     this.cameraIndex = idx;
     this.cameraMode = mode;
     this.activeCamera = this.cameras[mode];
@@ -1005,6 +1013,9 @@ export class Renderer {
   // to the next beauty preset. Returns the active preset name for the banner.
   cycleCinePreset() {
     if (this.cameraMode !== 'cine') {
+      if (!this._externalCamera && this.activeCamera) {
+        this._camTransition.begin(this.activeCamera);
+      }
       this.cameraIndex = this.cameraOrder.indexOf('cine');
       this.cameraMode = 'cine';
       this.activeCamera = this.cameras.cine;
@@ -1017,6 +1028,39 @@ export class Renderer {
 
   getCameraMode() {
     return this.cameraMode;
+  }
+
+  beginCameraTransition(fromCam = null, opts = undefined) {
+    return this._camTransition.begin(fromCam || this._externalCamera || this.activeCamera, opts);
+  }
+
+  setCameraTransitionsEnabled(on) {
+    return this._camTransition.setEnabled(on);
+  }
+
+  areCameraTransitionsEnabled() {
+    return this._camTransition.isEnabled();
+  }
+
+  toggleCameraTransitions() {
+    return this._camTransition.toggle();
+  }
+
+  setExternalCamera(cam) {
+    const next = cam || null;
+    if (next !== this._externalCamera) {
+      const outgoing = this._externalCamera || this.activeCamera;
+      if (outgoing) this._camTransition.begin(outgoing, { durationS: 0.55 });
+    }
+    this._externalCamera = next;
+  }
+
+  getTerrainMeta() {
+    return this._terrainSun?.getTerrainMeta?.() ?? null;
+  }
+
+  setMicroTerrainCutout(threeX, threeZ, halfM) {
+    this._terrainSun?.setMicroTerrainCutout?.(threeX, threeZ, halfM);
   }
 
   // Show/position the hover-drill target volume: a semi-transparent green box
@@ -1266,6 +1310,10 @@ export class Renderer {
   }
 
   setActiveDrone(id) {
+    const prevId = this.activeDroneId;
+    if (id !== prevId && !this._externalCamera && this.activeCamera && this.activeCamera !== this._placeholderFpv) {
+      this._camTransition.begin(this.activeCamera);
+    }
     this.activeDroneId = id;
     this._bindActiveFpvCamera();
   }
@@ -1361,55 +1409,42 @@ export class Renderer {
       // Frozen while paused: the physics clock isn't advancing, so neither
       // should the visible blades.
       v.spinAngle += v.direction * radPerSec * (this._paused ? 0 : this._frameDt);
-      if (v.bladeMesh) {
-        v.bladeMesh.rotation.z = v.spinAngle;
-        v.bladeMesh.material.opacity = 1 - 0.85 * blur;
-        // While the blade still reads as a solid plastic disc (low spin) it
-        // writes depth and fully occludes the ribbon; once it's dissolved into
-        // the blur disc it stops, so the disc's alpha alone gates how much of
-        // the ribbon shows through the rotating prop.
-        v.bladeMesh.material.depthWrite = blur < 0.5;
-      }
-
-      // --- Prop damage visuals ---
-      // damage 0 → pristine colour; damage 1 → charred dark brown.
-      // Heavy damage (>0.7) also shortens the blade to a broken stub.
       const dmg = propDamage[i] || 0;
-      if (dmg > 0) {
-        // Colour: lerp base → charcoal-orange (0x3a1a05) as damage climbs.
-        const base = v.baseColor;
-        const br = (base >> 16) & 0xff;
-        const bg = (base >> 8) & 0xff;
-        const bb = base & 0xff;
-        const dr = 0x3a, dg = 0x1a, db = 0x05; // damaged charcoal-orange
-        const t = Math.min(dmg, 1);
-        const nr = Math.round(br + (dr - br) * t);
-        const ng = Math.round(bg + (dg - bg) * t);
-        const nb = Math.round(bb + (db - bb) * t);
-        const tintedColor = (nr << 16) | (ng << 8) | nb;
-        v.disc.material.color.setHex(tintedColor);
-        if (v.bladeMesh) v.bladeMesh.material.color.setHex(tintedColor);
 
-        // Scale: blade shrinks to a stub above 0.7 damage (chipped/broken).
-        // Below 0.7 full scale; above 0.7 linearly shortens to 30% of full.
-        const stubFraction = dmg > 0.7
-          ? 1.0 - 0.7 * THREE.MathUtils.smoothstep(dmg, 0.7, 1.0)
-          : 1.0;
-        if (v.bladeMesh) {
-          const d = v.propScale * stubFraction;
-          v.bladeMesh.scale.set(v.direction < 0 ? -d : d, d, d);
-        }
-        // Blur disc radius mirrors the blade so the motion-blur disc doesn't
-        // extend beyond the actual (shorter) broken blades.
-        v.disc.scale.set(stubFraction, stubFraction, 1);
+      if (v.propAssembly) {
+        updatePropAssembly(v.propAssembly, v.disc, {
+          damage: dmg,
+          spinAngle: v.spinAngle,
+          blur,
+          baseColor: v.baseColor,
+        });
       } else {
-        // Restore pristine appearance (handles reset after crash).
-        v.disc.material.color.setHex(v.baseColor);
-        v.disc.scale.set(1, 1, 1);
         if (v.bladeMesh) {
-          v.bladeMesh.material.color.setHex(v.baseColor);
-          const d = v.propScale;
-          v.bladeMesh.scale.set(v.direction < 0 ? -d : d, d, d);
+          v.bladeMesh.rotation.z = v.spinAngle;
+          v.bladeMesh.material.opacity = 1 - 0.85 * blur;
+          v.bladeMesh.material.depthWrite = blur < 0.5;
+        }
+        // Fallback for custom/test meshes without propAssembly
+        if (dmg > 0) {
+          const base = v.baseColor;
+          const br = (base >> 16) & 0xff;
+          const bg = (base >> 8) & 0xff;
+          const bb = base & 0xff;
+          const t = Math.min(dmg, 1) * 0.35;
+          const nr = Math.round(br + (0xc8 - br) * t);
+          const ng = Math.round(bg + (0xcc - bg) * t);
+          const nb = Math.round(bb + (0xd2 - bb) * t);
+          const tintedColor = (nr << 16) | (ng << 8) | nb;
+          v.disc.material.color.setHex(tintedColor);
+          if (v.bladeMesh) v.bladeMesh.material.color.setHex(tintedColor);
+        } else {
+          v.disc.material.color.setHex(v.baseColor);
+          v.disc.scale.set(1, 1, 1);
+          if (v.bladeMesh) {
+            v.bladeMesh.material.color.setHex(v.baseColor);
+            const d = v.propScale;
+            v.bladeMesh.scale.set(v.direction < 0 ? -d : d, d, d);
+          }
         }
       }
     }
@@ -1420,10 +1455,16 @@ export class Renderer {
     ud.currentCameraAngle += (ud.targetCameraAngle - ud.currentCameraAngle) * 0.1;
     ud.gimbal.rotation.x = THREE.MathUtils.degToRad(ud.currentCameraAngle);
 
-    // The craft stays visible in its own FPV view (props in frame, shadow on
-    // the ground). Only the cone hides: a lens can't see itself, and the
-    // translucent pyramid would sit dead center in the picture.
-    ud.coneMesh.visible = this.cameraMode !== 'fpv' || id !== this.activeDroneId;
+    // The craft stays visible in its own FPV view (arms, ducts, spinning/chipped
+    // props in frame, shadow on the ground). Hide the FOV cone and the visual
+    // nose camera barrel/canopy in own FPV view so the lens is never obstructed.
+    const inOwnFpv = !this._externalCamera && this.cameraMode === 'fpv' && id === this.activeDroneId;
+    ud.coneMesh.visible = !this._externalCamera && !inOwnFpv;
+    if (ud.fpvHiddenMeshes) {
+      for (let k = 0; k < ud.fpvHiddenMeshes.length; k++) {
+        ud.fpvHiddenMeshes[k].visible = !inOwnFpv;
+      }
+    }
 
     // Chase/orbit cameras track only the drone being flown; the FPV camera
     // needs no per-frame work at all — it is parented to the gimbal.
@@ -1467,11 +1508,24 @@ export class Renderer {
     updateCrashParticles(this._frameDt || 0);
 
     this._updateSunPlacement();
-    if (this.orbitControls.enabled) this.orbitControls.update();
-    if (this.activeCamera) {
+    if (this.orbitControls.enabled && !this._externalCamera) this.orbitControls.update();
+    const targetCam = this._externalCamera || this.activeCamera;
+    const blendCam = this._camTransition.step(this._frameDt || 0, targetCam);
+    const renderCam = blendCam || targetCam;
+    if (renderCam) {
       // The FPV camera is parented to the gimbal. Its local position is zero.
-      const eye = this.activeCamera.getWorldPosition(this._tmpA);
+      const eye = renderCam.getWorldPosition(this._tmpA);
       this._terrainSun.updateGrassCarpet?.(eye.x, eye.z, eye.y);
+    }
+
+    if (blendCam) {
+      this.renderer.render(this.scene, blendCam);
+      return;
+    }
+
+    if (this._externalCamera) {
+      this.renderer.render(this.scene, this._externalCamera);
+      return;
     }
 
     const w = this._vw();

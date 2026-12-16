@@ -97,6 +97,8 @@ export function createTerrainSun({
   // Set by addLaunchPad, consumed by addTerrain.
   let _launchPad = null, _padMesh = null;
   let _terrainMesh = null;
+  let _terrainMeta = null;
+  const _microCutoutUniform = { value: typeof THREE.Vector3 === 'function' ? new THREE.Vector3(0, 0, -1) : { x: 0, y: 0, z: -1, set() {} } };
   const millLights = [];
   let _waterMesh = null;
   let _distantSkirtMesh = null;
@@ -654,7 +656,11 @@ export function createTerrainSun({
       _grassGroundH = null;
       _grassMaskFn = null;
     }
-    if (terrain.externalGround) return; // World Studio owns its ground, water and vegetation.
+    if (terrain.externalGround) {
+      _terrainMeta = null;
+      _microCutoutUniform.value.set(0, 0, -1);
+      return; // World Studio owns its ground, water and vegetation.
+    }
     const cols = terrain.cols ?? terrain.samples;  // compat: old builds used samples
     const spacing = terrain.spacing_m;
     const sizeW = terrain.width_m ?? terrain.size_m;
@@ -880,9 +886,37 @@ export function createTerrainSun({
       matOpts.bumpScale = canyon ? 0.36 : 0.28;
     }
     const mat    = new THREE.MeshLambertMaterial(matOpts);
+    // Open a clean world-space cutout inside the active 64x64 m sliding
+    // micro-terrain patch so micro valleys never suffer macro triangle poke-through.
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uMicroCutout = _microCutoutUniform;
+      shader.vertexShader = 'varying vec3 vMicroWorldPos;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vMicroWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+      shader.fragmentShader = 'uniform vec3 uMicroCutout;\nvarying vec3 vMicroWorldPos;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        'void main() {',
+        `void main() {
+         if (uMicroCutout.z > 0.0 && abs(vMicroWorldPos.x - uMicroCutout.x) < uMicroCutout.z && abs(vMicroWorldPos.z - uMicroCutout.y) < uMicroCutout.z) discard;`,
+      );
+    };
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
     _terrainMesh = ground;
+    _terrainMeta = {
+      cols,
+      rows,
+      widthM: sizeW,
+      heightM: sizeH,
+      spacingM: spacing,
+      sceneId: _sceneId,
+      hasSurfaceH: Array.isArray(terrain.surface_h) && terrain.surface_h.length > 0,
+      colorArray: colors,
+      material: mat,
+    };
     scene.add(ground);
 
     // Dynamic camera-following plush 3D grass carpet on the island scene:
@@ -1161,6 +1195,14 @@ export function createTerrainSun({
     if (_grassCarpet.instanceColor) _grassCarpet.instanceColor.needsUpdate = true;
   }
 
+  function getTerrainMeta() {
+    return _terrainMeta;
+  }
+
+  function setMicroTerrainCutout(threeX, threeZ, halfM) {
+    _microCutoutUniform.value.set(threeX, threeZ, halfM);
+  }
+
   // ---- Returned interface --------------------------------------------------
   return {
     setSunDate,
@@ -1170,6 +1212,8 @@ export function createTerrainSun({
     addLaunchPad,
     setGrassCarpetMask,
     updateGrassCarpet,
+    getTerrainMeta,
+    setMicroTerrainCutout,
     _updateSunPlacement,
     // Expose _launchPad as a getter so tests can inspect it.
     get _launchPad() { return _launchPad; },

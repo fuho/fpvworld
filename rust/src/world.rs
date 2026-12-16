@@ -277,6 +277,24 @@ pub struct TerrainOrigin {
 /// cols     — grid columns: round(width_m  / spacing_m) + 1  (X axis)
 /// rows     — grid rows:    round(height_m / spacing_m) + 1  (Z axis)
 /// heights  — row-major: index iy * cols + ix; x from -width_m/2, y from -height_m/2
+/// 1-byte-per-cell ground surface classification for multi-surface vehicle traction,
+/// rolling resistance, wheel sink, and surface audio.
+pub const SURFACE_GRASS: u8 = 0;
+pub const SURFACE_ASPHALT: u8 = 1;
+pub const SURFACE_GRAVEL: u8 = 2;
+pub const SURFACE_SAND: u8 = 3;
+pub const SURFACE_MUD: u8 = 4;
+
+pub fn surface_name(code: u8) -> &'static str {
+    match code {
+        SURFACE_ASPHALT => "asphalt",
+        SURFACE_GRAVEL => "gravel",
+        SURFACE_SAND => "sand",
+        SURFACE_MUD => "mud",
+        _ => "grass",
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Terrain {
     /// Map width in metres (X / east axis).
@@ -303,6 +321,12 @@ pub struct Terrain {
     pub surface_h: Vec<f32>,
     /// Geo / local-frame origin metadata (physics ignores lat/lon).
     pub origin: TerrainOrigin,
+    /// Optional per-cell micro-terrain relief weight (0 = flat road/shoulder, 255 = full micro-relief).
+    #[serde(skip)]
+    pub road_mask: Vec<u8>,
+    /// 1-byte-per-cell surface type raster (`SURFACE_GRASS..SURFACE_MUD`).
+    #[serde(skip)]
+    pub surface_type: Vec<u8>,
 }
 
 fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
@@ -313,11 +337,11 @@ fn smoothstep(lo: f64, hi: f64, x: f64) -> f64 {
 impl Terrain {
     /// None delegates the complete contact (including the floor) to the liner.
     pub fn contact_ground(&self, shapes:&crate::colliders::ColliderSet, p:DVec3)->Option<f64>{
-        if shapes.bore_floor(p).is_some(){None}else{Some(self.height_at(p.x,p.y))}
+        if shapes.bore_floor(p).is_some(){None}else{Some(crate::micro_terrain::micro_height_full(self,p.x,p.y))}
     }
 
     pub fn support_at(&self, shapes:&crate::colliders::ColliderSet,p:DVec3)->f64{
-        shapes.bore_floor(p).unwrap_or_else(||self.height_at(p.x,p.y))
+        shapes.bore_floor(p).unwrap_or_else(||crate::micro_terrain::micro_height_full(self,p.x,p.y))
     }
 
     fn analytic_height(x: f64, y: f64) -> f64 {
@@ -408,7 +432,7 @@ impl Terrain {
                 surface_z: 2.86,
             },
         ];
-        Self {
+        let mut t = Self {
             width_m: size_m,
             height_m: size_m,
             spacing_m,
@@ -420,7 +444,11 @@ impl Terrain {
             rivers: Vec::new(),
             surface_h: Vec::new(),
             origin: TerrainOrigin::default(),
-        }
+            road_mask: Vec::new(),
+            surface_type: Vec::new(),
+        };
+        t.rebuild_default_surfaces();
+        t
     }
 
     /// Flat terrain (z = 0 everywhere): the default for engines used on
@@ -439,7 +467,193 @@ impl Terrain {
             rivers: Vec::new(),
             surface_h: Vec::new(),
             origin: TerrainOrigin::default(),
+            road_mask: Vec::new(),
+            surface_type: Vec::new(),
         }
+    }
+
+    /// Bake a fast per-cell micro-terrain road suppression raster from flat
+    /// `[x0, y0, radius0, ...]` road sample circles so paved roads and gravel
+    /// shoulders never get micro-terrain bumps poking through them.
+    pub fn set_road_mask_samples(&mut self, flat_xyr: &[f32]) {
+        if flat_xyr.len() < 3 || self.cols < 2 || self.rows < 2 {
+            self.road_mask.clear();
+            return;
+        }
+        let mut mask = vec![255u8; self.cols * self.rows];
+        let half_w = self.width_m * 0.5;
+        let half_h = self.height_m * 0.5;
+        let fade_m = 2.6f64;
+        for chunk in flat_xyr.chunks_exact(3) {
+            let rx = chunk[0] as f64;
+            let ry = chunk[1] as f64;
+            let rad = (chunk[2] as f64).max(1.5);
+            let outer = rad + fade_m;
+            let ix0 = (((rx - outer + half_w) / self.spacing_m).floor() as isize).clamp(0, self.cols as isize - 1) as usize;
+            let ix1 = (((rx + outer + half_w) / self.spacing_m).ceil() as isize).clamp(0, self.cols as isize - 1) as usize;
+            let iy0 = (((ry - outer + half_h) / self.spacing_m).floor() as isize).clamp(0, self.rows as isize - 1) as usize;
+            let iy1 = (((ry + outer + half_h) / self.spacing_m).ceil() as isize).clamp(0, self.rows as isize - 1) as usize;
+            for iy in iy0..=iy1 {
+                let wy = iy as f64 * self.spacing_m - half_h;
+                for ix in ix0..=ix1 {
+                    let wx = ix as f64 * self.spacing_m - half_w;
+                    let d = (wx - rx).hypot(wy - ry);
+                    if d < outer {
+                        let w = (smoothstep(rad, outer, d) * 255.0).round() as u8;
+                        let idx = iy * self.cols + ix;
+                        if w < mask[idx] {
+                            mask[idx] = w;
+                        }
+                    }
+                }
+            }
+        }
+        self.road_mask = mask;
+        self.rebuild_default_surfaces();
+    }
+
+    /// Populate the 1-byte-per-cell `surface_type` raster from elevation (beach sand),
+    /// lake/river shorelines (wet mud), and `road_mask` (asphalt core + gravel shoulders).
+    pub fn rebuild_default_surfaces(&mut self) {
+        if self.cols < 2 || self.rows < 2 || self.heights.len() != self.cols * self.rows {
+            self.surface_type.clear();
+            return;
+        }
+        let n = self.cols * self.rows;
+        let mut surf = vec![SURFACE_GRASS; n];
+        let half_w = self.width_m * 0.5;
+        let half_h = self.height_m * 0.5;
+        let has_road = self.road_mask.len() == n;
+        let wl = self.water_level_m;
+
+        for iy in 0..self.rows {
+            let wy = iy as f64 * self.spacing_m - half_h;
+            for ix in 0..self.cols {
+                let idx = iy * self.cols + ix;
+                let wx = ix as f64 * self.spacing_m - half_w;
+                let h = self.heights[idx] as f64;
+
+                // 1) Coastal beaches & shallow shorelines -> Sand
+                if wl > -50.0 && h <= wl + 1.85 {
+                    surf[idx] = SURFACE_SAND;
+                }
+
+                // 2) Inland lake margins -> Mud
+                for lake in &self.lakes {
+                    let d = (wx - lake.cx).hypot(wy - lake.cy);
+                    if d <= lake.radius_m + 7.5 {
+                        surf[idx] = SURFACE_MUD;
+                        break;
+                    }
+                }
+
+                // 3) River bank margins -> Mud
+                if surf[idx] != SURFACE_MUD {
+                    for seg in &self.rivers {
+                        let dx = wx - seg.cx;
+                        let dy = wy - seg.cy;
+                        let (sy, cy) = seg.yaw_rad.sin_cos();
+                        let local_x = dx * cy + dy * sy;
+                        let local_y = -dx * sy + dy * cy;
+                        if local_x.abs() <= seg.half_along + 4.0 && local_y.abs() <= seg.half_across + 5.5 {
+                            surf[idx] = SURFACE_MUD;
+                            break;
+                        }
+                    }
+                }
+
+                // 4) Paved road core & gravel road shoulders override natural ground
+                if has_road {
+                    let rm = self.road_mask[idx];
+                    if rm <= 72 {
+                        surf[idx] = SURFACE_ASPHALT;
+                    } else if rm <= 198 {
+                        surf[idx] = SURFACE_GRAVEL;
+                    }
+                }
+            }
+        }
+        self.surface_type = surf;
+    }
+
+    /// Paint explicit circular surface zones (`[x, y, radius, surface_code, ...]`)
+    /// onto `surface_type` (e.g. gravel parking lots, gravel trails, mud bogs, sand).
+    pub fn paint_surface_zones(&mut self, flat_xyrk: &[f32]) {
+        if self.cols < 2 || self.rows < 2 {
+            return;
+        }
+        if self.surface_type.len() != self.cols * self.rows {
+            self.rebuild_default_surfaces();
+        }
+        if self.surface_type.len() != self.cols * self.rows {
+            return;
+        }
+        let half_w = self.width_m * 0.5;
+        let half_h = self.height_m * 0.5;
+        for chunk in flat_xyrk.chunks_exact(4) {
+            let cx = chunk[0] as f64;
+            let cy = chunk[1] as f64;
+            let rad = (chunk[2] as f64).max(1.0);
+            let kind = (chunk[3].round() as i32).clamp(0, 4) as u8;
+            let ix0 = (((cx - rad + half_w) / self.spacing_m).floor() as isize).clamp(0, self.cols as isize - 1) as usize;
+            let ix1 = (((cx + rad + half_w) / self.spacing_m).ceil() as isize).clamp(0, self.cols as isize - 1) as usize;
+            let iy0 = (((cy - rad + half_h) / self.spacing_m).floor() as isize).clamp(0, self.rows as isize - 1) as usize;
+            let iy1 = (((cy + rad + half_h) / self.spacing_m).ceil() as isize).clamp(0, self.rows as isize - 1) as usize;
+            let r2 = rad * rad;
+            for iy in iy0..=iy1 {
+                let wy = iy as f64 * self.spacing_m - half_h;
+                let dy = wy - cy;
+                for ix in ix0..=ix1 {
+                    let wx = ix as f64 * self.spacing_m - half_w;
+                    let dx = wx - cx;
+                    if dx * dx + dy * dy <= r2 {
+                        self.surface_type[iy * self.cols + ix] = kind;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Nearest-cell 1-byte surface code at world `(x, y)`.
+    #[inline]
+    pub fn surface_at(&self, x: f64, y: f64) -> u8 {
+        if self.surface_type.len() == self.cols * self.rows && self.cols >= 2 && self.rows >= 2 {
+            let half_w = self.width_m * 0.5;
+            let half_h = self.height_m * 0.5;
+            let ix = (((x + half_w) / self.spacing_m).round() as isize).clamp(0, self.cols as isize - 1) as usize;
+            let iy = (((y + half_h) / self.spacing_m).round() as isize).clamp(0, self.rows as isize - 1) as usize;
+            return self.surface_type[iy * self.cols + ix];
+        }
+        let rw = self.road_relief_weight(x, y);
+        if rw < 0.28 {
+            return SURFACE_ASPHALT;
+        }
+        if rw < 0.78 {
+            return SURFACE_GRAVEL;
+        }
+        SURFACE_GRASS
+    }
+
+    /// Bilinear micro-terrain relief weight in `[0.0, 1.0]` (`0.0` on paved roads).
+    #[inline]
+    pub fn road_relief_weight(&self, x: f64, y: f64) -> f64 {
+        if self.road_mask.len() != self.cols * self.rows || self.cols < 2 || self.rows < 2 {
+            return 1.0;
+        }
+        let half_w = self.width_m * 0.5;
+        let half_h = self.height_m * 0.5;
+        let gx = ((x + half_w) / self.spacing_m).clamp(0.0, (self.cols - 1) as f64);
+        let gy = ((y + half_h) / self.spacing_m).clamp(0.0, (self.rows - 1) as f64);
+        let ix = (gx as usize).min(self.cols - 2);
+        let iy = (gy as usize).min(self.rows - 2);
+        let fx = gx - ix as f64;
+        let fy = gy - iy as f64;
+        let s = |jx: usize, jy: usize| self.road_mask[jy * self.cols + jx] as f64;
+        let w = s(ix, iy) * (1.0 - fx) * (1.0 - fy)
+            + s(ix + 1, iy) * fx * (1.0 - fy)
+            + s(ix, iy + 1) * (1.0 - fx) * fy
+            + s(ix + 1, iy + 1) * fx * fy;
+        w * (1.0 / 255.0)
     }
 
     /// Replace the river-segment list. Called by the WASM layer after the JS
@@ -505,6 +719,51 @@ impl Terrain {
         }
         h00 * (1.0 - fx) * (1.0 - fy) + h10 * fx * (1.0 - fy)
             + h01 * (1.0 - fx) * fy + h11 * fx * fy
+    }
+
+    /// Exact barycentric height of the rendered macro Three.js terrain mesh at `(x, y)`.
+    /// Mirrors `renderer-terrain-sun.js` render-only vertex offsets (launch-pad sink
+    /// and underwater shelf sink) and exact `(a, b, c) / (b, d, c)` quad triangulation
+    /// so the sliding micro-terrain perimeter stitches dead-flush onto the macro mesh
+    /// with zero vertical gap or see-through boundary tear.
+    pub fn mesh_triangle_height_at(&self, x: f64, y: f64, sink_launch_pad: bool) -> f64 {
+        let half_w = self.width_m / 2.0;
+        let half_h = self.height_m / 2.0;
+        let max_col = (self.cols - 1) as f64;
+        let max_row = (self.rows - 1) as f64;
+        let gx = ((x + half_w) / self.spacing_m).clamp(0.0, max_col);
+        let gy = ((y + half_h) / self.spacing_m).clamp(0.0, max_row);
+        let ix = (gx as usize).min(self.cols - 2);
+        let iy = (gy as usize).min(self.rows - 2);
+        let fx = gx - ix as f64;
+        let fy = gy - iy as f64;
+        let pad = LaunchPad::standard();
+        let wl = self.water_level_m;
+        let vert_h = |jx: usize, jy: usize| -> f64 {
+            let mut h = self.heights[jy * self.cols + jx] as f64;
+            if sink_launch_pad {
+                let vx = jx as f64 * self.spacing_m - half_w;
+                let vy = jy as f64 * self.spacing_m - half_h;
+                if vx.abs() <= pad.half_extent_m && vy.abs() <= pad.half_extent_m {
+                    h -= 0.15;
+                }
+            }
+            if h < wl {
+                h -= (0.6 - (wl - h)).max(0.0);
+            }
+            h
+        };
+        let h00 = vert_h(ix, iy);
+        let h10 = vert_h(ix + 1, iy);
+        let h01 = vert_h(ix, iy + 1);
+        let h11 = vert_h(ix + 1, iy + 1);
+        // renderer-terrain-sun.js winds each cell as (a, b, c) + (b, d, c)
+        // where a=(0,0), b=(1,0), c=(0,1), d=(1,1) -> diagonal fx + fy = 1.
+        if fx + fy <= 1.0 {
+            h00 + fx * (h10 - h00) + fy * (h01 - h00)
+        } else {
+            h11 + (1.0 - fx) * (h01 - h11) + (1.0 - fy) * (h10 - h11)
+        }
     }
 
     /// Outward surface normal from central height differences.
@@ -1468,6 +1727,8 @@ mod tests {
             rivers: vec![],
             surface_h: vec![],
             origin: TerrainOrigin::default(),
+            road_mask: vec![],
+            surface_type: vec![],
         };
         // Centre should be exactly 5.0
         let h = t.height_at(0.0, 0.0);
@@ -1509,6 +1770,8 @@ mod tests {
             rivers: vec![],
             surface_h: vec![],
             origin: TerrainOrigin::default(),
+            road_mask: vec![],
+            surface_type: vec![],
         };
 
         // At each row's centre y: row0 y=-2, row1 y=0, row2 y=+2

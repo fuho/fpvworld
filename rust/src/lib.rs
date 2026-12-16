@@ -10,6 +10,7 @@ pub mod esc;
 pub mod filters;
 pub mod freestyle_scoring;
 pub mod imu;
+pub mod micro_terrain;
 pub mod mixer;
 pub mod motor;
 pub mod noise;
@@ -22,6 +23,7 @@ pub mod rates;
 pub mod simulation;
 pub mod terrain_gen;
 pub mod tuner;
+pub mod vehicle;
 pub mod wind;
 pub mod world;
 pub mod world_gen;
@@ -413,7 +415,7 @@ impl WasmSimulation {
             || spec.heights.len() != spec.surface_h.len() || spec.spacing_m <= 0.) {
             return Err(JsValue::from_str("Invalid terrain surface dimensions"));
         }
-        let terrain = crate::world::Terrain {
+        let mut terrain = crate::world::Terrain {
             width_m: spec.width_m,
             height_m: spec.height_m,
             spacing_m: spec.spacing_m,
@@ -425,7 +427,10 @@ impl WasmSimulation {
             lakes: spec.lakes,
             rivers: spec.rivers,
             surface_h: spec.surface_h,
+            road_mask: Vec::new(),
+            surface_type: Vec::new(),
         };
+        terrain.rebuild_default_surfaces();
         let terrain = std::rc::Rc::new(terrain);
         self.sim.set_terrain(terrain);
         Ok(())
@@ -451,11 +456,143 @@ impl WasmSimulation {
         world.terrain.support_at(&world.colliders,glam::DVec3::new(x,y,z))
     }
 
+    // --- FPV Field Pickup Truck + Deterministic 64x64m Micro-Terrain ---
+
+    pub fn spawn_truck(&mut self, x: f64, y: f64, yaw_rad: f64) -> Result<JsValue, JsError> {
+        let repr = self.sim.spawn_truck(x, y, yaw_rad);
+        to_js_json(&repr)
+    }
+
+    pub fn spawn_truck_preset(&mut self, preset_id: &str, x: f64, y: f64, yaw_rad: f64) -> Result<JsValue, JsError> {
+        let repr = self.sim.spawn_truck_preset(preset_id, x, y, yaw_rad);
+        to_js_json(&repr)
+    }
+
+    pub fn set_road_mask(&mut self, flat_xyr: &[f32]) {
+        self.sim.set_road_mask(flat_xyr);
+    }
+
+    pub fn set_surface_zones(&mut self, flat_xyrk: &[f32]) {
+        self.sim.set_surface_zones(flat_xyrk);
+    }
+
+    pub fn sample_surface_type(&self, x: f64, y: f64) -> u8 {
+        self.sim.sample_surface_type(x, y)
+    }
+
+    pub fn set_truck_arcade(&mut self, arcade: f64) {
+        self.sim.set_truck_arcade(arcade);
+    }
+
+    pub fn set_truck_input(&mut self, throttle: f64, brake: f64, steer: f64, handbrake: bool) {
+        self.sim.set_truck_input(vehicle::TruckInput {
+            throttle,
+            brake,
+            steer,
+            handbrake,
+        });
+    }
+
+    pub fn set_truck_parked(&mut self, parked: bool) {
+        self.sim.set_truck_parked(parked);
+    }
+
+    pub fn set_truck_engine(&mut self, running: bool) {
+        self.sim.set_truck_engine(running);
+    }
+
+    pub fn set_truck_low_range(&mut self, locked: bool) {
+        self.sim.set_truck_low_range(locked);
+    }
+
+    pub fn step_truck(&mut self, dt: f64) {
+        self.sim.step_truck(dt);
+    }
+
+    pub fn get_truck_state(&self) -> Result<JsValue, JsError> {
+        match self.sim.get_truck_state() {
+            Some(repr) => to_js_json(&repr),
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    pub fn sample_micro_height(&self, x: f64, y: f64, focus_x: f64, focus_y: f64, half_extent_m: f64) -> f64 {
+        micro_terrain::micro_height_at(&self.sim.world().terrain, x, y, focus_x, focus_y, half_extent_m)
+    }
+
+    pub fn sample_micro_height_full(&self, x: f64, y: f64) -> f64 {
+        micro_terrain::micro_height_full(&self.sim.world().terrain, x, y)
+    }
+
+    pub fn build_micro_terrain_patch(
+        &self,
+        focus_x: f64,
+        focus_y: f64,
+        half_extent_m: f64,
+        step_m: f64,
+        sink_launch_pad: bool,
+    ) -> WasmMicroPatch {
+        let patch = micro_terrain::build_micro_patch(
+            &self.sim.world().terrain,
+            focus_x,
+            focus_y,
+            half_extent_m,
+            step_m,
+            sink_launch_pad,
+        );
+        WasmMicroPatch { patch }
+    }
+
     pub fn list_presets() -> Vec<JsValue> {
         presets::list_presets()
             .into_iter()
             .map(|s| JsValue::from_str(s))
             .collect()
+    }
+}
+
+#[wasm_bindgen]
+pub struct WasmMicroPatch {
+    patch: micro_terrain::MicroTerrainPatch,
+}
+
+#[wasm_bindgen]
+impl WasmMicroPatch {
+    #[wasm_bindgen(getter)]
+    pub fn side(&self) -> usize {
+        self.patch.side
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn origin_x(&self) -> f64 {
+        self.patch.origin_x
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn origin_y(&self) -> f64 {
+        self.patch.origin_y
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn half_extent_m(&self) -> f64 {
+        self.patch.half_extent_m
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn step_m(&self) -> f64 {
+        self.patch.step_m
+    }
+
+    pub fn positions(&self) -> Vec<f32> {
+        self.patch.positions.clone()
+    }
+
+    pub fn normals(&self) -> Vec<f32> {
+        self.patch.normals.clone()
+    }
+
+    pub fn relief(&self) -> Vec<f32> {
+        self.patch.relief.clone()
     }
 }
 

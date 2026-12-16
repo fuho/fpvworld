@@ -9,6 +9,8 @@ export class Bake {
     graded(): Float32Array;
     layers(): Float32Array;
     layout(): string;
+    reasons(): Uint8Array;
+    risk(): Float32Array;
     trees(): Float32Array;
 }
 
@@ -16,11 +18,14 @@ export class Genesis {
     free(): void;
     [Symbol.dispose](): void;
     advance(steps: number): void;
+    balance(): Float32Array;
     finish(): void;
     hardness(): Float32Array;
     heights(): Float32Array;
     lakes(): Float32Array;
     constructor(json: string);
+    original(): Float32Array;
+    receivers(): Uint32Array;
     resculpt(json: string): void;
     runoff(): Float32Array;
     settle(json: string): Bake;
@@ -39,6 +44,20 @@ export class WasmFreestyleScorer {
     constructor();
     reset(): void;
     update(pos_z: number, vel_x: number, vel_y: number, vel_z: number, gyro_x: number, gyro_y: number, gyro_z: number, has_quat: boolean, qx: number, qy: number, qz: number, qw: number, agl: number, obstacle_dist: number, crashed: boolean, armed: boolean, on_ground: boolean, dt: number, now_ms: number): any;
+}
+
+export class WasmMicroPatch {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    normals(): Float32Array;
+    positions(): Float32Array;
+    relief(): Float32Array;
+    readonly half_extent_m: number;
+    readonly origin_x: number;
+    readonly origin_y: number;
+    readonly side: number;
+    readonly step_m: number;
 }
 
 export class WasmRaceTracker {
@@ -77,6 +96,7 @@ export class WasmSimulation {
     add_river_segments(json: string): number;
     arm_drone(drone_id: number): void;
     bind_controller(controller_id: number, drone_id: number): boolean;
+    build_micro_terrain_patch(focus_x: number, focus_y: number, half_extent_m: number, step_m: number, sink_launch_pad: boolean): WasmMicroPatch;
     disarm_drone(drone_id: number): void;
     drone_count(): number;
     /**
@@ -107,6 +127,7 @@ export class WasmSimulation {
      * same grid the physics grounds against.
      */
     get_terrain(): any;
+    get_truck_state(): any;
     list_drones(): Uint32Array;
     static list_presets(): any[];
     constructor();
@@ -135,7 +156,10 @@ export class WasmSimulation {
      * (the default before terrain is loaded).
      */
     sample_height(x: number, y: number): number;
+    sample_micro_height(x: number, y: number, focus_x: number, focus_y: number, half_extent_m: number): number;
+    sample_micro_height_full(x: number, y: number): number;
     sample_support(x: number, y: number, z: number): number;
+    sample_surface_type(x: number, y: number): number;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
@@ -171,6 +195,8 @@ export class WasmSimulation {
      * state of charge is frozen (voltage sag from current still applies).
      */
     set_god_mode(drone_id: number, enabled: boolean): void;
+    set_road_mask(flat_xyr: Float32Array): void;
+    set_surface_zones(flat_xyrk: Float32Array): void;
     /**
      * Replace the world terrain with one built from a TerrainSpec JSON produced
      * by the map editor's `toTerrainSpec(doc)`.  The new terrain is fanned out
@@ -178,6 +204,11 @@ export class WasmSimulation {
      * HARD RULE: does NOT call Terrain::generate or alter any physics constant.
      */
     set_terrain_from_json(spec_json: string): void;
+    set_truck_arcade(arcade: number): void;
+    set_truck_engine(running: boolean): void;
+    set_truck_input(throttle: number, brake: number, steer: number, handbrake: boolean): void;
+    set_truck_low_range(locked: boolean): void;
+    set_truck_parked(parked: boolean): void;
     /**
      * Turtle (flip-over-after-crash) mode: while armed, stick deflection
      * spins the motor pair on that side in reverse to flip the craft back
@@ -203,7 +234,10 @@ export class WasmSimulation {
      * against them. Returns how many shapes were installed.
      */
     set_world_colliders(json: string): number;
+    spawn_truck(x: number, y: number, yaw_rad: number): any;
+    spawn_truck_preset(preset_id: string, x: number, y: number, yaw_rad: number): any;
     step(dt: number): void;
+    step_truck(dt: number): void;
     /**
      * Arm a one-cosine gust (peak m/s vector, rise s, hold s) on every drone.
      */
@@ -246,21 +280,27 @@ export interface InitOutput {
     readonly __wbg_bake_free: (a: number, b: number) => void;
     readonly __wbg_genesis_free: (a: number, b: number) => void;
     readonly __wbg_wasmfreestylescorer_free: (a: number, b: number) => void;
+    readonly __wbg_wasmmicropatch_free: (a: number, b: number) => void;
     readonly __wbg_wasmracetracker_free: (a: number, b: number) => void;
     readonly __wbg_wasmsimulation_free: (a: number, b: number) => void;
     readonly bake_cover: (a: number, b: number) => void;
     readonly bake_graded: (a: number, b: number) => void;
     readonly bake_layers: (a: number, b: number) => void;
     readonly bake_layout: (a: number, b: number) => void;
+    readonly bake_reasons: (a: number, b: number) => void;
+    readonly bake_risk: (a: number, b: number) => void;
     readonly bake_trees: (a: number, b: number) => void;
     readonly compute_body_up_z_wasm: (a: number, b: number, c: number, d: number) => number;
     readonly compute_racing_line_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly genesis_advance: (a: number, b: number) => void;
+    readonly genesis_balance: (a: number, b: number) => void;
     readonly genesis_finish: (a: number) => void;
     readonly genesis_hardness: (a: number, b: number) => void;
     readonly genesis_heights: (a: number, b: number) => void;
     readonly genesis_lakes: (a: number, b: number) => void;
     readonly genesis_new: (a: number, b: number, c: number) => void;
+    readonly genesis_original: (a: number, b: number) => void;
+    readonly genesis_receivers: (a: number, b: number) => void;
     readonly genesis_resculpt: (a: number, b: number, c: number, d: number) => void;
     readonly genesis_runoff: (a: number, b: number) => void;
     readonly genesis_settle: (a: number, b: number, c: number, d: number) => void;
@@ -281,6 +321,10 @@ export interface InitOutput {
     readonly wasmfreestylescorer_new: () => number;
     readonly wasmfreestylescorer_reset: (a: number) => void;
     readonly wasmfreestylescorer_update: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number) => void;
+    readonly wasmmicropatch_normals: (a: number, b: number) => void;
+    readonly wasmmicropatch_positions: (a: number, b: number) => void;
+    readonly wasmmicropatch_relief: (a: number, b: number) => void;
+    readonly wasmmicropatch_side: (a: number) => number;
     readonly wasmracetracker_advance_to_finish: (a: number) => number;
     readonly wasmracetracker_break_segment: (a: number) => void;
     readonly wasmracetracker_dnf: (a: number, b: number) => void;
@@ -297,6 +341,7 @@ export interface InitOutput {
     readonly wasmsimulation_add_river_segments: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_arm_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_bind_controller: (a: number, b: number, c: number) => number;
+    readonly wasmsimulation_build_micro_terrain_patch: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly wasmsimulation_disarm_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_drone_count: (a: number) => number;
     readonly wasmsimulation_export_blackbox: (a: number, b: number, c: number) => void;
@@ -306,6 +351,7 @@ export interface InitOutput {
     readonly wasmsimulation_get_gates: (a: number, b: number) => void;
     readonly wasmsimulation_get_launch_pad: (a: number, b: number) => void;
     readonly wasmsimulation_get_terrain: (a: number, b: number) => void;
+    readonly wasmsimulation_get_truck_state: (a: number, b: number) => void;
     readonly wasmsimulation_list_drones: (a: number, b: number) => void;
     readonly wasmsimulation_list_presets: (a: number) => void;
     readonly wasmsimulation_new: () => number;
@@ -315,24 +361,41 @@ export interface InitOutput {
     readonly wasmsimulation_repair_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_reset_drone: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_sample_height: (a: number, b: number, c: number) => number;
+    readonly wasmsimulation_sample_micro_height: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
+    readonly wasmsimulation_sample_micro_height_full: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_sample_support: (a: number, b: number, c: number, d: number) => number;
+    readonly wasmsimulation_sample_surface_type: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsimulation_set_drone_yaw: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_gates: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_god_mode: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_road_mask: (a: number, b: number, c: number) => void;
+    readonly wasmsimulation_set_surface_zones: (a: number, b: number, c: number) => void;
     readonly wasmsimulation_set_terrain_from_json: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_set_truck_arcade: (a: number, b: number) => void;
+    readonly wasmsimulation_set_truck_engine: (a: number, b: number) => void;
+    readonly wasmsimulation_set_truck_input: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmsimulation_set_truck_low_range: (a: number, b: number) => void;
+    readonly wasmsimulation_set_truck_parked: (a: number, b: number) => void;
     readonly wasmsimulation_set_turtle_mode: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_wind: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsimulation_set_wind_turbulence: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmsimulation_set_world_colliders: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsimulation_spawn_truck: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmsimulation_spawn_truck_preset: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmsimulation_step: (a: number, b: number) => void;
+    readonly wasmsimulation_step_truck: (a: number, b: number) => void;
     readonly wasmsimulation_trigger_wind_gust: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsimulation_unbind_controller: (a: number, b: number) => void;
     readonly wasmfreestylescorer_get_score: (a: number) => number;
+    readonly wasmmicropatch_half_extent_m: (a: number) => number;
+    readonly wasmmicropatch_origin_y: (a: number) => number;
+    readonly wasmmicropatch_step_m: (a: number) => number;
     readonly wasmfreestylescorer_get_proximity_progress: (a: number) => number;
     readonly canyon_axis_wasm: (a: number) => number;
+    readonly wasmmicropatch_origin_x: (a: number) => number;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;

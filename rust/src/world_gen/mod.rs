@@ -7,36 +7,82 @@ mod planning;
 #[cfg(test)]
 mod tests;
 
-const N: usize = 257;
-const LEN: usize = N * N;
-const STEP: f32 = 4.;
-const HALF: f32 = 512.;
 type Point = [f32; 2];
-fn xy(i: usize) -> Point {
-    [(i % N) as f32 * STEP - HALF, HALF - (i / N) as f32 * STEP]
+fn extent() -> usize {
+    1024
 }
-fn index([x, y]: Point) -> usize {
-    let cell = |v: f32| ((HALF + v) / STEP).round().clamp(0., (N - 1) as f32) as usize;
-    cell(x) + N * cell(-y)
+fn spacing() -> usize {
+    4
+}
+#[derive(Clone, Copy, Deserialize, PartialEq, Debug)]
+struct Grid {
+    #[serde(default = "extent")]
+    width: usize,
+    #[serde(default = "extent")]
+    depth: usize,
+    #[serde(default = "spacing")]
+    spacing: usize,
+}
+impl Grid {
+    fn valid(self) -> bool {
+        matches!(self.spacing, 2 | 4 | 8)
+            && [self.width, self.depth]
+                .into_iter()
+                .all(|v| (256..=4096).contains(&v) && v % self.spacing == 0)
+            && self.len() <= 540000
+            && self.width * self.depth <= 4194304
+    }
+    fn cols(self) -> usize {
+        self.width / self.spacing + 1
+    }
+    fn rows(self) -> usize {
+        self.depth / self.spacing + 1
+    }
+    fn len(self) -> usize {
+        self.cols() * self.rows()
+    }
+    fn step(self) -> f32 {
+        self.spacing as f32
+    }
+    fn east(self) -> f32 {
+        self.width as f32 * 0.5
+    }
+    fn north(self) -> f32 {
+        self.depth as f32 * 0.5
+    }
+    fn xy(self, i: usize) -> Point {
+        [
+            (i % self.cols()) as f32 * self.step() - self.east(),
+            self.north() - (i / self.cols()) as f32 * self.step(),
+        ]
+    }
+    fn index(self, [x, y]: Point) -> usize {
+        let cell = |v: f32, half: f32| {
+            ((half + v) / self.step())
+                .round()
+                .clamp(0., 2. * half / self.step()) as usize
+        };
+        cell(x, self.east()) + self.cols() * cell(-y, self.north())
+    }
+    fn adjacent(self, i: usize) -> impl Iterator<Item = (usize, f32)> {
+        let (x, y) = (i % self.cols(), i / self.cols());
+        (y.saturating_sub(1)..=(y + 1).min(self.rows() - 1)).flat_map(move |r| {
+            (x.saturating_sub(1)..=(x + 1).min(self.cols() - 1)).filter_map(move |c| {
+                let j = c + r * self.cols();
+                (i != j).then_some((
+                    j,
+                    if x == c || y == r {
+                        self.step()
+                    } else {
+                        self.step() * std::f32::consts::SQRT_2
+                    },
+                ))
+            })
+        })
+    }
 }
 fn distance([x, y]: Point, [a, b]: Point) -> f32 {
     ((x - a).powi(2) + (y - b).powi(2)).sqrt()
-}
-fn adjacent(i: usize) -> impl Iterator<Item = (usize, f32)> {
-    let (x, y) = (i % N, i / N);
-    (y.saturating_sub(1)..=(y + 1).min(N - 1)).flat_map(move |r| {
-        (x.saturating_sub(1)..=(x + 1).min(N - 1)).filter_map(move |c| {
-            let j = c + r * N;
-            (i != j).then_some((
-                j,
-                if x == c || y == r {
-                    STEP
-                } else {
-                    STEP * std::f32::consts::SQRT_2
-                },
-            ))
-        })
-    })
 }
 fn unit(v: f32) -> f32 {
     v.clamp(0., 1.)
@@ -60,14 +106,36 @@ fn noise(seed: u32, x: f32, y: f32) -> f32 {
     row(0) * (1. - ty) + row(1) * ty
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Default)]
 struct Stroke {
     layer: String,
     radius: f32,
     points: Vec<Point>,
+    #[serde(default)]
+    strength: Option<f32>,
+    #[serde(default)]
+    falloff: Option<f32>,
+    #[serde(default)]
+    subtract: bool,
+    #[serde(default)]
+    target: Option<f32>,
+    #[serde(default)]
+    end: Option<f32>,
 }
 #[derive(Deserialize, Clone, Serialize, Debug)]
 struct Site {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    priority: i32,
+    #[serde(default)]
+    prosperity: Option<f32>,
+    #[serde(default)]
+    units: Option<u32>,
+    #[serde(default)]
+    expansion: bool,
+    #[serde(default)]
+    via: Vec<Point>,
     x: f32,
     y: f32,
     kind: String,
@@ -92,6 +160,69 @@ fn default_style() -> String {
 }
 #[derive(Deserialize, Clone)]
 struct Recipe {
+    #[serde(flatten)]
+    grid: Grid,
+    #[serde(default)]
+    placement: String,
+    #[serde(default)]
+    origin: Point,
+    #[serde(default)]
+    island_radius: Option<f32>,
+    #[serde(default)]
+    high_flow: Option<f32>,
+    #[serde(default)]
+    population_total: Option<u32>,
+    #[serde(default)]
+    flood_bias: f32,
+    #[serde(default)]
+    transition: f32,
+    #[serde(default)]
+    meander: f32,
+    #[serde(default)]
+    count: Option<usize>,
+    #[serde(default)]
+    flow: Option<f32>,
+    #[serde(default)]
+    sea: f32,
+    #[serde(default)]
+    floor: Option<f32>,
+    #[serde(default)]
+    wall: Option<f32>,
+    #[serde(default)]
+    gradient: Option<f32>,
+    #[serde(default)]
+    aspect: Option<f32>,
+    #[serde(default)]
+    coast: Option<f32>,
+    #[serde(default)]
+    shelf: Option<f32>,
+    #[serde(default)]
+    basin: Option<f32>,
+    #[serde(default)]
+    sill: f32,
+    #[serde(default)]
+    band: Option<f32>,
+    #[serde(default)]
+    dip: Option<f32>,
+    #[serde(default)]
+    relief: Option<f32>,
+    #[serde(default)]
+    household: Option<f32>,
+    #[serde(default)]
+    vacancy: Option<f32>,
+    #[serde(default)]
+    temperature: f32,
+    #[serde(default)]
+    regrowth: Option<f32>,
+    #[serde(default)]
+    shadow: f32,
+    #[serde(default)]
+    infiltration: f32,
+    #[serde(default)]
+    evaporation: f32,
+    #[serde(default)]
+    outlet: String,
+
     seed: u32,
     frame: String,
     scale: f32,
@@ -112,7 +243,27 @@ struct Recipe {
 impl Recipe {
     fn parse(json: &str) -> Result<Self, JsError> {
         let r: Self = serde_json::from_str(json)?;
-        if r.age > 48
+        if !r.grid.valid()
+            || r.count.unwrap_or(4) > 12
+            || r.origin.iter().any(|v| v.abs() > 65536.)
+            || r.island_radius.is_some_and(|v| !(1. ..=4096.).contains(&v))
+            || r.population_total.unwrap_or(0) > 120000
+            || r.sites.iter().any(|s| {
+                !(0. ..=10000.).contains(&s.population)
+                    || s.units.is_some_and(|u| !(1..=12).contains(&u))
+                    || s.via.len() > 16
+            })
+            || r.strokes.iter().map(|s| s.points.len()).sum::<usize>() > 50000
+            || r.household.is_some_and(|v| !(1. ..=6.).contains(&v))
+            || r.vacancy.is_some_and(|v| !(0. ..=0.5).contains(&v))
+            || r.flow.is_some_and(|v| !(0. ..=3.).contains(&v))
+            || !(0. ..=1.).contains(&r.flood_bias)
+            || !(0. ..=1.).contains(&r.infiltration)
+            || r.band.is_some_and(|v| v <= 0.)
+            || r.aspect.is_some_and(|v| v <= 0.)
+            || r.wall.is_some_and(|v| v <= 0.)
+            || r.shelf.is_some_and(|v| v <= 0.)
+            || r.age > 48
             || r.sites.len() > 12
             || r.sites
                 .iter()
@@ -129,22 +280,31 @@ impl Recipe {
     }
     // Maximum coverage within a stroke keeps strength independent of pointer event rate.
     fn mask(&self, name: &str) -> Vec<f32> {
-        let mut out = vec![0f32; LEN];
-        for s in self.strokes.iter().filter(|s| s.layer == name) {
-            let mut coverage = vec![0f32; LEN];
+        self.mask_for(name, &self.strokes)
+    }
+    fn mask_for(&self, name: &str, strokes: &[Stroke]) -> Vec<f32> {
+        let grid = self.grid;
+        let mut out = vec![0f32; grid.len()];
+        for s in strokes.iter().filter(|s| s.layer == name) {
+            let mut coverage = vec![0f32; grid.len()];
             for &[x, y] in &s.points {
-                let a = index([x - s.radius, y + s.radius]);
-                let b = index([x + s.radius, y - s.radius]);
-                for row in a / N..=b / N {
-                    for col in a % N..=b % N {
-                        let i = row * N + col;
+                let a = grid.index([x - s.radius, y + s.radius]);
+                let b = grid.index([x + s.radius, y - s.radius]);
+                for row in a / grid.cols()..=b / grid.cols() {
+                    for col in a % grid.cols()..=b % grid.cols() {
+                        let i = row * grid.cols() + col;
                         coverage[i] =
-                            coverage[i].max(smooth(1. - distance(xy(i), [x, y]) / s.radius));
+                            coverage[i].max(smooth(1. - distance(grid.xy(i), [x, y]) / s.radius));
                     }
                 }
             }
             for (v, c) in out.iter_mut().zip(coverage) {
-                *v += c;
+                let amount = c.powf(s.falloff.unwrap_or(1.)) * s.strength.unwrap_or(1.);
+                *v = if s.subtract {
+                    (*v - amount).max(0.)
+                } else {
+                    *v + amount
+                };
             }
         }
         out
@@ -162,9 +322,13 @@ pub struct Genesis {
     sed: Vec<f32>,
     rock: Vec<f32>,
     erosion: Vec<f32>,
+    rainfall: Vec<f32>,
     ground: Vec<f32>,
     water: Vec<f32>,
     flow: Vec<f32>,
+    receivers: Vec<u32>,
+    balance: [f32; 5],
+    original: Vec<f32>,
     rivers: Vec<Vec<[f32; 4]>>,
     lakes: Vec<f32>,
     checkpoint: Option<(Vec<f32>, Vec<f32>)>,
@@ -196,7 +360,10 @@ impl Genesis {
         };
         self.bed.clone_from(bed);
         self.sed.clone_from(sed);
-        self.r.strokes = r.strokes;
+        if self.r.grid != r.grid {
+            return Err(JsError::new("Grid mismatch"));
+        }
+        self.r = r;
         self.channels();
         Ok(())
     }
@@ -212,6 +379,15 @@ impl Genesis {
     pub fn lakes(&self) -> Vec<f32> {
         self.lakes.clone()
     }
+    pub fn balance(&self) -> Vec<f32> {
+        self.balance.to_vec()
+    }
+    pub fn receivers(&self) -> Vec<u32> {
+        self.receivers.clone()
+    }
+    pub fn original(&self) -> Vec<f32> {
+        self.original.clone()
+    }
     pub fn runoff(&self) -> Vec<f32> {
         self.flow.clone()
     }
@@ -219,16 +395,22 @@ impl Genesis {
         if self.water.is_empty() {
             return Err(JsError::new("Finish hydrology before settlement"));
         }
-        Ok(self.plan(&Recipe::parse(json)?))
+        let r = Recipe::parse(json)?;
+        if self.r.grid != r.grid {
+            return Err(JsError::new("Grid mismatch"));
+        }
+        Ok(self.plan(&r))
     }
 }
 impl Genesis {
     fn build(r: Recipe) -> Self {
-        let mut bed = Vec::with_capacity(LEN);
-        let mut sed = Vec::with_capacity(LEN);
+        let grid = r.grid;
+        let mut bed = Vec::with_capacity(grid.len());
+        let mut sed = Vec::with_capacity(grid.len());
         let lift = r.mask("uplift");
         for (i, m) in lift.into_iter().enumerate() {
-            let [x, y] = xy(i);
+            let [x, y] = grid.xy(i);
+            let (x, y) = (x - r.origin[0], y - r.origin[1]);
             let n = |k, f: f32| {
                 noise(
                     r.seed ^ k,
@@ -244,8 +426,21 @@ impl Genesis {
             let relief = r.uplift * (78. + 94. * hill + 54. * folds);
             let h = match r.frame.as_str() {
                 "island" => {
-                    let inland = 1. - (x * x + y * y).sqrt() / 475. + n(19, 155.) * 0.15;
-                    inland * 34. - 5. + smooth(inland * 1.7) * relief
+                    let inland = 1.
+                        - ((x / r.aspect.unwrap_or(1.)).powi(2) + y * y).sqrt()
+                            / r.island_radius.unwrap_or(
+                                grid.north().min(grid.east() / r.aspect.unwrap_or(1.)) * 475.
+                                    / 512.,
+                            )
+                        + n(19, 155.) * r.coast.unwrap_or(0.15);
+                    inland
+                        * if inland < 0. {
+                            34. / r.shelf.unwrap_or(1.)
+                        } else {
+                            34.
+                        }
+                        - 5.
+                        + smooth(inland * 1.7) * relief
                 }
                 "continental" => 19. + 28. * hill + smooth((d - 85.) / 420.) * relief + y * 0.022,
                 _ => {
@@ -253,23 +448,38 @@ impl Genesis {
                     // A tilted trough, with a glacial basin behind a rock sill.
                     let basin =
                         unit(1. - ((x - bend * 0.6) / 115.).powi(2) - ((y - 162.) / 112.).powi(2));
-                    9. + 0.031 * y + bank * (5. + hill * 13.) + smooth((d - 99.) / 360.) * relief
-                        - 12. * basin * basin
+                    9. + r.gradient.unwrap_or(0.031) * y
+                        + bank * (5. + hill * 13.)
+                        + smooth((d - r.floor.unwrap_or(99.)) / r.wall.unwrap_or(360.)) * relief
+                        - r.basin.unwrap_or(12.) * basin * basin
+                        + r.sill * smooth(1. - (y - 55.).abs() / 35.) * smooth(1. - d / 110.)
                 }
             };
             bed.push(h + detail + 18. * m - 1.);
             sed.push(1. + 0.52 * n(25, 84.));
         }
+        if let Some(target) = r.relief.filter(|v| *v > 0.) {
+            let min = bed.iter().copied().fold(f32::INFINITY, f32::min);
+            let max = bed.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            for h in &mut bed {
+                *h = min + (*h - min) * target / (max - min).max(0.01);
+            }
+        }
         let erosion = r.mask("erosion");
+        let rainfall = r.mask("rainfall");
         let mut g = Self {
+            rainfall,
             r,
             bed,
             sed,
             erosion,
-            rock: vec![0.; LEN],
-            ground: vec![0.; LEN],
+            rock: vec![0.; grid.len()],
+            ground: vec![0.; grid.len()],
             water: vec![],
             flow: vec![],
+            receivers: vec![],
+            balance: [0.; 5],
+            original: vec![],
             rivers: vec![],
             lakes: vec![],
             checkpoint: None,
@@ -278,11 +488,16 @@ impl Genesis {
         g
     }
     fn refresh(&mut self) {
-        for i in 0..LEN {
-            let [x, y] = xy(i);
+        let grid = self.r.grid;
+        for i in 0..grid.len() {
+            let [x, y] = grid.xy(i);
+            let (x, y) = (x - self.r.origin[0], y - self.r.origin[1]);
             self.ground[i] = self.bed[i] + self.sed[i];
             // Dipping sequences of shale, sandstone and resistant caprock.
-            let band = (self.bed[i] + 0.065 * x + 0.028 * y).rem_euclid(28.);
+            let band = (self.bed[i] + self.r.dip.unwrap_or(0.065) * x + 0.028 * y)
+                .rem_euclid(self.r.band.unwrap_or(28.))
+                * 28.
+                / self.r.band.unwrap_or(28.);
             self.rock[i] = if band < 10. {
                 0.18
             } else if band < 21. {
@@ -296,6 +511,8 @@ impl Genesis {
 
 #[wasm_bindgen]
 pub struct Bake {
+    reasons: Vec<u8>,
+    risk: Vec<f32>,
     graded: Vec<f32>,
     layers: Vec<f32>,
     trees: Vec<f32>,
@@ -304,6 +521,12 @@ pub struct Bake {
 }
 #[wasm_bindgen]
 impl Bake {
+    pub fn reasons(&self) -> Vec<u8> {
+        self.reasons.clone()
+    }
+    pub fn risk(&self) -> Vec<f32> {
+        self.risk.clone()
+    }
     pub fn graded(&self) -> Vec<f32> {
         self.graded.clone()
     }

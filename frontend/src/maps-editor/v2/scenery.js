@@ -3,6 +3,8 @@ import { tree, foliageMaterial } from './forest.js';
 import { trimAtlas, windowPanel } from './trim.js';
 import { ribbons } from './roads.js';
 import { tunnels } from './tunnels.js';
+import { location } from './analysis.js';
+import { bridgePlan, foundationPlan } from './structures.js';
 import * as T from 'three';
 import { sample } from './recipe.js';
 
@@ -65,7 +67,7 @@ export function solidBox(x, y, z, width, height, depth, yaw) {
   // Three scales are width, height, depth. Physics is east, north, up.
   return { type: 'box', center: [x, y, z], half: [width / 2, depth / 2, height / 2], yaw };
 }
-function batches(group, brush, wind) {
+function batches(group, brush, wind, recipe) {
   const specs = {
     box: new T.BoxGeometry(),
     roof: gable(),
@@ -103,25 +105,26 @@ function batches(group, brush, wind) {
     trim.map = trimAtlas();
     const grass = mat.clone();
     grass.onBeforeCompile = (shader) => {
+      shader.uniforms.extent = { value: new T.Vector2(recipe.width, recipe.depth) };
       shader.uniforms.paintMap = { value: brush };
       shader.uniforms.breeze = wind;
       shader.vertexShader =
-        'uniform sampler2D paintMap; uniform vec3 breeze;\n' +
+        'uniform vec2 extent;uniform sampler2D paintMap; uniform vec3 breeze;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
         vec3 base=instanceMatrix[3].xyz;
-        vec4 paint=texture2D(paintMap,vec2(base.x,-base.z)/1024.+.5);
+        vec4 paint=texture2D(paintMap,vec2(base.x,-base.z)/extent+.5);
         float visible=1.-smoothstep(68.,108.,distance(base,cameraPosition));
-        if(paint.a>.4 && paint.g<=paint.r*1.04)visible=0.;
+        if(paint.a>.4)visible=0.;
         transformed.xz+=breeze.xy*max(0.,position.y)*sin(breeze.z+dot(base.xz,vec2(.24,.18)))*.28;
         transformed.y=(position.y+.25)*visible-.25;
         if(visible==0.)transformed=vec3(0.);
       `,
         );
     };
-    const foliage = foliageMaterial(wind, false),
-      impostor = foliageMaterial(wind, true);
+    const foliage = foliageMaterial(wind, false, recipe.detail),
+      impostor = foliageMaterial(wind, true, recipe.detail);
     function attach(parent, batch) {
       for (const [type, list] of Object.entries(batch)) {
         const mesh = new T.InstancedMesh(
@@ -154,8 +157,8 @@ function batches(group, brush, wind) {
     attach(group, distant);
     for (const { cx, cz, near, close } of tiles.values()) {
       for (const [batchData, distLimit] of [
-        [near, 335],
-        [close, 204],
+        [near, recipe.detail],
+        [close, recipe.detail * 0.61],
       ]) {
         const lod = new T.LOD();
         lod.position.set(cx, 42, cz);
@@ -180,15 +183,27 @@ export function scenery(bake, recipe, brush, grain, streets) {
   const breeze = {
     value: new T.Vector3(recipe.wind * Math.cos(angle), -recipe.wind * Math.sin(angle), 0),
   };
-  const { put, build, forestTile, target } = batches(group, brush, breeze);
+  const { put, build, forestTile, target } = batches(group, brush, breeze, recipe);
   const colliders = [];
   const at = (x, y) => sample(bake.ground, x, y);
   const { trees, plan, cover } = bake;
+  const cleared = new Set(plan.fields.filter((f) => f.type !== 'woodland').flatMap((f) => f.cells));
+  for (const field of plan.fields)
+    for (const [x, y] of field.trees) {
+      const base = at(x, y),
+        tile = forestTile(x, -y);
+      for (const far of [false, true]) {
+        target(far ? tile.far : tile.near);
+        put(far ? 'far-oak' : 'oak', x, base, -y, 3.8, 4.2, 3.8, 0x679343, x + y);
+      }
+      colliders.push({ type: 'capsule', a: [x, y, base], b: [x, y, base + 3], radius: 0.09 });
+    }
   for (let i = 0; i < cover.length; i += 4) {
     const x = cover[i],
       y = cover[i + 1],
       h = cover[i + 2],
       seed = cover[i + 3];
+    if (cleared.has(location(bake.grid, x, y))) continue;
     target(forestTile(x, -y).close);
     const col = new T.Color().setHSL(0.19 + seed * 0.065, 0.49, 0.212 + seed * 0.142);
     const z = at(x, y);
@@ -208,6 +223,7 @@ export function scenery(bake, recipe, brush, grain, streets) {
   }
   for (let i = 0; i < trees.length; i += 6) {
     const [x, y, kind, seed, exposure, fertility] = trees.subarray(i, i + 6);
+    if (cleared.has(location(bake.grid, x, y))) continue;
     const base = at(x, y);
     const tile = forestTile(x, -y);
     target(tile.near);
@@ -253,8 +269,8 @@ export function scenery(bake, recipe, brush, grain, streets) {
     const slope = bake.layers[8 * i + 6],
       wet = bake.water[i] - bake.ground[i];
     if ((slope < 0.44 && (wet < -0.55 || wet > 0.22)) || wet > 0.5) continue;
-    const x = (i % 257) * 4 - 512,
-      y = 512 - Math.floor(i / 257) * 4,
+    const x = (i % bake.grid.cols) * recipe.spacing - recipe.width / 2,
+      y = recipe.depth / 2 - Math.floor(i / bake.grid.cols) * recipe.spacing,
       r = 0.14 + 0.74 * Math.abs(Math.sin(i * 81)) * Math.min(1, slope + 0.25);
     if (
       runs.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 43) ||
@@ -296,17 +312,60 @@ export function scenery(bake, recipe, brush, grain, streets) {
     const trim = [0x49584c, 0x875741, 0x584032, 0x32565a][(seed >>> 1) % 4];
     const barn = kind === 'yard' || (house.rural && seed % 3 === 0);
     const stories =
-      barn || kind === 'outpost' || house.rural
+      house.floors ??
+      (barn || kind === 'outpost' || house.rural
         ? 1
-        : 1 + Number(kind === 'village' && house.wealth > 0.69);
+        : 1 + Number(kind === 'village' && house.wealth > 0.69));
     const wall = stories * 2.85 + 0.22,
       top = floor + wall,
-      pitch = kind === 'yard' ? 0.7 : 1.45 + (seed % 7) * 0.18;
+      pitch = kind === 'yard' ? 0.7 : house.pitch;
     const plaster =
-      { brick: 0xb76c4c, limewash: 0xe9e5d7, timber: 0x98603b }[house.style] ??
+      { brick: 0xb76c4c, limewash: 0xe9e5d7, timber: 0x98603b }[house.family] ??
       [0xead6ac, 0xece6d6, 0xc0b599, 0xba7954, 0xcca370, 0xe1caaa][seed % 6];
     const roof = [0x854333, 0x545457, 0x96432b, 0x5e4433, 0x495757][(seed >>> 3) % 5];
-    box(0, (floor + bottom) / 2, 0, w + 0.3, floor - bottom, d + 0.3, 0x756d62, true);
+    const fPlan = foundationPlan(heights, floor, w, d);
+    for (const blk of fPlan.blocks) {
+      box(
+        blk.u,
+        (blk.top + blk.bottom) * 0.5,
+        blk.v,
+        blk.w,
+        blk.top - blk.bottom,
+        blk.d,
+        0x756d62,
+        true,
+      );
+      if (fPlan.mode === 'stepped' && blk.top < floor - 0.05) {
+        box(
+          blk.u,
+          (floor + blk.top) * 0.5,
+          blk.v,
+          Math.max(0.4, blk.w - 0.28),
+          floor - blk.top,
+          Math.max(0.4, blk.d - 0.28),
+          barn || kind === 'outpost' ? 0x98603b : plaster,
+          true,
+        );
+      }
+    }
+    if (fPlan.retaining) {
+      const rw = fPlan.retaining;
+      box(rw.u, (rw.top + rw.bottom) * 0.5, rw.v, rw.w, rw.top - rw.bottom, rw.d, 0x7b756b, true);
+    }
+    if (fPlan.lowerStory) {
+      const ls = fPlan.lowerStory;
+      box(ls.u, (ls.top + ls.bottom) * 0.5, ls.v, ls.w, ls.top - ls.bottom, ls.d, plaster, true);
+      piece(
+        'panel',
+        ls.u,
+        (ls.top + ls.bottom) * 0.5,
+        ls.v + ls.d * 0.5 + 0.05,
+        1.3,
+        1.2,
+        0.14,
+        0xffffff,
+      );
+    }
     box(0, floor + wall / 2, 0, w, wall, d, barn || kind === 'outpost' ? 0x98603b : plaster, true);
     piece('roof', 0, top, 0, w + 0.84, pitch, d + 0.86, roof);
     box(0, top + pitch, 0, w + 0.94, 0.14, 0.21, trim);
@@ -333,7 +392,40 @@ export function scenery(bake, recipe, brush, grain, streets) {
       }
       box(u, floor + 1.22, v - 2.5, 1.52, 2.44, 0.15, trim, true);
     }
+    if (house.use === 'civic') {
+      box(0, floor + 2.55, d / 2 + 0.12, 2.6, 0.42, 0.19, 0x315361);
+      for (const k of [-1, 0, 1])
+        box(k * 0.49, floor + 2.55, d / 2 + 0.23, 0.24, 0.23, 0.05, 0xf2d185);
+    }
     if (barn) box(0, floor + 1.35, d * 0.5 + 0.19, 3.8, 2.7, 0.23, 0x5b4531, true);
+    if (kind === 'yard') {
+      const apronZ = at(...point(0, d * 0.5 + 3.2));
+      box(0, apronZ + 0.06, d * 0.5 + 3.2, w * 0.9, 0.16, 4.2, 0x8f887b, true);
+    }
+    if (kind === 'harbor') {
+      let bestWater;
+      for (let k = 0; k < 16; k++) {
+        const a = (k * Math.PI) / 8;
+        for (let dist = 8; dist <= 24; dist += 4) {
+          const wx = center[0] + Math.cos(a) * dist;
+          const wy = center[1] + Math.sin(a) * dist;
+          const wh = sample(bake.water, wx, wy);
+          if (wh > at(wx, wy)) {
+            bestWater = { wx, wy, a, wh };
+            break;
+          }
+        }
+        if (bestWater) break;
+      }
+      if (bestWater) {
+        const jetty = frame([bestWater.wx, bestWater.wy], bestWater.a);
+        const deckZ = bestWater.wh + 0.55;
+        jetty.piece('box', 0, deckZ, 0, 8, 0.22, 2.2, 0x7d5d3e, true);
+        for (const px of [-3.4, 0, 3.4])
+          for (const pz of [-0.9, 0.9])
+            jetty.piece('box', px, deckZ - 0.9, pz, 0.2, 1.9, 0.2, 0x4d3a28, true);
+      }
+    }
     for (const k of [-1, 1]) {
       const u = k * w * 0.32,
         v = d * 0.5 + 1.65;
@@ -427,14 +519,24 @@ export function scenery(bake, recipe, brush, grain, streets) {
     }
   }
   for (const road of plan.roads)
-    for (const { a, b, top } of road.bridges) {
+    for (const bridge of road.bridges) {
+      const { a, b, top } = bridge;
       const yaw = Math.atan2(b[1] - a[1], b[0] - a[0]);
-      const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const bp = bridgePlan(bridge, at, (x, y) => sample(bake.water, x, y));
+      const { length, piers, soffitDepth } = bp;
       const { piece, point } = frame([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw);
       const box = (...args) => piece('box', ...args);
-      box(0, top - 0.24, 0, length + 0.65, 0.48, 7.6, 0x636363, true);
+      box(0, top - soffitDepth * 0.5, 0, length + 0.65, soffitDepth, 7.6, 0x636363, true);
       for (const side of [-1, 1]) {
-        box(0, top - 0.43, side * 3.47, length + 0.8, 0.65, 0.38, 0x514c44);
+        box(
+          0,
+          top - Math.min(0.43, soffitDepth * 0.8),
+          side * 3.47,
+          length + 0.8,
+          0.5,
+          0.38,
+          0x514c44,
+        );
         for (const dh of [0.43, 0.91])
           box(0, top + dh, side * 3.56, length, 0.105, 0.15, 0xddd4ad, true);
         for (let k = 0; k <= Math.ceil(length / 3); k++)
@@ -447,14 +549,53 @@ export function scenery(bake, recipe, brush, grain, streets) {
             0.16,
             0x595a57,
           );
+        for (const end of [-1, 1]) {
+          box(end * (length * 0.5 - 0.3), top - 0.55, side * 4.2, 2.2, 1.4, 0.42, 0x756d62, true);
+        }
+        if (bp.type === 'truss') {
+          box(0, top + 2.45, side * 3.56, length, 0.22, 0.22, 0x4b5859, true);
+          const bays = Math.max(4, Math.ceil(length / 5));
+          for (let k = 0; k <= bays; k++)
+            box(length * (k / bays - 0.5), top + 1.25, side * 3.56, 0.2, 2.4, 0.2, 0x4b5859, true);
+        }
       }
-      const spans = Math.ceil(length / 23);
-      for (let k = 0; k <= spans; k++) {
-        const u = (k / spans - 0.5) * length;
+      for (const u of piers) {
         const low = at(...point(u, 0)) - 2;
-        box(u, (top + low) / 2 - 0.2, 0, 1.13, top - low - 0.4, 6.6, 0x938872, true);
+        const h = top - soffitDepth - low;
+        if (h > 0.2) box(u, (top - soffitDepth + low) * 0.5, 0, 1.13, h, 6.4, 0x938872, true);
       }
     }
+  for (const wall of plan.walls ?? []) {
+    const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
+    if (length < 0.5) continue;
+    const yaw = Math.atan2(wall.b[1] - wall.a[1], wall.b[0] - wall.a[0]);
+    const h = Math.max(1.2, wall.top - wall.base);
+    const { piece } = frame([(wall.a[0] + wall.b[0]) * 0.5, (wall.a[1] + wall.b[1]) * 0.5], yaw);
+    piece('box', 0, wall.base + h * 0.5, 0, length + 0.3, h, 0.55, 0x7b756b, true);
+    piece('box', 0, wall.base + h + 0.08, 0, length + 0.4, 0.16, 0.68, 0x9c968b, true);
+  }
+  for (const culv of plan.culverts ?? []) {
+    const length = Math.hypot(culv.b[0] - culv.a[0], culv.b[1] - culv.a[1]);
+    if (length < 0.5) continue;
+    const yaw = Math.atan2(culv.b[1] - culv.a[1], culv.b[0] - culv.a[0]);
+    const r = Math.max(0.4, culv.radius ?? 0.6);
+    const { piece } = frame([(culv.a[0] + culv.b[0]) * 0.5, (culv.a[1] + culv.b[1]) * 0.5], yaw);
+    for (const end of [-1, 1]) {
+      const u = end * (length * 0.5 - 0.3);
+      piece('box', u, culv.invert + r, 0, 0.45, r * 2.2, r * 3.4, 0x8a857b, true);
+      piece(
+        'box',
+        u + end * 0.08,
+        culv.invert + r * 0.85,
+        0,
+        0.36,
+        r * 1.3,
+        r * 1.4,
+        0x1b1f21,
+        false,
+      );
+    }
+  }
   ribbons(bake, group, frame, grain);
   tunnels(plan, group, colliders, frame, grain);
   understory(bake, group, brush, streets, breeze);

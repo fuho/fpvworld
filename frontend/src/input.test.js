@@ -298,6 +298,18 @@ describe('focus-loss clears stale keyboard state', () => {
     expect(out.throttle).toBeCloseTo(0.5, 2);
     expect(getControllerMapping()?.activePresetId).toBe('builtin:radiomaster-pocket-aetr');
     expect(getControllerMapping()?.getCameraAngle()).toBe(30);
+    // Pressing W still lets keyboard ramp throttle while radio sits idle, and moving radio throttle takes back over
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    readInput();
+    win.fire('keydown', { code: 'KeyW' });
+    now.mockReturnValue(1100);
+    const kbTakeover = readInput();
+    expect(kbTakeover.throttle).toBeCloseTo(0.12, 2);
+    win.fire('keyup', { code: 'KeyW' });
+    // Now move radio throttle axis -> radio immediately reclaims throttle
+    pocket.axes[2] = 0.6; // mapped throttle = 0.8
+    now.mockReturnValue(1300);
+    expect(readInput().throttle).toBeCloseTo(0.8, 2);
     // Clean up gamepad state so subsequent tests start cleanly
     Object.defineProperty(globalThis, 'navigator', {
       value: { getGamepads: () => [] },

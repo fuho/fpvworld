@@ -46,6 +46,7 @@ export const SETTINGS_SCHEMA = [
   { id: 'a11yPalette',   kind: 'exact', key: LS_KEY_PALETTE, label: 'Colorblind palette', owner: 'a11y.js', safe: true },
   // --- FPV camera -------------------------------------------------------------
   { id: 'fpvFilter', kind: 'exact', key: 'fpv_filter_mode', label: 'FPV camera filter mode', owner: 'fpv-filter.js', safe: true },
+  { id: 'smoothCameraTransitions', kind: 'exact', key: 'fpvsim.smoothCameraTransitions', label: 'Smooth camera transitions', owner: 'camera-transition.js', safe: true },
   // --- Keyboard --------------------------------------------------------------
   { id: 'keybindings', kind: 'exact', key: 'fpvsim.keybindings', label: 'Custom key bindings', owner: 'keymap-view.js', safe: true },
   // --- Controller -------------------------------------------------------------
@@ -74,6 +75,7 @@ export const SETTINGS_SCHEMA = [
   // --- Gameplay --------------------------------------------------------------
   { id: 'crashesEnabled', kind: 'exact', key: 'fpvsim.crashesEnabled', label: 'Crashes enabled (off = no-crash mode)', owner: 'crash-mode.js', safe: true },
   { id: 'gateCollisionMode', kind: 'exact', key: LS_KEY_GATE_COLLISION, label: 'Gate frame collision mode (Auto/Virtual/Physical)', owner: 'gate-collision-mode.js', safe: true },
+  { id: 'truckArcade', kind: 'exact', key: 'fpvsim.truckArcade', label: 'Truck physics realism ↔ arcade slider', owner: 'truck-controller.js', safe: true },
 ];
 
 // Marker embedded in exported files so import can sanity-check what it's eating.

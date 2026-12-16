@@ -29,15 +29,35 @@ export function street(bake) {
         }
     }
   if (choice) return choice;
+  const { cols, spacing, width, depth } = bake.grid ?? {
+    cols: 257,
+    spacing: 4,
+    width: 1024,
+    depth: 1024,
+  };
   let best = -Infinity;
   for (let i = 0; i < bake.ground.length; i++) {
     const s = bake.layers[i * 8 + 4];
     if (s > best) {
       best = s;
-      choice = { x: (i % 257) * 4 - 512, y: 512 - Math.floor(i / 257) * 4, yaw_rad: 0 };
+      choice = {
+        x: (i % cols) * spacing - width / 2,
+        y: depth / 2 - Math.floor(i / cols) * spacing,
+        yaw_rad: 0,
+      };
     }
   }
   return choice;
+}
+
+// An orthographic projection keeps a metre the same size at every elevation.
+export function fitMap(camera, { width, depth }, aspect) {
+  const half = Math.max(width / aspect, depth) * 0.63;
+  camera.left = -half * aspect;
+  camera.right = half * aspect;
+  camera.top = half;
+  camera.bottom = -half;
+  camera.updateProjectionMatrix();
 }
 
 export function frameView(camera, controls, name, bake, spawn) {
@@ -47,7 +67,15 @@ export function frameView(camera, controls, name, bake, spawn) {
     controls.target.set(a, t, -b);
     controls.update();
   };
-  if (name === 'Aerial' || !bake) return pose(260, 494, -655, 0, 20, 20);
+  if (name === 'Aerial' || !bake) {
+    const scale = Math.max(bake?.grid?.width ?? 1024, bake?.grid?.depth ?? 1024) / 1024;
+    return pose(260 * scale, 494 * scale, -655 * scale, 0, 20, 20);
+  }
+  if (name === 'Map') {
+    camera.zoom = 1;
+    camera.updateProjectionMatrix();
+    return pose(0, 2000, -0.01, 0, 0, 0);
+  }
   if (name === 'Tunnel') {
     const t = bake.plan.tunnels[0],
       a = approach(t, 15),

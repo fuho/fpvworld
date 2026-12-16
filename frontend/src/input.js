@@ -31,6 +31,7 @@ export function flightDialogOpen() {
 export function resetKeyboardFlight() {
   clearKeyboardState();
   keyboardThrottle = 0;
+  keyboardThrottleActive = false;
   keyboardLaunchTarget = null;
   lastReadMs = 0;
 }
@@ -113,6 +114,8 @@ let controllerMapping = null;
 let gamepadIndex = -1;
 let onRadioChange;
 let keyboardThrottle = 0;
+let keyboardThrottleActive = false;
+let prevGamepadThrottle = null;
 let keyboardLaunchTarget = null;
 // For a held mid-air start only. End the first W press at launch power.
 // Further presses have the usual full range. The radio is always untouched.
@@ -189,6 +192,7 @@ function bindGamepad(gp) {
 
 function releaseGamepad() {
   resetKeyboardFlight();
+  prevGamepadThrottle = null;
   onRadioChange?.(controllerMapping, false);
   controllerMapping = null;
   gamepadIndex = -1;
@@ -315,6 +319,15 @@ export function readInput() {
     input.roll = mapped.roll;
     input.aux1 = mapped.aux1;
     input.aux2 = mapped.aux2;
+    if (controllerMapping.hasAxisRole('throttle')) {
+      if (prevGamepadThrottle !== null && Math.abs(mapped.throttle - prevGamepadThrottle) > 0.025) {
+        keyboardThrottleActive = false;
+        keyboardThrottle = 0;
+      }
+      prevGamepadThrottle = mapped.throttle;
+    }
+  } else {
+    prevGamepadThrottle = null;
   }
 
   // Unmapped aux channels fall back to the keyboard-controlled values.
@@ -334,6 +347,7 @@ export function readInput() {
   const step = rampDt * (keyboardState.ShiftLeft || keyboardState.ShiftRight
     ? 0.08 : gentle ? 0.42 : KEYBOARD_THROTTLE_RAMP);
   if (keyboardState['KeyW']) {
+    keyboardThrottleActive = true;
     keyboardThrottle = Math.min(1, keyboardThrottle + step);
     if (keyboardLaunchTarget !== null && keyboardThrottle >= keyboardLaunchTarget) {
       keyboardThrottle = keyboardLaunchTarget;
@@ -342,10 +356,15 @@ export function readInput() {
     }
   }
   if (keyboardState['KeyS']) {
+    keyboardThrottleActive = true;
     keyboardThrottle = Math.max(0, keyboardThrottle - step);
   }
-  // A stale keyboard value must never keep a radio's throttle raised.
-  if (!gamepad || !controllerMapping?.hasAxisRole('throttle')) input.throttle = keyboardThrottle;
+  // A stale keyboard value must never keep a radio's throttle raised, but an
+  // explicit W/S press still lets a pilot fly throttle on keyboard even if a
+  // controller is sitting idle on the desk (moving the radio stick takes back over).
+  if (!gamepad || !controllerMapping?.hasAxisRole('throttle') || keyboardThrottleActive) {
+    input.throttle = keyboardThrottle;
+  }
   const stick = gentle ? 0.38 : 1;
   if (keyboardState['KeyA']) input.yaw = -stick;
   if (keyboardState['KeyD']) input.yaw = stick;

@@ -1,5 +1,4 @@
 import * as T from 'three';
-import { N } from './recipe.js';
 
 // A small camera-relative grid of crossed cards. Grid snapping and hashing
 // keep each patch rooted in world space without a CPU rebuild on movement.
@@ -46,14 +45,15 @@ function meadow() {
   return atlas;
 }
 export function understory(bake, group, brush, streets, wind) {
-  const data = new Float32Array(N * N * 4);
+  const { width, depth, cols, rows, spacing } = bake.grid;
+  const data = new Float32Array(cols * rows * 4);
   for (let i = 0; i < bake.ground.length; i++) {
     data[i * 4] = bake.ground[i];
     data[i * 4 + 1] = bake.water[i] - bake.ground[i];
     data[i * 4 + 2] = bake.layers[i * 8 + 1];
     data[i * 4 + 3] = bake.layers[i * 8 + 7];
   }
-  const field = new T.DataTexture(data, N, N, T.RGBAFormat, T.FloatType);
+  const field = new T.DataTexture(data, cols, rows, T.RGBAFormat, T.FloatType);
   field.needsUpdate = true;
   const geo = new T.InstancedBufferGeometry();
   geo.setAttribute(
@@ -78,27 +78,29 @@ export function understory(bake, group, brush, streets, wind) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       field: { value: field },
+      extent: { value: new T.Vector2(width, depth) },
+      spacing: { value: spacing },
       paths: { value: streets },
       brush: { value: brush },
       wind,
     });
     shader.vertexShader =
-      'uniform sampler2D field,paths,brush;uniform vec3 wind;\n' +
+      'uniform vec2 extent;uniform float spacing;uniform sampler2D field,paths,brush;uniform vec3 wind;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
     vec2 grid=floor(cameraPosition.xz)+vec2(gl_InstanceID%64,gl_InstanceID/64)-32.;
     vec2 jitter=fract(sin(mod(grid,257.)*vec2(13.13,71.73)+grid.yx*.97)*1563.7);
-    vec2 p=clamp(grid+jitter,vec2(-511.9),vec2(511.9));
-    vec2 tc=vec2(p.x,-p.y)/1024.+.5;
-    vec2 st=(p+512.)*.25;
+    vec2 p=clamp(grid+jitter,-extent*.5+.1,extent*.5-.1);
+    vec2 tc=vec2(p.x,-p.y)/extent+.5;
+    vec2 st=(p+extent*.5)/spacing;
     ivec2 ij=ivec2(floor(st));
     vec2 f=fract(st);
     vec4 a=texelFetch(field,ij,0),b=texelFetch(field,ij+ivec2(1,0),0),c=texelFetch(field,ij+ivec2(0,1),0),d=texelFetch(field,ij+ivec2(1),0);
     vec4 soil=f.x+f.y<=1.?a*(1.-f.x-f.y)+b*f.x+c*f.y:d*(f.x+f.y-1.)+b*(1.-f.y)+c*(1.-f.x);
     vec4 edit=texture2D(brush,tc);
     float cover=1.-smoothstep(19.,31.,distance(cameraPosition,vec3(p.x,soil.x,p.y)));
-    if(max(abs(p.x),abs(p.y))>511.8||soil.y>-.025||soil.z<.24||jitter.x>soil.z||texture2D(paths,tc).a>.09||(edit.a>.45&&edit.g<edit.r*1.04))cover=0.;
+    if(any(greaterThan(abs(p),extent*.5-.2))||soil.y>-.025||soil.z<.24||jitter.x>soil.z||texture2D(paths,tc).a>.09||edit.a>.45)cover=0.;
     float kind=soil.w>3.5?3.:jitter.y<.11?1.:jitter.y>.82?2.:0.;
     vMapUv.x=(kind+uv.x)*.25;
     float height=(.22+.33*jitter.y)*(kind==3.?2.2:1.);

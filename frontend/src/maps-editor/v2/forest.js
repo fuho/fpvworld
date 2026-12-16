@@ -37,7 +37,7 @@ function leafTexture() {
   leaves.colorSpace = T.SRGBColorSpace;
   return leaves;
 }
-export function foliageMaterial(wind, far) {
+export function foliageMaterial(wind, far, detail = 335) {
   const mat = new T.MeshLambertMaterial({
     side: T.DoubleSide,
     map: leafTexture(),
@@ -47,14 +47,15 @@ export function foliageMaterial(wind, far) {
   mat.customProgramCacheKey = () => 'canopy' + far;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.breeze = wind;
+    shader.uniforms.detail = { value: detail };
     shader.vertexShader =
-      'uniform vec3 breeze; varying float blend;\n' +
+      'uniform float detail;uniform vec3 breeze; varying float blend;\n' +
       shader.vertexShader
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
     vec3 anchor=instanceMatrix[3].xyz;
-    blend=smoothstep(185.,220.,distance(cameraPosition,anchor));
+    blend=smoothstep(detail*.55,detail*.66,distance(cameraPosition,anchor));
     transformed.xz+=breeze.xy*position.y*position.y*.024*sin(breeze.z+dot(anchor.xz,vec2(.17,.14))+position.x*4.);
     if(${far ? 'blend<=0.' : 'blend>=1.'})transformed=vec3(0.);
   `,

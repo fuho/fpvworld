@@ -178,6 +178,7 @@ export async function startTestFly(doc, scene, container, onStop, renderer, fpv 
   let spawnOk = false;
   try {
     _sim.set_terrain_from_json(JSON.stringify(toTerrainSpec(gradedMap(doc))));
+    if (fpv?.surfaceZones?.length) _sim.set_surface_zones(fpv.surfaceZones);
     const shapes = [...(fpv?.colliders ?? [])];
     scene.traverse(o => {
       if (!o.userData.localColliders?.length) return;

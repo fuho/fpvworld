@@ -1,5 +1,12 @@
 // First flight and pause menu. Preview selections are local until launch, so
 // opening the menu in mid-air and resuming cannot reset a quad or a lap.
+//
+// Features:
+// - Full Controller Tree Navigation via self-centering Pitch (↑/↓) & Roll (←/→)
+//   sticks with Schmitt hysteresis + Long-Hold Right (Confirm/Launch) & Long-Hold
+//   Left (Back/Close) with live visual hold-progress bars (stick-nav.js).
+// - Fixed-position drone prev/next arrows + 1-click visual Drone Roster strip.
+// - Integrated Pickup Truck switcher + Realism ↔ Arcade physics slider.
 import {
   setFlightDialog, getDetectedGamepadName, getActiveGamepad, getControllerMapping,
   getInputDevices, selectInputDevice,
@@ -15,6 +22,9 @@ import { getUiMode, setUiMode, UI_MODES } from './ui-mode.js';
 import { mountControllerDiagram } from './controller-diagram.js';
 import { copyDiagnosticsReport } from './release-ops.js';
 import { getRuntime } from './app-runtime.js';
+import { loadSmoothCameraPref, saveSmoothCameraPref } from './camera-transition.js';
+import { TRUCK_FLEET, loadTruckArcadePref, saveTruckArcadePref } from './truck-controller.js';
+import { StickNavController, readMenuStickAxes } from './stick-nav.js';
 
 export const VENUES = [
   { id: 'island', name: 'Island', line: 'Coast & village' },
@@ -22,61 +32,77 @@ export const VENUES = [
   { id: 'canyon', name: 'Canyon', line: 'Ravine & overpass' },
   { id: 'alder', name: 'Alder Valley', line: 'River & farmland' },
 ];
-
-const symbols = {
-  learn: '<path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/>',
-  free: '<path d="m3 13 18-10-9 18-2-8zM10 13l5-5"/>',
-  race: '<path d="M5 22V4m0 1q4-3 8-1t8 0v10q-4 2-8 0t-8 1"/><path stroke="none" fill="currentColor" d="M5 5q2-1.6 5-1.6v5Q7 8.5 5 10zm5 3.4q2 0 5 1v5q-3-1-5-1zm5-4q3 1 6 0v5q-3 1-6 0z"/>',
-  freestyle: '<path d="M12 12C8 6 7 6 5 6c-5 0-5 12 0 12 6 0 8-12 14-12 5 0 5 12 0 12-2 0-3-.5-5-3"/>',
-  keyboard: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>',
-  radio: '<rect x="2" y="6" width="20" height="14" rx="4"/><path d="M8 6 6 2m10 4 2-4"/><circle cx="7" cy="13" r="2.5"/><circle cx="17" cy="13" r="2.5"/>',
-  campaign: '<path d="M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v2q0 5 5 5m9-7h4v2q0 5-5 5m-4 2v6m-4 1h8"/>',
-  next: '<path d="m9 6 6 6-6 6"/>',
-  back: '<path d="m15 6-6 6 6 6"/>',
-  arrow: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
-  resume: '<path d="M8 5v14l11-7z"/>',
-  check: '<path d="m5 12 4 4 10-10"/>',
+const MODES = new Set(['learn', 'free', 'race', 'freestyle', 'line', 'campaign']);
+const ICONS = {
+  learn: '<path d="M2 12h20M12 5v14M7 9l5-4 5 4"/>',
+  free: '<path d="M12 3l3 8 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z"/>',
+  race: '<path d="M5 3v18M5 4h11l-2 4 2 4H5"/>',
+  freestyle: '<path d="M12 21c5-3 7-7 7-11a7 7 0 1 0-14 0c0 4 2 8 7 11z"/><circle cx="12" cy="10" r="2.2"/>',
+  campaign: '<path d="M6 4h12v5a6 6 0 0 1-12 0zM6 6H3v2a3 3 0 0 0 3 3M18 6h3v2a3 3 0 0 1-3 3M12 15v5M8 20h8"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  next: '<path d="M9 6l6 6-6 6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  radio: '<rect x="3" y="7" width="18" height="12" rx="3"/><circle cx="8.5" cy="13" r="2"/><circle cx="15.5" cy="13" r="2"/><path d="M12 7V3"/>',
+  keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h4M16 10h2M7 14h10"/>',
+  resume: '<path d="M8 5l11 7-11 7z"/>',
 };
-const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${symbols[name]}</svg>`;
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
 const modes = [
-  ['learn', 'Learn to fly', 'Take off and hold a steady hover'],
-  ['free', 'Free flight', 'Explore without a timer'],
-  ['race', 'Race', 'Choose a course and beat your best'],
-  ['freestyle', 'Freestyle', 'Link tricks in a two-minute run'],
+  ['learn', 'Hover lesson', 'Angle mode · Guided takeoff'],
+  ['free', 'Free fly', 'Open airspace · No clock'],
+  ['race', 'Race', 'Timed gates · Medals'],
+  ['freestyle', 'Trickline', 'Scored freestyle run'],
 ];
 
-export function flightUrl(scene, mode, craft) {
-  const params = new URLSearchParams({ scene, flight: mode, craft });
-  return '?' + params;
+function arcadeLabel(val) {
+  const pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
+  if (pct <= 10) return `${pct}% · Max Realism`;
+  if (pct <= 35) return `${pct}% · Sim-Weighted`;
+  if (pct <= 65) return `${pct}% · Balanced`;
+  if (pct <= 88) return `${pct}% · Forgiving`;
+  return `${pct}% · Full Arcade`;
+}
+
+export function flightUrl(venue, mode, name) {
+  const params = new URLSearchParams({ scene: venue, flight: mode, craft: name });
+  return `?${params}`;
 }
 
 export function readLaunch(params) {
-  const flight = params.get('flight');
-  if (![...modes.map(([id]) => id), 'line', 'campaign'].includes(flight)) return null;
-  return { mode: flight, name: params.get('craft') };
+  const mode = params.get('flight');
+  if (!MODES.has(mode)) return null;
+  return { mode, name: params.get('craft') };
 }
 
 let host = null;
 let menu = null;
-export function configureFlightMenu(callbacks) { host = callbacks; }
-export function isFlightMenuOpen() { return menu !== null; }
+
+export function configureFlightMenu(next) { host = next; }
+
+export function isFlightMenuOpen() { return !!menu; }
+
 export function closeFlightMenu() {
-  // A hot module reload can leave a mounted, unowned first-flight layer.
   const root = menu?.root || globalThis.document?.getElementById('landing-card-overlay');
+  if (menu) {
+    clearInterval(menu.updateId);
+    clearInterval(menu.meterId);
+    if (menu.stickRaf) cancelAnimationFrame(menu.stickRaf);
+    menu.diagram?.dispose?.();
+    menu.viewer?.dispose();
+    menu = null;
+  }
   if (!root) return;
-  const { viewer, updateId, meterId, diagram } = menu || {};
-  menu = null;
   setFlightDialog(root, false);
-  clearInterval(updateId);
-  clearInterval(meterId);
-  diagram?.dispose();
-  viewer?.dispose();
-  root.parentNode?.removeChild(root);
-  document.body.classList.remove('flight-menu-open');
+  document.body?.classList?.remove('flight-menu-open');
+  if (typeof root.remove === 'function') root.remove();
+  else root.parentNode?.removeChild?.(root);
   markTutorialSeen();
 }
 
-export function openFlightMenu(first = false) {
+export function openFlightMenu(opts = false) {
+  const first = typeof opts === 'boolean' ? opts : Boolean(opts?.first);
   if (menu || !host) return;
   const { venue, drones, activeId, session } = host.snapshot();
   let selected = venue;
@@ -84,12 +110,17 @@ export function openFlightMenu(first = false) {
   const stages = campaignProgress(loadProfile());
   const earned = new Set(stages.filter(s => s.droneUnlocked).map(s => s.droneReward));
   const completed = stages.filter(s => s.status === 'completed').length;
+  const truckCtrl = getRuntime('fpvTruckCtrl');
+  let selectedTruckId = truckCtrl?.presetId || TRUCK_FLEET[0].id;
+  let arcadeVal = truckCtrl?.getArcadeFactor?.() ?? loadTruckArcadePref();
+
   const root = document.createElement('div');
   root.id = 'landing-card-overlay';
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
   root.setAttribute('aria-label', 'Flight menu');
   const choices = first ? modes : [modes[1], modes[0], ...modes.slice(2)];
+
   root.innerHTML = `
     <div class="fm-landscape" aria-hidden="true"></div>
     <div class="fm-frame">
@@ -103,13 +134,18 @@ export function openFlightMenu(first = false) {
             <button type="button" id="lc-mode-advanced" aria-pressed="${String(getUiMode() === UI_MODES.ADVANCED)}" title="Full menus, PID tuning, blackbox, and labs">Advanced</button>
           </div>
           <button type="button" id="lc-controls" aria-expanded="false" aria-controls="fm-controls-panel"></button>
+          <button type="button" id="lc-smooth-cam" aria-pressed="${String(loadSmoothCameraPref())}" title="Smoothly glide between cameras instead of snapping">Smooth cam: ${loadSmoothCameraPref() ? 'ON' : 'OFF'}</button>
           <button type="button" id="lc-bug-report" title="Copy offline diagnostics report">Bug report</button>
           ${first ? '' : `<button type="button" id="lc-resume">${icon('resume')} Resume <kbd>Esc</kbd></button>`}
         </div>
       </header>
+
       <div class="fm-main">
         <section id="fm-mode-panel" aria-label="Flight mode">
-          <div class="fm-section" id="fm-session"></div>
+          <div class="fm-section-row">
+            <div class="fm-section" id="fm-session"></div>
+            <div class="fm-tree-crumb" id="fm-tree-crumb">Menu</div>
+          </div>
           <div class="fm-options">
             ${choices.map(([id, title, caption]) => `
               <button type="button" id="lc-${id}" class="fm-option" data-mode="${id}">
@@ -124,7 +160,22 @@ export function openFlightMenu(first = false) {
               ${icon('campaign')} Azores Circuit <small>${completed} / ${stages.length} stages</small>${icon('next')}
             </button>
           </div>
+
+          <div class="fm-drive-card" aria-label="Pickup truck & physics realism">
+            <div class="fm-drive-head">
+              <span class="fm-section fm-section-tight">Pickup Truck &amp; Physics</span>
+              <button type="button" id="lc-drive-now" class="fm-drive-launch" title="Hop straight into the pickup truck (Tab)">Drive truck ${icon('arrow')}</button>
+            </div>
+            <div class="fm-truck-pills" role="group" aria-label="Select pickup truck">
+              ${TRUCK_FLEET.map(t => `<button type="button" class="fm-truck-pill" data-truck="${t.id}" aria-pressed="${String(t.id === selectedTruckId)}">${t.shortName}</button>`).join('')}
+            </div>
+            <label class="fm-arcade-row" for="fm-arcade-slider">
+              <span class="fm-arcade-ends"><strong>Realism</strong><output id="fm-arcade-out">${arcadeLabel(arcadeVal)}</output><strong>Arcade</strong></span>
+              <input type="range" id="fm-arcade-slider" min="0" max="100" step="5" value="${Math.round(arcadeVal * 100)}" aria-label="Truck physics realism to arcade" />
+            </label>
+          </div>
         </section>
+
         <section id="fm-controls-panel" aria-label="Flight controls" hidden>
           <button type="button" id="fm-back">${icon('back')} Flight modes</button>
           <label class="fm-input-label">Input <select id="fm-input-device"></select></label>
@@ -135,6 +186,7 @@ export function openFlightMenu(first = false) {
           <div id="fm-radio-hint"></div>
           <button type="button" id="fm-calibrate" hidden>Calibrate radio ${icon('arrow')}</button>
         </section>
+
         <section class="fm-craft" aria-label="Quad selection">
           <span id="fm-slot" aria-live="polite"></span>
           <canvas id="fm-preview" tabindex="0" role="img" aria-label="3D preview. Drag or use arrow keys to rotate."></canvas>
@@ -149,18 +201,42 @@ export function openFlightMenu(first = false) {
             </div>
             <button type="button" id="fm-next" aria-label="Next quad">${icon('next')}</button>
           </div>
+          <div id="fm-drone-roster" class="fm-drone-roster" role="listbox" aria-label="Quick drone selector"></div>
           <div id="fm-error" role="alert"></div>
         </section>
       </div>
+
       <section class="fm-sites" aria-label="Flying sites">
-        <div class="fm-section">Flying site</div>
+        <div class="fm-section-row">
+          <div class="fm-section">Flying site</div>
+          <a class="fm-studio" href="/maps/editor?v2" target="_blank" rel="noopener">World Studio V2 ↗</a>
+        </div>
         <div class="fm-site-list">
           ${VENUES.map(site => `<button type="button" class="fm-site" data-site="${site.id}" style="background-image:url('/venues/${site.id}.webp')">
             <strong>${site.name}</strong><small>${site.line}</small>${icon('check')}
           </button>`).join('')}
         </div>
       </section>
+
+      <footer class="fm-stick-bar" id="fm-stick-bar" aria-label="Controller menu navigation">
+        <div class="fm-stick-hints">
+          <span><b>Pitch ↑↓</b> Move</span>
+          <span><b>Roll →</b> Enter / Next</span>
+          <span><b>Roll ←</b> Back / Prev</span>
+        </div>
+        <div class="fm-hold-meters">
+          <div class="fm-hold-pill fm-hold-left" id="fm-hold-left">
+            <span class="fm-hold-fill" id="fm-hold-left-fill"></span>
+            <span class="fm-hold-label">Hold ← ${first ? 'Back' : 'Resume'}</span>
+          </div>
+          <div class="fm-hold-pill fm-hold-right" id="fm-hold-right">
+            <span class="fm-hold-fill" id="fm-hold-right-fill"></span>
+            <span class="fm-hold-label">Hold → Launch</span>
+          </div>
+        </div>
+      </footer>
     </div>`;
+
   const get = selector => root.querySelector(selector);
   document.body.appendChild(root);
   document.body.classList.add('flight-menu-open');
@@ -184,15 +260,29 @@ export function openFlightMenu(first = false) {
   }
   selectSite(venue);
 
+  // --- Fast Visual Drone Roster + Fixed-Width Prev/Next Selector ---
   const choose = get('#fm-choose');
+  const roster = get('#fm-drone-roster');
   const launchButtons = root.querySelectorAll('[data-mode]');
+  const rosterChips = [];
   for (const [i, { id, slot, config, key }] of drones.entries()) {
     const label = typeof id === 'number' ? 'Slot ' + slot : 'Library';
     choose.add(new Option(`${label} · ${config.name}${earned.has(key) ? ' ★ Circuit' : ''}`, String(i)));
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'fm-drone-chip';
+    chip.setAttribute('role', 'option');
+    chip.dataset.idx = String(i);
+    chip.innerHTML = `<span class="fm-chip-name">${config.name}</span><small>${classForDrone(config)} · ${config.battery.cell_count}S</small>`;
+    chip.addEventListener('click', () => selectCraftIndex(i));
+    roster.appendChild(chip);
+    rosterChips.push(chip);
   }
-  choose.onchange = () => pickCraft(choose.selectedIndex - index);
-  function pickCraft(delta) {
-    index = (index + delta + drones.length) % drones.length;
+  choose.onchange = () => selectCraftIndex(choose.selectedIndex);
+
+  function selectCraftIndex(nextIdx) {
+    index = ((nextIdx % drones.length) + drones.length) % drones.length;
     const { config, id, key, slot } = drones[index];
     choose.selectedIndex = index;
     error.textContent = '';
@@ -204,21 +294,62 @@ export function openFlightMenu(first = false) {
     const mass = Math.round(config.total_mass_g);
     get('#fm-craft-name').textContent = config.name;
     get('#fm-craft-data').textContent = `${classForDrone(config)}   ·   ${mass} g   ·   ${cells}S   ·   ${Math.round(config.battery.capacity_mah)} mAh`;
+    for (let i = 0; i < rosterChips.length; i++) {
+      const active = i === index;
+      rosterChips[i].setAttribute('aria-selected', String(active));
+      rosterChips[i].classList.toggle('active', active);
+      if (active) rosterChips[i].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
     menu.viewer?.show(config);
   }
+  function pickCraft(delta) { selectCraftIndex(index + delta); }
+
   get('#fm-prev').onclick = () => pickCraft(-1);
   get('#fm-next').onclick = () => pickCraft(1);
-  pickCraft(0);
+  selectCraftIndex(index);
+
   import('./quad-preview.js').then(({ mountPreview }) => {
     if (menu?.root !== root) return;
     menu.viewer = mountPreview(get('#fm-preview'));
     menu.viewer.show(drones[index].config);
   }).catch(err => {
-    // A constrained GPU can still use every mode and the text selector.
     console.warn('3D preview unavailable', err);
     get('#fm-preview').hidden = true;
   });
 
+  // --- Truck Picker & Realism <-> Arcade Slider ---
+  const arcadeSlider = get('#fm-arcade-slider');
+  const arcadeOut = get('#fm-arcade-out');
+  function applyArcade(nextVal) {
+    arcadeVal = Math.max(0, Math.min(1, nextVal));
+    if (arcadeSlider) arcadeSlider.value = String(Math.round(arcadeVal * 100));
+    if (arcadeOut) arcadeOut.textContent = arcadeLabel(arcadeVal);
+    const tc = getRuntime('fpvTruckCtrl');
+    if (tc?.setArcadeFactor) tc.setArcadeFactor(arcadeVal);
+    else saveTruckArcadePref(arcadeVal);
+  }
+  arcadeSlider?.addEventListener('input', () => applyArcade(Number(arcadeSlider.value) / 100));
+
+  function selectTruck(id) {
+    selectedTruckId = id;
+    for (const btn of root.querySelectorAll('.fm-truck-pill')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.truck === id));
+    }
+    const tc = getRuntime('fpvTruckCtrl');
+    if (tc?.selectPreset && tc.presetId !== id) tc.selectPreset(id);
+  }
+  for (const btn of root.querySelectorAll('.fm-truck-pill')) {
+    btn.addEventListener('click', () => selectTruck(btn.dataset.truck));
+  }
+  get('#lc-drive-now')?.addEventListener('click', () => {
+    const tc = getRuntime('fpvTruckCtrl');
+    if (tc?.selectPreset && tc.presetId !== selectedTruckId) tc.selectPreset(selectedTruckId);
+    dismiss();
+    host.resume();
+    getRuntime('fpvToggleTruck')?.(true);
+  });
+
+  // --- Controls & Preferences Header ---
   const controls = get('#fm-controls-panel');
   const toggle = get('#lc-controls');
   const modeGameBtn = get('#lc-mode-game');
@@ -229,6 +360,25 @@ export function openFlightMenu(first = false) {
   }
   modeGameBtn?.addEventListener('click', () => syncModeButtons(setUiMode(UI_MODES.GAME)));
   modeAdvBtn?.addEventListener('click', () => syncModeButtons(setUiMode(UI_MODES.ADVANCED)));
+
+  const smoothCamBtn = get('#lc-smooth-cam');
+  const syncSmoothCamBtn = (on) => {
+    if (!smoothCamBtn) return;
+    smoothCamBtn.setAttribute('aria-pressed', String(Boolean(on)));
+    smoothCamBtn.textContent = on ? 'Smooth cam: ON' : 'Smooth cam: OFF';
+  };
+  syncSmoothCamBtn(getRuntime('fpvRenderer')?.areCameraTransitionsEnabled?.() ?? loadSmoothCameraPref());
+  smoothCamBtn?.addEventListener('click', () => {
+    const renderer = getRuntime('fpvRenderer');
+    const next = renderer?.toggleCameraTransitions
+      ? renderer.toggleCameraTransitions()
+      : (() => {
+        const flipped = !loadSmoothCameraPref();
+        saveSmoothCameraPref(flipped);
+        return flipped;
+      })();
+    syncSmoothCamBtn(next);
+  });
 
   const bugBtn = get('#lc-bug-report');
   bugBtn?.addEventListener('click', async () => {
@@ -257,6 +407,7 @@ export function openFlightMenu(first = false) {
     }
     toggle.setAttribute('aria-expanded', String(open));
     (open ? get('#fm-back') : toggle).focus();
+    updateCrumb();
   }
   for (const [label, key] of [
     ['Arm / disarm', keyLabel('toggleArm')], ['Throttle', 'W / S'], ['Yaw', 'A / D'],
@@ -271,6 +422,7 @@ export function openFlightMenu(first = false) {
   }
   toggle.onclick = () => showControls(controls.hidden);
   get('#fm-back').onclick = () => showControls(false);
+
   const picker = get('#fm-input-device');
   const meters = get('#fm-radio-values');
   const meterRows = [...STICK_ROLES, 'arm'].map(role => {
@@ -347,11 +499,213 @@ export function openFlightMenu(first = false) {
     dismiss();
     host.resume();
   };
+
+  // --- Controller Tree Navigation (Pitch ↑↓ Move · Roll → Enter · Roll ← Back · Long Hold → Launch · Long Hold ← Close) ---
+  const crumbEl = get('#fm-tree-crumb');
+  const holdLeftEl = get('#fm-hold-left');
+  const holdRightEl = get('#fm-hold-right');
+  const holdLeftFill = get('#fm-hold-left-fill');
+  const holdRightFill = get('#fm-hold-right-fill');
+
+  // Ordered navigable tree sections:
+  // 0: Flight Modes | 1: Drone Roster | 2: Flying Sites | 3: Pickup Truck & Physics
+  const TREE_BRANCHES = [
+    {
+      name: 'Flight Modes',
+      items: () => Array.from(root.querySelectorAll('#fm-mode-panel [data-mode]')),
+      onActivate: (el) => el.click(),
+    },
+    {
+      name: 'Drone Hangar',
+      items: () => rosterChips,
+      onActivate: (el) => {
+        el.click();
+        treeBranch = 0; // Jump back to Flight Modes so Roll → launches!
+        treeIdx = 0;
+        syncTreeFocus();
+      },
+    },
+    {
+      name: 'Flying Site',
+      items: () => Array.from(root.querySelectorAll('.fm-site')),
+      onActivate: (el) => {
+        el.click();
+        treeBranch = 0;
+        treeIdx = 0;
+        syncTreeFocus();
+      },
+    },
+    {
+      name: 'Truck & Physics',
+      items: () => [
+        ...Array.from(root.querySelectorAll('.fm-truck-pill')),
+        arcadeSlider,
+        get('#lc-drive-now'),
+        smoothCamBtn,
+      ].filter(Boolean),
+      onActivate: (el) => {
+        if (el === arcadeSlider) applyArcade(arcadeVal + 0.05);
+        else el.click();
+      },
+      onStepLeft: (el) => {
+        if (el === arcadeSlider) {
+          applyArcade(arcadeVal - 0.05);
+          return true;
+        }
+        return false;
+      },
+    },
+  ];
+
+  let treeBranch = 0;
+  let treeIdx = 0;
+  let focusedEl = null;
+
+  function updateCrumb() {
+    if (!crumbEl) return;
+    if (!controls.hidden) {
+      crumbEl.textContent = 'Controls & Radio · Roll ← Back';
+      return;
+    }
+    const b = TREE_BRANCHES[treeBranch];
+    crumbEl.textContent = `${b.name} (${treeBranch + 1}/${TREE_BRANCHES.length}) · Roll ← Section`;
+  }
+
+  function syncTreeFocus() {
+    if (focusedEl) focusedEl.classList.remove('fm-stick-focus');
+    focusedEl = null;
+    if (!controls.hidden) {
+      updateCrumb();
+      return;
+    }
+    const b = TREE_BRANCHES[treeBranch];
+    const list = b.items();
+    if (!list.length) return;
+    treeIdx = ((treeIdx % list.length) + list.length) % list.length;
+    focusedEl = list[treeIdx];
+    focusedEl.classList.add('fm-stick-focus');
+    focusedEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // Live preview when scrubbing across Drone Hangar or Flying Sites!
+    if (treeBranch === 1 && focusedEl.dataset?.idx != null) {
+      selectCraftIndex(Number(focusedEl.dataset.idx));
+    } else if (treeBranch === 2 && focusedEl.dataset?.site) {
+      selectSite(focusedEl.dataset.site);
+    }
+    updateCrumb();
+  }
+  syncTreeFocus();
+
+  const stickNav = new StickNavController({
+    isSliderFocused: () => focusedEl === arcadeSlider,
+    onMove: (delta) => {
+      if (!controls.hidden) return;
+      const list = TREE_BRANCHES[treeBranch].items();
+      if (!list.length) return;
+      const next = treeIdx + delta;
+      if (next < 0) {
+        // Wrap smoothly into previous tree branch
+        treeBranch = (treeBranch - 1 + TREE_BRANCHES.length) % TREE_BRANCHES.length;
+        treeIdx = Math.max(0, TREE_BRANCHES[treeBranch].items().length - 1);
+      } else if (next >= list.length) {
+        // Wrap smoothly into next tree branch
+        treeBranch = (treeBranch + 1) % TREE_BRANCHES.length;
+        treeIdx = 0;
+      } else {
+        treeIdx = next;
+      }
+      syncTreeFocus();
+    },
+    onRight: () => {
+      if (!controls.hidden) return;
+      const b = TREE_BRANCHES[treeBranch];
+      if (focusedEl) b.onActivate(focusedEl);
+    },
+    onLeft: () => {
+      if (!controls.hidden) {
+        showControls(false);
+        return;
+      }
+      const b = TREE_BRANCHES[treeBranch];
+      if (focusedEl && b.onStepLeft?.(focusedEl)) return;
+      // Short Roll Left cycles cleanly between root sections (Modes -> Truck -> Sites -> Hangar)
+      treeBranch = (treeBranch + 1) % TREE_BRANCHES.length;
+      treeIdx = 0;
+      syncTreeFocus();
+    },
+    onLongRight: () => {
+      // Long Hold Right = Confirm / Launch immediately!
+      if (!controls.hidden) {
+        showControls(false);
+        return;
+      }
+      if (treeBranch === 3) {
+        get('#lc-drive-now')?.click();
+      } else {
+        const modeBtn = (focusedEl?.dataset?.mode ? focusedEl : get('#fm-mode-panel [data-mode]'));
+        if (modeBtn && !modeBtn.disabled) launch(modeBtn.dataset.mode);
+      }
+    },
+    onLongLeft: () => {
+      // Long Hold Left = Exit / Discard / Resume!
+      if (!controls.hidden) {
+        showControls(false);
+      } else if (!first) {
+        dismiss();
+        host.resume();
+      } else {
+        treeBranch = 0;
+        treeIdx = 0;
+        syncTreeFocus();
+      }
+    },
+    onHoldProgress: ({ dir, progress }) => {
+      if (holdLeftFill) holdLeftFill.style.transform = `scaleX(${dir === 'left' ? progress : 0})`;
+      if (holdRightFill) holdRightFill.style.transform = `scaleX(${dir === 'right' ? progress : 0})`;
+      holdLeftEl?.classList.toggle('active', dir === 'left' && progress > 0.02);
+      holdRightEl?.classList.toggle('active', dir === 'right' && progress > 0.02);
+    },
+  });
+
+  // Poll active controller at 60 fps while the menu is open
+  let lastStickMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  function pollMenuStick(nowMs) {
+    if (menu?.root !== root) return;
+    const dtMs = Math.max(4, Math.min(60, nowMs - lastStickMs));
+    lastStickMs = nowMs;
+    const gp = getActiveGamepad();
+    if (gp) {
+      const { pitch, roll } = readMenuStickAxes(gp, getControllerMapping());
+      stickNav.step(pitch, roll, dtMs);
+    }
+    menu.stickRaf = requestAnimationFrame(pollMenuStick);
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    menu.stickRaf = requestAnimationFrame(pollMenuStick);
+  }
+
   root.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    e.stopPropagation();
-    e.preventDefault();
-    if (!controls.hidden) showControls(false);
-    else dismiss();
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!controls.hidden) showControls(false);
+      else dismiss();
+      return;
+    }
+    // Mirror stick tree navigation onto keyboard arrows when not focused inside select/input
+    const tag = e.target?.tagName;
+    if (tag === 'SELECT' || tag === 'INPUT' || e.target?.id === 'fm-preview') return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      stickNav.cb.onMove(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      stickNav.cb.onMove(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      stickNav.cb.onRight();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      stickNav.cb.onLeft();
+    }
   });
 }

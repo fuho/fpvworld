@@ -15,6 +15,8 @@
 import * as THREE from 'three';
 import { registerWindow, openWindow, closeWindow } from './window-chrome.js';
 
+const _tmpCamWorldPos = new THREE.Vector3();
+
 // localStorage key for the persisted weather state (preset + custom sliders).
 const STORAGE_KEY = 'fpv_weather_v1';
 
@@ -432,11 +434,16 @@ export function updateWeather(dt) {
   if (state.rain <= 0.01 || !rainNear) return;
   rainTime += dt;
 
-  // Park the rain column on the active camera (XZ + a little below so the
-  // streaks fill the view); it falls in world Y inside the shader.
-  const cam = r.activeCamera;
+  // Park the rain column on the currently rendered camera's WORLD position
+  // (works identically for Truck Drive Cam, Driver FPV, and gimbal-parented Drone FPV!).
+  const cam = r._externalCamera || r.activeCamera;
   if (cam) {
-    rainNear.position.set(cam.position.x, cam.position.y - RAIN_COLUMN_HEIGHT * 0.4, cam.position.z);
+    if (typeof cam.getWorldPosition === 'function') {
+      cam.getWorldPosition(_tmpCamWorldPos);
+      rainNear.position.set(_tmpCamWorldPos.x, _tmpCamWorldPos.y - RAIN_COLUMN_HEIGHT * 0.4, _tmpCamWorldPos.z);
+    } else if (cam.position) {
+      rainNear.position.set(cam.position.x, cam.position.y - RAIN_COLUMN_HEIGHT * 0.4, cam.position.z);
+    }
     rainFar.position.copy(rainNear.position);
   }
 
@@ -470,6 +477,25 @@ export function setPreset(i) {
 /// wind-audio howl layer to scale the environmental wind cue.
 export function getWeatherWindSpeed() {
   return state.windSpeed;
+}
+
+/// Current live rain intensity in [0, 1] for cab roof patter & windshield drops.
+export function getWeatherRain() {
+  return state.rain;
+}
+
+/**
+ * Current steady prevailing wind vector in physics coordinates (`x` east, `y` north, m/s)
+ * plus speed & compass heading (degrees, direction wind blows toward).
+ */
+export function getWeatherWindVector() {
+  const rad = (state.windDir * Math.PI) / 180;
+  return {
+    x: Math.sin(rad) * state.windSpeed,
+    y: Math.cos(rad) * state.windSpeed,
+    speed: state.windSpeed,
+    dirDeg: state.windDir,
+  };
 }
 
 /// Human-readable name of the active weather preset (or 'Custom').

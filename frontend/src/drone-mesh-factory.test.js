@@ -271,4 +271,15 @@ describe('buildDroneMesh', () => {
     expect(g1.userData.motorVisuals).not.toBe(g2.userData.motorVisuals);
     expect(g1.userData.fpvCamera).not.toBe(g2.userData.fpvCamera);
   });
+
+  it('orients DetailedDroneChassis upright (+Z up) and forward (+Y nose) in physics frame', () => {
+    const group = buildDroneMesh(NAZGUL5_CONFIG, 1.0, 1280, 720);
+    const chassis = group.getObjectByName('DetailedDroneChassis');
+    expect(chassis).toBeTruthy();
+    chassis.updateMatrixWorld(true);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(chassis.quaternion);
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(chassis.quaternion);
+    expect(up.z).toBeCloseTo(1, 5);
+    expect(fwd.y).toBeCloseTo(1, 5);
+  });
 });

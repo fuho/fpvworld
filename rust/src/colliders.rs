@@ -259,6 +259,33 @@ impl ColliderSet {
         })
     }
 
+    /// Highest drivable top face of any box collider (e.g. bridge deck, concrete
+    /// slab, ramp platform) containing horizontal point `(x, y)` whose top Z
+    /// falls within `[min_z, max_z]`.
+    pub fn support_top_at(&self, x: f64, y: f64, min_z: f64, max_z: f64) -> Option<f64> {
+        let key = ((x / self.cell_m).floor() as i32, (y / self.cell_m).floor() as i32);
+        let ids = self.grid.get(&key)?;
+        let mut best: Option<f64> = None;
+        for &i in ids {
+            if let ColliderShape::Box { center, half, yaw } = &self.shapes[i as usize] {
+                let top_z = center[2] + half[2];
+                if top_z < min_z || top_z > max_z {
+                    continue;
+                }
+                let dx = x - center[0];
+                let dy = y - center[1];
+                let (s, c) = yaw.sin_cos();
+                // Inverse Z rotation by yaw: (c*dx + s*dy, -s*dx + c*dy)
+                let lx = c * dx + s * dy;
+                let ly = -s * dx + c * dy;
+                if lx.abs() <= half[0] && ly.abs() <= half[1] {
+                    best = Some(best.map_or(top_z, |prev| prev.max(top_z)));
+                }
+            }
+        }
+        best
+    }
+
     /// Deepest penetration of a skinned point into any nearby shape.
     pub fn point_hit(&self, p: DVec3, skin: f64) -> Option<PointHit> {
         let key = ((p.x / self.cell_m).floor() as i32, (p.y / self.cell_m).floor() as i32);

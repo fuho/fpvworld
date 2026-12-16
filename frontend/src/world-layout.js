@@ -1240,6 +1240,7 @@ export function buildWorldLayout(terrain = null, simRef = null) {
     colliders,
     inlandLakes,
     roadTerrain,
+    roadSamples,
     acceptGrass,
     // River geometry for physics registration (WASM add_river_segments) and
     // minimap display. riverSegments is an array of OBB descriptors matching

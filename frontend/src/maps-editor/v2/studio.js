@@ -1,10 +1,32 @@
+import {
+  worldPanel,
+  paintPanel,
+  settlementPanel,
+  flightPanel,
+  flightChecks,
+  waterAudit,
+} from './panels.js';
+import { library, escapeText } from './library.js';
+import { knob as control, impact, tools, siteKeys, readSlider, sliderValue } from './controls.js';
+import { spawnIssue, preflight, reference, repair, gateIssue } from './preflight.js';
+import {
+  stats,
+  district,
+  lockConflicts,
+  profile,
+  watershed,
+  catchmentMask,
+  REJECT_COLORS,
+  describe,
+  resize,
+} from './analysis.js';
 import { approach } from './tunnels.js';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { startTestFly } from '../test-fly.js';
+import { startTestFly, stopTestFly } from '../test-fly.js';
 import {
   defaults,
-  limits,
+  gridSpec,
   palette,
   masks,
   surface,
@@ -12,19 +34,23 @@ import {
   styles,
   siteDefaults,
   keyForBake,
+  contacts,
+  surfaceZones,
+  layoutKey,
   flightDoc,
   sample,
   readRecipe,
 } from './recipe.js';
 import { overlays, previewMesh } from './terrain.js';
 import { buildScene, fingerprint } from './runtime.js';
-import { gateAt, scenic, markers } from './course.js';
-import { frameView, street } from './views.js';
+import { gateAt, scenic, markers, directions, transitions, optimizeOrder } from './course.js';
+import { frameView, fitMap } from './views.js';
 import './studio.css';
 
 const $ = (id) => document.getElementById(id);
 const svg = (d) =>
   `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const views = ['Aerial', 'Map', 'Valley', 'Street', 'Grove'];
 const stages = ['Terrain', 'Water', 'Flora', 'Towns', 'Paint', 'Race'];
 const icons = [
   'M2 19L10 4l5 9 2-4 5 10H2M7 10l3 2 3-2',
@@ -36,28 +62,82 @@ const icons = [
 ];
 const options = (list, current) =>
   list.map((v) => `<option ${v === current ? 'selected' : ''}>${v}</option>`).join('');
+const labels = {
+  pad: 'Place pad',
+  'auto pad': 'Reset pad',
+  repair: 'Fix gate heights',
+  alternative: 'Use clear pad',
+  via: 'Add waypoint',
+  'clear via': 'Clear waypoints',
+  trace: 'Trace runoff',
+  section: 'Cross section',
+  suggest: 'Suggest sites',
+  physical: 'Traction',
+  'clear cover': 'Clear plants',
+  reverse: 'Reverse course',
+  regenerate: 'Rebuild gate',
+  focus: 'Focus',
+  lock: 'Lock center',
+  unlock: 'Unlock center',
+  parcels: 'Parcels',
+};
 const buttons = (list, current) =>
   list
     .map(
       (v) =>
-        `<button data-action="${v}" class="${current === v ? 'selected' : ''}">${palette[v] ? `<i class="swatch" style="background:${palette[v]}"></i>` : ''}${v}</button>`,
+        `<button data-action="${v}" class="${current === v ? 'selected' : ''}">${palette[v] ? `<i class="swatch" style="background:${palette[v]}"></i>` : ''}${labels[v] ?? v}</button>`,
     )
     .join('');
 document.title = 'World Studio · FPV';
 document.body.className = 'studio';
 document.body.innerHTML = `
-<nav><div class="brand">${svg('M1 18L9 4l8 14M6 18l6-10 3-4 8 14H1')} World Studio <small>V2</small></div>
-<a href="/maps/editor">Classic editor</a><div class="space"></div><button id="undo">↶ Undo</button><button id="redo">↷ Redo</button>
-<button id="open">Open</button><input id="file" type="file" accept=".json" hidden><button id="save">Save recipe</button><button id="fly" aria-label="Test Fly" disabled>▶ &nbsp; Test Fly</button></nav>
-<main><aside><div id="stages">${stages.map((s, i) => `<button>${svg(icons[i])}${s}</button>`).join('')}</div>
-<div id="inspector"></div><div id="metrics">Preparing world…</div></aside>
-<div id="scene"><div id="pins"></div>
-<div id="analysis" class="float">${svg('M2 8l10-5 10 5-10 5L2 8M2 12l10 5 10-5M2 16l10 5 10-5')}<select aria-label="Layer" id="layer">${options(overlays)}</select><div id="scale">Low<i></i>High</div></div>
-<div id="fps" class="float">— fps</div>
-<div id="view" class="float">${buttons(['Aerial', 'Valley', 'Street', 'Grove'], 'Aerial')}</div></div></main>
-<footer><span id="status" role="status">Starting worker…</span><div class="space"></div><span id="help"></span><span>1,024 × 1,024 m</span></footer>`;
+<nav>
+<div class="brand">${svg('M1 18L9 4l8 14M6 18l6-10 3-4 8 14H1')} World Studio <small>V2</small></div>
+<button id="project" title="World projects, pins and history" aria-haspopup="dialog"><span>Valley 42</span></button>
+<button id="new">New</button><button id="checkpoint" title="Save a checkpoint (Ctrl or ⌘ S)">Save</button>
+<span id="storage" role="status"></span>
+<div class="space"></div>
+<div class="history"><button id="undo" aria-label="↶ Undo" title="Undo (Ctrl or ⌘ Z)">↶ <span>Undo</span></button><button id="redo" aria-label="↷ Redo" title="Redo (Ctrl or ⌘ Shift Z)">↷ <span>Redo</span></button></div>
+<button id="files" popovertarget="file-menu" aria-label="File options">•••</button>
+<div id="file-menu"><button id="open">Import recipe</button><input id="file" type="file" accept=".json" hidden><button id="save">Export JSON</button><a href="/maps/editor">Classic editor</a></div>
+<button id="fly" aria-label="Test Fly" title="Fly here and press Esc to return" disabled>▶ &nbsp; Test Fly</button></nav>
+<main><aside>
+<div id="stages" role="group" aria-label="Editing stages">${stages.map((s, i) => `<button aria-label="${s}">${svg(icons[i])}${s}</button>`).join('')}</div>
+<div id="failure" hidden><span id="reason"></span><button id="retry-save">Retry save</button> <button id="fork">Fork</button></div>
+<div id="worker-error" hidden><span></span><button id="retry">Retry</button> <button id="revert">Revert</button></div>
+<button id="review" hidden></button><div id="scroll"><div id="inspector"></div><div id="metrics">Preparing world…</div></div>
+<div id="steps"><button id="back"></button><span></span><button id="next"></button></div></aside>
+<div id="scene"><div id="start-marker" hidden>Start</div><div id="pins"></div>
+<div id="analysis" class="float">${svg('M2 8l10-5 10 5-10 5L2 8M2 12l10 5 10-5M2 16l10 5 10-5')}<select aria-label="Layer" id="layer">${options(overlays)}</select><div id="scale"></div><button id="clear-layer" aria-label="Return to landscape" title="Return to landscape" hidden>×</button></div>
+<div id="compass" class="float">↑ N</div>
+<button id="compare" hidden></button><div id="fps" class="float">— fps</div>
+<div id="feedback"><div id="readout" class="float" role="status" hidden></div>
+<div id="tool" class="float" hidden><span></span><button id="done" title="Return to orbit (Esc)">Done</button></div></div>
+<button id="exit-flight">Return to editor</button>
+<div id="view" class="float">${buttons(views, 'Aerial')}</div></div></main>
+<dialog id="library"></dialog>
+<dialog id="guard"><form method="dialog"><h2>Keep your edits?</h2><p>Save a checkpoint in this world or use Branch to keep a separate copy. Discard removes the draft.</p><div class="row"><button value="save">Save</button><button value="branch">Branch</button><button value="discard">Discard</button><button value="cancel">Cancel</button></div></form></dialog>
+<footer><span id="status" role="status">Starting worker…</span><div class="space"></div><span id="help"></span><span id="extent"></span></footer>`;
+const narrow = matchMedia('(max-width: 1240px)');
+function showStorage() {
+  if (narrow.matches) document.querySelector('footer').prepend($('storage'));
+  else $('checkpoint').after($('storage'));
+}
+showStorage();
+narrow.addEventListener('change', showStorage);
+const compact = matchMedia('(max-width: 1030px)');
+function fileMenu() {
+  $('file-menu').toggleAttribute('popover', compact.matches);
+}
+fileMenu();
+compact.addEventListener('change', fileMenu);
+$('file-menu').addEventListener('click', () => {
+  if ($('file-menu').matches(':popover-open')) $('file-menu').hidePopover();
+});
 const scene = new T.Scene(),
-  camera = new T.PerspectiveCamera(54, 1, 0.15, 3000);
+  perspective = new T.PerspectiveCamera(54, 1, 0.15, 9000),
+  mapCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 9000);
+let camera = perspective;
 const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
@@ -65,10 +145,12 @@ renderer.shadowMap.autoUpdate = false;
 const canvas = renderer.domElement;
 $('scene').prepend(canvas);
 const controls = new OrbitControls(camera, canvas);
+controls.minZoom = 0.65;
+controls.maxZoom = 60;
 controls.minDistance = 2;
-controls.maxDistance = 1600;
+controls.maxDistance = 6000;
 controls.maxPolarAngle = Math.PI * 0.54;
-scene.background = new T.Color(0xc9dce1);
+scene.background = new T.Color(0x1e2d32);
 scene.fog = new T.FogExp2(0xc9dce1, 0.00059);
 const sun = new T.DirectionalLight(0xffebce, 2.4);
 sun.position.set(-380, 560, 245);
@@ -86,7 +168,7 @@ sun.shadow.normalBias = 0.25;
 sun.shadow.bias = -0.00015;
 scene.add(sun, new T.HemisphereLight(0xe4f2ff, 0xd3beac, 1.49));
 const sky = new T.Mesh(
-  new T.SphereGeometry(1950, 32, 16),
+  new T.SphereGeometry(7200, 32, 16),
   new T.ShaderMaterial({
     side: T.BackSide,
     depthWrite: false,
@@ -107,8 +189,9 @@ new ResizeObserver(() => {
     h = $('scene').clientHeight;
   if (!w || !h) return;
   renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  perspective.aspect = w / h;
+  perspective.updateProjectionMatrix();
+  if (bake) fitMap(mapCamera, bake.grid, perspective.aspect);
 }).observe($('scene'));
 
 let recipe = structuredClone(defaults),
@@ -130,7 +213,286 @@ const undo = [],
 const status = (message) => {
   $('status').textContent = message;
 };
-const worker = new Worker(new URL('./genesis.worker.js', import.meta.url), { type: 'module' });
+let worker,
+  report,
+  gesture,
+  delay,
+  requestedRecipe,
+  displayed,
+  failedRecipe,
+  lastGood,
+  comparison,
+  compareMode = false;
+let strength = 1,
+  falloff = 1,
+  subtract = false,
+  clearCover = false,
+  physical = false,
+  firstPoint,
+  diagnostic,
+  flowMesh,
+  rejectMesh,
+  showFlowArrows = false,
+  showRejects = false,
+  chosenVia = 0,
+  gridLines = 0,
+  editBudget = 0;
+const knob = (k, title, value = recipe[k]) => control(k, title, value);
+const projects = library({
+  current: () => recipe,
+  ready: (r) => !busy && !gesture && !!bake && JSON.stringify(r) === JSON.stringify(displayed),
+  capture: () => {
+    renderer.render(scene, camera);
+    const c = document.createElement('canvas');
+    c.width = 160;
+    c.height = 96;
+    c.getContext('2d').drawImage(canvas, 0, 0, 160, 96);
+    return c.toDataURL('image/jpeg', 0.72);
+  },
+  replace: (r, isNew) => {
+    cancelGesture();
+    recipe = r;
+    if (isNew) stage = 0;
+    if (bake) switchView('Aerial');
+    undo.length = redo.length = 0;
+    selected = chosenGate = chosenVia = 0;
+    showFlowArrows = showRejects = false;
+    rebuildFlowArrows();
+    rebuildRejects();
+    lastGood = null;
+    mode = 'orbit';
+    $('scroll').scrollTop = 0;
+    firstPoint = null;
+    drawLine([]);
+    terrainView?.setCatchment(null);
+    $('layer').selectedIndex = 0;
+    readout('');
+    comparison = null;
+    compareMode = false;
+    historyButtons();
+    inspector();
+    generate();
+  },
+  compare: (r) => {
+    comparison = { recipe: r, base: bake, issues: report?.issues.filter(Boolean).length ?? 0 };
+    toggleCompare();
+  },
+});
+function toggleCompare() {
+  compareMode = !compareMode;
+  if (!compareMode) readout('');
+  generate(compareMode ? comparison.recipe : recipe);
+}
+function available() {
+  const locked = busy || !!gesture || !bake || !!failedRecipe || compareMode || !!stroke;
+  if (stage === 3)
+    for (const el of $('inspector').querySelectorAll('input,select')) {
+      const key = el.dataset.key ?? el.dataset.exact;
+      if (siteKeys.includes(key) && el !== document.activeElement) el.disabled = locked;
+    }
+  if (stage === 5)
+    for (const el of $('inspector').querySelectorAll('input,select')) el.disabled = locked;
+  const flightWarning = report?.blocked || (report?.gates.length >= 2 && !report.canRace);
+  const raceTab = $('stages').lastElementChild;
+  raceTab.classList.toggle('alert', !!flightWarning && !busy);
+  raceTab.title = flightWarning ? 'Review flight issues in Race' : 'Set up flights and courses';
+  const review = $('review');
+  review.hidden = !flightWarning || stage === 5 || busy || compareMode;
+  if (!review.hidden) {
+    review.disabled = locked;
+    const count = report.issues.filter(Boolean).length;
+    review.textContent =
+      (report.blocked
+        ? 'Test flight blocked'
+        : count
+          ? count + ' gate conflict' + (count === 1 ? '' : 's')
+          : 'Race start blocked') + ' · Review in Race →';
+  }
+  $('fly').disabled = locked || !!report?.blocked;
+  $('fly').title = locked
+    ? 'Wait for a completed landscape or return to editing'
+    : report?.blocked
+      ? report.blocked + ' · Check the start pad in Race'
+      : 'Fly here and press Esc to return';
+  $('scene').classList.toggle('pending', busy || !!gesture);
+  $('stages').inert = $('steps').inert = compareMode;
+  $('tool').hidden = mode === 'orbit' || compareMode;
+  $('done').disabled = !!stroke;
+  $('done').title = camera === mapCamera ? 'Return to pan (Esc)' : 'Return to orbit (Esc)';
+  const gate = recipe.gates?.[chosenGate];
+  for (const el of $('inspector').querySelectorAll('[data-action]')) {
+    const a = el.dataset.action;
+    if (
+      ['shuffle', 'bore', 'orbit'].includes(a) ||
+      overlays.includes(a) ||
+      Object.hasOwn(palette, a) ||
+      masks.includes(a)
+    )
+      continue;
+    let reason = '';
+    if (locked) reason = 'Waiting for the current landscape';
+    else if (a === 'race' && !report.canRace) reason = 'Review the flight checks above';
+    else if (a === 'main' && report.blocked) reason = report.blocked;
+    else if (
+      stage === 5 &&
+      gate?.locked &&
+      ['move', 'delete', 'earlier', 'later', 'regenerate'].includes(a)
+    )
+      reason = 'Unlock this gate first';
+    else if (a === 'earlier' && (!chosenGate || recipe.gates?.[chosenGate - 1]?.locked))
+      reason = 'No unlocked gate before this one';
+    else if (
+      a === 'later' &&
+      (!recipe.gates?.[chosenGate + 1] || recipe.gates[chosenGate + 1].locked)
+    )
+      reason = 'No unlocked gate after this one';
+    else if (a === 'auto pad' && !recipe.spawn) reason = 'Already using the automatic start';
+    el.disabled = !!reason;
+    if (a !== 'pin') el.title = reason;
+  }
+  for (const el of $('inspector').querySelectorAll(
+    '[data-reset], [data-conflict], [data-via-action], [data-blocked]',
+  ))
+    el.disabled = locked;
+  if (stage === 5 && gate?.locked)
+    for (const el of $('inspector').querySelectorAll('.gate-fields input,[data-key=anchor]'))
+      el.disabled = true;
+  $('undo').disabled = !undo.length || !!gesture || compareMode;
+  $('redo').disabled = !redo.length || !!gesture || compareMode;
+  for (const node of $('inspector').querySelectorAll('[data-key=selected], [data-key=placement]'))
+    node.disabled = locked;
+  $('checkpoint').disabled = !!gesture || compareMode || !!stroke;
+  $('project').disabled = !!gesture || compareMode || !!stroke;
+  $('new').disabled =
+    $('open').disabled =
+    $('save').disabled =
+      !!gesture || compareMode || !!stroke;
+  $('inspector').inert = compareMode;
+  $('pins').hidden = compareMode;
+  $('compare').hidden = !comparison;
+  $('compare').textContent = compareMode ? 'Back to current' : 'Compare again';
+}
+function readout(text) {
+  $('readout').hidden = !text;
+  $('readout').textContent = text;
+}
+function saveEdit() {
+  projects.save();
+  if (!busy && !gesture && !failedRecipe && bake) {
+    lastGood = structuredClone(recipe);
+    displayed = lastGood;
+  }
+}
+function connect() {
+  worker = new Worker(new URL('./genesis.worker.js', import.meta.url), { type: 'module' });
+  worker.onerror = (e) => {
+    e.preventDefault();
+    fail(e.message);
+  };
+  worker.onmessage = (e) => {
+    try {
+      receive(e.data);
+    } catch (error) {
+      fail(error.message);
+    }
+  };
+}
+function cancelGesture() {
+  clearTimeout(delay);
+  if (stroke) {
+    stroke = null;
+    terrainView?.repaint(recipe.strokes);
+  }
+  if (!gesture) return;
+  gesture = null;
+  inspector();
+  generate(recipe);
+}
+function rebuildFlowArrows() {
+  dispose(flowMesh);
+  flowMesh = null;
+  if (!showFlowArrows || !bake) return;
+  const { cols, spacing, width, depth } = bake.grid;
+  const eligible = [];
+  for (let i = 0; i < bake.flow.length; i++) {
+    const j = bake.receivers[i];
+    if (bake.flow[i] >= 120 && j !== i) eligible.push(i);
+  }
+  const step = Math.max(1, Math.ceil(eligible.length / 2500));
+  const pts = [];
+  for (let k = 0; k < eligible.length; k += step) {
+    const i = eligible[k],
+      j = bake.receivers[i];
+    const ax = (i % cols) * spacing - width / 2,
+      ay = depth / 2 - Math.floor(i / cols) * spacing;
+    const bx = (j % cols) * spacing - width / 2,
+      by = depth / 2 - Math.floor(j / cols) * spacing;
+    const az = Math.max(bake.ground[i], bake.water[i]) + 0.65;
+    const bz = Math.max(bake.ground[j], bake.water[j]) + 0.65;
+    const ux = ax + (bx - ax) * 0.72,
+      uy = ay + (by - ay) * 0.72,
+      uz = az + (bz - az) * 0.72;
+    pts.push(new T.Vector3(ax, az, -ay), new T.Vector3(ux, uz, -uy));
+    const dx = bx - ax,
+      dy = by - ay,
+      len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * (spacing * 0.25),
+      ny = (dx / len) * (spacing * 0.25);
+    const tx = ax + dx * 0.5,
+      ty = ay + dy * 0.5,
+      tz = (az + uz) * 0.5;
+    pts.push(new T.Vector3(ux, uz, -uy), new T.Vector3(tx + nx, tz, -(ty + ny)));
+    pts.push(new T.Vector3(ux, uz, -uy), new T.Vector3(tx - nx, tz, -(ty - ny)));
+  }
+  if (!pts.length) return;
+  flowMesh = new T.LineSegments(
+    new T.BufferGeometry().setFromPoints(pts),
+    new T.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, depthTest: false }),
+  );
+  flowMesh.renderOrder = 9;
+  scene.add(flowMesh);
+}
+function rebuildRejects() {
+  dispose(rejectMesh);
+  rejectMesh = null;
+  const rejects = bake?.plan?.rejects;
+  if (!showRejects || !rejects?.length) return;
+  const count = Math.floor(rejects.length / 3);
+  const mesh = new T.InstancedMesh(
+    new T.CylinderGeometry(1.5, 1.5, 0.35, 8),
+    new T.MeshBasicMaterial({ color: 0xffffff }),
+    count,
+  );
+  const dummy = new T.Object3D();
+  for (let i = 0; i < count; i++) {
+    const x = rejects[i * 3],
+      y = rejects[i * 3 + 1],
+      code = rejects[i * 3 + 2] | 0;
+    dummy.position.set(x, sample(bake.ground, x, y) + 0.5, -y);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, new T.Color(REJECT_COLORS[code] ?? 0xffffff));
+  }
+  mesh.renderOrder = 9;
+  rejectMesh = mesh;
+  scene.add(rejectMesh);
+}
+function drawLine(points) {
+  dispose(diagnostic);
+  diagnostic = null;
+  if (!points.length) return;
+  const path = points.map(
+    ([x, y]) =>
+      new T.Vector3(x, Math.max(sample(bake.ground, x, y), sample(bake.water, x, y)) + 1, -y),
+  );
+  diagnostic = new T.Line(
+    new T.BufferGeometry().setFromPoints(path),
+    new T.LineBasicMaterial({ color: 0xffdd66, depthTest: false }),
+  );
+  diagnostic.renderOrder = 10;
+  scene.add(diagnostic);
+}
+
 function dispose(root) {
   if (!root) return;
   scene.remove(root);
@@ -149,6 +511,13 @@ function showLayer() {
   if (!terrainView) return;
   const active = $('layer').selectedIndex;
   terrainView.layer.value = active;
+  const legends = ['', '0–130 m', '0–1', '0–8,102 log', '0–1', '0–1', '0–1', '1–6+', '0–1'];
+  $('clear-layer').hidden = !active;
+  for (const b of $('inspector').querySelectorAll('[data-action]')) {
+    if (overlays.includes(b.dataset.action))
+      b.classList.toggle('selected', b.dataset.action === $('layer').value);
+  }
+  $('scale').innerHTML = '<i></i>' + legends[active];
   $('scale').style.display = active ? 'block' : 'none';
   objects.group.visible = !active && !preview;
   terrainView.lake.visible = !active && !preview;
@@ -156,6 +525,10 @@ function showLayer() {
   renderer.shadowMap.needsUpdate = true;
 }
 $('layer').onchange = showLayer;
+$('clear-layer').onclick = () => {
+  $('layer').selectedIndex = 0;
+  showLayer();
+};
 function historyButtons() {
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
@@ -167,21 +540,80 @@ function remember() {
   historyButtons();
 }
 let requested;
-function generate() {
+function generate(next = recipe) {
+  clearTimeout(delay);
+  if (!worker) connect();
+  document.body.dataset.input = String(1 + Number(document.body.dataset.input || 0));
+  const match = (other) => other && keyForBake(other) === keyForBake(next);
+  if (!failedRecipe && busy && match(requestedRecipe)) {
+    requestedRecipe = structuredClone(next);
+    available();
+    return;
+  }
+  failedRecipe = null;
+  $('worker-error').hidden = true;
+  if (bake && match(displayed)) {
+    if (busy) {
+      id++;
+      worker.postMessage({ id, cancel: true });
+    }
+    busy = false;
+    clearPreview();
+    showLayer();
+    delete document.body.dataset.pending;
+    terrainView.repaint(next.strokes);
+    displayed = structuredClone(next);
+    refreshGates(next);
+    if (!gesture && !compareMode) lastGood = displayed;
+    if (!gesture && !compareMode && stage === 5) inspector();
+    available();
+    status('Landscape ready · cached');
+    return;
+  }
   requested = performance.now();
   busy = true;
-  $('fly').disabled = true;
-  status('Generating landscape…');
-  worker.postMessage({ id: ++id, recipe });
+  requestedRecipe = structuredClone(next);
+  document.body.dataset.pending = String(++id);
+  available();
+  status('Generating landscape… · editing and launch paused');
+  if (bake && layoutKey(next) === layoutKey(displayed)) {
+    const result = { ...bake, id, ms: 0, fresh: false, plan: structuredClone(bake.plan) };
+    queueMicrotask(() => {
+      try {
+        receive(result);
+      } catch (e) {
+        fail(e.message);
+      }
+    });
+  } else worker.postMessage({ id, recipe: next });
 }
 function fail(message) {
   clearPreview();
   showLayer();
-  status(message);
-  console.error(message);
+  busy = false;
+  failedRecipe = requestedRecipe;
+  delete document.body.dataset.pending;
+  worker.terminate();
+  worker = null;
+  $('worker-error').hidden = false;
+  const keys = Object.keys(failedRecipe ?? {}).filter(
+    (k) => JSON.stringify(failedRecipe[k]) !== JSON.stringify(lastGood?.[k]),
+  );
+  $('worker-error').querySelector('span').textContent =
+    'Failed · ' + keys.join(', ') + ' · ' + message;
+  status('Generation failed · last landscape retained');
+  available();
 }
-worker.onerror = (e) => fail(e.message);
-worker.onmessage = ({ data }) => {
+$('retry').onclick = () => generate();
+$('revert').onclick = () => {
+  remember();
+  recipe = structuredClone(lastGood ?? defaults);
+  inspector();
+  generate();
+  saveEdit();
+};
+$('compare').onclick = toggleCompare;
+function receive(data) {
   if (data.id !== id) return;
   if (data.error) {
     fail(data.error);
@@ -194,26 +626,67 @@ worker.onmessage = ({ data }) => {
       terrainView.lake.visible = false;
       objects.group.visible = false;
     }
-    preview = previewMesh(data.preview);
+    preview = previewMesh(data.preview, requestedRecipe);
     scene.add(preview);
-    status(`Erosion · ${data.age} / ${recipe.age}`);
+    status(`Erosion · ${data.age} / ${requestedRecipe.age}`);
     return;
   }
+  const next = requestedRecipe;
+  const built = buildScene(data, next);
+  const inspection = preflight(data, built.objects.colliders, next);
+  if (strokeEstimate && strokeEstimate.id === id) {
+    let cut = 0,
+      fill = 0;
+    for (let i = 0; i < data.bed.length; i++) {
+      const delta = (data.bed[i] - strokeEstimate.bed[i]) * next.spacing ** 2;
+      fill += Math.max(0, delta);
+      cut += Math.max(0, -delta);
+    }
+    readout(
+      'Estimated change including channel adjustment · ' +
+        Math.round(cut) +
+        ' m³ cut · ' +
+        Math.round(fill) +
+        ' m³ fill',
+    );
+  }
   clearPreview();
+  drawLine([]);
+  if (strokeEstimate?.id !== id) readout('');
+  strokeEstimate = null;
   if (terrainView) {
     dispose(terrainView.land);
     dispose(terrainView.lake);
     dispose(objects.group);
     terrainView.dispose();
   }
-  if (recipe.suggest) {
-    recipe.sites = structuredClone(data.plan.sites);
-    delete recipe.suggest;
-  }
+  const previousID = currentSites()[selected]?.id;
+  const initial = !bake || bake.grid.width !== next.width || bake.grid.depth !== next.depth;
   bake = data;
-  ({ view: terrainView, objects } = buildScene(data, recipe));
-  refreshGates();
-  spawn = street(bake);
+  terrainView = built.view;
+  objects = built.objects;
+  terrainView.metreGrid.value = gridLines;
+  if (next.suggest && !gesture && !compareMode) {
+    recipe.sites = data.plan.sites.map((s) => ({
+      ...siteDefaults,
+      ...s,
+      ...recipe.sites.find((v) => v.id === s.id),
+    }));
+    recipe.placement = 'manual';
+    delete recipe.suggest;
+    Object.assign(next, recipe);
+    delete next.suggest;
+    projects.save();
+  }
+  if (previousID && stage === 3) {
+    const index = currentSites().findIndex((s) => s.id === previousID);
+    if (index >= 0) selected = index;
+  }
+  displayed = structuredClone(next);
+  if (!gesture && !compareMode) lastGood = displayed;
+  refreshGates(next, inspection);
+  spawn = report.spawn;
+  $('extent').textContent = next.width + ' × ' + next.depth + ' m · ' + next.spacing + ' m';
   scene.add(terrainView.land, terrainView.lake, objects.group);
   showLayer();
   // Submit a tiny warmup pass so the driver sees the close vegetation
@@ -230,7 +703,15 @@ worker.onmessage = ({ data }) => {
     renderer.shadowMap.needsUpdate = true;
   }
   const view = $('view').querySelector('.selected')?.dataset.action;
-  if (view) switchView(view === 'Tunnel' && !data.plan.tunnels.length ? 'Aerial' : view);
+  if (view === 'Map' && initial) switchView('Map');
+  else if ((initial && !comparison) || (view === 'Tunnel' && !data.plan.tunnels.length))
+    switchView('Aerial');
+  else if (view && view !== 'Aerial' && view !== 'Map' && !compareMode) switchView(view);
+  else
+    $('view').innerHTML = buttons(
+      [...views, ...(data.plan.tunnels.length ? ['Tunnel'] : [])],
+      view,
+    );
   const { houses, roads, tunnels } = data.plan;
   const bridges = roads.flatMap((r) => r.bridges).length;
   const ms = performance.now() - requested;
@@ -238,345 +719,1021 @@ worker.onmessage = ({ data }) => {
     `<b>${(data.trees.length / 6).toLocaleString('en-US')}</b> trees · <b>${houses.length}</b> ${houses.length === 1 ? 'house' : 'houses'}<br><b>${bridges}</b> ${bridges === 1 ? 'bridge' : 'bridges'} · <b>${tunnels.length}</b> tunnels<br>Worker <b>${data.ms.toFixed(0)} ms</b> · Bake <b>${ms.toFixed(0)} ms</b>`;
   status(data.fresh ? 'Landscape generated' : 'Settlements updated · terrain cached');
   busy = false;
-  $('fly').disabled = false;
-  if (stage === 3 || stage === 5) inspector();
+  const conflicts = lockConflicts(bake.plan, next.sites);
+  if (conflicts.length) readout(conflicts.join(' '));
+  delete document.body.dataset.pending;
+  if (!gesture && !compareMode && (stage === 3 || stage === 5)) inspector();
+  if (compareMode && comparison) {
+    const old = comparison.base;
+    let area = 0;
+    for (let i = 0; i < data.ground.length; i++) {
+      const x = (i % data.grid.cols) * next.spacing - next.width / 2,
+        y = next.depth / 2 - Math.floor(i / data.grid.cols) * next.spacing;
+      if (
+        Math.abs(x) > old.grid.width / 2 ||
+        Math.abs(y) > old.grid.depth / 2 ||
+        Math.abs(data.ground[i] - sample(old.ground, x, y)) > 0.1
+      )
+        area += next.spacing ** 2;
+    }
+    readout(
+      'Comparison · ' +
+        area +
+        ' m² changed > 0.1 m · houses Δ ' +
+        (houses.length - old.plan.houses.length) +
+        ' · conflicts Δ ' +
+        (report.issues.filter(Boolean).length - comparison.issues),
+    );
+  }
+  if ($('balance')) {
+    $('balance').textContent = waterBalance();
+    const audit = $('drainage');
+    if (audit) {
+      const open = audit.open;
+      audit.outerHTML = waterAudit(bake);
+      if ($('drainage')) $('drainage').open = open;
+    } else $('inspector').insertAdjacentHTML('beforeend', waterAudit(bake));
+  }
+  if ($('distribution')) $('distribution').textContent = stats(data);
+  rebuildFlowArrows();
+  rebuildRejects();
+  available();
   document.body.dataset.revision = id;
-};
+}
+function useCamera(next) {
+  camera = next;
+  controls.object = camera;
+  controls.enableRotate = camera === perspective;
+  $('view').querySelector('.selected')?.classList.remove('selected');
+  updateNavigation();
+}
 function switchView(name) {
   if (!bake && name !== 'Aerial') return;
+  useCamera(name === 'Map' ? mapCamera : perspective);
+  if (camera === mapCamera) fitMap(mapCamera, bake.grid, perspective.aspect);
   frameView(camera, controls, name, bake, spawn);
-  $('view').innerHTML = buttons(
-    ['Aerial', 'Valley', 'Street', 'Grove', ...(bake?.plan.tunnels.length ? ['Tunnel'] : [])],
-    name,
-  );
+  $('view').innerHTML = buttons([...views, ...(bake?.plan.tunnels.length ? ['Tunnel'] : [])], name);
 }
 $('view').onclick = (e) => {
   if (e.target.dataset.action) switchView(e.target.dataset.action);
 };
 switchView('Aerial');
-controls.addEventListener('start', () =>
-  $('view').querySelector('.selected')?.classList.remove('selected'),
-);
+controls.addEventListener('start', () => {
+  if (camera !== mapCamera) $('view').querySelector('.selected')?.classList.remove('selected');
+});
 function shiftHistory(from, to) {
-  if (!from.length || flying) return;
-  if (stage === 5) mode = 'orbit';
+  if (!from.length || flying || gesture || compareMode) return;
+  if (stage === 5 || stage === 3) mode = 'orbit';
+  if (stroke) {
+    cancelGesture();
+    return;
+  }
   const prior = recipe;
   to.push(recipe);
   recipe = from.pop();
   selected = 0;
   historyButtons();
   inspector();
-  if (!busy && terrainView && keyForBake(prior) === keyForBake(recipe)) {
+  if (!busy && !failedRecipe && terrainView && keyForBake(prior) === keyForBake(recipe)) {
     terrainView.repaint(recipe.strokes);
     refreshGates();
-    status('Paint history restored');
+    if (stage === 5) inspector();
+    status('Edit restored');
   } else generate();
+  saveEdit();
+  available();
 }
 $('undo').onclick = () => shiftHistory(undo, redo);
 $('redo').onclick = () => shiftHistory(redo, undo);
+function clearTool() {
+  cancelGesture();
+  firstPoint = null;
+  drawLine([]);
+  terrainView?.setCatchment(null);
+  readout('');
+  mode = 'orbit';
+}
+function finishTool() {
+  clearTool();
+  inspector();
+  if (!busy && !failedRecipe) status(camera === mapCamera ? 'Pan mode' : 'Orbit mode');
+}
+$('done').onclick = finishTool;
 window.addEventListener('keydown', (e) => {
-  if (flying || e.target.tagName === 'INPUT') return;
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+  if (flying || document.querySelector('dialog[open], :popover-open')) return;
+  if (e.key === 'Escape') {
+    if (compareMode) toggleCompare();
+    else finishTool();
+    return;
+  }
+  if (!(e.metaKey || e.ctrlKey)) return;
+  if (e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (e.target.matches('input')) e.target.blur();
+    $('checkpoint').click();
+    return;
+  }
+  if (e.target.matches('input:not([type=range])')) return;
+  if (e.key.toLowerCase() === 'z') {
     e.preventDefault();
     $(e.shiftKey ? 'redo' : 'undo').click();
   }
-  if (e.key === 'Escape') {
-    mode = 'orbit';
-    inspector();
-  }
 });
-$('save').onclick = () => {
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(recipe)], { type: 'application/json' }));
-  link.download = `world-${recipe.seed}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-};
-$('open').onclick = () => $('file').click();
-$('file').onchange = async (e) => {
-  try {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 4000000) throw Error('Recipe exceeds 4 MB');
-    const next = readRecipe(await file.text());
-    remember();
-    recipe = next;
-    selected = 0;
-    mode = 'orbit';
-    inspector();
-    generate();
-  } catch (err) {
-    status(err.message);
-  } finally {
-    e.target.value = '';
-  }
-};
-const currentSites = () => (recipe.sites.length ? recipe.sites : (bake?.plan.sites ?? []));
-function explicit() {
-  if (!recipe.sites.length) recipe.sites = structuredClone(currentSites());
-  return recipe.sites[selected];
+function currentSites(r = recipe) {
+  if (r.placement === 'wilderness') return [];
+  if (r.placement === 'manual') return r.sites;
+  return bake?.plan.sites ?? [];
 }
-function knob(key, title, value = recipe[key]) {
-  const [min, max, step] = key === 'brushSize' ? [3, 96, 1] : limits[key];
-  return `<label>${title}<output>${value}</output><input aria-label="${title}" type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+function explicit(r = recipe) {
+  if (r.placement !== 'manual') {
+    r.sites = currentSites(r).map((s) => ({
+      ...siteDefaults,
+      ...s,
+      units: s.units ?? 2,
+      prosperity: s.prosperity ?? 0.5,
+    }));
+    r.placement = 'manual';
+  }
+  return r.sites[selected];
 }
 function towns() {
   const sites = currentSites();
   selected = Math.min(selected, Math.max(0, sites.length - 1));
   const site = sites[selected];
-  $('pins').innerHTML = sites
+  const viaPins = (site?.via ?? [])
     .map(
-      (s, i) =>
-        `<button class="${i === selected ? 'selected' : ''}" data-index="${i}" aria-label="Select site ${i + 1}">${i + 1}</button>`,
+      (_, i) =>
+        `<button class="via-pin ${i === chosenVia ? 'selected' : ''}" data-via="${i}" aria-label="Via point ${i + 1}">V${i + 1}</button>`,
     )
     .join('');
-  return `<h2>Settlements</h2><p>Choose a pin or add a center on dry ground. Poor sites support fewer houses.</p>
- ${knob('growth', 'Growth timeline')}
- <div class="grid">${buttons(['orbit', 'add', 'move', 'suggest'], mode)}</div>
+  $('pins').innerHTML =
+    sites
+      .map(
+        (s, i) =>
+          `<button class="${i === selected ? 'selected' : ''}" data-index="${i}" aria-label="Select site ${i + 1}">${i + 1}</button>`,
+      )
+      .join('') + viaPins;
+  return `<h2>Settlements</h2>
+ <label>Placement<select data-key="placement">${options(['automatic', 'manual', 'wilderness'], recipe.placement)}</select></label>
+ <p>${recipe.placement === 'automatic' ? 'Editing a site switches to manual placement and keeps the current centers.' : sites.length ? 'Select a pin to edit its town. Suggest sites keeps locked centers.' : 'No settlements. Add a center on dry ground or suggest sites.'}</p>
+ <div class="grid">${buttons(['orbit', 'add', ...(site ? ['move'] : []), 'suggest'], mode)}</div>
  ${
    site
-     ? `<label>Center<select data-key="selected">${options(
-         sites.map((_, i) => 'Site ' + (i + 1)),
-         'Site ' + (selected + 1),
-       )}</select></label>
+     ? `<h3>Selected town</h3>
+ <div class="dimensions"><label>Center<select data-key="selected">${sites.map((s, i) => `<option ${i === selected ? 'selected' : ''}>${i + 1} · ${escapeText(s.name || s.kind)}</option>`).join('')}</select></label><button data-action="focus">Focus</button></div>
+ <label>Name<input type="text" data-key="name" maxlength="80" value="${escapeText(site.name ?? '')}"></label>
  <label>Archetype<select data-key="kind">${options(kinds, site.kind)}</select></label>
  ${knob('population', 'Target population', site.population)}${knob('speed', 'Growth rate', site.speed)}
+ <div class="grid">${buttons([site.locked ? 'unlock' : 'lock', 'remove'])}</div>
  <details id="site-advanced"><summary>Architecture & roads</summary>
  <label>Style<select data-key="style">${options(styles, site.style)}</select></label>
+ ${knob('units', 'Units / building', site.units ?? 2)}${knob('priority', 'Priority', site.priority)}${knob('prosperity', 'Prosperity', site.prosperity ?? 0.5)}
+ <div class="grid">${buttons([site.expansion ? 'compact' : 'expand', 'accept shortfall', 'via', 'clear via', 'no-roads', 'corridor'])}</div>
  ${knob('radius', 'Town radius · m', site.radius)}${knob('reuse', 'Road reuse', site.reuse)}</details>
- <div class="grid">${buttons([site.locked ? 'unlock' : 'lock', 'remove'])}</div>`
+ <details><summary>District locks & parcels</summary><div class="grid">${buttons([site.planLock ? 'release plan' : 'lock plan', site.buildingLock ? 'release buildings' : 'lock buildings', 'parcels'])}</div></details>`
      : ''
- }`;
+ }
+ <h3>All settlements</h3>
+ ${knob('growth', 'Growth timeline')}
+ <details><summary>Demand & suggestions</summary>${knob('count', 'Site count')}${knob('population_total', 'Total · 0 auto')}${knob('household', 'People / home')}${knob('vacancy', 'Vacancy ratio')}</details>
+ <details><summary>Land use & services</summary>${knob('agriculture', 'Fields · 0 off')}${knob('service_range', 'Service reach · m')}</details>
+ ${settlementPanel(recipe, bake, sites, site, showRejects, buttons)}`;
 }
 let gateMesh,
+  directionMesh,
   chosenGate = 0;
-function refreshGates() {
+function refreshGates(r = recipe, inspection) {
+  if (!bake) return;
+  terrainView.surfaceZones = surfaceZones(r.strokes);
+  report = inspection ?? preflight(bake, objects.colliders, r);
+  spawn = report.spawn;
   dispose(gateMesh);
-  gateMesh = markers(recipe.gates ?? []);
+  dispose(directionMesh);
+  directionMesh = directions(report.gates);
+  if (directionMesh) {
+    directionMesh.visible = stage === 5;
+    scene.add(directionMesh);
+  }
+  gateMesh = markers(report.gates, report.issues);
+  available();
   if (gateMesh) scene.add(gateMesh);
 }
 function racePanel() {
   const gates = recipe.gates ?? [];
   chosenGate = Math.min(chosenGate, Math.max(0, gates.length - 1));
-  const gate = gates[chosenGate];
+  const gate = gates.length && (report?.gates[chosenGate] ?? gates[chosenGate]);
   $('pins').innerHTML = gates
     .map(
       (_, i) =>
-        `<button class="gate-pin ${i === chosenGate ? 'selected' : ''}" data-index="${i}">${i + 1}</button>`,
+        `<button aria-label="Select gate ${i + 1}" class="gate-pin ${i === chosenGate ? 'selected' : ''} ${report?.issues[i] ? 'conflict' : ''}" data-index="${i}">${i + 1}</button>`,
     )
     .join('');
-  return `<h2>Race / Export</h2><p>Click the landscape to add gates in order. Select a pin to adjust its heading and elevation.</p>
- <button data-action="scenic">Auto-route scenic course</button>
- <div class="grid">${buttons(['orbit', 'add', ...(gate ? ['move', 'delete'] : [])], mode)}</div>
- ${
-   gate
-     ? `<label>Gate<select data-key="gate">${options(
-         gates.map((_, i) => 'Gate ' + (i + 1)),
-         'Gate ' + (chosenGate + 1),
-       )}</select></label>
- <label>Elevation · m<input type="number" step=".1" min="-500" max="1000" data-key="elevation" value="${gate.center[2].toFixed(1)}"></label>
- <label>Heading · °<input type="number" min="-360" max="360" step="1" data-key="heading" value="${Math.round((gate.yaw_rad * 180) / Math.PI)}"></label>
- <label>Radius · m<input type="number" min=".5" max="6" step=".1" data-key="size" value="${gate.radius_m.toFixed(1)}"></label>`
-     : ''
- }
- <p>Opens a new tab with the current recipe. Race timing requires at least two gates.</p>
- <div class="exports"><button data-action="main">Fly in Main Sim</button>
- <button class="primary" data-action="race" ${gates.length < 2 ? 'disabled' : ''}>Send to Race</button></div>`;
+  return `<h2>Flight & race</h2>${flightPanel(report, recipe, buttons, options, gate)}`;
+}
+function waterBalance() {
+  if (!bake) return 'Measuring…';
+  const [rain, kept, runoff, stored, deficit] = bake.balance.map(Math.round);
+  return (
+    'Rain ' +
+    rain +
+    ' · retained ' +
+    kept +
+    ' · runoff ' +
+    runoff +
+    ' (relative units). Inland storage ' +
+    stored +
+    ' m³ · ' +
+    deficit +
+    ' m³ below spill.'
+  );
+}
+function toolHint() {
+  const subject = stage === 5 ? 'gate ' + (chosenGate + 1) : 'site ' + (selected + 1);
+  const twoPoints = firstPoint ? 'Pick the end point' : 'Pick the first point';
+  $('tool').querySelector('span').textContent =
+    {
+      measure: 'Measure · ' + twoPoints,
+      section: 'Cross section · ' + twoPoints,
+      trace: 'Pick a point to trace its watershed',
+      inspect: 'Click the map to inspect the ground',
+      add:
+        stage === 5
+          ? 'Click to place gate ' + ((recipe.gates?.length ?? 0) + 1)
+          : 'Click dry land to add a site',
+      move: 'Click to move ' + subject,
+      insert: 'Click to insert after ' + subject,
+      via: 'Click to add a road waypoint',
+      'move via': 'Click to move waypoint ' + (chosenVia + 1),
+      pad: 'Click to place the start pad',
+      brush: `${subtract ? 'Subtract' : 'Brush'} · ${layer} · Drag to apply · ${radius} m`,
+    }[mode] ?? '';
 }
 function inspector() {
-  const advanced = $('site-advanced')?.open;
+  if (directionMesh) directionMesh.visible = stage === 5 && !flying;
+  const panel = $('inspector');
+  const sameStage = panel.dataset.stage === String(stage);
+  const scroll = sameStage ? $('scroll').scrollTop : 0;
+  const priorFocus = panel.contains(document.activeElement) ? document.activeElement : null;
+  const sectionKey = (d) => d.id || d.querySelector('summary').textContent;
+  const open = new Set([...panel.querySelectorAll('details[open]')].map(sectionKey));
   if (terrainView) terrainView.cursor.z = 0;
   $('pins').replaceChildren();
-  for (const [i, b] of [...$('stages').children].entries())
+  for (const [i, b] of [...$('stages').children].entries()) {
     b.classList.toggle('selected', stage === i);
+    b.setAttribute('aria-pressed', stage === i);
+  }
+  $('back').hidden = !stage;
+  $('back').textContent = '← ' + stages[stage - 1];
+  $('steps').querySelector('span').textContent = stage + 1 + ' / ' + stages.length;
+  $('next').textContent = stage === 5 ? 'Launch options ↑' : 'Next · ' + stages[stage + 1] + ' →';
   let body;
-  if (stage === 0)
-    body = `<h2>Landform</h2><p>Shape the underlying rock. Ridges and valleys guide the drainage network.</p>
- <label>Seed<div class="row"><input aria-label="Seed" type="number" min="0" max="4294967295" data-key="seed" value="${recipe.seed}"><button data-action="shuffle" title="New seed">⤨</button></div></label>
- <button data-action="bore">Island tunnel preset</button>
- <label>Setting<select data-key="frame">${options(['valley', 'island', 'continental'], recipe.frame)}</select></label>
- ${knob('uplift', 'Uplift')}${knob('scale', 'Feature scale')}${knob('ridge', 'Ridge intensity')}
- <details><summary>Weathering</summary>${knob('resistance', 'Rock resistance')}${knob('wind', 'Wind strength')}${knob('direction', 'Wind direction °')}</details>`;
+  if (stage === 0) body = worldPanel(recipe, bake, knob, options, buttons);
   if (stage === 1)
     body = `<h2>Water & erosion</h2><p>Rain cuts through exposed strata. Higher flow widens streams and fills basins to their spillways.</p>
- ${knob('age', 'Erosion passes')}${knob('rain', 'Rainfall')}<div class="grid">${buttons(['Flow', 'Hardness'])}</div>`;
+ ${knob('age', 'Erosion passes')}${knob('rain', 'Erosion rain ×')}${knob('flow', 'Streamflow ×')}${knob('sea', 'Sea level · m')}
+ <label>Outlets<select data-key="outlet">${options(['all', 'north', 'east', 'south', 'west'], recipe.outlet)}</select></label>
+ <h3>Map layers</h3><div class="grid trio">${buttons(['Flow', 'Hardness', 'Flood risk'])}</div>
+ <div class="grid trio">${buttons(['trace', 'Flow arrows', 'section'], showFlowArrows ? 'Flow arrows' : '')}</div>
+ <details><summary>Runoff & storage</summary><p id="balance">${waterBalance()}</p>${knob('infiltration', 'Infiltration')}${knob('evaporation', 'Lake drawdown · m')}${knob('shadow', 'Rain shadow')}${knob('flood_bias', 'Flood avoidance')}${knob('high_flow', 'High flow ×')}${knob('meander', 'Bend erosion')}<h3>Local rainfall</h3>${buttons(['rainfall'])}</details>
+ ${waterAudit(bake)}`;
   if (stage === 2)
     body = `<h2>Plant ecology</h2><p>Soil, slope, shelter and water access favor different species. Use Paint for local changes.</p>
- ${knob('forest', 'Tree density')}<div class="grid">${buttons(['Fertility', 'Moisture'])}</div>`;
+ ${knob('forest', 'Tree density')}${knob('temperature', 'Temperature Δ °C')}${knob('regrowth', 'Regrowth')}${knob('transition', 'Species mixing')}
+ <h3>Inspect habitat</h3><div class="grid trio">${buttons(['Fertility', 'Moisture', 'inspect'])}</div>
+ <h3>Local brushes in Paint</h3><div class="grid trio">${buttons(['forest', 'moisture', 'clearing'])}</div>`;
   if (stage === 3) body = towns();
   if (stage === 4)
-    body = `<h2>Surface & masks</h2><p>Drag on terrain to paint. Masks and sculpting update when you release.</p>
- <div class="row">${buttons(['orbit', 'brush'], mode)}</div>
- ${knob('brushSize', 'Radius · m', radius)}
- <div class="grid">${buttons(Object.keys(palette), layer)}</div><div class="eyebrow">Sculpt & masks</div><div class="grid">${buttons(masks, layer)}</div>`;
+    body = paintPanel(recipe, {
+      knob,
+      buttons,
+      mode,
+      layer,
+      radius,
+      strength,
+      falloff,
+      subtract,
+      clearCover,
+      physical,
+    });
   if (stage === 5) body = racePanel();
-  $('inspector').innerHTML =
-    `<div class="eyebrow">0${stage + 1} &nbsp; / &nbsp; ${stages[stage]}</div>` + body;
-  if (advanced && $('site-advanced')) $('site-advanced').open = true;
-  controls.mouseButtons.LEFT = mode === 'orbit' ? T.MOUSE.ROTATE : null;
+  panel.innerHTML = body;
+  panel.dataset.stage = stage;
+  for (const button of panel.querySelectorAll('[data-action]')) {
+    const a = button.dataset.action;
+    if (a === mode || (overlays.includes(a) && $('layer').value === a))
+      button.classList.add('selected');
+  }
+  if (stage === 0)
+    $('inspector').querySelector('[data-key=grid]').value =
+      gridLines === recipe.chunk ? 'Chunk seams' : gridLines ? gridLines + ' m' : 'Off';
+  if (sameStage)
+    for (const d of panel.querySelectorAll('details')) if (open.has(sectionKey(d))) d.open = true;
+  $('scroll').scrollTop = scroll;
+  toolHint();
+  available();
+  if (sameStage && priorFocus) {
+    for (const key of ['key', 'exact', 'action', 'reset']) {
+      const value = priorFocus.dataset[key];
+      if (value) {
+        panel.querySelector(`[data-${key}="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }
+  updateNavigation();
+}
+function updateNavigation() {
+  const map = camera === mapCamera;
+  controls.mouseButtons.LEFT = mode === 'orbit' ? (map ? T.MOUSE.PAN : T.MOUSE.ROTATE) : null;
+  controls.touches.ONE = mode === 'orbit' ? (map ? T.TOUCH.PAN : T.TOUCH.ROTATE) : null;
+  for (const button of $('inspector').querySelectorAll('[data-action=orbit]'))
+    button.textContent = map ? 'Pan' : 'Orbit';
   canvas.style.cursor = mode === 'orbit' ? 'grab' : 'crosshair';
   $('help').textContent =
     mode === 'orbit'
-      ? 'Drag to orbit · Right drag to pan · Scroll to zoom'
-      : 'Left click to edit · Esc to orbit · Right drag to pan';
+      ? map
+        ? 'Drag to pan · Scroll to zoom · Map to fit'
+        : 'Drag to orbit · Right drag to pan · Scroll to zoom'
+      : 'Esc to finish · Right drag to pan · Scroll to zoom';
+}
+function switchStage(index) {
+  if (compareMode || flying || !stages[index]) return;
+  clearTool();
+  stage = index;
+  $('scroll').scrollTop = 0;
+  if (stage !== 1 && showFlowArrows) {
+    showFlowArrows = false;
+    rebuildFlowArrows();
+  }
+  if (stage !== 3 && showRejects) {
+    showRejects = false;
+    rebuildRejects();
+  }
+  mode = stage === 4 ? 'brush' : 'orbit';
+  $('layer').selectedIndex = 0;
+  showLayer();
+  inspector();
+  if (!busy && !failedRecipe) status('Landscape ready');
 }
 $('stages').onclick = (e) => {
   const b = e.target.closest('button');
-  if (!b) return;
-  stage = [...$('stages').children].indexOf(b);
-  mode = stage === 4 ? 'brush' : 'orbit';
-  if (stage === 4 || stage === 5) {
-    $('layer').selectedIndex = 0;
-    showLayer();
-  }
-  inspector();
+  if (b) switchStage([...$('stages').children].indexOf(b));
+};
+$('review').onclick = () => switchStage(5);
+$('back').onclick = () => switchStage(stage - 1);
+$('next').onclick = () => {
+  if (stage === 5) $('scroll').scrollTop = 0;
+  else switchStage(stage + 1);
 };
 $('pins').onclick = (e) => {
+  if (gesture || busy || compareMode || failedRecipe) return;
+  mode = 'orbit';
+  $('scroll').scrollTop = 0;
+  if (e.target.dataset.via !== undefined) {
+    chosenVia = Number(e.target.dataset.via);
+    inspector();
+    return;
+  }
   if (stage === 5) chosenGate = Number(e.target.dataset.index);
-  else selected = Number(e.target.dataset.index);
+  else {
+    selected = Number(e.target.dataset.index);
+    chosenVia = 0;
+  }
   inspector();
 };
-$('inspector').oninput = (e) => {
-  const k = e.target.dataset.key;
-  if (e.target.type === 'range') {
-    e.target.previousElementSibling.value = e.target.value;
-    if (k === 'brushSize') radius = +e.target.value;
+function setValue(r, k, value) {
+  if (k === 'aspect') delete r.island_radius;
+  if (k === 'placement') {
+    if (value === 'manual') explicit(r);
+    else r.sites = [];
+    r.placement = value;
+    selected = 0;
+  } else if (siteKeys.includes(k)) {
+    const s = explicit(r);
+    if (s) s[k] = value;
+  } else r[k] = value;
+}
+function tool(k, v) {
+  if (k === 'brushSize') radius = v;
+  if (k === 'strength') strength = v;
+  if (k === 'falloff') falloff = v;
+}
+function syncTool(k, value) {
+  tool(k, value);
+  toolHint();
+  if (k === 'strength' && ['raise', 'lower'].includes(layer))
+    $('brush-hint').textContent =
+      (layer === 'raise' ? '+' : '−') + (strength * 6).toFixed(2) + ' m peak change';
+}
+function update(k, v, input) {
+  if (k === 'brushResolution' && !gridSpec({ ...recipe, brushResolution: v }).valid) {
+    status('Paint resolution exceeds this world’s memory budget');
+    inspector();
+    return;
   }
+  // Keep the native focus and pointer sequence intact when an exact field commits on blur.
+  if (input?.dataset.exact)
+    input.closest('.knob').querySelector('[type=range]').value = sliderValue(k, v);
+  if (k in tools) {
+    syncTool(k, v);
+    if (!input) inspector();
+    return;
+  }
+  clearTimeout(delay);
+  gesture = null;
+  const next = structuredClone(recipe);
+  setValue(next, k, v);
+  if (JSON.stringify(next) !== JSON.stringify(recipe)) {
+    remember();
+    recipe = next;
+    generate();
+    saveEdit();
+  } else generate();
+  if (stage === 3 && k === 'placement') mode = 'orbit';
+  if (stage === 3 ? !busy : !input || k === 'frame') inspector();
+}
+$('inspector').onfocusin = (e) => {
+  const k = e.target.dataset.key ?? e.target.dataset.exact;
+  if (k && impact(k)) $('help').textContent = impact(k);
+};
+$('inspector').onfocusout = updateNavigation;
+$('inspector').oninput = (e) => {
+  const el = e.target,
+    k = el.dataset.key;
+  if (el.type !== 'range') return;
+  const value = readSlider(el);
+  el.parentElement.querySelector('[data-exact]').value = value;
+  if (k in tools) return syncTool(k, value);
+  if (k === 'brushResolution' && !gridSpec({ ...recipe, brushResolution: value }).valid) {
+    cancelGesture();
+    return;
+  }
+  gesture = structuredClone(recipe);
+  setValue(gesture, k, value);
+  available();
+  clearTimeout(delay);
+  delay = setTimeout(() => generate(gesture), 150);
 };
 $('inspector').onchange = (e) => {
   const el = e.target,
-    k = el.dataset.key;
-  if (k === 'brushSize') return;
+    k = el.dataset.exact ?? el.dataset.key;
+  if (!k) return;
+  if (!el.checkValidity() || (el.value === '' && k !== 'name')) {
+    const reason = el.validationMessage || 'Enter a value';
+    cancelGesture();
+    inspector();
+    status(reason + ' · Previous value restored');
+    return;
+  }
+  if (k === 'grid') {
+    gridLines = el.value === 'Chunk seams' ? recipe.chunk : parseInt(el.value) || 0;
+    if (terrainView) terrainView.metreGrid.value = gridLines;
+    return;
+  }
   if (k === 'selected') {
+    mode = 'orbit';
     selected = el.selectedIndex;
     inspector();
     return;
   }
-  if (!el.checkValidity() || el.value === '') {
-    inspector();
-    return;
-  }
   if (stage === 5) {
-    if (k === 'gate') chosenGate = el.selectedIndex;
-    else {
-      remember();
-      const g = recipe.gates[chosenGate];
-      if (k === 'elevation') g.center[2] = +el.value;
-      if (k === 'heading') g.yaw_rad = (+el.value * Math.PI) / 180;
-      if (k === 'size') g.radius_m = +el.value;
-      refreshGates();
-    }
-    inspector();
-    return;
-  }
-  remember();
-  const obj = ['kind', 'population', 'speed', 'style', 'reuse', 'radius'].includes(k)
-    ? explicit()
-    : recipe;
-  obj[k] = el.tagName === 'SELECT' ? el.value : +el.value;
-  if (k === 'frame') {
-    recipe.sites = recipe.sites.filter((s) => s.locked);
-    recipe.suggest = true;
-    selected = 0;
-  }
-  generate();
-};
-$('inspector').onclick = (e) => {
-  const a = e.target.closest('button')?.dataset.action;
-  if (!a) return;
-  if (stage === 5) {
-    if (busy || !bake) return;
-    if (a === 'main' || a === 'race') {
-      try {
-        const json = JSON.stringify(recipe);
-        readRecipe(json);
-        sessionStorage.setItem('fpv.studio.v2', json);
-        if (navigator.webdriver)
-          document.body.dataset.studio = JSON.stringify(fingerprint(bake, terrainView, objects));
-        const tab = window.open('/?studio=' + a, '_blank');
-        if (!tab) throw Error('Allow popups to open the simulator');
-        tab.opener = null;
-      } catch (e) {
-        status(e.message);
-      }
+    if (k === 'gate') {
+      mode = 'orbit';
+      chosenGate = el.selectedIndex;
+      inspector();
       return;
     }
-    if (a === 'scenic' || a === 'delete') {
-      remember();
-      if (a === 'scenic') {
-        recipe.gates = scenic(bake);
-        chosenGate = 0;
-      } else recipe.gates.splice(chosenGate, 1);
-      refreshGates();
-      mode = 'orbit';
-    } else mode = a;
-    inspector();
-    return;
-  }
-  if (overlays.includes(a)) {
-    $('layer').value = a;
-    showLayer();
-    return;
-  }
-  if (['orbit', 'add', 'move', 'brush'].includes(a)) mode = a;
-  else if (Object.hasOwn(palette, a) || masks.includes(a)) {
-    mode = 'brush';
-    layer = a;
-    if (surface({ layer })) {
-      $('layer').selectedIndex = 0;
-      showLayer();
+    if (busy) return;
+    const g = recipe.gates?.[chosenGate];
+    if (g?.locked && k !== 'padYaw') {
+      status('Unlock this gate first');
+      inspector();
+      return;
     }
+    if (k === 'anchor') {
+      const h = reference(bake, g.center, el.value);
+      if (h === undefined) {
+        status('No matching feature at this gate');
+        inspector();
+        return;
+      }
+      remember();
+      g.anchor = el.value;
+      g.center = [...report.gates[chosenGate].center];
+      g.offset = g.anchor === 'absolute' ? 0 : g.center[2] - h;
+    } else {
+      remember();
+      if (k === 'padYaw') recipe.spawn.yaw_rad = (+el.value * Math.PI) / 180;
+      if (k === 'elevation') {
+        g.center[2] = +el.value;
+        delete g.anchor;
+        delete g.offset;
+      }
+      if (k === 'heading') g.yaw_rad = (+el.value * Math.PI) / 180;
+      if (k === 'size') g.radius_m = +el.value;
+    }
+    refreshGates();
+    saveEdit();
+    if (k === 'anchor') inspector();
+    else {
+      // Refresh diagnostics without replacing the next input or the button under the pointer.
+      if (k === 'elevation') $('inspector').querySelector('[data-key=anchor]').value = 'absolute';
+      const checks = flightChecks(report, buttons);
+      for (const [id, markup] of Object.entries(checks)) {
+        const open = $(id).querySelector('details')?.open;
+        $(id).innerHTML = markup;
+        if (open && $(id).querySelector('details')) $(id).querySelector('details').open = true;
+      }
+      for (const pin of $('pins').children)
+        pin.classList.toggle('conflict', !!report.issues[pin.dataset.index]);
+      available();
+    }
+    return;
+  }
+  update(
+    k,
+    el.type === 'range'
+      ? readSlider(el)
+      : el.tagName === 'SELECT' || k === 'name'
+        ? el.value
+        : +el.value,
+    el,
+  );
+};
+function resizeDialog() {
+  const dialog = $('library');
+  dialog.innerHTML = `<h2>Resize or resample</h2><form><label>Width · m<input name="width" type="number" value="${recipe.width}"></label>
+ <label>Depth · m<input name="depth" type="number" value="${recipe.depth}"></label>
+ <label>Spacing · m<select name="spacing">${options(['2', '4', '8'], String(recipe.spacing))}</select></label>
+ <label>Anchor<select name="anchor">${options(['Center', 'North', 'West', 'South', 'East'])}</select></label>
+ <p></p><button>Apply</button> <button type="button" id="branch-size">Branch</button> <button type="button" id="cancel-size">Cancel</button></form>`;
+  const form = dialog.querySelector('form'),
+    f = form.elements;
+  function preview() {
+    const { next, lost } = resize(
+      recipe,
+      { width: +f.width.value, depth: +f.depth.value, spacing: +f.spacing.value },
+      f.anchor.value,
+    );
+    const g = gridSpec(next);
+    form.querySelector('p').textContent =
+      g.cols +
+      ' × ' +
+      g.rows +
+      ' samples · ~' +
+      g.mib +
+      ' MiB · ' +
+      (g.valid
+        ? lost.length
+          ? 'Branch will remove ' + lost.join(', ')
+          : 'All landmarks fit'
+        : 'Try 8 m spacing and dimensions divisible by spacing, up to 4 km²');
+    form.querySelector('button').disabled = !!lost.length || !g.valid;
+    $('branch-size').disabled = !g.valid;
+    return next;
+  }
+  form.oninput = preview;
+  preview();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    remember();
+    recipe = preview();
+    dialog.close();
+    inspector();
+    generate();
+    saveEdit();
+  };
+  $('branch-size').onclick = () => projects.fork(preview());
+  $('cancel-size').onclick = () => dialog.close();
+  dialog.showModal();
+}
+async function launch(a) {
+  if (busy || gesture || (a === 'race' ? !report.canRace : report.blocked)) return;
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) {
+    status('Allow popups to open the simulator');
+    return;
+  }
+  try {
+    const snapshot = structuredClone(recipe);
+    const json = JSON.stringify(snapshot);
+    readRecipe(json);
+    if (navigator.webdriver)
+      document.body.dataset.studio = JSON.stringify(
+        fingerprint(bake, terrainView, objects, a === 'race' ? report.raceSpawn : report.spawn),
+      );
+    const saved = await projects.save('checkpoint', snapshot);
+    let url = '/?studio=' + a;
+    if (saved) url += '&revision=' + encodeURIComponent(saved.saved);
+    else tab.sessionStorage.setItem('fpv.studio.v2', json);
+    tab.opener = null;
+    tab.location.replace(url);
+  } catch (e) {
+    tab.close();
+    status('Transfer failed · ' + e.message + ' · Export JSON to retry');
+  }
+}
+function focusGate(i) {
+  mode = 'orbit';
+  useCamera(perspective);
+  chosenGate = i;
+  const {
+    center: [x, y, h],
+    yaw_rad: a,
+  } = report.gates[i];
+  controls.target.set(x, h, -y);
+  camera.position.set(x - 12 * Math.sin(a), h + 5, -y + 12 * Math.cos(a));
+  controls.update();
+  inspector();
+}
+function editCourse(a) {
+  if (a === 'main' || a === 'race') return launch(a);
+  const gates = recipe.gates ?? [],
+    g = gates[chosenGate];
+  if (a === 'repair') {
+    const fixes = report.gates.map((gate, i) =>
+      report.issues[i] ? repair(bake, objects.colliders, gate) : gates[i],
+    );
+    const changes = fixes
+      .map((gate, i) =>
+        report.issues[i] && !gateIssue(bake, objects.colliders, gate)
+          ? i + 1 + ' → ' + gate.center[2].toFixed(1) + ' m'
+          : '',
+      )
+      .filter(Boolean);
+    if (!changes.length)
+      return status('No automatic fix · unlock, move or delete the affected gates');
+    if (!confirm('Set absolute elevations? ' + changes.join(', '))) return;
+    remember();
+    recipe.gates = fixes;
+  } else if (a === 'optimize order') {
+    const clear = (gate) => {
+      if (!gateIssue(bake, objects.colliders, gate)) return gate;
+      const fixed = repair(bake, objects.colliders, gate);
+      if (!gateIssue(bake, objects.colliders, fixed)) return fixed;
+    };
+    const opt = optimizeOrder(bake, gates, clear);
+    if (!confirm(`Optimize gate order? ${Math.round(opt.before)} m → ${Math.round(opt.after)} m`))
+      return;
+    remember();
+    recipe.gates = opt.gates;
+    chosenGate = 0;
+  } else if (a === 'scenic' || a === 'regenerate') {
+    const route = scenic(bake).filter(
+      ({ center: [x, y] }) =>
+        Math.abs(x) < recipe.width / 2 - 5 && Math.abs(y) < recipe.depth / 2 - 5,
+    );
+    const valid = route.map((v) =>
+      gateIssue(bake, objects.colliders, v) ? repair(bake, objects.colliders, v) : v,
+    );
+    if (a === 'regenerate' && g?.locked) return status('Unlock this gate first');
+    remember();
+    if (a === 'regenerate') gates[chosenGate] = valid[chosenGate % valid.length] ?? g;
+    else {
+      recipe.gates = transitions(bake, valid, (gate) => {
+        if (!gateIssue(bake, objects.colliders, gate)) return gate;
+        const fixed = repair(bake, objects.colliders, gate);
+        if (!gateIssue(bake, objects.colliders, fixed)) return fixed;
+      });
+      gates.forEach((v, i) => {
+        if (v.locked) recipe.gates.splice(i, 1, v);
+      });
+      chosenGate = 0;
+    }
+  } else if (a === 'alternative' || a === 'auto pad') {
+    remember();
+    if (a === 'alternative') recipe.spawn = report.alternative;
+    else delete recipe.spawn;
   } else {
-    if (a === 'remove' && currentSites()[selected].locked) {
-      status('Unlock this center first');
+    if (!g) return;
+    if (g.locked && a !== 'unlock gate' && a !== 'reverse') return status('Unlock this gate first');
+    remember();
+    if (a === 'delete') gates.splice(chosenGate, 1);
+    if (a === 'lock gate' || a === 'unlock gate') g.locked = a === 'lock gate';
+    if (a === 'earlier' || a === 'later') {
+      const i = chosenGate + (a === 'earlier' ? -1 : 1);
+      if (gates[i] && !gates[i].locked) {
+        gates[chosenGate] = gates[i];
+        gates[i] = g;
+        chosenGate = i;
+      }
+    }
+    if (a === 'reverse') {
+      const free = gates.filter((v) => !v.locked);
+      recipe.gates = gates.map((v) => {
+        if (v.locked) return v;
+        const next = free.pop();
+        next.yaw_rad = Math.atan2(-Math.sin(next.yaw_rad), -Math.cos(next.yaw_rad));
+        return next;
+      });
+    }
+  }
+  mode = 'orbit';
+  refreshGates();
+  saveEdit();
+  inspector();
+}
+$('inspector').onclick = async (e) => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  if (button.dataset.reset) return update(button.dataset.reset, +button.dataset.value);
+  if (button.dataset.conflict) return focusGate(+button.dataset.conflict);
+  if (button.dataset.blocked) {
+    const pt = bake?.plan?.drainage?.blocked?.[+button.dataset.blocked];
+    if (pt) {
+      const h = sample(bake.ground, pt[0], pt[1]);
+      useCamera(perspective);
+      controls.target.set(pt[0], h, -pt[1]);
+      camera.position.set(pt[0] + 24, h + 18, -pt[1] + 24);
+      controls.update();
+    }
+    return;
+  }
+  if (button.dataset.viaAction) {
+    const i = +button.closest('[data-via-index]').dataset.viaIndex;
+    const va = button.dataset.viaAction;
+    if (va === 'move') {
+      chosenVia = i;
+      mode = 'move via';
+      inspector();
+      status('Click terrain to move Via ' + (i + 1));
       return;
     }
     remember();
-    if (a === 'bore') {
-      recipe = { ...structuredClone(defaults), seed: 1, frame: 'island' };
-      selected = 0;
-    }
-    if (a === 'shuffle') recipe.seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    if (a === 'suggest') {
-      recipe.sites = currentSites().filter((s) => s.locked);
-      if (recipe.sites.length) recipe.suggest = true;
-      selected = 0;
-    }
-    if (a === 'remove') {
-      explicit();
-      recipe.sites.splice(selected, 1);
-      selected = 0;
-    }
-    if (a === 'lock' || a === 'unlock') explicit().locked = a === 'lock';
+    const via = (explicit().via ??= []);
+    if (va === 'remove') via.splice(i, 1);
+    if (va === 'up' && i > 0) via.splice(i - 1, 0, via.splice(i, 1)[0]);
+    if (va === 'down' && i < via.length - 1) via.splice(i + 1, 0, via.splice(i, 1)[0]);
+    chosenVia = Math.min(chosenVia, Math.max(0, via.length - 1));
     generate();
+    saveEdit();
+    inspector();
+    return;
   }
+  const a = button.dataset.action;
+  if (!a) return;
+  if (button.closest('.stroke')) {
+    const i = +button.closest('.stroke').dataset.index,
+      strokes = recipe.strokes;
+    remember();
+    if (a === '×') strokes.splice(i, 1);
+    if (a === 'hide' || a === 'show') strokes[i].hidden = a === 'hide';
+    if (a === 'solo') {
+      const all = strokes.every((s, j) => j === i || s.hidden);
+      strokes.forEach((s, j) => (s.hidden = !all && i !== j));
+    }
+    if (a === '↑' && i > 0) strokes.splice(i - 1, 0, strokes.splice(i, 1)[0]);
+    if (a === '↓' && i < strokes.length - 1) strokes.splice(i + 1, 0, strokes.splice(i, 1)[0]);
+    inspector();
+    generate();
+    saveEdit();
+    return;
+  }
+  if (a === 'focus') {
+    mode = 'orbit';
+    if (stage === 5) return focusGate(chosenGate);
+    const { x, y } = currentSites()[selected];
+    const h = sample(bake.ground, x, y);
+    useCamera(perspective);
+    controls.target.set(x, h, -y);
+    camera.position.set(x + 48, h + 108, -y + 92);
+    controls.update();
+    return inspector();
+  }
+  if (a === 'resize') return resizeDialog();
+  if (a === 'pin') {
+    if (!(await projects.save('pins'))) return;
+    return status('Pinned · Open World projects → Pinned to restore');
+  }
+  if (overlays.includes(a)) {
+    $('layer').value = $('layer').value === a ? 'Landscape' : a;
+    showLayer();
+    return;
+  }
+  if (
+    [
+      'orbit',
+      'add',
+      'move',
+      'brush',
+      'measure',
+      'section',
+      'inspect',
+      'trace',
+      'via',
+      'pad',
+      'insert',
+    ].includes(a)
+  ) {
+    clearTool();
+    mode = a;
+    inspector();
+    status(
+      a === 'orbit'
+        ? camera === mapCamera
+          ? 'Pan mode'
+          : 'Orbit mode'
+        : 'Editing · Esc to finish',
+    );
+    return;
+  }
+  if (stage === 5) return editCourse(a);
+  if (Object.hasOwn(palette, a) || masks.includes(a)) {
+    layer = a;
+    subtract = false;
+    switchStage(4);
+    return;
+  }
+  if (a === 'parcels') {
+    if (diagnostic) {
+      drawLine([]);
+      button.classList.remove('selected');
+      return;
+    }
+    button.classList.add('selected');
+    diagnostic = new T.Group();
+    for (const h of bake.plan.houses) {
+      const points = [...h.parcel, h.parcel[0], null, ...h.access];
+      for (const line of [points.slice(0, 5), points.slice(-2)]) {
+        const path = line.map(([x, y]) => new T.Vector3(x, sample(bake.ground, x, y) + 0.4, -y));
+        const edge = new T.Line(
+          new T.BufferGeometry().setFromPoints(path),
+          new T.LineBasicMaterial({
+            color: h.owner === currentSites()[selected].id ? 0xffdc64 : 0x82f9d3,
+            depthTest: false,
+          }),
+        );
+        edge.renderOrder = 10;
+        diagnostic.add(edge);
+      }
+    }
+    scene.add(diagnostic);
+    return;
+  }
+  if (a === 'Flow arrows') {
+    showFlowArrows = !showFlowArrows;
+    rebuildFlowArrows();
+    inspector();
+    return;
+  }
+  if (a === 'rejected lots') {
+    showRejects = !showRejects;
+    rebuildRejects();
+    inspector();
+    return;
+  }
+  if (a === 'clear cover' || a === 'physical') {
+    if (a === 'physical') physical = !physical;
+    else clearCover = !clearCover;
+    inspector();
+    return;
+  }
+  if (a === 'subtract') {
+    subtract = !subtract;
+    inspector();
+    return;
+  }
+  if (
+    a === 'remove' &&
+    (currentSites()[selected].planLock || currentSites()[selected].buildingLock)
+  )
+    return status('Release the district locks first');
+  if (a === 'remove' && currentSites()[selected].locked) return status('Unlock this center first');
+  if (a === 'bore' && !(await projects.guard())) return;
+  if (['remove', 'suggest', 'lock', 'bore'].includes(a)) clearTool();
+  remember();
+  if (a === 'bore') {
+    recipe = { ...structuredClone(defaults), seed: 1, frame: 'island' };
+    $('scroll').scrollTop = 0;
+    $('layer').selectedIndex = 0;
+    switchView('Aerial');
+    selected = 0;
+  }
+  if (a === 'shuffle') {
+    projects.save('candidates');
+    recipe.seed = crypto.getRandomValues(new Uint32Array(1))[0];
+  }
+  if (a === 'suggest') {
+    recipe.sites = currentSites().filter((s) => s.locked || s.planLock || s.buildingLock);
+    recipe.placement = 'manual';
+    recipe.suggest = true;
+    selected = 0;
+  }
+  if (a === 'remove') {
+    explicit();
+    recipe.sites.splice(selected, 1);
+    selected = 0;
+  }
+  if (a === 'lock' || a === 'unlock') explicit().locked = a === 'lock';
+  if (a === 'expand' || a === 'compact') explicit().expansion = a === 'expand';
+  if (a === 'accept shortfall') explicit().accepted = true;
+  if (['lock plan', 'lock buildings', 'release plan', 'release buildings'].includes(a)) {
+    const site = explicit(),
+      buildings = a.endsWith('buildings'),
+      key = buildings ? 'buildingLock' : 'planLock';
+    if (a.startsWith('release')) delete site[key];
+    else site[key] = district(bake.plan, site, buildings);
+  }
+  if (a === 'clear via') explicit().via = [];
+  generate();
+  saveEdit();
   inspector();
 };
+
 const ray = new T.Raycaster(),
   ndc = new T.Vector2();
 function hit(e) {
   const b = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2);
   ray.setFromCamera(ndc, camera);
-  const p = ray.intersectObject(terrainView.land, false)[0]?.point;
+  const p = ray.intersectObject(terrainView.land, true)[0]?.point;
   return p ? [Math.round(p.x * 10) / 10, Math.round(-p.z * 10) / 10] : null;
 }
-let stroke;
+let stroke, strokeEstimate;
 function dab(p) {
+  if (stroke.points.length >= editBudget) return;
   const prev = stroke.points.at(-1);
   if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1]) < radius * 0.18) return;
-  if (prev && !surface(stroke)) {
+  if (prev && (!surface(stroke) || stroke.physical || stroke.clearCover)) {
     const n = Math.ceil(Math.hypot(p[0] - prev[0], p[1] - prev[1]) / (radius * 0.35));
-    for (let i = 1; i < n; i++)
+    for (let i = 1; i < n && stroke.points.length < editBudget - 1; i++)
       stroke.points.push(p.map((v, j) => prev[j] + ((v - prev[j]) * i) / n));
   }
   stroke.points.push(p);
-  terrainView.paint({ ...stroke, points: prev ? [prev, p] : [p] });
+  terrainView.paint({ ...stroke, points: prev ? [prev, p] : [p] }, renderer);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || mode === 'orbit' || busy || flying || !bake) return;
+  if (e.button !== 0 || mode === 'orbit' || flying) return;
+  if (busy || gesture || failedRecipe || !bake || compareMode)
+    return status('Wait for a complete landscape before editing');
   const p = hit(e);
   if (!p) return;
+  if (mode === 'inspect' || mode === 'trace') {
+    const info = describe(bake, ...p);
+    if (mode === 'trace') {
+      const { area, length, outlet, path, upstream } = watershed(bake, ...p);
+      terrainView.setCatchment(catchmentMask(bake.grid, upstream));
+      drawLine(path);
+      readout(
+        info +
+          ' · ' +
+          Math.round(area) +
+          ' m² (' +
+          (area / 10000).toFixed(2) +
+          ' ha) · ' +
+          Math.round(length) +
+          ' m → ' +
+          outlet,
+      );
+    } else readout(info);
+    return;
+  }
+  if (mode === 'section' || mode === 'measure') {
+    if (!firstPoint) {
+      firstPoint = p;
+      toolHint();
+      status('Pick an end point');
+      return;
+    }
+    drawLine([firstPoint, p]);
+    readout(Math.hypot(p[0] - firstPoint[0], p[1] - firstPoint[1]).toFixed(1) + ' m');
+    if (mode === 'section') $('readout').innerHTML = profile(bake, firstPoint, p);
+    firstPoint = null;
+    toolHint();
+    status('Measurement complete');
+    return;
+  }
+  if (mode === 'via') {
+    if ((currentSites()[selected].via?.length ?? 0) >= 16)
+      return status('Maximum of 16 via points');
+    remember();
+    (explicit().via ??= []).push(p);
+    generate();
+    saveEdit();
+    mode = 'orbit';
+    inspector();
+    return;
+  }
+  if (mode === 'move via') {
+    remember();
+    const via = (explicit().via ??= []);
+    via[chosenVia] = p;
+    generate();
+    saveEdit();
+    mode = 'orbit';
+    inspector();
+    return;
+  }
+  if (mode === 'pad') {
+    remember();
+    recipe.spawn = { x: p[0], y: p[1], yaw_rad: spawn.yaw_rad };
+    refreshGates();
+    saveEdit();
+    mode = 'orbit';
+    inspector();
+    status(report.blocked ? 'Start pad blocked · ' + report.blocked : 'Start pad placed');
+    return;
+  }
   if (mode === 'brush') {
     if (
       recipe.strokes.length >= 1024 ||
@@ -585,21 +1742,33 @@ canvas.addEventListener('pointerdown', (e) => {
       status('Recipe stroke limit reached');
       return;
     }
-    remember();
+    editBudget = 50000 - recipe.strokes.reduce((n, s) => n + s.points.length, 0);
     stroke = { layer, radius, points: [] };
+    if (!surface(stroke)) Object.assign(stroke, { strength, falloff, subtract });
+    else if (layer !== 'erase') {
+      stroke.physical = physical && Object.hasOwn(contacts, layer);
+      stroke.clearCover = clearCover;
+    }
+    if (['flatten', 'grade'].includes(layer)) stroke.target = sample(bake.bed, ...p);
+    available();
     canvas.setPointerCapture(e.pointerId);
     dab(p);
     return;
   }
   const [x, y] = p;
   if (stage === 5) {
-    if (mode === 'add' && recipe.gates?.length >= 128) return status('Maximum of 128 gates');
+    if (mode !== 'move' && recipe.gates?.length >= 128) return status('Maximum of 128 gates');
+    if (mode === 'move' && recipe.gates?.[chosenGate]?.locked)
+      return status('Unlock this gate first');
     remember();
     const gates = (recipe.gates ??= []);
-    if (mode === 'add') {
+    if (mode === 'insert') {
+      gates.splice(++chosenGate, 0, gateAt(bake, x, y));
+      mode = 'orbit';
+    } else if (mode === 'add') {
       const prev = gates.at(-1);
       const yaw = prev ? Math.atan2(x - prev.center[0], y - prev.center[1]) : 0;
-      if (gates.length === 1) prev.yaw_rad = yaw;
+      if (gates.length === 1 && !prev.locked) prev.yaw_rad = yaw;
       chosenGate = gates.push(gateAt(bake, x, y, yaw)) - 1;
     } else {
       const g = gates[chosenGate];
@@ -607,6 +1776,7 @@ canvas.addEventListener('pointerdown', (e) => {
       mode = 'orbit';
     }
     refreshGates();
+    saveEdit();
     inspector();
     return;
   }
@@ -624,11 +1794,13 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   remember();
   const site = explicit();
-  if (mode === 'add') selected = recipe.sites.push({ x, y, ...siteDefaults }) - 1;
+  if (mode === 'add')
+    selected = recipe.sites.push({ x, y, id: crypto.randomUUID(), ...siteDefaults }) - 1;
   else Object.assign(site, { x, y });
   mode = 'orbit';
   inspector();
   generate();
+  saveEdit();
 });
 canvas.addEventListener('pointermove', (e) => {
   if (busy || flying || !terrainView || mode !== 'brush') return;
@@ -648,21 +1820,58 @@ function finishStroke() {
   const remaining = 50000 - recipe.strokes.reduce((n, s) => n + s.points.length, 0);
   const clipped = stroke.points.length > remaining;
   if (clipped) stroke.points.length = remaining;
+  remember();
+  if (stroke.layer === 'grade') stroke.end = sample(bake.bed, ...stroke.points.at(-1));
+  if (
+    ['raise', 'lower', 'grade', 'smooth', 'flatten', 'spine', 'valley axis'].includes(stroke.layer)
+  )
+    strokeEstimate = { id: id + 1, bed: bake.bed };
   recipe.strokes.push(stroke);
-  if (clipped) terrainView.repaint(recipe.strokes);
-  if (!surface(stroke)) generate();
+  terrainView.surfaceZones = surfaceZones(recipe.strokes);
+  // Replay the committed polyline to avoid accumulating alpha at dab joins.
+  if (surface(stroke)) terrainView.repaint(recipe.strokes, clipped ? undefined : stroke, renderer);
+  if (!surface(stroke) || stroke.clearCover) generate();
   else status(`Painted ${stroke.layer} · ${recipe.strokes.length} strokes`);
   stroke = null;
+  saveEdit();
+  inspector();
+  available();
 }
 canvas.addEventListener('pointerup', finishStroke);
-canvas.addEventListener('pointercancel', finishStroke);
+canvas.addEventListener('pointercancel', () => {
+  cancelGesture();
+  available();
+});
+$('exit-flight').onclick = stopTestFly;
 $('fly').onclick = async () => {
-  if (!bake || busy || flying) return;
+  if (!bake || busy || gesture || flying || report.blocked || compareMode || failedRecipe) return;
+  const testPad =
+    !recipe.spawn &&
+    bake.plan.tunnels.length &&
+    $('view').querySelector('.selected')?.dataset.action === 'Tunnel'
+      ? approach(bake.plan.tunnels[0], 7)
+      : spawn;
+  const blocked = spawnIssue(bake, objects.colliders, testPad);
+  if (blocked) {
+    status('Test pad blocked · ' + blocked + ' · choose another view or place a pad');
+    return;
+  }
+  const previousLayer = $('layer').selectedIndex;
   $('layer').selectedIndex = 0;
   showLayer();
+  const overlaysToRestore = [flowMesh, rejectMesh, diagnostic].filter(Boolean);
+  for (const mesh of overlaysToRestore) mesh.visible = false;
+  terrainView.metreGrid.value = 0;
+  const catchment = terrainView.showCatchment.value;
+  terrainView.showCatchment.value = 0;
+  sky.visible = true;
+  if (terrainView.horizon) terrainView.horizon.visible = true;
   terrainView.cursor.z = 0;
+  $('exit-flight').disabled = true;
   delete $('scene').dataset.flight;
   flying = true;
+  scene.fog.density = 0.00059;
+  if (directionMesh) directionMesh.visible = false;
   controls.enabled = false;
   document.body.classList.add('fly');
   await startTestFly(
@@ -671,22 +1880,27 @@ $('fly').onclick = async () => {
     $('scene'),
     () => {
       flying = false;
+      $('layer').selectedIndex = previousLayer;
+      showLayer();
+      terrainView.metreGrid.value = gridLines;
+      terrainView.showCatchment.value = catchment;
+      for (const mesh of overlaysToRestore) mesh.visible = true;
+      if (directionMesh) directionMesh.visible = stage === 5;
       controls.enabled = true;
       document.body.classList.remove('fly');
     },
     renderer,
     {
-      spawn:
-        $('view').querySelector('.selected')?.dataset.action === 'Tunnel'
-          ? approach(bake.plan.tunnels[0], 7)
-          : spawn,
-      gates: recipe.gates,
+      spawn: testPad,
+      gates: report.gates,
+      surfaceZones: surfaceZones(recipe.strokes),
       colliders: objects.colliders,
       onFrame: ({ agl, position, crashed }) => {
         $('scene').dataset.flight = JSON.stringify({ agl, position, crashed });
       },
     },
   );
+  $('exit-flight').disabled = false;
 };
 let last = performance.now(),
   frames = 0;
@@ -696,14 +1910,35 @@ function animate(now) {
   if (objects) objects.breeze.value.z = now * 0.0019;
   if (terrainView) terrainView.time.value = now * 0.001;
   if (!flying) {
+    // Hide the non-editable horizon when looking straight down at the map.
+    const overhead = camera === mapCamera;
+    sky.visible = !overhead;
+    if (terrainView?.horizon) terrainView.horizon.visible = !overhead;
+    // Keep high map views readable on large worlds.
+    scene.fog.density = overhead ? 0 : Math.min(0.00059, 0.5 / Math.max(1, camera.position.y));
+    $('compass').style.transform = 'rotate(' + controls.getAzimuthalAngle() + 'rad)';
     renderer.render(scene, camera);
+    const marker = $('start-marker');
+    marker.hidden = stage !== 5 || !recipe.spawn || busy || compareMode || !bake;
+    if (!marker.hidden) {
+      const { x, y } = recipe.spawn;
+      pin.set(x, sample(bake.ground, x, y) + 1, -y).project(camera);
+      marker.hidden = Math.abs(pin.z) > 1;
+      marker.style.left = (pin.x + 1) * 50 + '%';
+      marker.style.top = (1 - pin.y) * 50 + '%';
+    }
     const labels = [];
     if ((stage === 3 || stage === 5) && bake)
       for (const button of $('pins').children) {
         const i = button.dataset.index;
         if (stage === 5) {
-          const [x, y, z] = recipe.gates[i].center;
+          if (!(report?.gates[i] ?? recipe.gates?.[i])) continue;
+          const [x, y, z] = (report?.gates[i] ?? recipe.gates[i]).center;
           pin.set(x, z, -y).project(camera);
+        } else if (button.dataset.via !== undefined) {
+          const v = currentSites()[selected]?.via?.[button.dataset.via];
+          if (!v) continue;
+          pin.set(v[0], sample(bake.ground, v[0], v[1]) + 3, -v[1]).project(camera);
         } else {
           const site = currentSites()[i];
           if (!site) continue;
@@ -732,7 +1967,9 @@ function animate(now) {
     last = now;
   }
 }
+connect();
 historyButtons();
 inspector();
 generate();
+projects.resume();
 requestAnimationFrame(animate);

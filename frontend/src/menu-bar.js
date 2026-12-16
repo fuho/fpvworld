@@ -9,7 +9,7 @@ import { flashBanner } from './status-banner.js';
 import { triggerAction } from './input.js';
 import { keyLabel } from './keyboard-bindings.js';
 export { prettyKey } from './keyboard-bindings.js';
-import { isWindowOpen } from './window-chrome.js';
+import { isWindowOpen, toggleWindow } from './window-chrome.js';
 import { isOsdEnabled, isHorizonEnabled, isCrosshairEnabled } from './osd.js';
 import { toggleFullscreen, isFullscreen } from './fullscreen.js';
 import { isAmbientAudioEnabled } from './ambient-audio.js';
@@ -92,6 +92,12 @@ export const MENU = [
     { label: 'Optimal racing line', action: 'toggleRacingLine', active: () => !!getRuntime('fpvLoopState')?.racingLine },
     { label: 'Camera view', action: 'switchCamera', info: cameraLabel },
     { label: 'Cinematic camera', action: 'cycleCinePreset' },
+    { label: 'Smooth camera transitions',
+      onClick: () => {
+        const on = getRuntime('fpvRenderer')?.toggleCameraTransitions?.();
+        flashBanner('cam-transition', on ? 'Smooth camera transitions: ON' : 'Smooth camera transitions: OFF');
+      },
+      active: () => !!getRuntime('fpvRenderer')?.areCameraTransitionsEnabled?.() },
     { label: 'Photo mode', action: 'togglePhotoMode', active: isPhotoMode },
     { label: 'Render quality / post-FX', onClick: () => { getRuntime('fpvRqPanel')?.toggle?.(); }, active: () => isWindowOpen('render-quality-panel') },
     { label: 'Render quality presets', action: 'toggleRenderQuality', active: () => isWindowOpen('rq-preset-panel') },
@@ -105,6 +111,8 @@ export const MENU = [
       onClick: () => { getRuntime('fpvFreestyleFlow')?.toggle?.(); },
       active: () => !!getRuntime('fpvFreestyleFlow')?.isEnabled?.() },
     { label: 'Stick inputs', action: 'toggleSticks', active: () => isWindowOpen('sticks') },
+    { label: 'Truck cluster', onClick: () => { toggleWindow('truck-cluster'); }, active: () => isWindowOpen('truck-cluster') },
+    { label: 'Drive controls', onClick: () => { toggleWindow('truck-controls'); }, active: () => isWindowOpen('truck-controls') },
     { label: 'Fullscreen', action: 'toggleFullscreen', onClick: toggleFullscreen, active: isFullscreen },
     { label: 'Clean feed (hide HUD)', action: 'toggleHud', active: hudHidden },
     { label: 'Game mode (simplified HUD)', onClick: () => {
@@ -129,6 +137,10 @@ export const MENU = [
     { label: 'Feature Flags', action: 'toggleFeatureFlags', active: () => isWindowOpen('feature-flags-panel') },
   ] },
   { title: 'World', items: [
+    { label: 'World Studio V2', href: '/maps/editor?v2' },
+    { label: 'Drive FPV pickup truck (Tab)',
+      onClick: () => { getRuntime('fpvToggleTruck')?.(); },
+      active: () => !!getRuntime('fpvTruckCtrl')?.driving },
     { label: 'Sun & time', action: 'toggleSunPanel', active: () => isWindowOpen('sun-panel') },
     { label: 'Weather', action: 'toggleWeatherPanel', active: () => isWindowOpen('weather-panel') },
     { label: 'Weather: next preset', action: 'cycleWeather' },

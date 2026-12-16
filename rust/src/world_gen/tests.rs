@@ -1,4 +1,18 @@
 use super::*;
+const GRID: Grid = Grid {
+    width: 1024,
+    depth: 1024,
+    spacing: 4,
+};
+const N: usize = 257;
+const LEN: usize = N * N;
+const STEP: f32 = 4.;
+fn index(p: Point) -> usize {
+    GRID.index(p)
+}
+fn adjacent(i: usize) -> impl Iterator<Item = (usize, f32)> {
+    GRID.adjacent(i)
+}
 use drainage::{flood, incision};
 
 fn recipe() -> Recipe {
@@ -20,7 +34,7 @@ fn spillway_is_level_and_reaches_boundary() {
     for v in &mut h[mid + 15..=mid + 128] {
         *v = 8.;
     }
-    let d = flood(&h, 1.);
+    let d = flood(&h, 1., &recipe(), &[]);
     assert_eq!(d.head[mid], 8.);
     let mut i = mid;
     for _ in 0..LEN {
@@ -35,7 +49,7 @@ fn spillway_is_level_and_reaches_boundary() {
 #[test]
 fn receiver_is_downhill_or_drains_a_flat_and_all_rain_exits() {
     let g = world();
-    let d = flood(&g.ground, 1.);
+    let d = flood(&g.ground, 1., &g.r, &[]);
     let mut seen = vec![false; LEN];
     let mut sum = 0.;
     for &i in &d.order {
@@ -52,7 +66,7 @@ fn receiver_is_downhill_or_drains_a_flat_and_all_rain_exits() {
         }
         seen[i] = true;
     }
-    assert_eq!(sum, LEN as f32);
+    assert_eq!(sum, ((N - 1) * (N - 1)) as f32);
 }
 #[test]
 fn hardness_limits_bed_incision() {
@@ -193,6 +207,7 @@ fn no_build_growth_and_bridge_anchors() {
         layer: "no-build".into(),
         radius: 32.,
         points: vec![center],
+        ..Default::default()
     });
     let masked: serde_json::Value = serde_json::from_str(&g.plan(&r).plan).unwrap();
     for h in masked["houses"].as_array().unwrap() {
@@ -324,4 +339,276 @@ fn sculpt_from_checkpoint_matches_cold_bake_and_undo() {
     g.resculpt(&format!("{}[]}}", json.split("[{").next().unwrap()))
         .unwrap();
     assert_eq!(original, g.ground);
+}
+
+#[test]
+fn rectangular_world_grid_and_grading() {
+    for (width, depth, spacing) in [
+        (2048, 1024, 4),
+        (1024, 2048, 8),
+        (1024, 512, 2),
+        (256, 256, 8),
+    ] {
+        let grid = Grid {
+            width,
+            depth,
+            spacing,
+        };
+        assert!(grid.valid());
+        assert_eq!(grid.xy(0), [-grid.east(), grid.north()]);
+        assert_eq!(grid.xy(grid.cols() - 1), [grid.east(), grid.north()]);
+        assert_eq!(
+            grid.xy(grid.len() - grid.cols()),
+            [-grid.east(), -grid.north()]
+        );
+        assert_eq!(grid.xy(grid.len() - 1), [grid.east(), -grid.north()]);
+        for i in 0..grid.len() {
+            assert_eq!(grid.index(grid.xy(i)), i);
+        }
+        let mut r = recipe();
+        r.grid = grid;
+        let mut g = Genesis::build(r);
+        g.advance(2);
+        g.finish();
+        let b = g.plan(&g.r);
+        assert_eq!(b.graded.len(), grid.len());
+        assert!(b.graded.iter().all(|v| v.is_finite()));
+        assert_eq!(g.water.len(), grid.len());
+        for i in 0..grid.len() {
+            if g.water[i] > g.ground[i] {
+                assert_eq!(b.graded[i], g.ground[i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn intentional_empty_world_and_order_independent_demand() {
+    let g = world();
+    let mut r = recipe();
+    let initial = g.plan(&r);
+    let plan: serde_json::Value = serde_json::from_str(&initial.plan).unwrap();
+    r.placement = "manual".into();
+    let empty: serde_json::Value = serde_json::from_str(&g.plan(&r).plan).unwrap();
+    assert_eq!(empty["sites"], serde_json::json!([]));
+    r.sites = serde_json::from_value(plan["sites"].clone()).unwrap();
+    r.sites.reverse();
+    assert_eq!(g.plan(&r).plan, initial.plan);
+    for site in &mut r.sites {
+        site.population = 10000.;
+    }
+    let growth: serde_json::Value = serde_json::from_str(&g.plan(&r).plan).unwrap();
+    for h in plan["houses"].as_array().unwrap() {
+        assert!(growth["houses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|other| other["center"] == h["center"] && other["owner"] == h["owner"]));
+    }
+    r.placement = "wilderness".into();
+    let empty: serde_json::Value = serde_json::from_str(&g.plan(&r).plan).unwrap();
+    assert_eq!(empty["roads"], serde_json::json!([]));
+}
+
+#[test]
+fn channel_forcing_does_not_change_erosion() {
+    let wet = world();
+    let mut r = recipe();
+    r.flow = Some(0.);
+    let mut dry = Genesis::build(r);
+    dry.advance(8);
+    dry.finish();
+    assert_eq!(wet.original, dry.original);
+    assert!(dry.rivers.is_empty());
+    assert!(dry.receivers.iter().all(|&j| j < LEN as u32));
+}
+
+#[test]
+fn rain_integrates_area_and_retention_at_every_spacing() {
+    for spacing in [2, 4, 8] {
+        let mut r = recipe();
+        r.grid.spacing = spacing;
+        let h = vec![5.; r.grid.len()];
+        let d = flood(&h, 1., &r, &[]);
+        assert_eq!(d.rain, 65536.);
+        r.infiltration = 0.65;
+        let d = flood(&h, 1., &r, &[]);
+        let exported: f32 = d
+            .next
+            .iter()
+            .enumerate()
+            .filter(|(i, j)| *i == **j)
+            .map(|(i, _)| d.q[i])
+            .sum();
+        assert!(d.retained > 0.);
+        assert!((d.rain - exported - d.retained).abs() < 2.);
+    }
+}
+#[test]
+fn west_anchored_expansion_keeps_seeded_geology() {
+    let a = Genesis::build(recipe());
+    let mut r = recipe();
+    r.grid.width = 2048;
+    r.origin = [-512., 0.];
+    let b = Genesis::build(r);
+    for i in 0..LEN {
+        let [x, y] = GRID.xy(i);
+        let j = b.r.grid.index([x - 512., y]);
+        assert_eq!(a.bed[i], b.bed[j]);
+        assert_eq!(a.rock[i], b.rock[j]);
+    }
+}
+
+#[test]
+fn embankment_crossing_stream_emits_culvert() {
+    let mut g2 = Genesis::build(recipe());
+    g2.bed.fill(20.);
+    g2.sed.fill(0.);
+    for row in 0..N {
+        for col in 0..N {
+            let i = row * N + col;
+            let [x, y] = GRID.xy(i);
+            g2.bed[i] = 12. + y * 0.015 + x.abs() * 0.12;
+        }
+    }
+    g2.refresh();
+    g2.finish();
+    let mut r2 = recipe();
+    r2.placement = "manual".into();
+    r2.sites = vec![
+        Site {
+            id: "west".into(),
+            x: -60.,
+            y: 0.,
+            kind: "village".into(),
+            population: 50.,
+            speed: 1.,
+            locked: false,
+            priority: 0,
+            prosperity: Some(0.5),
+            units: Some(2),
+            expansion: false,
+            via: vec![],
+            radius: 130.,
+            reuse: 0.55,
+            style: "local".into(),
+        },
+        Site {
+            id: "east".into(),
+            x: 60.,
+            y: 0.,
+            kind: "village".into(),
+            population: 50.,
+            speed: 1.,
+            locked: false,
+            priority: 0,
+            prosperity: Some(0.5),
+            units: Some(2),
+            expansion: false,
+            via: vec![],
+            radius: 130.,
+            reuse: 0.55,
+            style: "local".into(),
+        },
+    ];
+    let bake = g2.plan(&r2);
+    let stream_i = g2
+        .flow
+        .iter()
+        .enumerate()
+        .filter(|(i, &f)| f >= 420. && g2.receivers[*i] as usize != *i)
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    let recv_j = g2.receivers[stream_i] as usize;
+    let mut graded = bake.graded.clone();
+    graded[recv_j] = g2.ground[stream_i] + 1.5;
+    let plan_val: serde_json::Value = serde_json::from_str(&bake.plan).unwrap();
+    assert!(plan_val["drainage"]["checked"].as_u64().unwrap() > 0);
+    let env = g2.habitats(&r2);
+    let mut p = planning::Plan::default();
+    planning::audit_drainage(&g2, &r2, &env, &graded, &mut p);
+    assert!(!p.culverts.is_empty());
+    assert_eq!(p.drainage.culverts, p.culverts.len());
+}
+
+#[test]
+fn growing_district_adds_collector_streets_and_houses() {
+    let g = world();
+    let base_plan: serde_json::Value = serde_json::from_str(&g.plan(&g.r).plan).unwrap();
+    let mut site: Site = serde_json::from_value(base_plan["sites"][0].clone()).unwrap();
+    let mut r100 = recipe();
+    r100.placement = "manual".into();
+    site.population = 100.;
+    site.expansion = false;
+    r100.sites = vec![site.clone()];
+    let p100: serde_json::Value = serde_json::from_str(&g.plan(&r100).plan).unwrap();
+
+    let mut r600 = r100.clone();
+    r600.sites[0].population = 600.;
+    let p600: serde_json::Value = serde_json::from_str(&g.plan(&r600).plan).unwrap();
+
+    let h100 = p100["houses"].as_array().unwrap().len();
+    let h600 = p600["houses"].as_array().unwrap().len();
+    assert!(h600 > h100, "expected more houses at pop 600 ({h600} vs {h100})");
+    assert!(p600["roads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|road| road["class"] == "collector" || road["class"] == "service"));
+}
+
+#[test]
+fn rain_shadow_reverses_with_wind_direction() {
+    let mut r = recipe();
+    r.shadow = 0.85;
+    let mut h = vec![10.; LEN];
+    for i in 0..LEN {
+        let [x, _] = GRID.xy(i);
+        h[i] = (80. - x.abs() * 0.4).max(0.);
+    }
+    r.direction = 0.; // West -> East wind: West slope is windward, East is sheltered
+    let west_wind = flood(&h, 1., &r, &[]);
+    r.direction = 180.; // East -> West wind: East slope is windward, West is sheltered
+    let east_wind = flood(&h, 1., &r, &[]);
+
+    let west_mid = index([-40., 0.]);
+    let east_mid = index([40., 0.]);
+    assert!(west_wind.q[west_mid] > east_wind.q[west_mid]);
+    assert!(east_wind.q[east_mid] > west_wind.q[east_mid]);
+}
+
+#[test]
+fn meander_creates_asymmetric_bend_and_conserves_bed_volume() {
+    let straight = world();
+    let mut r = recipe();
+    r.meander = 0.8;
+    let mut curved = Genesis::build(r);
+    curved.advance(curved.r.age);
+    curved.finish();
+
+    let diff: f32 = straight
+        .bed
+        .iter()
+        .zip(&curved.bed)
+        .map(|(a, b)| (a - b).abs())
+        .sum();
+    assert!(diff > 0.1, "expected meander to reshape channel bends");
+    let sum_a: f64 = straight.ground.iter().map(|&v| v as f64).sum();
+    let sum_b: f64 = curved.ground.iter().map(|&v| v as f64).sum();
+    assert!(
+        (sum_a - sum_b).abs() < 0.05,
+        "total ground volume drifted by {}",
+        sum_a - sum_b
+    );
+}
+
+#[test]
+fn cover_jitter_stays_dry_and_off_pavement() {
+    let g = world();
+    let bake = g.plan(&g.r);
+    for c in bake.cover.chunks_exact(4) {
+        let i = GRID.index([c[0], c[1]]);
+        assert!(g.water[i] <= g.ground[i], "cover landed on wet cell at {:?}", &c[..2]);
+    }
 }

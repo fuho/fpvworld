@@ -45,6 +45,7 @@ logs/
 __pycache__/
 tools/e2e/artifacts/
 tools/filtersheet/artifacts/
+tools/audio/refs/
 
 # Debug/verification screenshots dropped in the repo root (e.g. shadow checks)
 /*.png

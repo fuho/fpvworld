@@ -4,7 +4,8 @@ import { runStorageMigrations, installGlobalErrorCapture } from './release-ops.j
 import { initWasm } from './wasm-bridge.js';
 import {
   initInput, readInput, consumeJustPressed, getControllerMapping,
-  getActiveGamepad, sampleRcTimestamp, flightDialogOpen, setKeyboardPaused, setKeyboardLesson, setKeyboardLaunchTarget,
+  getActiveGamepad, sampleRcTimestamp, flightDialogOpen, setKeyboardPaused,
+  setKeyboardLesson, setKeyboardLaunchTarget, resetKeyboardFlight,
 } from './input.js';
 import { updateControllerPanel } from './controller-mapping.js';
 import { updateTuningRateLive } from './tuning-panel.js';
@@ -46,6 +47,10 @@ import { initGameModeHud, updateGameModeHud } from './game-mode-hud.js';
 import './game-mode.css';
 import { openControllerDiagramModal } from './controller-diagram.js';
 import './controller-diagram.css';
+import { MicroTerrainSystem } from './micro-terrain.js';
+import { TruckController } from './truck-controller.js';
+import { setTruckAudioPaused } from './truck-audio.js';
+import './truck-hud.css';
 import { isPhotoMode } from './photo-mode.js';
 import { showCampaignScreen, configureCampaign, startCampaignStage, campaignResult } from './campaign-screen.js';
 import { campaignProgress } from './campaign.js';
@@ -237,6 +242,12 @@ let restoreHomeWorld;
 let activeCourseGates = [];
 let activeCourseTheme = undefined;
 let activeCourseCategory = 'freefly';
+let microTerrain = null;
+let truckCtrl = null;
+let truckTailgateHome = false;
+let droneRidingTailgate = false;
+let droneRthToTruck = null; // { phase, startPos, targetPose, t, prevCam } while returning to land on truck tailgate
+let enterTruckCabNow = () => {};
 
 function _resolveCategoryForCourse(courseName, explicitCategory) {
   if (explicitCategory) return explicitCategory;
@@ -608,6 +619,9 @@ async function main() {
       setRadarTerrain(null);
       renderer.setLinkWorld({ station: { x: 0, y: 0, z: minimapPad?.top_m ?? 0 }, colliders: layout.colliders });
       setRuntime('fpvShowcaseColliders', layout.colliders);
+      truckTailgateHome = false;
+      microTerrain?.invalidate();
+      truckCtrl?.spawnForVenue(sceneId);
     }
     if (customWorld && (customWorld.terrain || (customWorld.objects && customWorld.objects.length > 0))) {
       // Remove current venue layout & inland lakes before installing custom map
@@ -636,7 +650,45 @@ async function main() {
       const station = pose ? { x: pose.x, y: pose.y, z: pose.z } : { x: 0, y: 0, z: sim.sample_height(0, 0) };
       renderer.setLinkWorld({ station, colliders: customLayout.colliders });
       setRuntime('fpvShowcaseColliders', customLayout.colliders);
+      truckTailgateHome = false;
+      droneRthToTruck = null;
+      if (typeof sim.set_road_mask === 'function') sim.set_road_mask(new Float32Array(0));
+      if (customWorld.surfaceZones?.length) sim.set_surface_zones(customWorld.surfaceZones);
+      microTerrain?.invalidate();
+      const tsp = customWorld.spawn;
+      if (tsp) truckCtrl?.spawnAt(tsp.x + 4.5, tsp.y - 3.5, tsp.yaw_rad ?? 0.2);
+      else truckCtrl?.spawnForVenue('custom');
     }
+  }
+
+  // Register paved road & gravel shoulder corridors in Rust so the 64x64 m
+  // micro-terrain stays dead-flush under roads (zero asphalt bleed-through / Z-fighting).
+  if (typeof sim.set_road_mask === 'function' && Array.isArray(layout.roadSamples) && layout.roadSamples.length) {
+    const flat = new Float32Array(layout.roadSamples.length * 3);
+    for (let i = 0; i < layout.roadSamples.length; i++) {
+      const s = layout.roadSamples[i];
+      flat[i * 3] = s.px;
+      flat[i * 3 + 1] = s.py;
+      flat[i * 3 + 2] = Math.sqrt(Math.max(1, s.clearance || 9)) + 0.6;
+    }
+    sim.set_road_mask(flat);
+  }
+  // Paint signature off-road driving zones (gravel parking lot, gravel ridge trail,
+  // and muddy hollow) onto the island's 1-byte surface_type raster (beach sand & lake
+  // mud margins are already auto-classified by Terrain::rebuild_default_surfaces).
+  if (sceneId === 'island' && typeof sim.set_surface_zones === 'function') {
+    sim.set_surface_zones(new Float32Array([
+      // Gravel staging lot beside village/launch
+      15, -14, 13, 2,
+      // Winding gravel trail heading east/south toward the hills
+      30, -20, 8, 2,
+      44, -14, 8, 2,
+      58, -6,  8, 2,
+      // Muddy bog trail section in the lowland hollow
+      -18, -28, 10, 4,
+      -30, -22, 9,  4,
+      -40, -14, 8,  4,
+    ]));
   }
 
   // Feed the FPV video-link signal model: the pilot/ground station sits on the
@@ -647,6 +699,18 @@ async function main() {
     station: { x: 0, y: 0, z: pad.top_m },
     colliders: layout.colliders,
   });
+
+  // Deterministic 64x64 m sliding micro-terrain + 3-truck Blender overland fleet.
+  microTerrain = new MicroTerrainSystem({ sim, renderer });
+  microTerrain.syncTerrainMeta();
+  truckCtrl = new TruckController({
+    sim,
+    renderer,
+    onRequestExitDrive: () => toggleDriveTruck(false),
+    onBanner: (id, msg, ms) => flashBanner(id, msg, ms),
+  });
+  truckCtrl.spawnForVenue(sceneId);
+  microTerrain.update(0, 0, { force: true });
 
   initDroneState(sim, renderer, id => {
     // A mode can start synchronously from the loadout, before the next frame.
@@ -815,6 +879,9 @@ async function main() {
   setRuntime('fpvWeather', { initWeather, updateWeather });
   setRuntime('fpvReplay', { recorder: replayRecorder, player: replayPlayer });
   setRuntime('fpvFreestyle', freestyle);
+  setRuntime('fpvTruckCtrl', truckCtrl);
+  setRuntime('fpvMicroTerrain', microTerrain);
+  setRuntime('fpvToggleTruck', (force) => toggleDriveTruck(force));
   setRuntime('fpvDiagCtx', () => ({
     venue: sceneId,
     droneName: getDroneConfig(getActiveDroneId())?.name || 'unknown',
@@ -933,9 +1000,115 @@ async function main() {
   initA11y();
 
   // --- Race loop epic wiring ---
+  function placeDroneOnTruckTailgate(aid) {
+    const pose = truckCtrl?.getTailgateLaunchPose();
+    if (!pose) return null;
+    sim.reset_drone(aid);
+    setArmed(false);
+    // Keep drone cleanly perched above the open tailgate deck (`z + 0.04`).
+    const z = pose.z + 0.04;
+    sim.set_drone_position(aid, pose.x, pose.y, z);
+    if (typeof sim.set_drone_yaw === 'function') sim.set_drone_yaw(aid, pose.yaw_rad);
+    stagingAltitude = z;
+    resetTelemetryChart();
+    return { x: pose.x, y: pose.y, z, yaw_rad: pose.yaw_rad };
+  }
+
+  enterTruckCabNow = function enterTruckCab(aid) {
+    droneRthToTruck = null;
+    stopTraining();
+    stopFreestyleLine();
+    if (freestyle?.isActive()) freestyle.stop();
+    if (raceStart) _endRaceStart();
+    try { sim.disarm_drone(aid); } catch { /* ignore */ }
+    setArmed(false);
+    resetKeyboardFlight();
+    setKeyboardPaused(true);
+    if (typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body) {
+      document.activeElement.blur?.();
+    }
+    truckCtrl.setDriving(true);
+    flashBanner('truck-mode', 'Truck — Space Start/Stop Engine · 1–3 Switch Rig · V Camera · R Reset · RR Home · Tab Fly', 4500);
+  }
+
+  function toggleDriveTruck(forceState) {
+    if (!truckCtrl) return false;
+    if (flightDialogOpen() || isPhotoMode() || isFlightMenuOpen()) return truckCtrl.driving;
+    const aid = getActiveDroneId();
+
+    // Pressing Tab a second time during autonomous Return-to-Truck skips straight into the cab!
+    if (droneRthToTruck && forceState !== false) {
+      if (droneRthToTruck.prevCam) renderer.setCameraMode(droneRthToTruck.prevCam);
+      enterTruckCabNow(aid);
+      return true;
+    }
+
+    const next = typeof forceState === 'boolean' ? forceState : !truckCtrl.driving;
+    if (next === truckCtrl.driving) return next;
+
+    if (next) {
+      // If the drone is currently airborne, gracefully auto-fly it back to land on
+      // the parked truck's open tailgate before closing up and handing over the keys!
+      const ds = sim.get_drone_state(aid);
+      const groundH = ds?.position ? sim.sample_height(ds.position.x, ds.position.y) : 0;
+      const agl = ds?.position ? (ds.position.z - groundH) : 0;
+      const targetPose = truckCtrl.getTailgateLaunchPose();
+      if (isArmed() && agl > 0.65 && targetPose && ds?.position) {
+        stopTraining();
+        stopFreestyleLine();
+        if (freestyle?.isActive()) freestyle.stop();
+        if (raceStart) _endRaceStart();
+        const prevCam = renderer.getCameraMode();
+        renderer.setCameraMode('spv');
+        setKeyboardPaused(true);
+        const p = ds.position;
+        const horizDist = Math.hypot(targetPose.x - p.x, targetPose.y - p.y);
+        const hoverZ = Math.max(p.z, targetPose.z + 3.2, groundH + 3.5);
+        droneRthToTruck = {
+          aid,
+          prevCam,
+          phase: 'cruise',
+          pos: { x: p.x, y: p.y, z: p.z },
+          hoverZ,
+          cruiseSpeed: Math.max(9.0, Math.min(28.0, horizDist / 1.8)),
+          targetPose,
+        };
+        flashBanner('truck-rth', 'Drone returning to truck tailgate… (press Tab again to stow immediately)', 3500);
+        return false;
+      }
+      enterTruckCabNow(aid);
+    } else {
+      droneRthToTruck = null;
+      truckCtrl.setDriving(false);
+      // Step a single frame with parked=true so tailgate begins opening and launch pose is fresh.
+      const st = truckCtrl.update(1 / 60, null);
+      truckTailgateHome = true;
+      droneRidingTailgate = true;
+      placeDroneOnTruckTailgate(aid);
+      const ant = truckCtrl.getAntennaPosition();
+      if (ant) renderer.setLinkWorld({ station: ant });
+      resetKeyboardFlight();
+      setKeyboardPaused(false);
+      if (typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body) {
+        document.activeElement.blur?.();
+      }
+      if (st) microTerrain?.update(st.position[0], st.position[1], { force: true });
+      flashBanner('truck-mode', 'Truck parked — tailgate open! Press Space to Arm & Launch', 3600);
+    }
+    return truckCtrl.driving;
+  }
+
   function stageDrone(aid, gate) {
     const spawn = raceWorld?.spawn;
-    const pose = !gate && spawn
+    if (!gate && !spawn && truckTailgateHome && truckCtrl?.getTailgateLaunchPose()) {
+      const tp = truckCtrl.getTailgateLaunchPose();
+      const z = tp.z + 0.04;
+      stagingAltitude = z;
+      sim.set_drone_position(aid, tp.x, tp.y, z);
+      if (typeof sim.set_drone_yaw === 'function') sim.set_drone_yaw(aid, tp.yaw_rad);
+      return { x: tp.x, y: tp.y, z, yaw_rad: tp.yaw_rad };
+    }
+    const pose = (!gate || spawn?.studioPad) && spawn
       ? { ...spawn, z: sim.sample_height(spawn.x, spawn.y) + 0.06 }
       : terrainStagePose(gate, sim, activeTerrain);
     stagingAltitude = pose?.z ?? spawnZ();
@@ -1244,7 +1417,19 @@ async function main() {
   // saved custom map's terrain, placed solid objects, and gates automatically.
   if (studioMode) {
     const { loadStudio } = await import('./maps-editor/v2/runtime.js');
-    const world = await loadStudio();
+    let world;
+    try {
+      world = await loadStudio();
+    } catch (error) {
+      const dialog = document.createElement('dialog');
+      const link = document.createElement('a');
+      link.href = '/maps/editor?v2';
+      link.textContent = 'Open World Studio';
+      dialog.append('Could not open this world. ' + error.message + ' ', link);
+      document.body.append(dialog);
+      dialog.showModal();
+      return;
+    }
     if (studioMode === 'race' && world.gates.length >= 2) {
       _armRace(world.name, world.gates, createModeConfig(RaceMode.TIME_TRIAL), null, 0xffad39, world);
     } else {
@@ -1431,10 +1616,23 @@ async function main() {
   initGameModeHud({
     openMenu: () => { if (!flightDialogOpen() && !isPhotoMode()) openFlightMenu(); },
     openCourses: () => getRuntime('fpvOpenCoursePicker')?.(),
+    toggleTruck: () => toggleDriveTruck(),
     openController: () => openControllerDiagramModal(),
     toggleOsd: () => handleActions({ toggleOsd: true }, { renderer, mapping: getControllerMapping(), loopState, ghost, race }),
     startHoverLesson: () => launchFlight('learn', getActiveDroneId()),
   });
+  // `Tab` key toggles Drive Pickup Truck ↔ Park & Fly Drone cleanly outside dialogs/inputs.
+  const onTruckKey = (event) => {
+    if (event.code !== 'Tab' || event.repeat || event.defaultPrevented ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.target?.matches?.('input, textarea, select, [contenteditable=true]') ||
+        flightDialogOpen() || isPhotoMode() || isFlightMenuOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleDriveTruck();
+  };
+  document.addEventListener('keydown', onTruckKey, true);
+  if (import.meta.hot) import.meta.hot.dispose(() => document.removeEventListener('keydown', onTruckKey, true));
   // Escape on an otherwise clear flight view opens a reversible pause menu.
   // Capture before the menu bar closes its own dropdown on the same keystroke.
   const onEscape = event => {
@@ -1600,6 +1798,7 @@ function _tickPhysics(now, frameDt, activeDroneId) {
   renderer.setPaused(frozen || !!holding);
   setMotorAudioPaused(frozen);
   setWindAudioPaused(frozen);
+  setTruckAudioPaused(frozen);
   if (frozen || holding) {
     // Freeze the sim without banking time: otherwise unpausing would fast-
     // forward through the entire pause in one frame.
@@ -2304,15 +2503,171 @@ function runFrame(wallMs) {
   }
 
   if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
+  const rawFrameDt = frameDt;
+
+  // Step the FPV field pickup truck every frame (handles driving physics when in
+  // Drive Mode, and smooth tailgate open/close + live wind anemometer/whip flags when parked).
+  const gamepad = getActiveGamepad();
+  const mapping = getControllerMapping();
+  let rcInput = null;
+  let rcActions = null;
+  if (truckCtrl?.driving && gamepad && mapping) {
+    rcInput = readInput();
+    rcActions = mapping.getButtonActions(gamepad);
+  }
+  const truckState = truckCtrl?.update(rawFrameDt, gamepad, rcInput, rcActions) ?? null;
+
+  // Autonomous Return-to-Truck landing sequence when pilot presses Tab mid-flight.
+  if (droneRthToTruck && truckState?.tailgate_pose) {
+    accumulator = 0;
+    const rth = droneRthToTruck;
+    const tp = truckState.tailgate_pose;
+    const tx = tp.x;
+    const ty = tp.y;
+    const tz = tp.z + 0.05;
+    const p = rth.pos;
+
+    if (rth.phase === 'cruise') {
+      const dx = tx - p.x;
+      const dy = ty - p.y;
+      const dist = Math.hypot(dx, dy);
+      const stepH = Math.min(dist, rth.cruiseSpeed * rawFrameDt);
+      if (dist > 0.12) {
+        p.x += (dx / dist) * stepH;
+        p.y += (dy / dist) * stepH;
+      }
+      // Clear local terrain safely while gliding home
+      const localFloor = sim.sample_height(p.x, p.y) + 2.6;
+      const targetZ = Math.max(rth.hoverZ, localFloor);
+      p.z += (targetZ - p.z) * Math.min(1, rawFrameDt * 4.5);
+      if (dist <= 0.35) rth.phase = 'descend';
+    } else {
+      p.x += (tx - p.x) * Math.min(1, rawFrameDt * 7.0);
+      p.y += (ty - p.y) * Math.min(1, rawFrameDt * 7.0);
+      p.z = Math.max(tz, p.z - Math.max(2.2, (p.z - tz) * 2.5) * rawFrameDt);
+      if (p.z <= tz + 0.03) {
+        // Touchdown on the open tailgate! Restore fly cam for later & hop into the truck!
+        const prevCam = rth.prevCam;
+        const aid = rth.aid;
+        if (prevCam) renderer.setCameraMode(prevCam);
+        enterTruckCabNow(aid);
+        return;
+      }
+    }
+
+    sim.set_drone_position(rth.aid, p.x, p.y, p.z);
+    if (typeof sim.set_drone_yaw === 'function') {
+      const heading = Math.atan2(tx - p.x, ty - p.y);
+      sim.set_drone_yaw(rth.aid, rth.phase === 'cruise' ? heading : tp.yaw_rad);
+    }
+    const st = sim.get_drone_state(rth.aid);
+    const cfg = getDroneConfig(rth.aid);
+    if (st && cfg) {
+      renderer.updateDrone(rth.aid, {
+        ...st,
+        position: { x: p.x, y: p.y, z: p.z },
+        motors: (st.motors || []).map((m) => ({ ...m, current_rpm: 12000 })),
+      }, cfg);
+    }
+    microTerrain?.update(p.x, p.y, { active: true });
+    renderer.render();
+    drawMinimap(sim, rth.aid, minimapGates, minimapPad, minimapPois, minimapLakes, minimapRiver);
+    return;
+  }
+
+  // In Drive Mode: keep menus/windows/weather/audio working just like Flight Mode,
+  // while keeping the drone stowed in the bed and steering inputs dedicated to the truck.
+  if (truckCtrl?.driving && truckState) {
+    accumulator = 0;
+    const driveFrozen = loopState.paused || flightDialogOpen();
+    setKeyboardPaused(true);
+    setMotorAudioPaused(true);
+    setWindAudioPaused(driveFrozen);
+    setTruckAudioPaused(driveFrozen);
+
+    // Drain menu-bar clicks & global window/tool shortcuts so Weather, Audio Mixer,
+    // Sun, Settings, Controller Mapping, etc. all open and work identically while driving!
+    const rawActions = consumeJustPressed();
+    const DRONE_ONLY = new Set([
+      'toggleArm', 'reset', 'switchCamera', 'cycleCinePreset',
+      'toggleTurtleMode', 'cycleFlightMode', 'toggleAirmode',
+      'quickRestartRace', 'raceReset', 'fix',
+      'selectDrone0', 'selectDrone1', 'selectDrone2', 'selectDrone3',
+      'selectDrone4', 'selectDrone5', 'selectDrone6', 'selectDrone7',
+    ]);
+    const driveActions = {};
+    let hasDriveAction = false;
+    for (const [k, v] of Object.entries(rawActions)) {
+      if (v && !DRONE_ONLY.has(k)) {
+        driveActions[k] = true;
+        hasDriveAction = true;
+      }
+    }
+    if (hasDriveAction) {
+      _actionCtx.mapping = mapping;
+      handleActions(driveActions, _actionCtx);
+    }
+
+    const activeDroneId = getActiveDroneId();
+    const stow = truckState.bed_stow_pos;
+    if (stow) {
+      sim.set_drone_position(activeDroneId, stow[0], stow[1], stow[2]);
+      if (typeof sim.set_drone_yaw === 'function') {
+        sim.set_drone_yaw(activeDroneId, truckState.yaw_rad || 0);
+      }
+      const st = sim.get_drone_state(activeDroneId);
+      const cfg = getDroneConfig(activeDroneId);
+      if (st && cfg) {
+        const oq = truckState.orientation;
+        const stowedViewState = {
+          ...st,
+          position: { x: stow[0], y: stow[1], z: stow[2] },
+          orientation: oq ? { x: oq[0], y: oq[1], z: oq[2], w: oq[3] } : st.orientation,
+        };
+        renderer.updateDrone(activeDroneId, stowedViewState, cfg);
+      }
+    }
+    microTerrain?.update(truckState.position[0], truckState.position[1], { active: true });
+    // Keep live ambient & wind audio active (realistically dampened inside the cab!).
+    const inCab = truckCtrl.getCameraMode() === 'hood';
+    const cabDamp = inCab ? 0.42 : 0.82;
+    const truckSpeed = truckState.speed_m_s || 0;
+    updateAmbientAudio({
+      position: { x: truckState.position[0], y: truckState.position[1], z: truckState.position[2] },
+      linear_velocity: { x: truckSpeed * cabDamp, y: 0, z: 0 },
+    });
+    updateWindAudio(truckSpeed * cabDamp, getWeatherWindSpeed() * cabDamp, 0);
+    updateWeather(rawFrameDt);
+    if (skyDome) skyDome.update(window.fpvWeatherState ?? null, rawFrameDt);
+    renderer.render();
+    drawMinimap(sim, activeDroneId, minimapGates, minimapPad, minimapPois, minimapLakes, minimapRiver);
+    return;
+  }
+
   accumulator += frameDt;
 
   // 1. Input: read gamepad + keyboard, dispatch actions.
-  const gamepad = getActiveGamepad();
-  const mapping = getControllerMapping();
   _tickInput(gamepad, mapping);
 
   // 2. Physics: sub-step accumulator loop + trajectory prediction.
   const activeDroneId = getActiveDroneId();
+  // While the truck finishes braking after Park & Fly and the pilot hasn't armed
+  // yet, keep the drone riding cleanly on the open tailgate deck and track the
+  // roof VTX ground-station antenna to the truck's final stopping spot.
+  if (droneRidingTailgate && truckState) {
+    if (isArmed()) {
+      droneRidingTailgate = false;
+    } else if (truckState.tailgate_pose) {
+      const tp = truckState.tailgate_pose;
+      sim.set_drone_position(activeDroneId, tp.x, tp.y, tp.z + 0.04);
+      if (typeof sim.set_drone_yaw === 'function') sim.set_drone_yaw(activeDroneId, tp.yaw_rad);
+      const ant = truckCtrl?.getAntennaPosition();
+      if (ant) renderer.setLinkWorld({ station: ant });
+      if (truckState.speed_m_s < 0.05 && truckState.tailgate_open > 0.98) {
+        droneRidingTailgate = false;
+      }
+    }
+  }
   const { stepsThisFrame } = _tickPhysics(wallMs, frameDt, activeDroneId);
   // Races, drills, ghost poses and scores all follow the same stepped time.
   // Replay can run while the physics is paused, so it keeps the render delta.
@@ -2490,6 +2845,16 @@ function runFrame(wallMs) {
 
   // 4. Training: drill eval, HUD, 3-D markers.
   if (stepsThisFrame) _tickTraining(activeState, frameDt, now);
+
+  // Update deterministic 64x64 m micro-terrain around the drone during low-altitude flight.
+  if (microTerrain && activeState?.position) {
+    const px = activeState.position.x;
+    const py = activeState.position.y;
+    const pz = activeState.position.z;
+    const gH = sim.sample_height(px, py);
+    const agl = pz - gH;
+    microTerrain.update(px, py, { active: agl < 48 });
+  }
 
   // 5. Render: UI readouts, audio, OSD, sky, minimap, final draw calls.
   _tickRender(activeState, activeConfig, activeDroneId, droneIds, stepsThisFrame, frameDt, now);

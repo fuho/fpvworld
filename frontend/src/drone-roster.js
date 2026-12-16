@@ -104,10 +104,16 @@ export function createDroneRoster(scene, gltfLoader, renderScale, deps) {
    * the disc fallback is kept.
    */
   async function _attachPropBlades(id, group, config) {
+    // Detailed drones built by buildDroneMesh already carry synchronous
+    // multi-blade damageable prop assemblies matching the Flight Menu model.
+    if (group.userData?.motorVisuals?.length && group.userData.motorVisuals.every((v) => v.propAssembly)) {
+      return;
+    }
     const geo = await _loadPropGeometry(config.props.blade_count);
     if (droneMeshes.get(id) !== group) return; // rebuilt or removed meanwhile
     const d = config.props.diameter_m * renderScale;
     for (const v of group.userData.motorVisuals) {
+      if (v.propAssembly) continue;
       const mat = new THREE.MeshLambertMaterial({
         color: v.disc.material.color,
         transparent: true,

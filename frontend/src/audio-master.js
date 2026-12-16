@@ -14,6 +14,7 @@ import { setAmbientMasterMuted } from './ambient-audio.js';
 import { setWindMasterMuted } from './wind-audio.js';
 import { setCollisionMasterMuted } from './collision-audio.js';
 import { setBatteryCalloutMasterMuted } from './battery-callout.js';
+import { setTruckAudioMasterMuted } from './truck-audio.js';
 
 const STORAGE_KEY = 'fpvsim.audioMuted';
 
@@ -28,6 +29,7 @@ function apply() {
   setWindMasterMuted(muted);
   setCollisionMasterMuted(muted);
   setBatteryCalloutMasterMuted(muted);
+  setTruckAudioMasterMuted(muted);
 }
 
 // Reflect the persisted state into the engines at startup so a saved mute is in

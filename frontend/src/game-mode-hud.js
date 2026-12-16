@@ -85,6 +85,9 @@ export function initGameModeHud(callbacks = {}) {
       <button type="button" class="gm-pill" id="gm-courses-btn" title="Open race courses & time trials (E)">
         Courses <kbd>E</kbd>
       </button>
+      <button type="button" class="gm-pill" id="gm-truck-btn" title="Drive FPV overland pickup truck & launch off tailgate (Tab)">
+        Drive Truck <kbd>Tab</kbd>
+      </button>
       <button type="button" class="gm-pill" id="gm-controller-btn" title="Interactive controller setup & visual diagram">
         Controller
       </button>
@@ -122,8 +125,9 @@ export function initGameModeHud(callbacks = {}) {
       <span class="gm-hint-item gm-hint-arm" id="gm-hint-arm"><kbd id="gm-arm-key">Space</kbd> <span id="gm-arm-word">Arm</span></span>
       <span class="gm-hint-item"><kbd>1–9</kbd> Drones</span>
       <span class="gm-hint-item"><kbd>E</kbd> Courses</span>
+      <span class="gm-hint-item"><kbd>Tab</kbd> Truck</span>
       <span class="gm-hint-item"><kbd>Esc</kbd> Maps &amp; Mode</span>
-      <span class="gm-hint-item"><kbd>C</kbd> Camera</span>
+      <span class="gm-hint-item"><kbd id="gm-cam-key">V</kbd> Camera</span>
       <span class="gm-hint-item"><kbd>R</kbd> Reset</span>
       <button type="button" id="gm-hint-toggle" title="Hide or show control hints" aria-label="Toggle control hints">${_hintsCollapsed ? '?' : '×'}</button>
     </div>
@@ -138,6 +142,7 @@ export function initGameModeHud(callbacks = {}) {
     venueLabel: root.querySelector('#gm-venue-label'),
     droneLabel: root.querySelector('#gm-drone-label'),
     coursesBtn: root.querySelector('#gm-courses-btn'),
+    truckBtn: root.querySelector('#gm-truck-btn'),
     controllerBtn: root.querySelector('#gm-controller-btn'),
     osdBtn: root.querySelector('#gm-osd-btn'),
     guide: root.querySelector('#gm-quick-guide'),
@@ -152,6 +157,7 @@ export function initGameModeHud(callbacks = {}) {
     hintArm: root.querySelector('#gm-hint-arm'),
     armKey: root.querySelector('#gm-arm-key'),
     armWord: root.querySelector('#gm-arm-word'),
+    camKey: root.querySelector('#gm-cam-key'),
     hintToggle: root.querySelector('#gm-hint-toggle'),
     hintItems: Array.from(root.querySelectorAll('#gm-hint-strip .gm-hint-item')),
   };
@@ -174,6 +180,7 @@ export function initGameModeHud(callbacks = {}) {
   wireBtn(_els.menuBtn, () => _callbacks?.openMenu?.());
   wireBtn(_els.statusPill, () => _callbacks?.openMenu?.());
   wireBtn(_els.coursesBtn, () => _callbacks?.openCourses?.());
+  wireBtn(_els.truckBtn, () => _callbacks?.toggleTruck?.());
   wireBtn(_els.controllerBtn, () => _callbacks?.openController?.());
   wireBtn(_els.osdBtn, () => _callbacks?.toggleOsd?.());
   wireBtn(_els.guideClose, () => dismissGuide(true));
@@ -198,9 +205,11 @@ export function updateGameModeHud({
   if (!_els || !isGameMode()) return;
 
   const armKey = keyLabel('toggleArm') || 'Space';
-  const stateKey = `${venue}|${droneName}|${armed}|${!!gamepadName}|${osdEnabled}|${trainingActive}|${armKey}`;
+  const camKey = keyLabel('switchCamera') || 'V';
+  const stateKey = `${venue}|${droneName}|${armed}|${!!gamepadName}|${osdEnabled}|${trainingActive}|${armKey}|${camKey}`;
   if (stateKey !== _lastKey) {
     _lastKey = stateKey;
+    if (_els.camKey) _els.camKey.textContent = camKey;
     _els.venueLabel.textContent = VENUE_NAMES[venue] || venue;
     _els.droneLabel.textContent = droneName || 'Quad';
     _els.armDot.classList.toggle('armed', armed);

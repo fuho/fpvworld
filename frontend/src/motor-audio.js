@@ -148,6 +148,46 @@ function makeWashNoise(audioCtx) {
   return buf;
 }
 
+export function computePropDamageAudioProfile(damage, norm = 0.5, blades = 3) {
+  const d = clamp(Number.isFinite(damage) ? damage : 0, 0, 1);
+  const n = clamp(Number.isFinite(norm) ? norm : 0, 0, 1);
+  if (d <= 0.005) {
+    return {
+      damage: 0,
+      shaftBoost: 0,
+      buzzGain: 0,
+      noiseMult: 1,
+      tonalMult: 1,
+      chopRateMult: 1,
+      chopDepthBoost: 0,
+      jitterBoost: 0,
+      airShelfBoostDb: 0,
+      bpQMult: 1,
+    };
+  }
+  const bladeScale = Math.max(2, blades || 3);
+  return {
+    damage: d,
+    // Broken blade symmetry drives strong 1P shaft-rate thump
+    shaftBoost: 0.65 * d * (0.35 + 0.65 * n),
+    // Raspy polycarbonate blade-flutter buzz (strongest on moderate-to-heavy damage)
+    buzzGain: 0.42 * Math.pow(d, 0.85) * (0.30 + 0.70 * n),
+    // Jagged chipped tip sheds louder broadband turbulent rasp
+    noiseMult: 1 + 0.60 * d,
+    // Smooth blade-pass tonal purity degrades slightly as buzz/rasp dominate
+    tonalMult: 1 - 0.25 * d,
+    // Asymmetric AM chop pulls down from clean N*rotHz toward ragged 1P/2P flutter
+    chopRateMult: Math.max(1 / bladeScale, 1 - 0.42 * d),
+    chopDepthBoost: 0.35 * d,
+    // Eccentric rotor imbalance vibrates the bell/frame
+    jitterBoost: 0.036 * d,
+    // Harsh high-frequency vortex hiss off splintered/bent edges
+    airShelfBoostDb: 4.5 * d,
+    // Wider, less clean bandpass resonance
+    bpQMult: 1 - 0.32 * d,
+  };
+}
+
 class MotorVoice {
   constructor(audioCtx, offset) {
     this.ctx = audioCtx;
@@ -234,24 +274,41 @@ class MotorVoice {
     this.washGain.gain.value = 0;
     this.wash.connect(this.washHP).connect(this.washLP).connect(this.washGain).connect(this.voiceGain);
     this.wash.start();
+
+    // 5) Damaged-prop asymmetric 1P buzz & blade-flutter rattle (silent when pristine).
+    this.dmgOsc = audioCtx.createOscillator();
+    this.dmgOsc.type = 'sawtooth';
+    this.dmgBP = audioCtx.createBiquadFilter();
+    this.dmgBP.type = 'bandpass';
+    this.dmgBP.frequency.value = 650;
+    this.dmgBP.Q.value = 1.6;
+    this.dmgGain = audioCtx.createGain();
+    this.dmgGain.gain.value = 0;
+    this.dmgOsc.connect(this.dmgBP).connect(this.dmgGain).connect(this.voiceGain);
+    this.dmgOsc.start();
   }
 
   connect(dest) {
     this.voiceGain.connect(dest);
   }
 
-  update(rpm, reqRpm, maxRpm, blades, polePairs, size, dopplerFactor = 1.0, propwash = 0) {
+  update(rpm, reqRpm, maxRpm, blades, polePairs, size, dopplerFactor = 1.0, propwash = 0, propDamage = 0) {
     const now = this.ctx.currentTime;
     const norm = Math.max(0, Math.min(1, rpm / Math.max(maxRpm, 1)));
     if (rpm < 200) {
       this.voiceGain.gain.setTargetAtTime(0, now, 0.06);
       return;
     }
+    const dmg = computePropDamageAudioProfile(propDamage, norm, blades);
     // Keep idle quiet. Load and tip speed raise the broadband component.
     const effort = clamp((reqRpm - rpm) / (0.125 * Math.max(maxRpm, 1)), 0, 1);
     this.voiceGain.gain.setTargetAtTime(0.32 * Math.min(1.3, 0.15 + 1.65 * norm), now, 0.035);
 
-    const jit = (Math.sin(now * 15 * this.offset) + Math.cos(now * 23.3)) * 0.015 * P.jitter;
+    const baseJit = (Math.sin(now * 15 * this.offset) + Math.cos(now * 23.3)) * 0.015 * P.jitter;
+    const dmgWobble = dmg.jitterBoost > 0
+      ? (Math.sin(now * 37 * this.offset) * 0.65 + Math.cos(now * 61 * this.offset) * 0.35) * dmg.jitterBoost
+      : 0;
+    const jit = baseJit + dmgWobble;
     // Static per-motor detune (beating) on top of the shared jitter.
     const det = (this.offset - 1) * (P.detune / 0.015);
     const effRpm = Math.max(0, rpm * (1 + jit + det));
@@ -260,9 +317,10 @@ class MotorVoice {
     // frequencies (harmonics, noise BP, AM chop, ESC whine) are shifted
     // coherently.  dopplerFactor > 1 = source approaching (pitch up).
     const bpf = rotHz * blades * dopplerFactor;
+    const shaftHz = rotHz * dopplerFactor;
 
-    this.shaft.frequency.setTargetAtTime(rotHz * dopplerFactor, now, 0.015);
-    this.shaftLevel.gain.setTargetAtTime(0.11 + size * (0.24 + 0.58 * (1 - norm) ** 2), now, 0.035);
+    this.shaft.frequency.setTargetAtTime(shaftHz, now, 0.015);
+    this.shaftLevel.gain.setTargetAtTime(0.11 + size * (0.24 + 0.58 * (1 - norm) ** 2) + dmg.shaftBoost, now, 0.035);
     this.osc.forEach((o, i) => {
       const f = bpf * (i + 1);
       const nyquist = this.ctx.sampleRate / 2;
@@ -271,21 +329,23 @@ class MotorVoice {
       const fade = clamp((nyquist - f) / (nyquist * 0.15), 0, 1);
       this.oscGain[i].gain.setTargetAtTime(fade / Math.pow(i + 1, P.rolloff), now, 0.025);
     });
-    this.tonalGain.gain.setTargetAtTime(P.tonal * (1.09 - 0.31 * size), now, 0.05);
+    this.tonalGain.gain.setTargetAtTime(P.tonal * (1.09 - 0.31 * size) * dmg.tonalMult, now, 0.05);
 
     // Broadband airflow bandpass + size-scaled high-tip-speed vortex air shelf.
     const bpTarget = bpf * P.bpRatio * (1 + 0.28 * size);
     this.bp.frequency.setTargetAtTime(
       Math.max(P.noiseLo, Math.min(bpTarget, this.ctx.sampleRate / 2 - 100)), now, 0.015);
-    this.bp.Q.setTargetAtTime((0.45 + 0.85 * norm) * P.reso, now, 0.015);
+    this.bp.Q.setTargetAtTime((0.45 + 0.85 * norm) * P.reso * dmg.bpQMult, now, 0.015);
     if (this.midDip.gain) this.midDip.gain.setTargetAtTime(-4.0 * size, now, 0.05);
-    if (this.airShelf.gain) this.airShelf.gain.setTargetAtTime(1.0 + 3.0 * norm * size, now, 0.05);
-    this.noiseLevel.gain.setTargetAtTime(P.noise * (0.56 + 0.70 * norm + 0.24 * size + 0.12 * effort), now, 0.05);
+    if (this.airShelf.gain) this.airShelf.gain.setTargetAtTime(1.0 + 3.0 * norm * size + dmg.airShelfBoostDb, now, 0.05);
+    this.noiseLevel.gain.setTargetAtTime(P.noise * (0.56 + 0.70 * norm + 0.24 * size + 0.12 * effort) * dmg.noiseMult, now, 0.05);
 
-    this.amOsc.frequency.setTargetAtTime(Math.max(1, Math.min(bpf, this.ctx.sampleRate / 2 - 100)), now, 0.015);
-    const chopFloor = Math.max(1 - P.chop, P.amFloor);
+    const chopHz = bpf * dmg.chopRateMult;
+    this.amOsc.frequency.setTargetAtTime(Math.max(1, Math.min(chopHz, this.ctx.sampleRate / 2 - 100)), now, 0.015);
+    const chopDepth = clamp(P.chop + dmg.chopDepthBoost, 0, 1.25);
+    const chopFloor = Math.max(1 - chopDepth, P.amFloor * (1 - 0.45 * dmg.damage));
     this.amGain.gain.setTargetAtTime(chopFloor, now, 0.05);
-    this.amDepth.gain.setTargetAtTime(P.chop, now, 0.05);
+    this.amDepth.gain.setTargetAtTime(chopDepth, now, 0.05);
 
     const eHz = rotHz * polePairs * dopplerFactor;
     this.whineOsc.frequency.setTargetAtTime(Math.min(eHz, this.ctx.sampleRate / 2 - 100), now, 0.02);
@@ -300,6 +360,13 @@ class MotorVoice {
     this.washLP.frequency.setTargetAtTime(washCutoff, now, 0.04);
     const washDrive = P.noise * size * (0.24 + 0.85 * (1 - norm) ** 2 + 0.50 * effort + 0.95 * pw);
     this.washGain.gain.setTargetAtTime(washDrive, now, 0.04);
+
+    // Damaged-prop 1P asymmetric blade buzz / rattle
+    const nyquist = this.ctx.sampleRate / 2;
+    this.dmgOsc.frequency.setTargetAtTime(Math.max(15, Math.min(shaftHz, nyquist - 100)), now, 0.015);
+    const dmgCenter = clamp(shaftHz * (2.2 + 1.4 * norm), 180, nyquist - 200);
+    this.dmgBP.frequency.setTargetAtTime(dmgCenter, now, 0.02);
+    this.dmgGain.gain.setTargetAtTime(dmg.buzzGain * (0.55 + 0.45 * P.tonal), now, 0.03);
   }
 }
 
@@ -570,8 +637,10 @@ export function updateMotorAudio(state, config, dopplerFactor = 1.0) {
       propwash = clamp((-vz - 3.0) / 5.0, 0, 1);
     }
   }
+  const propDamage = Array.isArray(state.prop_damage) ? state.prop_damage : null;
   for (let i = 0; i < voices.length; i++) {
     const m = state.motors[i];
-    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs, size, dopplerFactor, propwash);
+    const d = propDamage ? (propDamage[i] ?? 0) : 0;
+    if (m) voices[i].update(m.current_rpm, m.target_rpm, maxRpm, blades, polePairs, size, dopplerFactor, propwash, d);
   }
 }

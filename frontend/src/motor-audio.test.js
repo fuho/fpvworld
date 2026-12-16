@@ -15,6 +15,7 @@ import {
   getAudioParamValues,
   resetAudioParams,
   isMotorAudioEnabled,
+  computePropDamageAudioProfile,
 } from './motor-audio.js';
 
 describe('AUDIO_PARAMS schema', () => {
@@ -167,5 +168,29 @@ describe('isMotorAudioEnabled', () => {
     // We deliberately never call enableMotorAudio (it creates an AudioContext
     // via window.AudioContext which is not available in the Node test runner).
     expect(isMotorAudioEnabled()).toBe(false);
+  });
+});
+
+describe('computePropDamageAudioProfile', () => {
+  it('is completely transparent for pristine props (damage === 0)', () => {
+    const p = computePropDamageAudioProfile(0, 0.7, 3);
+    expect(p.buzzGain).toBe(0);
+    expect(p.shaftBoost).toBe(0);
+    expect(p.noiseMult).toBe(1);
+    expect(p.tonalMult).toBe(1);
+    expect(p.chopRateMult).toBe(1);
+    expect(p.jitterBoost).toBe(0);
+  });
+
+  it('adds 1P shaft buzz, turbulent rasp, asymmetric chop, and wobble as damage climbs', () => {
+    const light = computePropDamageAudioProfile(0.25, 0.7, 3);
+    const heavy = computePropDamageAudioProfile(0.85, 0.7, 3);
+    expect(light.buzzGain).toBeGreaterThan(0);
+    expect(heavy.buzzGain).toBeGreaterThan(light.buzzGain);
+    expect(heavy.shaftBoost).toBeGreaterThan(light.shaftBoost);
+    expect(heavy.noiseMult).toBeGreaterThan(light.noiseMult);
+    expect(heavy.chopRateMult).toBeLessThan(light.chopRateMult);
+    expect(heavy.jitterBoost).toBeGreaterThan(light.jitterBoost);
+    expect(heavy.airShelfBoostDb).toBeGreaterThan(light.airShelfBoostDb);
   });
 });

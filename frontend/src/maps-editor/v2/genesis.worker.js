@@ -4,8 +4,9 @@ import { keyForTerrain, keyForBake } from './recipe.js';
 
 const ready = init({ module_or_path: url });
 let cached, erosionKey, cacheKey, latest;
-self.onmessage = async ({ data: { id, recipe } }) => {
+self.onmessage = async ({ data: { id, recipe, cancel } }) => {
   latest = id;
+  if (cancel) return;
   let work, bake;
   try {
     await ready;
@@ -14,10 +15,7 @@ self.onmessage = async ({ data: { id, recipe } }) => {
     const key = keyForTerrain(recipe);
     const json = keyForBake(recipe);
     const fresh = key !== cacheKey;
-    const upstream = keyForTerrain({
-      ...recipe,
-      strokes: recipe.strokes.filter((s) => !['raise', 'lower'].includes(s.layer)),
-    });
+    const upstream = keyForTerrain(recipe, true);
     if (fresh && upstream === erosionKey) {
       cached.resculpt(json);
       cacheKey = key;
@@ -53,6 +51,12 @@ self.onmessage = async ({ data: { id, recipe } }) => {
       fresh,
       geology,
       ground,
+      balance: cached.balance(),
+      original: cached.original(),
+      bed: original,
+      receivers: cached.receivers(),
+      risk: bake.risk(),
+      reasons: bake.reasons(),
       water,
       lakes,
       flow: cached.runoff(),
@@ -70,6 +74,7 @@ self.onmessage = async ({ data: { id, recipe } }) => {
         .map((a) => a.buffer),
     );
   } catch (error) {
+    cacheKey = erosionKey = undefined;
     self.postMessage({ id, error: String(error) });
   } finally {
     work?.free();

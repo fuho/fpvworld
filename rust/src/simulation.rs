@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::controller::ControllerInput;
 use crate::drone::{DroneConfig, DroneState};
 use crate::physics::EngineType;
+use crate::vehicle::{PickupTruck, TruckInput, TruckStateRepr};
 use crate::world::World;
 
 pub type DroneId = u32;
@@ -111,6 +112,7 @@ pub struct Simulation {
     /// default light turbulence".
     wind_steady: glam::DVec3,
     wind_turbulence: Option<(glam::DVec3, glam::DVec3)>,
+    truck: Option<PickupTruck>,
 }
 
 impl Simulation {
@@ -124,7 +126,95 @@ impl Simulation {
             world: World::default_track(),
             wind_steady: glam::DVec3::ZERO,
             wind_turbulence: None,
+            truck: None,
         }
+    }
+
+    pub fn spawn_truck(&mut self, x: f64, y: f64, yaw_rad: f64) -> TruckStateRepr {
+        self.spawn_truck_preset("gmc_sierra_gmt800", x, y, yaw_rad)
+    }
+
+    pub fn spawn_truck_preset(&mut self, preset_id: &str, x: f64, y: f64, yaw_rad: f64) -> TruckStateRepr {
+        let prev = self
+            .truck
+            .as_ref()
+            .map(|t| (t.parked, t.tailgate_open, t.engine_running, t.arcade_factor));
+        let mut truck = PickupTruck::spawn_preset(&self.world, preset_id, x, y, yaw_rad);
+        if let Some((was_parked, was_open, was_running, prev_arcade)) = prev {
+            truck.parked = was_parked;
+            truck.tailgate_open = was_open;
+            truck.set_arcade_factor(prev_arcade);
+            if was_running && !was_parked {
+                truck.set_engine_running_immediate(true);
+            }
+        }
+        let repr = truck.to_repr();
+        self.truck = Some(truck);
+        repr
+    }
+
+    pub fn set_road_mask(&mut self, flat_xyr: &[f32]) {
+        let mut terrain = (*self.world.terrain).clone();
+        terrain.set_road_mask_samples(flat_xyr);
+        let terrain = std::rc::Rc::new(terrain);
+        self.world.terrain = terrain.clone();
+        for drone in self.drones.values_mut() {
+            drone.engine.set_terrain(terrain.clone());
+        }
+    }
+
+    pub fn set_surface_zones(&mut self, flat_xyrk: &[f32]) {
+        let mut terrain = (*self.world.terrain).clone();
+        terrain.paint_surface_zones(flat_xyrk);
+        let terrain = std::rc::Rc::new(terrain);
+        self.world.terrain = terrain.clone();
+        for drone in self.drones.values_mut() {
+            drone.engine.set_terrain(terrain.clone());
+        }
+    }
+
+    pub fn sample_surface_type(&self, x: f64, y: f64) -> u8 {
+        self.world.terrain.surface_at(x, y)
+    }
+
+    pub fn set_truck_arcade(&mut self, arcade: f64) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.set_arcade_factor(arcade);
+        }
+    }
+
+    pub fn set_truck_input(&mut self, input: TruckInput) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.set_input(input);
+        }
+    }
+
+    pub fn set_truck_parked(&mut self, parked: bool) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.set_parked(parked);
+        }
+    }
+
+    pub fn set_truck_engine(&mut self, running: bool) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.set_engine_running(running);
+        }
+    }
+
+    pub fn set_truck_low_range(&mut self, locked: bool) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.set_low_range_locked(locked);
+        }
+    }
+
+    pub fn step_truck(&mut self, dt: f64) {
+        if let Some(truck) = self.truck.as_mut() {
+            truck.step(&self.world, dt);
+        }
+    }
+
+    pub fn get_truck_state(&self) -> Option<TruckStateRepr> {
+        self.truck.as_ref().map(|t| t.to_repr())
     }
 
     pub fn world(&self) -> &World {
@@ -293,6 +383,11 @@ impl Simulation {
                 let radius = drone.config.frame.wheelbase_m * 0.5;
                 if self.world.resolve_collisions(drone.engine.state_mut(), radius) {
                     drone.disarm();
+                }
+                if let Some(truck) = &self.truck {
+                    if truck.resolve_drone_contact(drone.engine.state_mut(), radius) {
+                        drone.disarm();
+                    }
                 }
             }
         }
@@ -916,5 +1011,36 @@ mod tests {
             driven_pos.z, idle_pos.z,
             "driven and idle drones must have different z after 0.1 s"
         );
+    }
+
+    #[test]
+    fn test_switch_truck_preset_preserves_tailgate_and_parked_state() {
+        let mut sim = Simulation::new();
+        let first = sim.spawn_truck_preset("ford_f350_70s", 0.0, 0.0, 0.0);
+        assert!(first.parked);
+        assert!((first.tailgate_open - 1.0).abs() < 1e-6);
+
+        // Enter driving mode and let tailgate close completely.
+        sim.set_truck_parked(false);
+        for _ in 0..120 {
+            sim.step_truck(1.0 / 60.0);
+        }
+        let driving = sim.get_truck_state().unwrap();
+        assert!(!driving.parked);
+        assert!(driving.tailgate_open < 0.01);
+
+        // Switching truck presets while driving must keep tailgate closed (no flap-shut!).
+        let switched = sim.spawn_truck_preset("nissan_hardbody_88", 0.0, 0.0, 0.0);
+        assert!(!switched.parked);
+        assert!(switched.tailgate_open < 0.01);
+
+        // Switching back while parked must preserve open tailgate.
+        sim.set_truck_parked(true);
+        for _ in 0..120 {
+            sim.step_truck(1.0 / 60.0);
+        }
+        let switched_parked = sim.spawn_truck_preset("gmc_sierra_gmt800", 0.0, 0.0, 0.0);
+        assert!(switched_parked.parked);
+        assert!(switched_parked.tailgate_open > 0.99);
     }
 }

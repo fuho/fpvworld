@@ -1,22 +1,25 @@
 import * as T from 'three';
-import { sample, HALF, N } from './recipe.js';
+import { sample } from './recipe.js';
 
 // Concentric edge-matched rings. The first row shares the exact samples
 // of the authoring surface. Farther rows gradually lose small-scale relief.
-function horizon(ground) {
+function horizon(ground, { cols, rows, width, depth, spacing }) {
+  const edges = [];
+  for (let i = 0; i < cols - 1; i++) edges.push([i * spacing - width / 2, -depth / 2]);
+  for (let i = 0; i < rows - 1; i++) edges.push([width / 2, i * spacing - depth / 2]);
+  for (let i = 0; i < cols - 1; i++) edges.push([width / 2 - i * spacing, depth / 2]);
+  for (let i = 0; i < rows - 1; i++) edges.push([-width / 2, depth / 2 - i * spacing]);
+  const count = edges.length;
   const xyz = [],
     idx = [],
     colors = [];
   for (let ring = 0; ring <= 13; ring++) {
-    const d = ring * ring * 9,
-      f = 1 + d / HALF;
-    for (let k = 0; k < 1024; k++) {
-      let x = (k % 256) * 4 - HALF,
-        z = -HALF;
-      for (let j = 0; j < Math.floor(k / 256); j++) [x, z] = [-z, x];
+    const d = ring * ring * 9;
+    for (let k = 0; k < count; k++) {
+      let [x, z] = edges[k];
       const edge = sample(ground, x, -z);
-      x *= f;
-      z *= f;
+      x *= 1 + (2 * d) / width;
+      z *= 1 + (2 * d) / depth;
       const folds =
         Math.sin(x * 0.011 + z * 0.007) +
         0.5 * Math.sin(0.024 * x - 0.019 * z) +
@@ -26,12 +29,12 @@ function horizon(ground) {
         (1 - Math.exp(-d / 235)) *
           (103 + folds * 56 + Math.abs(x) * 0.04 + Math.sin(x * 0.055) * Math.cos(z * 0.051) * 13);
       const i = xyz.length / 3,
-        j = k === 1023 ? i - 1023 : i + 1;
+        j = k === count - 1 ? i - count + 1 : i + 1;
       xyz.push(x, h, z);
       const t = 1 - Math.exp(-d / 260),
         mottled = 0.025 * Math.sin(x * 0.09 + Math.sin(z * 0.1)) * Math.cos(z * 0.036);
       colors.push(0.141 + mottled, 0.181 + t * 0.067 + mottled, 0.061 + 0.23 * t + mottled);
-      if (ring) idx.push(i, j, i - 1024, j, j - 1024, i - 1024);
+      if (ring) idx.push(i, j, i - count, j, j - count, i - count);
     }
   }
   const geo = new T.BufferGeometry();
@@ -41,7 +44,8 @@ function horizon(ground) {
   geo.computeVertexNormals();
   return new T.Mesh(geo, new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
 }
-export function waters({ ground, lakes, plan }, recipe, grain) {
+export function waters({ ground, lakes, plan, grid }, recipe, grain) {
+  const { cols: N, rows, width, depth, spacing } = grid;
   const group = new T.Group(),
     xyz = [],
     flow = [],
@@ -51,16 +55,22 @@ export function waters({ ground, lakes, plan }, recipe, grain) {
     flow.push(depth, dx, dz, foam);
   };
   const island = recipe.frame === 'island';
-  if (!island) group.add(horizon(ground));
+  const backdrop = island ? null : horizon(ground, grid);
+  if (backdrop) group.add(backdrop);
   const lookup = new Uint32Array(ground.length);
   function lakeVertex(i) {
     if (!lookup[i]) {
       lookup[i] = 1 + xyz.length / 3;
-      add((i % N) * 4 - HALF, lakes[i], Math.floor(i / N) * 4 - HALF, lakes[i] - ground[i]);
+      add(
+        (i % N) * spacing - width / 2,
+        lakes[i],
+        Math.floor(i / N) * spacing - depth / 2,
+        lakes[i] - ground[i],
+      );
     }
     return lookup[i] - 1;
   }
-  for (let j = 0; j < N - 1; j++)
+  for (let j = 0; j < rows - 1; j++)
     for (let k = 0; k < N - 1; k++) {
       const i = j * N + k;
       if (
@@ -78,7 +88,7 @@ export function waters({ ground, lakes, plan }, recipe, grain) {
     }
   if (island) {
     const i = xyz.length / 3;
-    for (const z of [-3200, 3200]) for (const x of [-3200, 3200]) add(x, -0.08, z, 9);
+    for (const z of [-3200, 3200]) for (const x of [-3200, 3200]) add(x, recipe.sea - 0.08, z, 9);
     idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
   }
   for (const river of plan.rivers) {
@@ -164,5 +174,5 @@ export function waters({ ground, lakes, plan }, recipe, grain) {
       }),
     ),
   );
-  return { lake: group, time };
+  return { lake: group, time, horizon: backdrop };
 }

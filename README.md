@@ -64,6 +64,22 @@ Rust/WASM and Three.js.
   or buttons (arm, pause, camera, HUD, filters, panels, drone select...);
   keyboard fallback
 
+## World Studio V2
+
+Open **World Studio V2 ↗** beside **Flying site** in the flight menu, or
+visit `/maps/editor?v2`. Choose **New** to set the landform, seed, size
+and starting settlements. You can jump between stages at any time.
+
+- Use **Map** for a north-up view at a constant scale. Drag to pan, scroll
+  to zoom and click **Map** again to fit the world. **Done** or **Esc**
+  leaves the current editing tool.
+- Edits autosave in this browser. **Save** (Ctrl/Cmd+S) creates a checkpoint.
+  Click the world name for previous versions and pinned worlds. Use **Export
+  JSON** to move a recipe to another browser.
+- **Test Fly** runs in the editor. Return with **Esc**. Open **Race** to
+  set a start pad, fly in the main simulator, or build a timed course.
+  After terrain changes, check for flagged gates before launching.
+
 ## Controls
 
 | Input | Action |
