@@ -369,7 +369,7 @@ fn reaches(d: &Drain, ground: &[f32], grid: Grid, sea: f32) -> Vec<Vec<[f32; 4]>
             let prev = i;
             i = d.next[i];
             steps += 1;
-            if steps % (16 / grid.spacing) == 0 || incoming[i] > 1 || !active(i) {
+            if steps % (16 / grid.spacing).max(1) == 0 || incoming[i] > 1 || !active(i) {
                 knots.push(i);
             }
             if !active(i) || main[i] != prev {

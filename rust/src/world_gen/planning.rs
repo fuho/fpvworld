@@ -13,6 +13,7 @@ struct Bridge {
 }
 #[derive(Serialize)]
 struct Road {
+    spec: RoadSpec,
     runs: Vec<Vec<Point>>,
     bridges: Vec<Bridge>,
     width: f32,
@@ -87,13 +88,160 @@ pub(super) struct Plan {
     tunnels: Vec<Tunnel>,
 }
 
-fn road_spec(class: &str) -> (f32, f32) {
-    match class {
-        "trunk" => (7.0, 0.11),
-        "collector" => (6.0, 0.11),
-        "service" => (3.5, 0.14),
-        _ => (5.0, 0.11),
+#[derive(Clone, Copy, Serialize)]
+struct RoadSpec {
+    name: &'static str,
+    speed_kmh: u16,
+    surface: &'static str,
+    width: f32,
+    markings: &'static str,
+    edge: &'static str,
+    bridge: &'static str,
+    radius: f32,
+    grade: f32,
+}
+fn road_spec(class: &str) -> RoadSpec {
+    let (name, speed_kmh, surface, width, markings, edge, bridge, radius, grade) = match class {
+        "highway" => (
+            "Highway", 100, "asphalt", 9., "double", "shoulder", "girder", 65., 0.07,
+        ),
+        "trunk" => (
+            "Major", 70, "asphalt", 7., "dashed", "verge", "truss", 28., 0.11,
+        ),
+        "collector" => (
+            "Collector",
+            50,
+            "asphalt",
+            6.,
+            "dashed",
+            "curb",
+            "beam",
+            16.,
+            0.11,
+        ),
+        "local" => ("Minor", 30, "asphalt", 5., "none", "curb", "beam", 8., 0.11),
+        "service" => (
+            "Dirt", 20, "gravel", 3.5, "none", "soft", "timber", 5., 0.14,
+        ),
+        _ => (
+            "Track",
+            8,
+            "earth",
+            1.8,
+            "none",
+            "soft",
+            "footbridge",
+            2.,
+            0.2,
+        ),
+    };
+    RoadSpec {
+        name,
+        speed_kmh,
+        surface,
+        width,
+        markings,
+        edge,
+        bridge,
+        radius,
+        grade,
     }
+}
+
+fn between(a: Point, b: Point, t: f32) -> Point {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+// Search line-of-sight links inside a least-cost raster corridor, then
+// round bends with tangent circular arcs. Resample before grading and lots.
+fn alignment(
+    run: &[Point],
+    grid: Grid,
+    env: &[Habitat],
+    avoid: &[bool],
+    radius: f32,
+) -> Vec<Point> {
+    if run.len() < 3 {
+        return run.to_vec();
+    }
+    let price = |p| {
+        let i = grid.index(p);
+        if env[i].wet || env[i].forbidden || avoid[i] {
+            f32::INFINITY
+        } else {
+            env[i].cost
+        }
+    };
+    let mut knots = vec![run[0]];
+    let mut start = 0;
+    while start + 1 < run.len() {
+        let mut best = start + 1;
+        let mut budget = 0.;
+        let a = run[start];
+        for j in start + 1..=(start + 48).min(run.len() - 1) {
+            let b = run[j];
+            budget += distance(run[j - 1], b) * price(b);
+            let length = distance(a, b);
+            let n = (length * 3. / grid.step()).ceil().max(1.) as usize;
+            let cost = (1..=n)
+                .map(|k| price(between(a, b, k as f32 / n as f32)))
+                .sum::<f32>()
+                * length
+                / n as f32;
+            if cost.is_finite() && cost <= budget * 1.08 {
+                best = j;
+            }
+        }
+        knots.push(run[best]);
+        start = best;
+    }
+    let mut result = vec![run[0]];
+    let step = grid.step().min(4.);
+    let line = |out: &mut Vec<Point>, p| {
+        let from = *out.last().unwrap();
+        let n = (distance(from, p) / step).ceil() as usize;
+        for i in 1..n {
+            out.push(between(from, p, i as f32 / n as f32));
+        }
+        if n > 0 {
+            out.push(p);
+        }
+    };
+    for w in knots.windows(3) {
+        let (a, b, c) = (w[0], w[1], w[2]);
+        let angle = |p: Point, q: Point| (q[1] - p[1]).atan2(q[0] - p[0]);
+        let dir = angle(a, b);
+        let turn = angle(b, c) - dir;
+        let turn = turn.sin().atan2(turn.cos());
+        if turn.abs() < 0.001 {
+            line(&mut result, b);
+            continue;
+        }
+        let tangent = (turn.abs() / 2.).tan().abs();
+        let trim = (radius * tangent).min(0.48 * distance(a, b).min(distance(b, c)));
+        let r = trim / tangent;
+        let entry = between(b, a, trim / distance(a, b));
+        let n = ((turn.abs() * r / step).max(turn.abs() * 5.)).ceil() as usize;
+        let arc: Vec<_> = (0..=n)
+            .map(|i| {
+                let t = dir + turn * i as f32 / n as f32;
+                let d = turn.signum() * r;
+                [
+                    entry[0] + d * (t.sin() - dir.sin()),
+                    entry[1] - d * (t.cos() - dir.cos()),
+                ]
+            })
+            .collect();
+        if arc.iter().all(|&p| price(p).is_finite()) {
+            for p in arc {
+                line(&mut result, p);
+            }
+        } else {
+            line(&mut result, b);
+        }
+    }
+    line(&mut result, *run.last().unwrap());
+    result
 }
 
 fn reject_code(reason: &str) -> f32 {
@@ -186,6 +334,7 @@ fn bores(net: &mut Network, h: &mut [f32], clear: &mut [bool]) {
         let width = road.width;
         let class = road.class;
         net.plan.roads.push(Road {
+            spec: road_spec(class),
             runs: tail,
             bridges,
             width,
@@ -226,8 +375,9 @@ fn suggest(env: &[Habitat], mut sites: Vec<Site>, r: &Recipe) -> Vec<Site> {
     let grid = r.grid;
     let count = r.count.unwrap_or(4);
     let spacing = (255.
-        * ((grid.width * grid.depth) as f32 / 1048576. * 4. / count.max(1) as f32).sqrt())
-    .clamp(72., 360.);
+        * (grid.width as f32 * grid.depth as f32 / 1048576. * 4. / count.max(1) as f32).sqrt())
+    .clamp(72., 360.)
+        / r.site_density.unwrap_or(1.).sqrt();
     let fixed = sites.len();
     let remaining = r
         .population_total
@@ -251,7 +401,13 @@ fn suggest(env: &[Habitat], mut sites: Vec<Site>, r: &Recipe) -> Vec<Site> {
                 continue;
             }
             // Reward benches with enough space for two rows of lots.
+            let variation = if r.settlement_seed == 0 {
+                1.
+            } else {
+                0.6 + 0.4 * hash(r.settlement_seed, i)
+            };
             let score = e.suitability
+                * variation
                 * grid
                     .adjacent(i)
                     .map(|(j, _)| env[j].suitability)
@@ -305,10 +461,74 @@ struct RouteStats {
 struct Network<'a> {
     env: &'a [Habitat],
     g: &'a Genesis,
+    connecting: bool,
     used: Vec<bool>,
     avoid: Vec<bool>,
     plan: Plan,
 }
+// Match the approach tangent to the deck, then ease back to the
+// cost-selected line. Do not bend either abutment or the opposite end.
+fn approach(
+    curve: &mut Vec<Point>,
+    bridge: &Bridge,
+    entry: bool,
+    grid: Grid,
+    env: &[Habitat],
+    radius: f32,
+) {
+    if curve.len() < 4 {
+        return;
+    }
+    if !entry {
+        curve.reverse();
+    }
+    let p = curve[0];
+    let span = distance(bridge.a, bridge.b);
+    let direction = if entry { 1. } else { -1. };
+    let axis = [
+        direction * (bridge.b[0] - bridge.a[0]) / span,
+        direction * (bridge.b[1] - bridge.a[1]) / span,
+    ];
+    let mut along = 0.;
+    let mut end = 0;
+    for i in 1..=curve.len() / 2 {
+        along += distance(curve[i - 1], curve[i]);
+        end = i;
+        if along >= radius * 1.6 {
+            break;
+        }
+    }
+    let q = curve[end];
+    let length = distance(p, q);
+    let next = curve[end + 1];
+    let tail = distance(next, q);
+    if length > grid.step() && tail > 0.01 {
+        let a = [p[0] + axis[0] * length * 0.4, p[1] + axis[1] * length * 0.4];
+        let b = between(q, next, -length * 0.34 / tail);
+        let count = (length * 1.6 / grid.step().min(4.)).ceil() as usize;
+        let points: Vec<_> = (1..count)
+            .map(|k| {
+                let t = k as f32 / count as f32;
+                let mid = between(a, b, t);
+                between(
+                    between(between(p, a, t), mid, t),
+                    between(mid, between(b, q, t), t),
+                    t,
+                )
+            })
+            .collect();
+        if points.iter().all(|&pt| {
+            let e = &env[grid.index(pt)];
+            !e.wet && !e.forbidden && pt[0].abs() < grid.east() && pt[1].abs() < grid.north()
+        }) {
+            curve.splice(1..end, points);
+        }
+    }
+    if !entry {
+        curve.reverse();
+    }
+}
+
 impl Network<'_> {
     fn span(&self, i: usize, j: usize) -> Result<Bridge, &'static str> {
         let grid = self.g.r.grid;
@@ -357,8 +577,12 @@ impl Network<'_> {
             self.plan.failure_reasons.push("wet or protected endpoint");
             return;
         }
-        let (width, max_grade) = road_spec(class);
-        let lane = class != "trunk";
+        let RoadSpec {
+            width,
+            grade: max_grade,
+            ..
+        } = road_spec(class);
+        let lane = !matches!(class, "trunk" | "highway");
         // Exact Dijkstra costs. Diagonal land edges must not cut across
         // a wet corner. Otherwise a narrow river can lose its bridge.
         let mut dist = vec![f32::INFINITY; grid.len()];
@@ -384,7 +608,7 @@ impl Network<'_> {
                 }
                 let mut bridge = None;
                 let (to, price) = if self.env[j].wet {
-                    if lane {
+                    if lane && !self.connecting {
                         continue;
                     }
                     match self.span(i, j) {
@@ -393,7 +617,8 @@ impl Network<'_> {
                             bridge = Some(span.clone());
                             (
                                 t,
-                                18. + distance(span.a, span.b) * 2.65 + 3. * (span.top - self.g.ground[t]),
+                                18. + distance(span.a, span.b) * 2.65
+                                    + 3. * (span.top - self.g.ground[t]),
                             )
                         }
                         Err("protected corridor") => {
@@ -606,11 +831,39 @@ impl Network<'_> {
             }
         }
         self.plan.roads.push(Road {
+            spec: road_spec(class),
             runs,
             bridges,
             width,
             class,
         });
+    }
+    fn align(&mut self, start: usize) {
+        let grid = self.g.r.grid;
+        for road in &mut self.plan.roads[start..] {
+            for (i, run) in road.runs.iter_mut().enumerate() {
+                let mut curve = alignment(run, grid, self.env, &self.avoid, road.spec.radius);
+                if i > 0 {
+                    approach(
+                        &mut curve,
+                        &road.bridges[i - 1],
+                        true,
+                        grid,
+                        self.env,
+                        road.spec.radius,
+                    );
+                }
+                if let Some(deck) = road.bridges.get(i) {
+                    approach(&mut curve, deck, false, grid, self.env, road.spec.radius);
+                }
+                if curve.iter().all(|&p| {
+                    let e = &self.env[grid.index(p)];
+                    !e.wet && !e.forbidden
+                }) {
+                    *run = curve;
+                }
+            }
+        }
     }
     fn grade(&mut self) -> Vec<f32> {
         let grid = self.g.r.grid;
@@ -671,7 +924,7 @@ impl Network<'_> {
             .roads
             .iter()
             .flat_map(|r| {
-                let (_, max_grade) = road_spec(r.class);
+                let max_grade = r.spec.grade;
                 r.runs.iter().flat_map(move |run| {
                     run.windows(2).map(move |p| {
                         (
@@ -778,6 +1031,9 @@ impl Network<'_> {
         let mut nearest = vec![10.; grid.len()];
         let mut deck = out.clone();
         for &(i, j, _) in &edges {
+            if i == j {
+                continue;
+            }
             nearest[i] = 0.;
             nearest[j] = 0.;
             let [x, y] = grid.xy(i);
@@ -1171,9 +1427,10 @@ fn extract_walls(grid: Grid, env: &[Habitat], orig: &[f32], graded: &[f32], plan
         })
     };
     let near_bridge = |p: Point| {
-        plan.roads.iter().flat_map(|r| &r.bridges).any(|br| {
-            distance(p, br.a) < 8. || distance(p, br.b) < 8.
-        })
+        plan.roads
+            .iter()
+            .flat_map(|r| &r.bridges)
+            .any(|br| distance(p, br.a) < 8. || distance(p, br.b) < 8.)
     };
     let mut walls: Vec<Wall> = Vec::new();
     for road in &plan.roads {
@@ -1253,6 +1510,10 @@ fn extract_walls(grid: Grid, env: &[Habitat], orig: &[f32], graded: &[f32], plan
 
 impl Genesis {
     pub(super) fn plan(&self, r: &Recipe) -> Bake {
+        self.plan_until(r, true)
+    }
+
+    pub(super) fn plan_until(&self, r: &Recipe, vegetation: bool) -> Bake {
         let grid = r.grid;
         let env = self.habitats(r);
         let mut sites = if r.placement == "wilderness" {
@@ -1277,6 +1538,7 @@ impl Genesis {
         let mut net = Network {
             env: &env,
             g: self,
+            connecting: false,
             used: vec![false; grid.len()],
             avoid: vec![false; grid.len()],
             plan: Plan::default(),
@@ -1337,12 +1599,20 @@ impl Genesis {
                 .collect();
             candidates.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             net.plan.alternatives[n] = candidates.clone();
+            net.connecting = true;
             for (k, _) in candidates {
                 let near = &sites[k];
                 let mut last = center;
                 let start_failures = net.plan.failures.len();
                 for via in s.via.iter().copied().chain([[near.x, near.y]]) {
-                    net.route(last, grid.index(via), "trunk", s.reuse);
+                    let class = match r.connection.as_str() {
+                        "highway" => "highway",
+                        "minor" => "local",
+                        "dirt" => "service",
+                        "track" => "track",
+                        _ => "trunk",
+                    };
+                    net.route(last, grid.index(via), class, s.reuse);
                     if net.plan.failures.len() != start_failures {
                         break;
                     }
@@ -1356,6 +1626,7 @@ impl Genesis {
                     break;
                 }
             }
+            net.connecting = false;
             let units = (s.population / r.household.unwrap_or(2.5)).ceil()
                 / (1. - r.vacancy.unwrap_or(0.05));
             let demand = (units.ceil() / s.units.unwrap_or(2) as f32).ceil() as usize;
@@ -1411,14 +1682,26 @@ impl Genesis {
             for sign in [-1., 1.] {
                 let target =
                     grid.index([s.x + axis[0] * length * sign, s.y + axis[1] * length * sign]);
-                net.route(center, target, "local", s.reuse);
+                let class = match s.kind.as_str() {
+                    "outpost" => "track",
+                    "yard" => "service",
+                    _ => "local",
+                };
+                net.route(center, target, class, s.reuse);
             }
         }
         net.plan.demand = demands.clone();
-        let mut graded = net.grade();
+        let mut graded = if net.plan.proposals.is_empty() {
+            vec![]
+        } else {
+            net.grade()
+        };
         let mut clear = vec![false; grid.len()];
         bores(&mut net, &mut graded, &mut clear);
         net.plan.proposals.clear();
+        net.align(0);
+        graded = net.grade();
+        reapply_tunnels(grid, &env, &net.plan.tunnels, &mut graded);
         let mut pavement = vec![false; grid.len()];
         mark_roads(
             grid,
@@ -1470,10 +1753,8 @@ impl Genesis {
                     ];
                     let side = grid.index(side_pt);
                     for dir in [-1., 1.] {
-                        let end_pt = grid.index([
-                            s.x + dir * axis[0] * length,
-                            s.y + dir * axis[1] * length,
-                        ]);
+                        let end_pt = grid
+                            .index([s.x + dir * axis[0] * length, s.y + dir * axis[1] * length]);
                         let corner = grid.index([
                             side_pt[0] + dir * axis[0] * length,
                             side_pt[1] + dir * axis[1] * length,
@@ -1488,6 +1769,7 @@ impl Genesis {
             if net.plan.roads.len() == start_roads {
                 break;
             }
+            net.align(start_roads);
             graded = net.grade();
             reapply_tunnels(grid, &env, &net.plan.tunnels, &mut graded);
             clear.fill(false);
@@ -1546,41 +1828,52 @@ impl Genesis {
             );
         }
 
+        if !vegetation {
+            net.plan.sites = sites;
+            return Bake {
+                graded,
+                plan: serde_json::to_string(&net.plan).unwrap(),
+                ..Bake::default()
+            };
+        }
         audit_drainage(self, r, &env, &graded, &mut net.plan);
         extract_walls(grid, &env, &self.ground, &graded, &mut net.plan);
 
         // Herbaceous cover is independent of canopy competition. Keep
         // access paths and lots clear. Wet margins get taller reed clumps.
         let mut cover = Vec::new();
-        for (i, e) in env.iter().enumerate() {
-            if clear[i] || e.biome == 0 || e.biome == 5 || e.slope > 0.54 {
+        let candidates = |salt: u32| {
+            (0..grid.len()).map(move |k| {
+                let p = [
+                    (hash(r.seed ^ salt, k) - 0.5) * grid.width as f32,
+                    (hash(r.seed ^ (salt + 1), k) - 0.5) * grid.depth as f32,
+                ];
+                (k, p, grid.index(p))
+            })
+        };
+        let mut tufts = Scatter::default();
+        for (k, [x, y], i) in candidates(202) {
+            let e = &env[i];
+            if clear[i] || pavement[i] || matches!(e.biome, 0 | 5) || e.slope > 0.54 {
                 continue;
             }
-            let [x, y] = grid.xy(i);
             let density = if e.biome == 4 {
                 0.72
             } else {
                 e.fertility * 0.52
             };
-            if hash(r.seed ^ 103, i) > density * (grid.step() / 4.).powi(2)
-                || x.abs() > grid.east() - 4.
-                || y.abs() > grid.north() - 4.
+            if hash(r.seed ^ 103, k) > density * (grid.step() / 4.).powi(2)
+                || !tufts.accept([x, y], 1.6)
             {
                 continue;
             }
-            let px = x + 3.4 * (hash(r.seed ^ 202, i) - 0.5);
-            let py = y + 3.4 * (hash(r.seed ^ 203, i) - 0.5);
-            let c = grid.index([px, py]);
-            if clear[c] || pavement[c] || env[c].wet || env[c].biome == 0 || env[c].biome == 5 {
-                continue;
-            }
-            let h = (0.24 + hash(r.seed ^ 201, i) * 0.27) * if e.biome == 4 { 2.35 } else { 1. };
-            cover.extend([px, py, h, hash(r.seed ^ 204, i)]);
+            let h = (0.24 + hash(r.seed ^ 201, k) * 0.27) * if e.biome == 4 { 2.35 } else { 1. };
+            cover.extend([x, y, h, hash(r.seed ^ 204, k)]);
         }
         let mut trees = Vec::new();
         let mut risk = Vec::new();
         let mut layers = Vec::with_capacity(grid.len() * 8);
-        for (i, e) in env.iter().enumerate() {
+        for e in &env {
             risk.push(e.flood);
             layers.extend([
                 e.moisture,
@@ -1592,15 +1885,13 @@ impl Genesis {
                 e.slope,
                 e.biome as f32,
             ]);
-            if clear[i] || hash(r.seed ^ 98, i) >= e.forest {
+        }
+        let mut canopy = Scatter::default();
+        for (k, p, trunk) in candidates(33) {
+            let e = &env[trunk];
+            if hash(r.seed ^ 98, k) >= e.forest {
                 continue;
             }
-            let [x, y] = grid.xy(i);
-            let p = [
-                x + 2.6 * (hash(r.seed ^ 33, i) - 0.5),
-                y + 2.6 * (hash(r.seed ^ 79, i) - 0.5),
-            ];
-            let trunk = grid.index(p);
             if env[trunk].wet
                 || clear[trunk]
                 || pavement[trunk]
@@ -1615,12 +1906,14 @@ impl Genesis {
             {
                 continue;
             }
-            reserve(grid, &mut clear, p, 5.);
+            if !canopy.accept(p, 5.) {
+                continue;
+            }
             trees.extend([
                 p[0],
                 p[1],
                 e.biome as f32,
-                hash(r.seed ^ 76, i),
+                hash(r.seed ^ 76, k),
                 e.exposure,
                 e.fertility,
             ]);
@@ -1636,5 +1929,31 @@ impl Genesis {
             cover,
             plan: serde_json::to_string(&net.plan).unwrap(),
         }
+    }
+}
+
+// Seeded dart throwing. Buckets accelerate metric distance checks only,
+// so changing terrain sample spacing cannot align trunks with grid lines.
+#[derive(Default)]
+struct Scatter(std::collections::HashMap<(i32, i32), Vec<Point>>);
+impl Scatter {
+    fn accept(&mut self, p: Point, radius: f32) -> bool {
+        let x = (p[0] / radius).floor() as i32;
+        let y = (p[1] / radius).floor() as i32;
+        for i in x - 1..=x + 1 {
+            for j in y - 1..=y + 1 {
+                if self
+                    .0
+                    .get(&(i, j))
+                    .into_iter()
+                    .flatten()
+                    .any(|&q| distance(p, q) < radius)
+                {
+                    return false;
+                }
+            }
+        }
+        self.0.entry((x, y)).or_default().push(p);
+        true
     }
 }

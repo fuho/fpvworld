@@ -25,12 +25,13 @@ struct Grid {
 }
 impl Grid {
     fn valid(self) -> bool {
-        matches!(self.spacing, 2 | 4 | 8)
+        // Match gridSpec in recipe.js. Bound texture axes and allocations
+        // before multiplying dimensions, even for an untrusted WASM call.
+        (1..=64).contains(&self.spacing)
             && [self.width, self.depth]
                 .into_iter()
-                .all(|v| (256..=4096).contains(&v) && v % self.spacing == 0)
-            && self.len() <= 540000
-            && self.width * self.depth <= 4194304
+                .all(|v| v % self.spacing == 0 && (4..4096).contains(&(v / self.spacing)))
+            && self.len() <= 1_100_000
     }
     fn cols(self) -> usize {
         self.width / self.spacing + 1
@@ -199,6 +200,18 @@ struct Recipe {
     #[serde(default)]
     basin: Option<f32>,
     #[serde(default)]
+    basin_east: f32,
+    #[serde(default)]
+    basin_north: Option<f32>,
+    #[serde(default)]
+    basin_size: Option<f32>,
+    #[serde(default)]
+    settlement_seed: u32,
+    #[serde(default)]
+    connection: String,
+    #[serde(default)]
+    site_density: Option<f32>,
+    #[serde(default)]
     sill: f32,
     #[serde(default)]
     band: Option<f32>,
@@ -245,8 +258,11 @@ impl Recipe {
         let r: Self = serde_json::from_str(json)?;
         if !r.grid.valid()
             || r.count.unwrap_or(4) > 12
-            || r.origin.iter().any(|v| v.abs() > 65536.)
-            || r.island_radius.is_some_and(|v| !(1. ..=4096.).contains(&v))
+            || r.site_density.is_some_and(|v| !(0.25..=3.).contains(&v))
+            || r.basin_size.is_some_and(|v| !(0.25..=10.).contains(&v))
+            || r.origin.iter().any(|v| v.abs() > 262144.)
+            || r.island_radius
+                .is_some_and(|v| !(1. ..=131072.).contains(&v))
             || r.population_total.unwrap_or(0) > 120000
             || r.sites.iter().any(|s| {
                 !(0. ..=10000.).contains(&s.population)
@@ -391,7 +407,32 @@ impl Genesis {
     pub fn runoff(&self) -> Vec<f32> {
         self.flow.clone()
     }
+    /// Habitat fields before roads, parcels or vegetation instances.
+    pub fn preview_ecology(&self, json: &str, field: &str) -> Result<Vec<f32>, JsError> {
+        let r = self.checked_recipe(json)?;
+        Ok(self
+            .habitats(&r)
+            .iter()
+            .map(|h| match field {
+                "flood" => h.flood,
+                "suitability" => h.suitability,
+                _ => h.forest,
+            })
+            .collect())
+    }
+
+    /// The actual settlement plan without ground cover or tree placement.
+    pub fn preview_towns(&self, json: &str) -> Result<Bake, JsError> {
+        let r = self.checked_recipe(json)?;
+        Ok(self.plan_until(&r, false))
+    }
+
     pub fn settle(&self, json: &str) -> Result<Bake, JsError> {
+        Ok(self.plan(&self.checked_recipe(json)?))
+    }
+}
+impl Genesis {
+    fn checked_recipe(&self, json: &str) -> Result<Recipe, JsError> {
         if self.water.is_empty() {
             return Err(JsError::new("Finish hydrology before settlement"));
         }
@@ -399,7 +440,7 @@ impl Genesis {
         if self.r.grid != r.grid {
             return Err(JsError::new("Grid mismatch"));
         }
-        Ok(self.plan(&r))
+        Ok(r)
     }
 }
 impl Genesis {
@@ -446,8 +487,11 @@ impl Genesis {
                 _ => {
                     let bank = smooth(d / 62.);
                     // A tilted trough, with a glacial basin behind a rock sill.
-                    let basin =
-                        unit(1. - ((x - bend * 0.6) / 115.).powi(2) - ((y - 162.) / 112.).powi(2));
+                    let size = r.basin_size.unwrap_or(1.);
+                    let basin = unit(
+                        1. - ((x - bend * 0.6 - r.basin_east) / (115. * size)).powi(2)
+                            - ((y - r.basin_north.unwrap_or(162.)) / (112. * size)).powi(2),
+                    );
                     9. + r.gradient.unwrap_or(0.031) * y
                         + bank * (5. + hill * 13.)
                         + smooth((d - r.floor.unwrap_or(99.)) / r.wall.unwrap_or(360.)) * relief
@@ -510,6 +554,7 @@ impl Genesis {
 }
 
 #[wasm_bindgen]
+#[derive(Default)]
 pub struct Bake {
     reasons: Vec<u8>,
     risk: Vec<f32>,

@@ -2,7 +2,7 @@ import { distantIndices, dirtyTiles } from './detail.js';
 import { portalCuts } from './tunnels.js';
 import { waters } from './water.js';
 import * as T from 'three';
-import { gridSpec, palette, surface } from './recipe.js';
+import { atlasSize, gridSpec, palette, surface } from './recipe.js';
 
 export const overlays = [
   'Landscape',
@@ -14,6 +14,10 @@ export const overlays = [
   'Suitability',
   'Road cost',
   'Flood risk',
+  'Slope',
+  'Sunlight',
+  'Wind exposure',
+  'Water depth',
 ];
 function grainMap() {
   const noise = new Uint8Array(256 * 256);
@@ -34,8 +38,9 @@ function grainMap() {
 
 function atlas({ width, depth }, density) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(width * density);
-  canvas.height = Math.ceil(depth * density);
+  const size = atlasSize({ width, depth }, density);
+  canvas.width = size.width;
+  canvas.height = size.depth;
   const ctx = canvas.getContext('2d');
   ctx.scale(canvas.width / width, canvas.height / depth);
   ctx.translate(width / 2, depth / 2);
@@ -87,7 +92,7 @@ function roads(ctx, plan) {
 // roads use a higher resolution than the four-metre geology samples.
 const uniformsGLSL = `
  uniform sampler2D grain, streets, brush, catchment;
- uniform int layer;uniform vec2 extent,origin;uniform float metreGrid,frequency,dip,textureScale,showCatchment;varying float vRisk;
+ uniform int layer;uniform float showRoads;varying vec2 vClimate;uniform vec2 extent,origin;uniform float metreGrid,frequency,dip,textureScale,showCatchment;varying float vRisk;
  uniform vec3 cursor;
  varying vec3 vGround;
  varying vec4 vSoil,vStudy;
@@ -117,13 +122,15 @@ const splat = `
  float wet=smoothstep(-.64,-.08,vSoil.z+coarse);
  albedo=mix(albedo,mix(vec3(.41,.32,.19),vec3(.133,.118,.091),smoothstep(-.25,.25,vSoil.z)),wet);
  vec4 road=texture2D(streets,coords);
+ // The atlas also contains fields. Only shoulders and driveways use the red mask.
+ if(road.g<=.01)road.a*=showRoads;
  vec4 edit=texture2D(brush,coords);
  vec3 roadbed=vec3(.39,.298,.164);
  albedo=mix(albedo,road.g>.01?road.rgb:roadbed,road.a);
  albedo=mix(albedo,pow(edit.rgb,vec3(2.2)),edit.a);
  albedo*=1.+fine*.47+coarse*(1.15-road.a*.92);
  if(layer!=0){
- float t=layer==1?vGround.y/130.:layer==2?vStudy.x:layer==3?vStudy.y:layer==4?vSoil.x:layer==5?vSoil.y:layer==6?vStudy.z:layer==7?vStudy.w:vRisk;
+ float t=layer==1?vGround.y/130.:layer==2?vStudy.x:layer==3?vStudy.y:layer==4?vSoil.x:layer==5?vSoil.y:layer==6?vStudy.z:layer==7?vStudy.w:layer==8?vRisk:layer==9?vSoil.w:layer==10?vClimate.x:layer==11?vClimate.y:vSoil.z/10.;
  albedo=mix(vec3(.017,.036,.105),vec3(.016,.54,.48),smoothstep(.0,.56,t));
  albedo=mix(albedo,vec3(1.,.51,.08),smoothstep(.48,.97,t));
  }
@@ -161,11 +168,14 @@ export function previewMesh(h, spec) {
 export function terrain(bake, recipe) {
   const { ground, water, layers, flow, hardness } = bake;
   const geo = grid(ground, recipe);
+  const climate = new Float32Array(ground.length * 2);
   const soil = new Float32Array(ground.length * 4),
     study = soil.slice();
   for (let i = 0; i < ground.length; i++) {
     const j = i * 4,
       k = i * 8;
+    climate[2 * i] = layers[k + 2];
+    climate[2 * i + 1] = layers[k + 3];
     soil[j] = layers[k];
     soil[j + 1] = layers[k + 1];
     soil[j + 2] = water[i] - ground[i];
@@ -175,6 +185,7 @@ export function terrain(bake, recipe) {
     study[j + 2] = layers[k + 4];
     study[j + 3] = Math.min(1, (layers[k + 5] - 1) / 5);
   }
+  geo.setAttribute('climate', new T.BufferAttribute(climate, 2));
   geo.setAttribute('soil', new T.BufferAttribute(soil, 4));
   geo.setAttribute('study', new T.BufferAttribute(study, 4));
   geo.setAttribute('risk', new T.BufferAttribute(bake.risk, 1));
@@ -239,6 +250,7 @@ export function terrain(bake, recipe) {
     upload(brush.tex, s, renderer);
   }
   repaint(recipe.strokes);
+  const showRoads = { value: 1 };
   const layer = { value: 0 },
     metreGrid = { value: 0 };
   const cursor = new T.Vector3();
@@ -246,6 +258,7 @@ export function terrain(bake, recipe) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       layer,
+      showRoads,
       metreGrid,
       extent: { value: new T.Vector2(recipe.width, recipe.depth) },
       origin: { value: new T.Vector2(...recipe.origin) },
@@ -260,10 +273,10 @@ export function terrain(bake, recipe) {
       showCatchment,
     });
     shader.vertexShader =
-      'attribute float risk; varying float vRisk;attribute vec4 soil,study; varying vec4 vSoil,vStudy; varying vec3 vGround,vFace;\n' +
+      'attribute vec2 climate; varying vec2 vClimate; attribute float risk; varying float vRisk;attribute vec4 soil,study; varying vec4 vSoil,vStudy; varying vec3 vGround,vFace;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n vRisk=risk;vGround=position;vFace=normal;vSoil=soil;vStudy=study;',
+        '#include <begin_vertex>\n vClimate=climate;vRisk=risk;vGround=position;vFace=normal;vSoil=soil;vStudy=study;',
       );
     shader.fragmentShader =
       uniformsGLSL + shader.fragmentShader.replace('#include <color_fragment>', splat);
@@ -272,7 +285,11 @@ export function terrain(bake, recipe) {
   // Frustum-cull tiles independently. Full-resolution borders and shared normals
   // keep render triangles identical to collision triangles on both sides.
   const land = new T.Group();
-  const stride = Math.max(1, Math.round(recipe.chunk / spacing));
+  // Keep an overview from turning into tens of thousands of draw calls.
+  const stride = Math.max(
+    Math.ceil(Math.sqrt(bake.grid.cells / 4096)),
+    Math.round(recipe.chunk / spacing),
+  );
   for (let row = 0; row < rows - 1; row += stride)
     for (let col = 0; col < cols - 1; col += stride) {
       const tile = new T.BufferGeometry();
@@ -322,6 +339,7 @@ export function terrain(bake, recipe) {
     streets: streets.tex,
 
     layer,
+    showRoads,
     metreGrid,
     showCatchment,
     cursor,

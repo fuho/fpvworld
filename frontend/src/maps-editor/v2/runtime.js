@@ -19,7 +19,7 @@ export function buildScene(bake, recipe) {
   }
   districts(bake, recipe);
   const view = terrain(bake, recipe);
-  view.surfaceZones = surfaceZones(recipe.strokes);
+  view.surfaceZones = surfaceZones(recipe.strokes, bake.plan.roads);
   const objects = scenery(bake, recipe, view.coverTexture, view.grain, view.streets);
   return { view, objects };
 }
@@ -103,6 +103,7 @@ export async function loadStudio() {
   for (let i = 0; i < json.length; i++) key = Math.imul(key ^ json.charCodeAt(i), 16777619);
   return {
     name: 'Studio ' + recipe.seed + ' · ' + (key >>> 0).toString(36),
+    roads: bake.plan.roads,
     gates: report.gates,
     spawn,
     surfaceZones: view.surfaceZones,

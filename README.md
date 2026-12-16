@@ -67,18 +67,53 @@ Rust/WASM and Three.js.
 ## World Studio V2
 
 Open **World Studio V2 ↗** beside **Flying site** in the flight menu, or
-visit `/maps/editor?v2`. Choose **New** to set the landform, seed, size
-and starting settlements. You can jump between stages at any time.
+visit `/maps/editor?v2`. Choose **File → New world** to set the landform,
+seed, size and starting settlements. You can jump between stages at any time.
 
-- Use **Map** for a north-up view at a constant scale. Drag to pan, scroll
-  to zoom and click **Map** again to fit the world. **Done** or **Esc**
-  leaves the current editing tool.
+- Enter dimensions in metres in **New world** or **Terrain → Resize**.
+  **Auto** picks a grid spacing for the requested area. The preview shows
+  the final dimensions, spacing, estimated memory and any rounding needed
+  to fit whole cells. A finer grid preserves more detail for roads and lots.
+  Large worlds use lower paint resolution to keep texture memory bounded.
+- Choose **Help** to search the reference, or hover a label and use **?**
+  for a short explanation. **Learn more** opens that setting directly.
+  The title bar on each panel lets you dock left, dock right or float it.
+- In **Terrain → Shape**, change Basin north and Basin east offset to move
+  the depression. Its default center is 162 m north of the terrain origin
+  and follows the valley bend. The sill stays fixed. Depth lowers the bed,
+  while drainage determines how much water remains.
+- In **Towns**, adjust Site count, Settlement seed and Site density. Zero
+  seed ranks suitable sites without extra randomness. A higher density
+  allows smaller separations. Select a pin to edit a town, then lock it
+  before choosing **Suggest sites** to regenerate the other centers.
+  Choose **Inter-town roads** for the connection class. Diagnostics lists
+  disconnected networks and flags sharp turns or grades on difficult terrain.
+- **Fly in main sim** saves a checkpoint and opens the full simulator in
+  a new tab with your usual controller and physics. Free flight works
+  without gates. Use **Race** to set the start pad or create a timed
+  course, then choose **Send to Race**. **Flight → Assisted preview** stays
+  in the editor and uses keyboard input with ground-following assistance.
+- In the main simulator, choose **Bring truck to drone** or press
+  **Shift+Tab** while flying. The truck looks for a drivable road approach
+  outside the camera view, then tries open ground. If it cannot drive into
+  view it can park nearby. **Tab** switches to driving.
+- Pause while dragging a generation slider for a preview of that stage.
+  A longer pause fills in the remaining landscape. Release over the slider
+  to apply one edit. Release outside it or press **Esc** to discard.
+- Pick a ground texture or analysis layer and toggle the object icons
+  independently. These visibility settings affect only the editor.
+  **Diagnostics** opens stage reports, flight checks and performance data.
+- **Map** fits the world north up. Left drag grabs terrain and wheel zoom
+  follows the pointer. Middle drag orbits the picked point in perspective
+  or rotates the plan in Map. Choose **View → Navigation** to switch between
+  Maps, Blender, CAD and Trackpad. On touchscreens pinch to zoom and drag
+  with two fingers to pan while navigating.
+  **Aerial** gives an angled overview. **Launch** looks down the pad
+  heading. **Bridge**, **Grove** and **Tunnel** visit generated features
+  when available. **Done** or **Esc** leaves the current editing tool.
 - Edits autosave in this browser. **Save** (Ctrl/Cmd+S) creates a checkpoint.
-  Click the world name for previous versions and pinned worlds. Use **Export
-  JSON** to move a recipe to another browser.
-- **Test Fly** runs in the editor. Return with **Esc**. Open **Race** to
-  set a start pad, fly in the main simulator, or build a timed course.
-  After terrain changes, check for flagged gates before launching.
+  **Projects** opens saved worlds, pins and history. Use **File → Export JSON**
+  and **File → Import recipe** to move a recipe between browsers or ports.
 
 ## Controls
 

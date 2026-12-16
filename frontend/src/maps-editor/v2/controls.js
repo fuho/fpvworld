@@ -1,9 +1,6 @@
-import { limits, defaults, siteDefaults, sculpt, geology } from './recipe.js';
-export const tools = {
-  brushSize: [1, 96, 1, 18],
-  strength: [0.05, 4, 0.05, 1],
-  falloff: [0.25, 4, 0.25, 1],
-};
+import { defaults, sculpt, geology } from './recipe.js';
+import { parameters, tools } from './parameters.js';
+export { tools };
 export const siteKeys = [
   'population',
   'radius',
@@ -26,8 +23,11 @@ export function impact(key) {
     siteKeys.includes(key) ||
     [
       'growth',
+      'connection',
       'forest',
       'count',
+      'settlement_seed',
+      'site_density',
       'household',
       'vacancy',
       'temperature',
@@ -48,13 +48,21 @@ export function impact(key) {
 export function sliderValue(key, value) {
   return key === 'population' ? Math.round(Math.log10(Math.max(1, value)) * 250) : value;
 }
-export function knob(key, title, value) {
-  const [min, max, step] = tools[key] ?? limits[key],
-    initial = tools[key]?.[3] ?? defaults[key] ?? siteDefaults[key];
+export function knob(key, value, recipe = defaults) {
+  const {
+    title,
+    bounds: [min, max, step],
+    initial,
+  } = parameters[key];
+  const axis = key === 'basin_east' ? 0 : key === 'basin_north' ? 1 : null;
+  const half = Math.ceil((axis === 0 ? recipe.width : recipe.depth) / 2);
+  const center = axis == null ? 0 : -Math.round(recipe.origin[axis]);
+  const low = axis == null ? min : Math.max(min, Math.min(value ?? initial, center - half));
+  const high = axis == null ? max : Math.min(max, Math.max(value ?? initial, center + half));
   const log = key === 'population',
     slider = (v) => sliderValue(key, v);
   value ??= initial;
-  return `<div class="knob"><div class="row"><span>${title}</span><input aria-label="${title} exact" type="number" step="${step}" min="${min}" max="${max}" value="${value}" data-exact="${key}"><button aria-label="Reset ${title}" title="Reset to ${initial}" data-reset="${key}" data-value="${initial}">↺</button></div><input aria-label="${title}" type="range" data-key="${key}" min="${log ? 0 : min}" max="${log ? 1000 : max}" step="${log ? 1 : step}" value="${slider(value)}" list="default-${key}"><datalist id="default-${key}"><option value="${slider(initial)}"></option></datalist>${log ? '<button data-reset="population" data-value="0">Deactivate · 0</button>' : ''}</div>`;
+  return `<div class="knob"><div class="row"><span>${title}</span><input aria-label="${title} exact" type="number" step="${step}" min="${min}" max="${max}" value="${value}" data-exact="${key}"><button aria-label="Reset ${title}" title="Reset to ${initial}" data-reset="${key}" data-value="${initial}">↺</button></div><input aria-label="${title}" type="range" data-key="${key}" min="${log ? 0 : low}" max="${log ? 1000 : high}" step="${log ? 1 : step}" value="${slider(value)}" list="default-${key}"><datalist id="default-${key}"><option value="${slider(initial)}"></option></datalist>${log ? '<button data-reset="population" data-value="0">Deactivate · 0</button>' : ''}</div>`;
 }
 export function readSlider(el) {
   return el.dataset.key === 'population' ? Math.round(10 ** (+el.value / 250)) : +el.value;

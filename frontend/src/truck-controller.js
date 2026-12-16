@@ -16,6 +16,7 @@
  */
 
 import * as THREE from 'three';
+import { findArrival, arrivalInput } from './truck-arrival.js';
 import { actionForEvent, keyLabel } from './keyboard-bindings.js';
 import { getWeatherWindVector, getWeatherWindSpeed, getWeatherRain } from './weather.js';
 import { updateTruckAudio, disposeTruckAudio } from './truck-audio.js';
@@ -725,7 +726,25 @@ export class TruckController {
     return this.selectPreset(next.id);
   }
 
+  cancelArrival() {
+    if (!this.arrival) return;
+    this.arrival = null;
+    this.sim.set_truck_parked(true);
+  }
+
+  bringToDrone(drone, camera, terrain, roads, colliders) {
+    const route = findArrival(drone, camera, terrain, roads, colliders, this.sim);
+    if (!route) return 'No clear, dry approach near the drone';
+    this.spawnAt(...route.start, route.yaw, { updateHome: false });
+    if (route.park) return 'Truck parked nearby on clear ground';
+    this.sim.set_truck_parked(false);
+    this.sim.set_truck_engine(true);
+    this.arrival = route;
+    return route.road ? 'Truck approaching by road' : 'Truck approaching across open ground';
+  }
+
   _spawnPresetAt(presetId, x, y, yawRad) {
+    this.cancelArrival();
     const spawnFn = this.sim?.spawn_truck_preset;
     if (typeof spawnFn === 'function') {
       this.state = this.sim.spawn_truck_preset(presetId, x, y, yawRad);
@@ -991,6 +1010,11 @@ export class TruckController {
       this.sim.set_truck_input(inp.throttle, inp.brake, inp.steer, inp.handbrake);
     }
 
+    if (this.arrival) {
+      const input = arrivalInput(this.arrival, this.state, dt);
+      if (input) this.sim.set_truck_input(...input);
+      else this.cancelArrival();
+    }
     this.sim.step_truck(dt);
     const st = this.sim.get_truck_state();
     if (!st) return null;

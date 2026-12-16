@@ -67,7 +67,7 @@ export function solidBox(x, y, z, width, height, depth, yaw) {
   // Three scales are width, height, depth. Physics is east, north, up.
   return { type: 'box', center: [x, y, z], half: [width / 2, depth / 2, height / 2], yaw };
 }
-function batches(group, brush, wind, recipe) {
+function batches(groups, brush, wind, recipe) {
   const specs = {
     box: new T.BoxGeometry(),
     roof: gable(),
@@ -77,6 +77,7 @@ function batches(group, brush, wind, recipe) {
     flower: new T.OctahedronGeometry(1),
   };
   const buildings = {},
+    infrastructure = {},
     distant = {};
   const tiles = new Map();
   let data = buildings;
@@ -153,8 +154,9 @@ function batches(group, brush, wind, recipe) {
         parent.add(mesh);
       }
     }
-    attach(group, buildings);
-    attach(group, distant);
+    attach(groups.buildings, buildings);
+    attach(groups.roads, infrastructure);
+    attach(groups.trees, distant);
     for (const { cx, cz, near, close } of tiles.values()) {
       for (const [batchData, distLimit] of [
         [near, recipe.detail],
@@ -171,11 +173,11 @@ function batches(group, brush, wind, recipe) {
           attach(level, batch);
           lod.addLevel(level, dist, 0.1);
         }
-        group.add(lod);
+        (batchData === close ? groups.cover : groups.trees).add(lod);
       }
     }
   }
-  return { put, build, forestTile, target };
+  return { put, build, forestTile, target, infrastructure };
 }
 export function scenery(bake, recipe, brush, grain, streets) {
   const group = new T.Group();
@@ -183,7 +185,15 @@ export function scenery(bake, recipe, brush, grain, streets) {
   const breeze = {
     value: new T.Vector3(recipe.wind * Math.cos(angle), -recipe.wind * Math.sin(angle), 0),
   };
-  const { put, build, forestTile, target } = batches(group, brush, breeze, recipe);
+  // Keep authoring visibility separate from the immutable physics layout.
+  const groups = {};
+  for (const key of ['roads', 'buildings', 'trees', 'cover']) {
+    const child = new T.Group();
+    child.name = key;
+    groups[key] = child;
+    group.add(child);
+  }
+  const { put, build, forestTile, target, infrastructure } = batches(groups, brush, breeze, recipe);
   const colliders = [];
   const at = (x, y) => sample(bake.ground, x, y);
   const { trees, plan, cover } = bake;
@@ -265,13 +275,19 @@ export function scenery(bake, recipe, brush, grain, streets) {
     });
   }
   const runs = plan.roads.flatMap((r) => r.runs.flat());
-  for (let i = 0; i < bake.ground.length; i += 7) {
+  let rockSeed = recipe.seed ^ 0x327be;
+  const randomRock = () =>
+    (rockSeed = (Math.imul(rockSeed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let k = 0; k < bake.ground.length / 7; k++) {
+    const x = (randomRock() - 0.5) * recipe.width,
+      y = (randomRock() - 0.5) * recipe.depth;
+    const i =
+      Math.round((recipe.depth / 2 - y) / recipe.spacing) * bake.grid.cols +
+      Math.round((x + recipe.width / 2) / recipe.spacing);
     const slope = bake.layers[8 * i + 6],
       wet = bake.water[i] - bake.ground[i];
     if ((slope < 0.44 && (wet < -0.55 || wet > 0.22)) || wet > 0.5) continue;
-    const x = (i % bake.grid.cols) * recipe.spacing - recipe.width / 2,
-      y = recipe.depth / 2 - Math.floor(i / bake.grid.cols) * recipe.spacing,
-      r = 0.14 + 0.74 * Math.abs(Math.sin(i * 81)) * Math.min(1, slope + 0.25);
+    const r = 0.14 + 0.74 * Math.abs(Math.sin(i * 81)) * Math.min(1, slope + 0.25);
     if (
       runs.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 43) ||
       plan.tunnels.some(({ entry, axis, length, approaches }) => {
@@ -518,51 +534,92 @@ export function scenery(bake, recipe, brush, grain, streets) {
       piece('roof', u, top + 0.74, d * 0.27, 2.32, 0.82, 2.2, roof);
     }
   }
+  target(infrastructure);
   for (const road of plan.roads)
     for (const bridge of road.bridges) {
       const { a, b, top } = bridge;
+      const halfDeck = road.width / 2,
+        style = road.spec?.bridge;
+      const timber = style === 'timber' || style === 'footbridge';
       const yaw = Math.atan2(b[1] - a[1], b[0] - a[0]);
       const bp = bridgePlan(bridge, at, (x, y) => sample(bake.water, x, y));
       const { length, piers, soffitDepth } = bp;
       const { piece, point } = frame([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw);
       const box = (...args) => piece('box', ...args);
-      box(0, top - soffitDepth * 0.5, 0, length + 0.65, soffitDepth, 7.6, 0x636363, true);
+      box(
+        0,
+        top - soffitDepth * 0.5,
+        0,
+        length + 0.65,
+        soffitDepth,
+        road.width + 0.6,
+        timber ? 0x856344 : 0x636363,
+        true,
+      );
       for (const side of [-1, 1]) {
         box(
           0,
           top - Math.min(0.43, soffitDepth * 0.8),
-          side * 3.47,
+          side * (halfDeck - 0.03),
           length + 0.8,
           0.5,
           0.38,
           0x514c44,
         );
         for (const dh of [0.43, 0.91])
-          box(0, top + dh, side * 3.56, length, 0.105, 0.15, 0xddd4ad, true);
+          box(0, top + dh, side * (halfDeck + 0.06), length, 0.105, 0.15, 0xddd4ad, true);
         for (let k = 0; k <= Math.ceil(length / 3); k++)
           box(
             length * (k / Math.ceil(length / 3) - 0.5),
             top + 0.46,
-            side * 3.56,
+            side * (halfDeck + 0.06),
             0.14,
             0.95,
             0.16,
             0x595a57,
           );
         for (const end of [-1, 1]) {
-          box(end * (length * 0.5 - 0.3), top - 0.55, side * 4.2, 2.2, 1.4, 0.42, 0x756d62, true);
+          box(
+            end * (length * 0.5 - 0.3),
+            top - 0.55,
+            side * (halfDeck + 0.7),
+            2.2,
+            1.4,
+            0.42,
+            0x756d62,
+            true,
+          );
         }
-        if (bp.type === 'truss') {
-          box(0, top + 2.45, side * 3.56, length, 0.22, 0.22, 0x4b5859, true);
+        if (style === 'truss' || (!style && bp.type === 'truss')) {
+          box(0, top + 2.45, side * (halfDeck + 0.06), length, 0.22, 0.22, 0x4b5859, true);
           const bays = Math.max(4, Math.ceil(length / 5));
           for (let k = 0; k <= bays; k++)
-            box(length * (k / bays - 0.5), top + 1.25, side * 3.56, 0.2, 2.4, 0.2, 0x4b5859, true);
+            box(
+              length * (k / bays - 0.5),
+              top + 1.25,
+              side * (halfDeck + 0.06),
+              0.2,
+              2.4,
+              0.2,
+              0x4b5859,
+              true,
+            );
         }
       }
       for (const u of piers) {
         const low = at(...point(u, 0)) - 2;
         const h = top - soffitDepth - low;
-        if (h > 0.2) box(u, (top - soffitDepth + low) * 0.5, 0, 1.13, h, 6.4, 0x938872, true);
+        if (h > 0.2)
+          box(
+            u,
+            (top - soffitDepth + low) * 0.5,
+            0,
+            style === 'girder' ? 1.8 : 1.13,
+            h,
+            road.width - 0.6,
+            timber ? 0x604e35 : 0x938872,
+            true,
+          );
       }
     }
   for (const wall of plan.walls ?? []) {
@@ -596,9 +653,9 @@ export function scenery(bake, recipe, brush, grain, streets) {
       );
     }
   }
-  ribbons(bake, group, frame, grain);
-  tunnels(plan, group, colliders, frame, grain);
-  understory(bake, group, brush, streets, breeze);
+  ribbons(bake, groups.roads, frame, grain);
+  tunnels(plan, groups.roads, colliders, frame, grain);
+  understory(bake, groups.cover, brush, streets, breeze);
   build();
-  return { group, colliders, breeze };
+  return { group, groups, colliders, breeze };
 }

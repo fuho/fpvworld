@@ -451,6 +451,10 @@ impl WasmSimulation {
         self.sim.world().terrain.height_at(x as f64, y as f64) as f32
     }
 
+    pub fn sample_water(&self, x: f64, y: f64) -> f64 {
+        self.sim.world().terrain.splash_level_at(x, y)
+    }
+
     pub fn sample_support(&self, x:f64,y:f64,z:f64)->f64 {
         let world=self.sim.world();
         world.terrain.support_at(&world.colliders,glam::DVec3::new(x,y,z))

@@ -32,6 +32,12 @@ export const defaults = {
   coast: 0.15,
   shelf: 1,
   basin: 12,
+  basin_east: 0,
+  basin_north: 162,
+  basin_size: 1,
+  settlement_seed: 0,
+  connection: 'major',
+  site_density: 1,
   sill: 0,
   band: 28,
   dip: 0.065,
@@ -90,6 +96,11 @@ export const limits = {
   coast: [0, 0.5, 0.01],
   shelf: [0.25, 4, 0.05],
   basin: [0, 80, 1],
+  basin_east: [-131072, 131072, 1],
+  basin_north: [-131072, 131072, 1],
+  basin_size: [0.25, 10, 0.05],
+  settlement_seed: [0, 4294967295, 1],
+  site_density: [0.25, 3, 0.05],
   sill: [-20, 20, 1],
   band: [4, 80, 1],
   dip: [-0.3, 0.3, 0.005],
@@ -165,6 +176,9 @@ export function keyForTerrain(r, upstream = false) {
     'coast',
     'shelf',
     'basin',
+    'basin_east',
+    'basin_north',
+    'basin_size',
     'sill',
     'band',
     'dip',
@@ -182,22 +196,36 @@ export function keyForTerrain(r, upstream = false) {
     ),
   ]);
 }
+// The renderer holds paint, ground cover and roads in separate atlases.
+// Size them in pixels independently of the extent in metres. Dirty uploads
+// and brush coordinates use the actual canvas dimensions.
+export function atlasSize({ width, depth }, requested) {
+  const density = Math.min(
+    requested,
+    4096 / Math.max(width, depth),
+    Math.sqrt((8 * 1024 * 1024) / (width * depth)),
+  );
+  return { width: Math.ceil(width * density), depth: Math.ceil(depth * density), density };
+}
 export function gridSpec({ width = SIZE, depth = SIZE, spacing = STEP, brushResolution = 1 } = {}) {
   const cols = 1 + width / spacing,
     rows = 1 + depth / spacing,
     cells = (cols - 1) * (rows - 1),
     samples = cols * rows;
-  const mib = Math.ceil(
-    (samples * 420 + width * depth * (12 + 12 * brushResolution ** 2)) / 1048576 + 48,
-  );
+  // Match Rust Grid::valid. The shader also samples a cols × rows texture.
   const valid =
-    [2, 4, 8].includes(spacing) &&
+    Number.isInteger(spacing) &&
+    spacing >= 1 &&
+    spacing <= 64 &&
     [width, depth].every(
-      (d) => Number.isInteger(d) && d >= 256 && d <= 4096 && d % spacing === 0,
+      (d) => Number.isSafeInteger(d) && d % spacing === 0 && d / spacing >= 4 && d / spacing < 4096,
     ) &&
-    samples <= 540000 &&
-    width * depth <= 4194304 &&
-    mib <= 450;
+    samples <= 1100000;
+  const pixels = [0.75, 1, brushResolution].reduce((sum, density) => {
+    const atlas = atlasSize({ width, depth }, density);
+    return sum + atlas.width * atlas.depth;
+  }, 0);
+  const mib = Math.ceil((samples * 420 + pixels * 12) / 1048576 + 48);
   return { width, depth, spacing, cols, rows, cells, samples, mib, valid };
 }
 const fields = new WeakMap();
@@ -227,16 +255,20 @@ export function readRecipe(json) {
   check(
     Array.isArray(r.origin) &&
       r.origin.length === 2 &&
-      r.origin.every((v) => range(v, -65536, 65536)),
+      r.origin.every((v) => range(v, -262144, 262144)),
     'origin',
   );
-  check(r.island_radius === undefined || range(r.island_radius, 1, 4096), 'island_radius');
-  check(gridSpec(r).valid, 'width, depth or spacing exceeds grid budget');
+  check(r.island_radius === undefined || range(r.island_radius, 1, 131072), 'island_radius');
+  check(
+    gridSpec(r).valid,
+    'terrain grid is misaligned or too dense. Use Auto spacing in World Studio.',
+  );
   const inside = (x, y) =>
     range(x, -r.width / 2, r.width / 2) && range(y, -r.depth / 2, r.depth / 2);
   check(Number.isInteger(r.seed) && range(r.seed, 0, 4294967295), 'seed');
   check(['valley', 'island', 'continental'].includes(r.frame), 'frame');
   check(['automatic', 'manual', 'wilderness'].includes(r.placement), 'placement');
+  check(['highway', 'major', 'minor', 'dirt', 'track'].includes(r.connection), 'connection');
   check(['all', 'north', 'south', 'east', 'west'].includes(r.outlet), 'outlet');
   check(Array.isArray(r.sites) && r.sites.length <= 12, 'sites');
   check(Array.isArray(r.strokes) && r.strokes.length <= 1024, 'strokes');
@@ -409,8 +441,13 @@ export function layoutKey(r) {
 
 // Physics surface codes are shared with Terrain::paint_surface_zones.
 export const contacts = { grass: 0, meadow: 0, asphalt: 1, gravel: 2, sand: 3, mud: 4 };
-export function surfaceZones(strokes) {
+export function surfaceZones(strokes, roads = []) {
   const zones = [];
+  // Apply broad paved roads last at junctions. User-painted traction wins.
+  for (const road of [...roads].sort((a, b) => a.width - b.width)) {
+    const kind = road.spec?.surface === 'asphalt' ? 1 : road.spec?.surface === 'earth' ? 0 : 2;
+    for (const run of road.runs) for (const [x, y] of run) zones.push(x, y, road.width / 2, kind);
+  }
   for (const s of strokes) {
     if (!s.physical || s.hidden || !Object.hasOwn(contacts, s.layer)) continue;
     for (const [x, y] of s.points) zones.push(x, y, s.radius, contacts[s.layer]);

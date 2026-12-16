@@ -318,11 +318,19 @@ export function auditRoutes(bake) {
         if (!d) continue;
         const dx = (v - y) / d,
           dy = (x - u) / d;
-        if (prev && prev[0] * dx + prev[1] * dy < 0.7) turns++;
-        prev = [dx, dy];
+        if (prev) {
+          const dot = Math.max(-1, Math.min(1, prev[0] * dx + prev[1] * dy));
+          const radius = (prev[2] + d) / (4 * Math.sqrt((1 - dot) / 2));
+          if (road.spec ? radius + 0.05 < road.spec.radius : dot < 0.7) turns++;
+        }
+        prev = [dx, dy, d];
         const z = (a, b, w) => sample(ground, a + dx * w, b + dy * w);
         for (const w of [-1, 0, 1])
-          if (Math.abs(z(x, y, w) - z(u, v, w)) > d * (road.width > 6 ? 0.12 : 0.16)) wheel++;
+          if (
+            Math.abs(z(x, y, w) - z(u, v, w)) >
+            d * (road.spec?.grade ?? (road.width > 6 ? 0.12 : 0.16))
+          )
+            wheel++;
         if (Math.abs(z(x, y, -1) - z(x, y, 1)) > 0.16) crossfall++;
       }
     }

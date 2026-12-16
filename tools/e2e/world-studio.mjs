@@ -39,7 +39,16 @@ try {
       console.error(m.text().slice(0, 3200));
     }
   });
-  const click = (label) => page.getByRole('button', { name: label, exact: true }).click();
+  const click = async (label) => {
+    if (['New world', 'Export JSON', 'Classic editor'].includes(label)) await click('File');
+    if (label === 'Assisted preview · keyboard only') await click('Flight');
+    await page
+      .getByRole(label === 'Classic editor' ? 'link' : 'button', {
+        name: label,
+        exact: true,
+      })
+      .click();
+  };
   const shot = async (label) => {
     await page.waitForTimeout(500);
     await page.screenshot({ path: dir + '/' + label + '.jpg', quality: 92 });
@@ -103,7 +112,8 @@ try {
     const count = await page.locator('#pins button').count();
     assert.ok(count >= 2);
     const opened = page.waitForEvent('popup');
-    await click(mode === 'race' ? 'Send to Race' : 'Fly in Main Sim');
+    if (mode === 'race') await click('Send to Race');
+    else await page.locator('#play').click();
     const sim = await opened;
     sim.on('pageerror', (err) => {
       errors.push(err.message);
@@ -144,7 +154,10 @@ try {
       }),
     );
     await sim.reload();
-    await sim.waitForSelector('body[data-studio-mode]', { state: 'attached', timeout: 25000 });
+    await sim.waitForSelector('body[data-studio-mode]', {
+      state: 'attached',
+      timeout: 25000,
+    });
     assert.equal(await sim.locator('body').getAttribute('data-studio'), sig);
     if (mode === 'race') {
       const t = await sim.evaluate(() => {
@@ -190,11 +203,19 @@ try {
           yaw_rad: a,
         } of sequence) {
           for (const side of [-0.5, 0.5]) {
-            window.testPosition = { x: x + side * Math.sin(a), y: y + side * Math.cos(a), z };
+            window.testPosition = {
+              x: x + side * Math.sin(a),
+              y: y + side * Math.cos(a),
+              z,
+            };
             for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
           }
         }
-        return { count: race.lapCount, ms: race.lastLapMs, next: race.nextGate };
+        return {
+          count: race.lapCount,
+          ms: race.lastLapMs,
+          next: race.nextGate,
+        };
       });
       console.log('Scripted lap', lap);
       assert.ok(lap.count >= 1 && lap.ms > 0);
@@ -241,7 +262,7 @@ try {
     await changed(old);
     await click('Tunnel');
     await shot('portal');
-    await click('Test Fly');
+    await click('Assisted preview · keyboard only');
     await page.waitForSelector('#scene[data-flight]');
     const state = () => page.locator('#scene').evaluate((el) => JSON.parse(el.dataset.flight));
     result.entry = await state();
@@ -269,7 +290,263 @@ try {
     await page.keyboard.up('ArrowUp');
     await page.keyboard.press('Escape');
   };
-  if (process.argv.includes('--workflow')) {
+  if (process.argv.includes('--tools')) {
+    await click('Flora');
+    await page.locator('[data-topic=temperature]').click();
+    assert.match(await page.locator('#quick-help').innerText(), /2.08/);
+    await page.locator('#quick-help a').click();
+    await page.waitForSelector('#reference details[open]');
+    assert.ok(page.url().endsWith('#help/temperature'));
+    await page.locator('#reference input').fill('basin depth');
+    assert.match(await page.locator('#reference').innerText(), /Basin depth/);
+    await page.getByLabel('Dock Studio help').selectOption('float');
+    await shot('reference');
+    await page.locator('[data-win=reference] .win-close').click();
+    await click('View');
+    await page.locator('#navigation').selectOption('CAD');
+    await page.reload();
+    await page.waitForSelector('body[data-revision]');
+    assert.equal(await page.locator('#navigation').inputValue(), 'CAD');
+    assert.equal(await page.locator('[data-win=reference]').getAttribute('data-dock'), 'float');
+    await click('Map');
+    await page.mouse.move(755, 400);
+    await page.mouse.wheel(0, -200);
+    await page.mouse.down();
+    await page.mouse.move(830, 445, { steps: 5 });
+    await page.mouse.up();
+    await shot('after-zoom');
+    const opened = page.waitForEvent('popup');
+    await page.locator('#play').click();
+    const sim = await opened;
+    sim.on('pageerror', (err) => {
+      errors.push(err.message);
+      console.error(err);
+    });
+    await sim.waitForSelector('body[data-studio-mode]', {
+      state: 'attached',
+      timeout: 25000,
+    });
+    await sim.bringToFront();
+    await sim.waitForFunction(() => window.fpvTruckCtrl?.loaded);
+    await sim.keyboard.press('Shift+Tab');
+    const drive = await sim.evaluate(() => {
+      const ctrl = window.fpvTruckCtrl;
+      const route = ctrl.arrival;
+      const start = ctrl.state.position;
+      for (let i = 0; i < 900 && ctrl.arrival; i++) ctrl.update(1 / 60);
+      const end = ctrl.state.position;
+      return { start, end, route, parked: !ctrl.arrival };
+    });
+    console.log('Truck approach', drive);
+    assert.ok(drive.parked && drive.route);
+    assert.ok(Math.hypot(drive.end[0] - drive.route.end[0], drive.end[1] - drive.route.end[1]) < 3);
+    await sim.close();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--large')) {
+    page.setDefaultTimeout(60000);
+    await click('New world');
+    await page.locator('#new-world [name=shape]').selectOption({ label: '4096 × 4096' });
+    await page.locator('#new-world [name=spacing]').selectOption('2');
+    assert.match(await page.locator('#cost').innerText(), /Spacing adjusted/);
+    await page.locator('#new-world [name=spacing]').selectOption('auto');
+    assert.match(await page.locator('#cost').innerText(), /8 m grid/);
+    await shot('large-new');
+    const before = await revision();
+    await click('Create world');
+    await changed(before);
+    assert.match(await page.locator('#extent').innerText(), /4096 × 4096 m · 8 m/);
+    console.log('4 km square', await metrics());
+    await click('Map');
+    await shot('large-square');
+    await click('Resize');
+    const editor = page.locator('#dialog');
+    await editor.locator('[name=width]').fill('10000');
+    await editor.locator('[name=depth]').fill('5000');
+    await editor.locator('[name=spacing]').selectOption('auto');
+    const square = await revision();
+    await click('Apply');
+    await changed(square);
+    console.log('50 km²', await metrics());
+    assert.match(await page.locator('#extent').innerText(), /10000 × 5000 m · 10 m/);
+    await shot('large-map');
+    await click('Aerial');
+    await shot('large-overview');
+    assert.ok(
+      await page.locator('#play').isEnabled(),
+      await page.locator('#play').getAttribute('title'),
+    );
+    const [sim] = await Promise.all([page.waitForEvent('popup'), page.locator('#play').click()]);
+    sim.on('pageerror', (err) => {
+      errors.push(err.message);
+      console.error(err);
+    });
+    await sim.waitForSelector('body[data-studio-mode]', {
+      state: 'attached',
+      timeout: 60000,
+    });
+    assert.equal(
+      await sim.locator('body').getAttribute('data-studio'),
+      await page.locator('body').getAttribute('data-studio'),
+    );
+    await sim.bringToFront();
+    await sim.waitForTimeout(1400);
+    await sim.keyboard.press('Space', { delay: 100 });
+    await sim.waitForFunction(() => window.fpvSim.get_drone_state(0).armed);
+    const startZ = await sim.evaluate(() => window.fpvSim.get_drone_state(0).position.z);
+    await sim.keyboard.down('w');
+    await sim.waitForFunction((z) => window.fpvSim.get_drone_state(0).position.z > z + 2, startZ);
+    await sim.keyboard.up('w');
+    await sim.screenshot({ path: dir + '/large-flight.jpg' });
+    await sim.close();
+    assert.deepEqual(errors, []);
+    console.log('Large-world creation, resizing, geometry and collision parity, and flight passed');
+  } else if (process.argv.includes('--interaction')) {
+    const world = await revision();
+    const drag = async (key, kind, hold = false, commit = false) => {
+      const field = page.locator('input[type=range][data-key=' + key + ']');
+      await field.scrollIntoViewIfNeeded();
+      const original = await field.inputValue();
+      const rect = await field.boundingBox();
+      const x = rect.x + rect.width * 0.66,
+        y = rect.y + rect.height / 2;
+      await page.mouse.move(x - 24, y);
+      await page.mouse.down();
+      const start = Date.now();
+      await page.mouse.move(x, y);
+      await page.waitForSelector('body[data-preview=' + kind + ']');
+      console.log(
+        key,
+        'to first preview',
+        Date.now() - start,
+        'ms',
+        await page.locator('#status').innerText(),
+      );
+      if (hold) {
+        await page.waitForSelector('body[data-preview=full]');
+        console.log(key, 'to full preview', Date.now() - start, 'ms');
+      }
+      assert.equal(await revision(), world);
+      assert.ok(await page.locator('#play').isDisabled());
+      if (!commit) {
+        await page.mouse.move(x, y + 40);
+        assert.ok(await page.locator('.knob.discard').isVisible());
+      }
+      await page.mouse.up();
+      await page.waitForSelector('body[data-preview]', { state: 'detached' });
+      if (!commit) {
+        assert.equal(await field.inputValue(), original);
+        assert.equal(await revision(), world);
+        assert.ok(await page.locator('#undo').isDisabled());
+      } else {
+        await changed(world);
+        assert.notEqual(await field.inputValue(), original);
+      }
+    };
+    const uplift = page.locator('[data-key=uplift]');
+    const box = await uplift.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.35, y);
+    await page.mouse.down();
+    await page.waitForSelector('body[data-preview=relief]');
+    const firstSketch = await page.locator('body').getAttribute('data-preview-id');
+    await page.mouse.move(box.x + box.width * 0.82, y, { steps: 10 });
+    await page.waitForFunction((id) => document.body.dataset.previewId !== id, firstSketch);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    assert.equal(await uplift.inputValue(), '1');
+    assert.equal(await revision(), world);
+    await drag('uplift', 'relief', true);
+    for (const [name, key, kind] of [
+      ['Water', 'rain', 'water'],
+      ['Flora', 'forest', 'habitat'],
+      ['Towns', 'population', 'towns'],
+    ]) {
+      await click(name);
+      await drag(key, kind);
+      if (name === 'Water') {
+        await page.getByText('Runoff & storage').click();
+        await drag('high_flow', 'flood');
+        await drag('flood_bias', 'suitability');
+      }
+    }
+    await click('Diagnostics');
+    await shot('towns-report');
+    const bar = page.locator('[data-win=reports] .win-titlebar');
+    const title = await bar.boundingBox();
+    await page.mouse.move(title.x + 40, title.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(title.x - 60, 4);
+    await page.mouse.up();
+    assert.ok(
+      (await bar.boundingBox()).y >= (await page.locator('#menu-bar').boundingBox()).height,
+    );
+    await click('Close Diagnostics');
+    await click('Terrain');
+    await drag('uplift', 'relief', true, true);
+    await page.locator('#layer').selectOption('Hardness');
+    await page.getByRole('checkbox', { name: 'Trees', exact: true }).uncheck();
+    await page.getByRole('checkbox', { name: 'Roads and bridges' }).uncheck();
+    assert.equal(await page.locator('#layer').inputValue(), 'Hardness');
+    assert.equal(
+      await page.locator('#view [data-action=Grove],#view [data-action=Bridge]').count(),
+      0,
+    );
+    await shot('visibility');
+    await click('Projects');
+    await page.locator('#library article').first().waitFor();
+    await shot('projects');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const frame = await page.locator('[data-win=library]').boundingBox();
+    assert.ok(frame.x >= 0 && frame.x + frame.width <= 390 && frame.y + frame.height <= 844);
+    await shot('phone-projects');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await click('Close World projects');
+    const opened = page.waitForEvent('popup');
+    await page.locator('#play').click();
+    const sim = await opened;
+    sim.on('pageerror', (err) => {
+      errors.push(err.message);
+      console.error(err);
+    });
+    await sim.waitForSelector('body[data-studio-mode]', {
+      state: 'attached',
+      timeout: 25000,
+    });
+    assert.equal(
+      await sim.locator('body').getAttribute('data-studio'),
+      await page.locator('body').getAttribute('data-studio'),
+    );
+    assert.equal(await sim.evaluate(() => window.fpvRace.gates.length), 0);
+    await sim.bringToFront();
+    await sim.evaluate(() => {
+      const pad = {
+        index: 0,
+        connected: true,
+        mapping: 'standard',
+        id: 'Xbox Standard Gamepad',
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({
+          pressed: false,
+          value: 0,
+        })),
+      };
+      navigator.getGamepads = () => [pad];
+    });
+    await sim.waitForTimeout(1400);
+    const startZ = await sim.evaluate(() => window.fpvSim.get_drone_state(0).position.z);
+    await sim.keyboard.press('Space', { delay: 100 });
+    await sim.waitForFunction(() => window.fpvSim.get_drone_state(0).armed);
+    await sim.evaluate(() => {
+      navigator.getGamepads()[0].axes[1] = -0.9;
+    });
+    await sim.waitForFunction((z) => window.fpvSim.get_drone_state(0).position.z > z + 2, startZ);
+    await sim.screenshot({ path: dir + '/flight.jpg' });
+    await sim.close();
+    assert.deepEqual(errors, []);
+    console.log(
+      'Free flight from Terrain without gates, gamepad climb, draft rollback, stage previews and layer controls passed',
+    );
+  } else if (process.argv.includes('--workflow')) {
     const action = (name) => page.locator(`[data-action="${name}"]`).click();
     const scroll = page.locator('#scroll');
     const layer = page.locator('#layer');
@@ -312,7 +589,7 @@ try {
     assert.ok(await tool.isHidden());
     await click('Water');
     await action('Flow');
-    await click('Test Fly');
+    await click('Assisted preview · keyboard only');
     await page.waitForSelector('#scene[data-flight]');
     await click('Return to editor');
     assert.equal(await layer.inputValue(), 'Flow');
@@ -339,10 +616,15 @@ try {
     await page.waitForFunction(
       () => document.querySelector('#storage').textContent === 'Saved locally',
     );
-    await click('New');
+    await click('New world');
     await page.locator('#new-world [name=frame]').selectOption('island');
     await page.locator('#new-world [name=placement]').selectOption('wilderness');
     await page.locator('#new-world [name=width]').fill('257');
+    assert.ok(await page.locator('#new-world [type=submit]').isEnabled());
+    assert.match(await page.locator('#cost').innerText(), /257 × 257 m/);
+    await page.locator('#new-world [name=spacing]').selectOption('4');
+    assert.match(await page.locator('#cost').innerText(), /Rounded up/);
+    await page.locator('#new-world [name=width]').fill('0');
     assert.ok(await page.locator('#new-world [type=submit]').isDisabled());
     await page.locator('#new-world [name=width]').fill('1024');
     const old = await revision();
@@ -353,7 +635,7 @@ try {
     await click('Towns');
     assert.equal(await page.locator('#pins button').count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
-    await click('File options');
+    await click('File');
     assert.ok(await page.locator('#save').isVisible());
     await page.keyboard.press('Escape');
     await click('Terrain');
@@ -373,7 +655,7 @@ try {
     await studio.waitForFunction(
       () => document.querySelector('[data-key=frame]').value === 'island',
     );
-    assert.equal(await studio.locator('#project').innerText(), 'New island');
+    assert.equal(await studio.locator('#world-name').innerText(), 'New island');
     await studio.close();
     assert.deepEqual(errors, []);
     console.log(
@@ -392,11 +674,16 @@ try {
     const slider = page.locator('[data-key=uplift]');
     const preview = async (value) => {
       const prev = await revision();
+      const last = await page.locator('body').getAttribute('data-preview-id');
       await slider.evaluate((el, v) => {
         el.value = v;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       }, value);
-      await changed(prev);
+      await page.waitForFunction(
+        (last) => document.body.dataset.previewId && document.body.dataset.previewId !== last,
+        last,
+      );
+      assert.equal(await revision(), prev);
     };
     await click('Save');
     await idle();
@@ -469,11 +756,11 @@ try {
     await click('Cancel');
     await click('Towns');
     assert.equal(await page.locator('#pins button').count(), 0);
-    await click('New');
+    await click('New world');
     await page.locator('#new-world [name=shape]').selectOption({ label: '2048 × 1024' });
     await click('Create world');
     await page.locator('#guard [value=save]').click();
-    await page.waitForSelector('#library', { state: 'hidden' });
+    await page.waitForSelector('#dialog', { state: 'hidden' });
     await idle();
     assert.match(await page.locator('#extent').textContent(), /2048 × 1024/);
     await click('Paint');
@@ -490,6 +777,7 @@ try {
     assert.ok((await page.locator('[data-conflict]').count()) > 0);
     assert.ok(await page.locator('[data-action=race]').isDisabled());
     assert.ok(await page.locator('[data-action=main]').isEnabled());
+    await click('Close Diagnostics');
     await click('Terrain');
     await click('Save');
     await idle();
@@ -518,7 +806,9 @@ try {
         if (message.recipe) {
           Worker.prototype.postMessage = send;
           this.dispatchEvent(
-            new MessageEvent('message', { data: { id: message.id, error: 'Injected failure' } }),
+            new MessageEvent('message', {
+              data: { id: message.id, error: 'Injected failure' },
+            }),
           );
           return;
         }
@@ -535,7 +825,7 @@ try {
     await other.goto(page.url());
     await other.waitForSelector('body[data-revision]');
     await other.waitForFunction(() =>
-      document.querySelector('#project').textContent.includes('New valley'),
+      document.querySelector('#world-name').textContent.includes('New valley'),
     );
     await action('shuffle');
     await idle();
@@ -543,7 +833,7 @@ try {
     await other.locator('#fork').click();
     await other.waitForFunction(
       () =>
-        document.querySelector('#project').textContent.includes('copy') &&
+        document.querySelector('#world-name').textContent.includes('copy') &&
         document.querySelector('#storage').textContent === 'Saved locally',
     );
     await other.close();
@@ -564,7 +854,7 @@ try {
   } else if (process.argv.includes('--profile')) {
     // Separate the warm camera changes from screenshot capture and cold shader compilation.
     await page.waitForTimeout(1200);
-    for (const view of ['Valley', 'Street', 'Grove', 'Aerial']) {
+    for (const view of ['Bridge', 'Launch', 'Grove', 'Aerial']) {
       const during = sample(90);
       await page.waitForTimeout(100);
       await click(view);
@@ -572,7 +862,7 @@ try {
     }
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    await click('Test Fly');
+    await click('Assisted preview · keyboard only');
     await page.waitForSelector('#scene[data-flight]');
     await page.waitForTimeout(1000);
     const flight = sample(300);
@@ -590,13 +880,13 @@ try {
     await page.waitForTimeout(1000);
     await shot('aerial');
     result.overview = await sample();
-    for (const view of ['Valley', 'Street', 'Grove']) {
+    for (const view of ['Bridge', 'Launch', 'Grove']) {
       await click(view);
       await shot(view.toLowerCase());
       result[view] = await sample(75);
     }
-    await click('Street');
-    await page.locator('#fly').click();
+    await click('Launch');
+    await click('Assisted preview · keyboard only');
     await page.waitForSelector('#scene[data-flight]');
     const telemetry = () => page.locator('#scene').evaluate((el) => JSON.parse(el.dataset.flight));
     await page.waitForTimeout(900);
@@ -702,7 +992,7 @@ try {
     result.islandFrames = await sample(75);
     await flyBore();
     await handoff('race');
-    await page.getByRole('link', { name: 'Classic editor' }).click();
+    await click('Classic editor');
     await page.waitForSelector('#viewport canvas');
     assert.deepEqual(errors, []);
     assert.equal(result.end.crashed, false);

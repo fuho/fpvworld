@@ -39,14 +39,12 @@ body.studio {
   border-color: #5b947d;
   background: #213e35;
 }
-.studio #fly,
 .studio button.primary {
   font-weight: 650;
   color: #10271e;
   background: var(--accent);
   padding-inline: 14px;
 }
-.studio #fly:enabled:hover,
 .studio .primary:enabled:hover {
   background: #befbd6;
 }
@@ -418,39 +416,6 @@ body.studio {
   backdrop-filter: blur(4px);
 }
 .studio dialog header,
-.studio dialog article {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 8px 0 12px;
-}
-.studio dialog article {
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.studio dialog article b {
-  font-size: 15px;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.studio dialog article div {
-  flex: 1;
-  min-width: 120px;
-}
-.studio dialog img {
-  width: 100px;
-  border-radius: 5px;
-}
-.studio #tabs {
-  flex-wrap: wrap;
-}
-.studio dialog section {
-  margin-top: 18px;
-}
 .studio #failure,
 .studio #worker-error,
 .studio #readout {
@@ -532,8 +497,7 @@ body.studio {
 .studio nav :is(button, a) {
   padding: 7px 9px;
 }
-.studio .history,
-.studio #file-menu:not([popover]) {
+.studio .history {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -542,14 +506,12 @@ body.studio {
   border-right: 1px solid var(--line);
   padding-right: 8px;
 }
-.studio .history button,
-.studio #file-menu :is(button, a) {
+.studio .history button {
   background: transparent;
   border-color: transparent;
   color: var(--muted);
 }
-.studio .history button:hover,
-.studio #file-menu :is(button, a):hover {
+.studio .history button:hover {
   background: #263539;
   color: var(--text);
 }
@@ -561,21 +523,6 @@ body.studio {
   color: var(--accent);
   font-weight: 600;
 }
-.studio #project span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.studio #project::after {
-  content: '';
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-  width: 5px;
-  height: 5px;
-  margin: 0 2px 3px 1px;
-  flex: none;
-}
 .studio #storage {
   white-space: nowrap;
   color: var(--muted);
@@ -584,21 +531,8 @@ body.studio {
 .studio #storage.draft {
   color: #b0d7ca;
 }
-.studio #files,
 .studio #exit-flight {
   display: none;
-}
-.studio #file-menu[popover] {
-  margin: 0;
-  inset: 50px 10px auto auto;
-  padding: 6px;
-  border: 1px solid #43575b;
-  background: var(--panel);
-  border-radius: 10px;
-  box-shadow: 0 14px 36px #0006;
-}
-.studio #file-menu[popover]:popover-open {
-  display: grid;
 }
 .studio #scroll {
   min-height: 0;
@@ -842,7 +776,7 @@ body.studio {
   justify-content: flex-end;
   margin: 18px 0 0;
 }
-.studio #library:has(form),
+.studio #dialog:has(form),
 .studio #guard {
   width: min(440px, 94vw);
 }
@@ -1022,18 +956,6 @@ body.studio {
 }
 
 @media (max-width: 365px) {
-  .studio nav #project {
-    font-size: 0;
-    gap: 4px;
-    justify-content: center;
-  }
-  .studio nav #project::before {
-    content: 'Files';
-    font-size: 11px;
-  }
-  .studio nav #project span {
-    display: none;
-  }
   .studio nav button,
   .studio nav #fly {
     padding-inline: 4px;

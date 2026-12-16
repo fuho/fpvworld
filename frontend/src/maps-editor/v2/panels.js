@@ -1,6 +1,14 @@
-import { gridSpec, sculpt, geology, planning, ecology, palette, contacts } from './recipe.js';
 import {
-  stats,
+  atlasSize,
+  gridSpec,
+  sculpt,
+  geology,
+  planning,
+  ecology,
+  palette,
+  contacts,
+} from './recipe.js';
+import {
   census,
   estimateCapacity,
   auditRoutes,
@@ -18,14 +26,13 @@ export function worldPanel(r, bake, knob, options, buttons) {
  <label>Landform<select data-key="frame">${options(['valley', 'island', 'continental'], r.frame)}</select></label>
  <div class="seed-row"><label for="seed">Seed</label><input id="seed" type="number" min="0" max="4294967295" data-key="seed" value="${r.seed}"><button data-action="shuffle" title="Try a new seed and keep the previous one in Shuffles">Shuffle</button><button data-action="pin" title="Keep this version in World projects → Pinned">Pin</button></div>
  <h3>Relief</h3>
- ${knob('uplift', 'Uplift')}${knob('scale', 'Feature scale')}${knob('ridge', 'Ridge intensity')}
- <p id="distribution">${bake ? stats(bake) : 'Measuring…'}</p>
+ ${knob('uplift')}${knob('scale')}${knob('ridge')}
  <h3>Inspect terrain</h3><div class="grid trio">${buttons(['measure', 'section', 'inspect'])}</div>
  <label>Grid overlay<select data-key="grid">${options(['Off', '10 m', '50 m', '100 m', 'Chunk seams'])}</select></label>
- <details><summary>Shape · metres</summary>${knob('relief', 'Drop · 0 auto')}
- ${r.frame === 'valley' ? knob('floor', 'Half floor') + knob('wall', 'Wall run') + knob('gradient', 'Rise / m') + knob('basin', 'Basin depth') + knob('sill', 'Sill lift') : r.frame === 'island' ? knob('aspect', 'Aspect ×') + knob('coast', 'Shore noise') + knob('shelf', 'Shelf ×') : ''}</details>
- <details><summary>Geology & weathering</summary>${knob('band', 'Band · m')}${knob('dip', 'Dip · m/m')}${knob('resistance', 'Rock resistance')}${knob('wind', 'Wind strength')}${knob('direction', 'Wind direction °')}</details>
- <details><summary>Rendering</summary><p>${g.cols} × ${g.rows} samples · ${g.cells.toLocaleString()} cells</p>${knob('chunk', 'Chunk · m')}${knob('detail', 'Detail · m')}${knob('texture', 'Texture ×')}${knob('brushResolution', 'Paint px/m')}</details>
+ <details><summary>Shape · metres</summary>${knob('relief')}
+ ${r.frame === 'valley' ? knob('floor') + knob('wall') + knob('gradient') + knob('basin') + knob('basin_east') + knob('basin_north') + knob('basin_size') + knob('sill') : r.frame === 'island' ? knob('aspect') + knob('coast') + knob('shelf') : ''}</details>
+ <details><summary>Geology & weathering</summary>${knob('band')}${knob('dip')}${knob('resistance')}${knob('wind')}${knob('direction')}</details>
+ <details><summary>Rendering</summary><p>${g.cols} × ${g.rows} samples · ${g.cells.toLocaleString()} cells</p>${knob('chunk')}${knob('detail')}${knob('texture')}${knob('brushResolution')}<p id="paint-size">Paint atlas · ${atlasSize(r, r.brushResolution).width} × ${atlasSize(r, r.brushResolution).depth} px</p></details>
  <h3>Sculpt in Paint</h3><div class="grid trio">${buttons(['raise', 'flatten', 'spine'])}</div>
  <h3>Preset</h3><p>Replace the landscape and all edits with island seed 1.</p><button data-action="bore">Island tunnel preset</button>`;
 }
@@ -55,8 +62,8 @@ export function paintPanel(
    )
    .join('')}
  <h3>Brush settings · ${layer}</h3>
- ${knob('brushSize', 'Radius · m', radius)}
- ${surface ? '' : knob('strength', 'Strength ×', strength) + knob('falloff', 'Falloff', falloff)}
+ ${knob('brushSize', radius)}
+ ${surface ? '' : knob('strength', strength) + knob('falloff', falloff)}
  ${surface && layer !== 'erase' ? '<div class="grid">' + buttons(['clear cover'], clearCover ? 'clear cover' : '') + (Object.hasOwn(contacts, layer) ? buttons(['physical'], physical ? 'physical' : '') : '') + '</div><p>Paint changes color by default. Enable traction to change ground grip where sampled.</p>' : ''}
  ${hint ? '<p id="brush-hint">' + hint + '</p>' : ''}
  ${!surface && !sculpt.includes(layer) ? buttons(['subtract'], subtract ? 'subtract' : '') : ''}
@@ -85,15 +92,32 @@ export function settlementPanel(r, bake, sites, site, showRejects = false, butto
   const audit = (bake.audit ??= auditRoutes(bake));
   const conflicts = lockConflicts(plan, sites);
   const candidates = plan.alternatives[plan.sites.findIndex((s) => s.id === site?.id)] ?? [];
-  const classes = ['trunk', 'collector', 'local', 'service']
-    .map(
-      (c) =>
-        plan.roads.filter((road) => (road.class ?? (road.width < 6 ? 'local' : 'trunk')) === c)
-          .length +
+  const classes = [...new Set(plan.roads.map((r) => r.class))]
+    .map((c) => {
+      const group = plan.roads.filter((r) => r.class === c),
+        spec = group[0].spec;
+      return (
+        group.length +
         ' ' +
-        c,
-    )
-    .join(' · ');
+        (spec
+          ? spec.name +
+            ' · ' +
+            spec.width +
+            ' m · ' +
+            spec.speed_kmh +
+            ' km/h · ' +
+            spec.surface +
+            ' · ' +
+            spec.bridge +
+            ' · ' +
+            spec.radius +
+            ' m turn · ' +
+            Math.round(spec.grade * 100) +
+            '% grade'
+          : c)
+      );
+    })
+    .join('<br>');
   const walls = plan.walls?.length ?? 0;
   const redev = plan.redeveloped?.length ?? 0;
   body += `<p class="warning">${conflicts.join(' ')}</p>
@@ -136,6 +160,10 @@ export function settlementPanel(r, bake, sites, site, showRejects = false, butto
   body += `<details id="site-report"><summary>Site capacity · ${row.housed} / ${row.target} housed</summary><p>${escapeText(site.name || 'Selected site')} · ${row.housed} / ${row.target} housed · ${row.capacity} capacity · ${row.unmet} unmet<br>${row.occupied} households + ${row.vacant} vacant · ${row.units} / ${row.needed} units built (${builtCount} accepted, ${rejectedTotal} rejected)<br>Land + access estimate ~${estimate} units</p>
  <details><summary>${row.unmet ? (site.accepted ? 'Shortfall accepted' : 'Limited by ' + (reasons[0]?.[0] ?? 'growth or frontage')) : 'Target met'}</summary>
  <p>Rejected candidates · ${reasons.map(([k, v]) => k + ' ' + v).join(' · ') || 'none'}<br>${plan.demand[n] ?? 0} buildings requested this phase</p></details></details>`;
+  return body;
+}
+export function waypoints(site) {
+  let body = '';
   if (site.via?.length) {
     body +=
       '<details open><summary>Via points (' +
@@ -172,13 +200,8 @@ export function flightChecks(report, buttons) {
 export function flightPanel(report, r, buttons, options, gate) {
   if (!report) return '<p>Waiting for landscape…</p>';
   const { gates, blocked } = report;
-  const { ready, warnings, flags } = flightChecks(report, buttons);
-  return `<div class="launch">
- <div id="ready">${ready}</div>
- <div class="grid"><button data-action="main">Fly in Main Sim</button>
- <button class="primary" data-action="race" disabled>Send to Race</button></div>
- <p>Opens a checkpoint in a new tab.</p></div>
- <div id="warnings">${warnings}</div>
+  return `<button class="primary wide" data-action="race" aria-label="Send to Race" disabled>Send to Race ↗</button>
+ <p>${gates.length < 2 ? 'Place at least two gates or generate a scenic course.' : 'Opens a timed race in the simulator. Review the flight checks in Diagnostics.'}</p>
  <details id="pad" ${blocked ? 'open' : ''}><summary>Start pad · ${r.spawn ? 'custom' : 'automatic'}</summary>
  <div class="grid">${buttons(['pad', 'auto pad'])}</div>
  ${r.spawn ? `<label>Pad heading °<input type="number" data-key="padYaw" step="any" value="${Math.round((r.spawn.yaw_rad * 180) / Math.PI)}"></label>` : ''}</details>
@@ -199,5 +222,5 @@ export function flightPanel(report, r, buttons, options, gate) {
  <div class="grid">${buttons([gate.locked ? 'unlock gate' : 'lock gate', 'insert', 'earlier', 'later', 'regenerate', 'reverse', ...(gates.length >= 3 ? ['optimize order'] : [])])}</div>`
      : '<p>Choose Add, then click the map to place gates in order. Or generate a route from the landscape.</p>'
  }
- <div id="flags">${flags}</div>`;
+ `;
 }

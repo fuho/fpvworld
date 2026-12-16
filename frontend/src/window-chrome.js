@@ -206,9 +206,12 @@ function freezeToLeftTop(win) {
 function wireDrag(record, handle) {
   const win = record.el;
   let startX = 0, startY = 0, baseL = 0, baseT = 0, dragging = false;
+  let menuHeight = MENU_H;
   handle.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.win-controls')) return; // buttons aren't drag handles
     dragging = true;
+    // Studio shares the frame with the sim and has a taller, responsive menu.
+    menuHeight = document.getElementById('menu-bar')?.getBoundingClientRect().bottom || MENU_H;
     const r = freezeToLeftTop(win);
     baseL = r.left; baseT = r.top; startX = e.clientX; startY = e.clientY;
     try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -223,7 +226,7 @@ function wireDrag(record, handle) {
     const c = clampRect(
       { left: baseL + (e.clientX - startX), top: baseT + (e.clientY - startY),
         width: win.offsetWidth * z, height: win.offsetHeight * z },
-      window.innerWidth, window.innerHeight,
+      window.innerWidth, window.innerHeight, menuHeight,
     );
     win.style.left = `${c.left / z}px`;
     win.style.top = `${c.top / z}px`;

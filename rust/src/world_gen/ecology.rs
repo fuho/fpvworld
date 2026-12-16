@@ -69,7 +69,7 @@ impl Genesis {
                 continue;
             }
             let [x, y] = grid.xy(i);
-            let buffer = 4. + grid.step() * 0.5;
+            let buffer = 4.5 + grid.step() * 0.5;
             let lo = grid.index([x - buffer, y + buffer]);
             let hi = grid.index([x + buffer, y - buffer]);
             for row in lo / grid.cols()..=hi / grid.cols() {
@@ -137,7 +137,8 @@ impl Genesis {
                     + if wet { 12. } else { 0. };
                 // 0 bare, 1 meadow, 2 broadleaf, 3 conifer, 4 riparian, 5 coastal scrub
                 let transition = (hash(r.seed ^ 2103, i) - 0.5) * r.transition;
-                let elev = elev - r.temperature / 60. + transition * 0.24;
+                // Only exposure and fertility saturate. Preserve the lapse rate above 125 m.
+                let elev = h / 125. - r.temperature / 60. + transition * 0.24;
                 let biome = if wet || slope > 0.75 || elev > 0.95 {
                     0
                 } else if h < 3. {

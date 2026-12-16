@@ -70,6 +70,17 @@ export function foliageMaterial(wind, far, detail = 335) {
       'varying float blend;\n' +
       shader.fragmentShader
         .replace(
+          '#include <map_fragment>',
+          `// Crown UVs occupy a second tile. Keep the centre solid and
+           // shade it with the same leaf pattern as the surrounding sprays.
+           if (vMapUv.x > 1.) {
+             vec4 leaf = texture2D(map, vMapUv - vec2(1.,0.));
+             diffuseColor.rgb *= mix(.37, .52 + .8*leaf.r, leaf.a);
+           } else {
+             #include <map_fragment>
+           }`,
+        )
+        .replace(
           '#include <alphatest_fragment>',
           `
    float threshold=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
@@ -122,6 +133,39 @@ export function tree(kind, far) {
     }
   }
   function cluster(center, w, h, angle, cards = 3) {
+    // Give each whorl a closed, shadowed crown. Leaf sprays break up the
+    // silhouette up close, but the volume is visible from every direction.
+    const sides = far ? 5 : 6;
+    const base = pos.length / 3;
+    const radius = w * (far ? 0.84 : 0.55);
+    const height = h * (far ? 0.83 : 0.56);
+    const bud = (x, y, z, shade) => {
+      const p = new V(x * radius, y * height, z * radius).add(center);
+      // Offset UVs distinguish opaque crowns from cutout leaf sprays.
+      vertex(
+        p,
+        new V(x, y + 0.32, z).normalize(),
+        1.5 + 0.32 * x + 0.17 * z,
+        0.5 + 0.32 * y + 0.13 * z,
+        [shade * 0.91, shade, shade * 0.85],
+      );
+    };
+    bud(0, -1, 0, 0.38);
+    bud(0.06, 1, 0, 1.43);
+    for (let i = 0; i < sides; i++) {
+      const a = angle + (i * 2 * Math.PI) / sides;
+      const r = 0.93 + 0.12 * Math.sin(a * 3 + center.y * 21);
+      bud(
+        r * Math.cos(a),
+        (fir ? -0.37 : -0.08) + 0.13 * Math.cos(a * 2),
+        r * Math.sin(a),
+        0.73 + 0.13 * Math.sin(a),
+      );
+      const j = base + 2 + i,
+        k = base + 2 + ((i + 1) % sides);
+      idx.push(base, j, k, base + 1, k, j);
+    }
+    if (far) return;
     for (let k = 0; k < cards; k++) {
       const a = angle + (k * Math.PI) / cards,
         b = pos.length / 3;

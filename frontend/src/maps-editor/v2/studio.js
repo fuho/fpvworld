@@ -2,11 +2,13 @@ import {
   worldPanel,
   paintPanel,
   settlementPanel,
+  waypoints,
   flightPanel,
   flightChecks,
   waterAudit,
 } from './panels.js';
 import { library, escapeText } from './library.js';
+import { fitGrid, describeGrid, spacingOptions } from './sizing.js';
 import { knob as control, impact, tools, siteKeys, readSlider, sliderValue } from './controls.js';
 import { spawnIssue, preflight, reference, repair, gateIssue } from './preflight.js';
 import {
@@ -22,11 +24,10 @@ import {
 } from './analysis.js';
 import { approach } from './tunnels.js';
 import * as T from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TerrainControls, bindings } from './navigation.js';
 import { startTestFly, stopTestFly } from '../test-fly.js';
 import {
   defaults,
-  gridSpec,
   palette,
   masks,
   surface,
@@ -45,12 +46,36 @@ import { overlays, previewMesh } from './terrain.js';
 import { buildScene, fingerprint } from './runtime.js';
 import { gateAt, scenic, markers, directions, transitions, optimizeOrder } from './course.js';
 import { frameView, fitMap } from './views.js';
+import { previewStage, sketch, SHORT_DWELL, FULL_DWELL } from './preview.js';
+import { toolbar, workspace, showPanel } from './workspace.js';
+import { visibility, displayControls, applyVisibility } from './display.js';
 import './studio.css';
+import './workspace.css';
 
 const $ = (id) => document.getElementById(id);
 const svg = (d) =>
   `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-const views = ['Aerial', 'Map', 'Valley', 'Street', 'Grove'];
+function cameraButtons(data, selected) {
+  const list = ['Aerial', 'Map'];
+  if (visibility.roads && data?.plan.roads.some((r) => r.bridges.length)) list.push('Bridge');
+  if (data) list.push('Launch');
+  if (data?.trees.length && visibility.trees) list.push('Grove');
+  if (data?.plan.tunnels.length && visibility.roads) list.push('Tunnel');
+  const tips = {
+    Aerial: 'Oblique overview of the landscape',
+    Map: 'Fit the entire world with north up',
+    Bridge: 'Visit the longest bridge',
+    Launch: 'Look down the selected launch heading',
+    Grove: 'Inspect a stand of trees at eye level',
+    Tunnel: 'Look through the first tunnel portal',
+  };
+  return list
+    .map(
+      (name) =>
+        `<button data-action="${name}" title="${tips[name]}" class="${selected === name ? 'selected' : ''}">${name}</button>`,
+    )
+    .join('');
+}
 const stages = ['Terrain', 'Water', 'Flora', 'Towns', 'Paint', 'Race'];
 const icons = [
   'M2 19L10 4l5 9 2-4 5 10H2M7 10l3 2 3-2',
@@ -91,49 +116,29 @@ const buttons = (list, current) =>
 document.title = 'World Studio · FPV';
 document.body.className = 'studio';
 document.body.innerHTML = `
-<nav>
-<div class="brand">${svg('M1 18L9 4l8 14M6 18l6-10 3-4 8 14H1')} World Studio <small>V2</small></div>
-<button id="project" title="World projects, pins and history" aria-haspopup="dialog"><span>Valley 42</span></button>
-<button id="new">New</button><button id="checkpoint" title="Save a checkpoint (Ctrl or ⌘ S)">Save</button>
-<span id="storage" role="status"></span>
-<div class="space"></div>
-<div class="history"><button id="undo" aria-label="↶ Undo" title="Undo (Ctrl or ⌘ Z)">↶ <span>Undo</span></button><button id="redo" aria-label="↷ Redo" title="Redo (Ctrl or ⌘ Shift Z)">↷ <span>Redo</span></button></div>
-<button id="files" popovertarget="file-menu" aria-label="File options">•••</button>
-<div id="file-menu"><button id="open">Import recipe</button><input id="file" type="file" accept=".json" hidden><button id="save">Export JSON</button><a href="/maps/editor">Classic editor</a></div>
-<button id="fly" aria-label="Test Fly" title="Fly here and press Esc to return" disabled>▶ &nbsp; Test Fly</button></nav>
+${toolbar(svg)}
 <main><aside>
 <div id="stages" role="group" aria-label="Editing stages">${stages.map((s, i) => `<button aria-label="${s}">${svg(icons[i])}${s}</button>`).join('')}</div>
 <div id="failure" hidden><span id="reason"></span><button id="retry-save">Retry save</button> <button id="fork">Fork</button></div>
 <div id="worker-error" hidden><span></span><button id="retry">Retry</button> <button id="revert">Revert</button></div>
-<button id="review" hidden></button><div id="scroll"><div id="inspector"></div><div id="metrics">Preparing world…</div></div>
+<div id="scroll"><div id="inspector"></div></div>
 <div id="steps"><button id="back"></button><span></span><button id="next"></button></div></aside>
 <div id="scene"><div id="start-marker" hidden>Start</div><div id="pins"></div>
-<div id="analysis" class="float">${svg('M2 8l10-5 10 5-10 5L2 8M2 12l10 5 10-5M2 16l10 5 10-5')}<select aria-label="Layer" id="layer">${options(overlays)}</select><div id="scale"></div><button id="clear-layer" aria-label="Return to landscape" title="Return to landscape" hidden>×</button></div>
+<div id="display"><div id="analysis" class="float">${svg('M2 8l10-5 10 5-10 5L2 8M2 12l10 5 10-5M2 16l10 5 10-5')}<select aria-label="Ground texture" title="Ground texture" id="layer">${options(overlays)}</select><div id="scale"></div><button id="clear-layer" aria-label="Return to landscape" title="Return to landscape" hidden>×</button></div>
+<div id="visibility" class="float" role="group" aria-label="Object visibility">${displayControls(svg)}</div>
+<div class="report-tools"><button id="diagnostics" aria-controls="reports">${svg('M3 19V5M3 19h18M6 14l4-4 4 2 6-7')} Diagnostics</button><button id="review" hidden></button></div></div>
 <div id="compass" class="float">↑ N</div>
-<button id="compare" hidden></button><div id="fps" class="float">— fps</div>
+<button id="compare" hidden></button>
 <div id="feedback"><div id="readout" class="float" role="status" hidden></div>
 <div id="tool" class="float" hidden><span></span><button id="done" title="Return to orbit (Esc)">Done</button></div></div>
 <button id="exit-flight">Return to editor</button>
-<div id="view" class="float">${buttons(views, 'Aerial')}</div></div></main>
-<dialog id="library"></dialog>
+<div id="view" class="float">${cameraButtons(null, 'Aerial')}</div></div></main>
+<div id="library"></div>
+<div id="reports"><div id="report-body"></div><h3>World & performance</h3><div id="metrics">Preparing world…</div><span id="fps"></span></div>
+<dialog id="dialog"></dialog>
 <dialog id="guard"><form method="dialog"><h2>Keep your edits?</h2><p>Save a checkpoint in this world or use Branch to keep a separate copy. Discard removes the draft.</p><div class="row"><button value="save">Save</button><button value="branch">Branch</button><button value="discard">Discard</button><button value="cancel">Cancel</button></div></form></dialog>
 <footer><span id="status" role="status">Starting worker…</span><div class="space"></div><span id="help"></span><span id="extent"></span></footer>`;
-const narrow = matchMedia('(max-width: 1240px)');
-function showStorage() {
-  if (narrow.matches) document.querySelector('footer').prepend($('storage'));
-  else $('checkpoint').after($('storage'));
-}
-showStorage();
-narrow.addEventListener('change', showStorage);
-const compact = matchMedia('(max-width: 1030px)');
-function fileMenu() {
-  $('file-menu').toggleAttribute('popover', compact.matches);
-}
-fileMenu();
-compact.addEventListener('change', fileMenu);
-$('file-menu').addEventListener('click', () => {
-  if ($('file-menu').matches(':popover-open')) $('file-menu').hidePopover();
-});
+workspace();
 const scene = new T.Scene(),
   perspective = new T.PerspectiveCamera(54, 1, 0.15, 9000),
   mapCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 9000);
@@ -144,7 +149,8 @@ renderer.shadowMap.type = T.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 const canvas = renderer.domElement;
 $('scene').prepend(canvas);
-const controls = new OrbitControls(camera, canvas);
+const controls = new TerrainControls(camera, canvas, () => terrainView?.land, $('navigation'));
+controls.addEventListener('preset', updateNavigation);
 controls.minZoom = 0.65;
 controls.maxZoom = 60;
 controls.minDistance = 2;
@@ -173,7 +179,7 @@ const sky = new T.Mesh(
     side: T.BackSide,
     depthWrite: false,
     vertexShader:
-      'varying vec3 dir; void main(){dir=position-cameraPosition;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position.z=gl_Position.w;}',
     fragmentShader: `varying vec3 dir;void main(){
  vec3 n=normalize(dir);float t=smoothstep(-.05,.64,n.y);
  vec3 c=mix(vec3(.64,.77,.82),vec3(.113,.351,.697),t);
@@ -183,6 +189,8 @@ const sky = new T.Mesh(
  }`,
   }),
 );
+// The sky is camera-relative. Its far edge must never cut through a large overview.
+sky.frustumCulled = false;
 scene.add(sky);
 new ResizeObserver(() => {
   const w = $('scene').clientWidth,
@@ -216,7 +224,6 @@ const status = (message) => {
 let worker,
   report,
   gesture,
-  delay,
   requestedRecipe,
   displayed,
   failedRecipe,
@@ -237,7 +244,8 @@ let strength = 1,
   chosenVia = 0,
   gridLines = 0,
   editBudget = 0;
-const knob = (k, title, value = recipe[k]) => control(k, title, value);
+
+const knob = (k, value = recipe[k]) => control(k, value, recipe);
 const projects = library({
   current: () => recipe,
   ready: (r) => !busy && !gesture && !!bake && JSON.stringify(r) === JSON.stringify(displayed),
@@ -297,18 +305,27 @@ function available() {
   raceTab.classList.toggle('alert', !!flightWarning && !busy);
   raceTab.title = flightWarning ? 'Review flight issues in Race' : 'Set up flights and courses';
   const review = $('review');
-  review.hidden = !flightWarning || stage === 5 || busy || compareMode;
+  review.hidden = !flightWarning || busy || compareMode;
   if (!review.hidden) {
     review.disabled = locked;
     const count = report.issues.filter(Boolean).length;
     review.textContent =
       (report.blocked
-        ? 'Test flight blocked'
+        ? 'Launch blocked'
         : count
           ? count + ' gate conflict' + (count === 1 ? '' : 's')
-          : 'Race start blocked') + ' · Review in Race →';
+          : 'Race start blocked') + ' · Review →';
   }
-  $('fly').disabled = locked || !!report?.blocked;
+  $('play').disabled = $('free-flight').disabled = $('fly').disabled = locked || !!report?.blocked;
+  $('play').title = locked
+    ? 'Waiting for this world'
+    : report?.blocked
+      ? 'Check the start pad in Diagnostics'
+      : 'Save this version and fly in the full simulator with your normal controls';
+  $('reports').inert = locked;
+  $('library').inert = compareMode || !!gesture || !!stroke;
+  for (const key of ['rename', 'versions', 'browse', 'course'])
+    $(key).disabled = compareMode || !!gesture || !!stroke;
   $('fly').title = locked
     ? 'Wait for a completed landscape or return to editing'
     : report?.blocked
@@ -331,8 +348,7 @@ function available() {
       continue;
     let reason = '';
     if (locked) reason = 'Waiting for the current landscape';
-    else if (a === 'race' && !report.canRace) reason = 'Review the flight checks above';
-    else if (a === 'main' && report.blocked) reason = report.blocked;
+    else if (a === 'race' && !report.canRace) reason = 'Open Diagnostics for flight checks';
     else if (
       stage === 5 &&
       gate?.locked &&
@@ -368,7 +384,7 @@ function available() {
     $('save').disabled =
       !!gesture || compareMode || !!stroke;
   $('inspector').inert = compareMode;
-  $('pins').hidden = compareMode;
+  $('pins').hidden = !!preview || compareMode || (stage === 5 && !visibility.gates);
   $('compare').hidden = !comparison;
   $('compare').textContent = compareMode ? 'Back to current' : 'Compare again';
 }
@@ -393,21 +409,139 @@ function connect() {
     try {
       receive(e.data);
     } catch (error) {
+      if (gesture && fullId === e.data.id) {
+        cancelGesture();
+        status('Preview failed · ' + error.message);
+        return;
+      }
       fail(error.message);
     }
   };
 }
+// The committed scene stays resident during the entire gesture. A complete
+// dwell may be promoted on release, or discarded without rebuilding anything.
+let drag, shortTimer, fullTimer, sketchId, fullId, staged;
+function stopDwells() {
+  clearTimeout(shortTimer);
+  clearTimeout(fullTimer);
+  if (sketchId === id) worker?.postMessage({ id: ++id, cancel: true });
+  sketchId = null;
+}
+function abandonFull() {
+  if (fullId === id && busy) {
+    worker.postMessage({ id: ++id, cancel: true });
+    busy = false;
+    delete document.body.dataset.pending;
+  }
+  fullId = null;
+}
 function cancelGesture() {
-  clearTimeout(delay);
   if (stroke) {
     stroke = null;
     terrainView?.repaint(recipe.strokes);
   }
-  if (!gesture) return;
+  if (!gesture && !drag) return;
+  if (drag && drag.key in tools) syncTool(drag.key, drag.initial);
+  drag = null;
+  stopDwells();
+  abandonFull();
   gesture = null;
+  if (!busy) {
+    clearPreview();
+    showLayer();
+    status('Change discarded');
+  }
   inspector();
-  generate(recipe);
 }
+function schedulePreview(key) {
+  stopDwells();
+  abandonFull();
+  const part = previewStage(key);
+  const draft = gesture;
+  // Compare recipes only after the pointer rests. A long paint history
+  // should not be serialized on every input event.
+  shortTimer = setTimeout(() => {
+    if (draft !== gesture || busy || failedRecipe || !bake) return;
+    if (keyForBake(displayed) === keyForBake(draft)) {
+      clearTimeout(fullTimer);
+      clearPreview();
+      showLayer();
+      status('Original landscape · Release outside to cancel');
+    } else if (part) {
+      sketchId = ++id;
+      worker.postMessage({ id, recipe: draft, previewStage: part });
+    }
+  }, SHORT_DWELL);
+  fullTimer = setTimeout(() => {
+    if (draft === gesture && !busy && !failedRecipe && bake) generate(draft, true);
+  }, FULL_DWELL);
+  status('Release here to apply · Release outside to cancel');
+}
+function showSketch(data) {
+  if (!gesture || data.id !== sketchId) return;
+  sketchId = null;
+  clearPreview();
+  preview = sketch(data, gesture, $('layer').value, visibility);
+  scene.add(preview);
+  document.body.dataset.preview = data.previewStage;
+  document.body.dataset.previewId = String(data.id);
+  showLayer();
+  const type = {
+    relief: 'Relief',
+    water: 'Water',
+    habitat: 'Canopy potential',
+    flood: 'Flood risk',
+    suitability: 'Settlement suitability',
+    towns: 'Roads and buildings',
+  }[data.previewStage];
+  status(type + ' preview · ' + Math.round(data.ms) + ' ms worker · Release outside to cancel');
+}
+$('inspector').addEventListener(
+  'pointerdown',
+  (e) => {
+    const el = e.target;
+    if (el.type !== 'range' || el.disabled || e.button !== 0 || !e.isPrimary) return;
+    drag = { el, key: el.dataset.key, pointer: e.pointerId, initial: readSlider(el) };
+    el.setPointerCapture(e.pointerId);
+  },
+  true,
+);
+function outsideSlider(e, el) {
+  const rect = el.getBoundingClientRect();
+  return (
+    e.clientX < rect.left ||
+    e.clientX > rect.right ||
+    e.clientY < rect.top ||
+    e.clientY > rect.bottom
+  );
+}
+window.addEventListener('pointermove', (e) => {
+  if (drag?.pointer === e.pointerId) {
+    drag.el.closest('.knob').classList.toggle('discard', outsideSlider(e, drag.el));
+  }
+});
+window.addEventListener(
+  'pointerup',
+  (e) => {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const { el, key } = drag;
+    if (outsideSlider(e, el)) return cancelGesture();
+    el.closest('.knob').classList.remove('discard');
+    drag = null;
+    if (gesture) update(key, readSlider(el), el);
+  },
+  true,
+);
+window.addEventListener(
+  'pointercancel',
+  (e) => {
+    if (drag?.pointer === e.pointerId) cancelGesture();
+  },
+  true,
+);
+window.addEventListener('blur', () => {
+  if (drag) cancelGesture();
+});
 function rebuildFlowArrows() {
   dispose(flowMesh);
   flowMesh = null;
@@ -504,14 +638,32 @@ function dispose(root) {
 }
 function clearPreview() {
   dispose(preview);
+  staged?.built.view.dispose();
+  staged = null;
   preview = null;
+  delete document.body.dataset.preview;
   if (terrainView) terrainView.land.visible = true;
 }
 function showLayer() {
   if (!terrainView) return;
   const active = $('layer').selectedIndex;
-  terrainView.layer.value = active;
-  const legends = ['', '0–130 m', '0–1', '0–8,102 log', '0–1', '0–1', '0–1', '1–6+', '0–1'];
+  applyVisibility(terrainView, objects, active, flying);
+  if (staged) applyVisibility(staged.built.view, staged.built.objects, active);
+  const legends = [
+    '',
+    '0–130 m',
+    '0–1',
+    '0–8,102 log',
+    '0–1',
+    '0–1',
+    '0–1',
+    '1–6+',
+    '0–1',
+    '0–100%',
+    '0–1',
+    '0–1',
+    '0–10 m',
+  ];
   $('clear-layer').hidden = !active;
   for (const b of $('inspector').querySelectorAll('[data-action]')) {
     if (overlays.includes(b.dataset.action))
@@ -519,12 +671,34 @@ function showLayer() {
   }
   $('scale').innerHTML = '<i></i>' + legends[active];
   $('scale').style.display = active ? 'block' : 'none';
-  objects.group.visible = !active && !preview;
-  terrainView.lake.visible = !active && !preview;
+  terrainView.land.visible = !preview;
+  objects.group.visible = !preview;
+  terrainView.lake.visible = !preview;
+  if (gateMesh) gateMesh.visible = visibility.gates && !preview;
+  if (directionMesh) directionMesh.visible = visibility.gates && !preview && stage === 5 && !flying;
+  for (const mesh of [flowMesh, rejectMesh, diagnostic]) if (mesh) mesh.visible = !preview;
+  $('pins').hidden = !!preview || compareMode || (stage === 5 && !visibility.gates);
   sun.castShadow = !active;
   renderer.shadowMap.needsUpdate = true;
 }
 $('layer').onchange = showLayer;
+function setVisible(key, value) {
+  visibility[key] = value;
+  $('visibility').querySelector('[data-show=' + key + ']').checked = value;
+}
+function updateDisplay() {
+  showLayer();
+  $('view').innerHTML = cameraButtons(bake, $('view').querySelector('.selected')?.dataset.action);
+}
+$('visibility').onchange = (e) => {
+  setVisible(e.target.dataset.show, e.target.checked);
+  updateDisplay();
+};
+for (const key of ['reset-display', 'terrain-only'])
+  $(key).onclick = () => {
+    for (const type of Object.keys(visibility)) setVisible(type, key === 'reset-display');
+    updateDisplay();
+  };
 $('clear-layer').onclick = () => {
   $('layer').selectedIndex = 0;
   showLayer();
@@ -540,8 +714,9 @@ function remember() {
   historyButtons();
 }
 let requested;
-function generate(next = recipe) {
-  clearTimeout(delay);
+function generate(next = recipe, provisional = false) {
+  stopDwells();
+  if (!provisional) fullId = null;
   if (!worker) connect();
   document.body.dataset.input = String(1 + Number(document.body.dataset.input || 0));
   const match = (other) => other && keyForBake(other) === keyForBake(next);
@@ -574,8 +749,20 @@ function generate(next = recipe) {
   busy = true;
   requestedRecipe = structuredClone(next);
   document.body.dataset.pending = String(++id);
+  if (provisional) fullId = id;
   available();
-  status('Generating landscape… · editing and launch paused');
+  if (!provisional && staged && match(staged.recipe)) {
+    const { data, built } = staged;
+    scene.remove(preview);
+    preview = staged = null;
+    receive({ ...data, id }, built);
+    return;
+  }
+  status(
+    provisional
+      ? 'Previewing full landscape…'
+      : 'Generating landscape… · editing and launch paused',
+  );
   if (bake && layoutKey(next) === layoutKey(displayed)) {
     const result = { ...bake, id, ms: 0, fresh: false, plan: structuredClone(bake.plan) };
     queueMicrotask(() => {
@@ -585,7 +772,7 @@ function generate(next = recipe) {
         fail(e.message);
       }
     });
-  } else worker.postMessage({ id, recipe: next });
+  } else worker.postMessage({ id, recipe: next, silent: provisional });
 }
 function fail(message) {
   clearPreview();
@@ -613,9 +800,23 @@ $('revert').onclick = () => {
   saveEdit();
 };
 $('compare').onclick = toggleCompare;
-function receive(data) {
+function receive(data, reused) {
   if (data.id !== id) return;
+  if (data.previewStage) {
+    try {
+      showSketch(data);
+    } catch (error) {
+      cancelGesture();
+      status('Preview failed · ' + error.message);
+    }
+    return;
+  }
   if (data.error) {
+    if (gesture && (data.id === sketchId || data.id === fullId)) {
+      cancelGesture();
+      status('Preview failed · ' + data.error);
+      return;
+    }
     fail(data.error);
     return;
   }
@@ -628,11 +829,26 @@ function receive(data) {
     }
     preview = previewMesh(data.preview, requestedRecipe);
     scene.add(preview);
+    showLayer();
     status(`Erosion · ${data.age} / ${requestedRecipe.age}`);
     return;
   }
   const next = requestedRecipe;
-  const built = buildScene(data, next);
+  const built = reused ?? buildScene(data, next);
+  if (fullId === data.id && gesture) {
+    clearPreview();
+    staged = { built, data, recipe: next };
+    preview = new T.Group();
+    preview.add(built.view.land, built.view.lake, built.objects.group);
+    scene.add(preview);
+    document.body.dataset.preview = 'full';
+    delete document.body.dataset.pending;
+    busy = false;
+    showLayer();
+    available();
+    status('Full preview · Release outside to cancel');
+    return;
+  }
   const inspection = preflight(data, built.objects.colliders, next);
   if (strokeEstimate && strokeEstimate.id === id) {
     let cut = 0,
@@ -683,11 +899,21 @@ function receive(data) {
     if (index >= 0) selected = index;
   }
   displayed = structuredClone(next);
-  if (!gesture && !compareMode) lastGood = displayed;
+  if (!compareMode) lastGood = displayed;
   refreshGates(next, inspection);
   spawn = report.spawn;
+  const paintSize = $('paint-size');
+  if (paintSize) {
+    const c = terrainView.brushTexture.image;
+    paintSize.textContent = 'Paint atlas · ' + c.width + ' × ' + c.height + ' px';
+  }
   $('extent').textContent = next.width + ' × ' + next.depth + ' m · ' + next.spacing + ' m';
   scene.add(terrainView.land, terrainView.lake, objects.group);
+  const span = Math.max(next.width, next.depth);
+  controls.maxDistance = Math.max(6000, span * 1.6);
+  perspective.far = Math.max(9000, span * 3);
+  perspective.updateProjectionMatrix();
+  mapCamera.far = Math.max(9000, span * 2);
   showLayer();
   // Submit a tiny warmup pass so the driver sees the close vegetation
   // shaders and near instance buffers before the first camera change.
@@ -704,14 +930,15 @@ function receive(data) {
   }
   const view = $('view').querySelector('.selected')?.dataset.action;
   if (view === 'Map' && initial) switchView('Map');
-  else if ((initial && !comparison) || (view === 'Tunnel' && !data.plan.tunnels.length))
+  else if (
+    (initial && !comparison) ||
+    (view === 'Tunnel' && !data.plan.tunnels.length) ||
+    (view === 'Bridge' && !data.plan.roads.some((r) => r.bridges.length)) ||
+    (view === 'Grove' && !data.trees.length)
+  )
     switchView('Aerial');
   else if (view && view !== 'Aerial' && view !== 'Map' && !compareMode) switchView(view);
-  else
-    $('view').innerHTML = buttons(
-      [...views, ...(data.plan.tunnels.length ? ['Tunnel'] : [])],
-      view,
-    );
+  else $('view').innerHTML = cameraButtons(data, view);
   const { houses, roads, tunnels } = data.plan;
   const bridges = roads.flatMap((r) => r.bridges).length;
   const ms = performance.now() - requested;
@@ -745,16 +972,8 @@ function receive(data) {
         (report.issues.filter(Boolean).length - comparison.issues),
     );
   }
-  if ($('balance')) {
-    $('balance').textContent = waterBalance();
-    const audit = $('drainage');
-    if (audit) {
-      const open = audit.open;
-      audit.outerHTML = waterAudit(bake);
-      if ($('drainage')) $('drainage').open = open;
-    } else $('inspector').insertAdjacentHTML('beforeend', waterAudit(bake));
-  }
-  if ($('distribution')) $('distribution').textContent = stats(data);
+  if (!gesture && stage !== 3 && stage !== 5) reports();
+  if (gesture && drag) schedulePreview(drag.key);
   rebuildFlowArrows();
   rebuildRejects();
   available();
@@ -763,7 +982,7 @@ function receive(data) {
 function useCamera(next) {
   camera = next;
   controls.object = camera;
-  controls.enableRotate = camera === perspective;
+  controls.points.clear();
   $('view').querySelector('.selected')?.classList.remove('selected');
   updateNavigation();
 }
@@ -772,7 +991,7 @@ function switchView(name) {
   useCamera(name === 'Map' ? mapCamera : perspective);
   if (camera === mapCamera) fitMap(mapCamera, bake.grid, perspective.aspect);
   frameView(camera, controls, name, bake, spawn);
-  $('view').innerHTML = buttons([...views, ...(bake?.plan.tunnels.length ? ['Tunnel'] : [])], name);
+  $('view').innerHTML = cameraButtons(bake, name);
 }
 $('view').onclick = (e) => {
   if (e.target.dataset.action) switchView(e.target.dataset.action);
@@ -822,7 +1041,8 @@ $('done').onclick = finishTool;
 window.addEventListener('keydown', (e) => {
   if (flying || document.querySelector('dialog[open], :popover-open')) return;
   if (e.key === 'Escape') {
-    if (compareMode) toggleCompare();
+    if (drag || gesture) cancelGesture();
+    else if (compareMode) toggleCompare();
     else finishTool();
     return;
   }
@@ -875,6 +1095,8 @@ function towns() {
       .join('') + viaPins;
   return `<h2>Settlements</h2>
  <label>Placement<select data-key="placement">${options(['automatic', 'manual', 'wilderness'], recipe.placement)}</select></label>
+ <label>Inter-town roads<select data-key="connection">${options(['highway', 'major', 'minor', 'dirt', 'track'], recipe.connection)}</select></label>
+ <details open><summary>Generate settlements</summary>${knob('count')}${knob('settlement_seed')}${knob('site_density')}<p>In manual mode choose Suggest sites to replace unlocked centers.</p></details>
  <p>${recipe.placement === 'automatic' ? 'Editing a site switches to manual placement and keeps the current centers.' : sites.length ? 'Select a pin to edit its town. Suggest sites keeps locked centers.' : 'No settlements. Add a center on dry ground or suggest sites.'}</p>
  <div class="grid">${buttons(['orbit', 'add', ...(site ? ['move'] : []), 'suggest'], mode)}</div>
  ${
@@ -883,40 +1105,43 @@ function towns() {
  <div class="dimensions"><label>Center<select data-key="selected">${sites.map((s, i) => `<option ${i === selected ? 'selected' : ''}>${i + 1} · ${escapeText(s.name || s.kind)}</option>`).join('')}</select></label><button data-action="focus">Focus</button></div>
  <label>Name<input type="text" data-key="name" maxlength="80" value="${escapeText(site.name ?? '')}"></label>
  <label>Archetype<select data-key="kind">${options(kinds, site.kind)}</select></label>
- ${knob('population', 'Target population', site.population)}${knob('speed', 'Growth rate', site.speed)}
+ ${knob('population', site.population)}${knob('speed', site.speed)}
  <div class="grid">${buttons([site.locked ? 'unlock' : 'lock', 'remove'])}</div>
  <details id="site-advanced"><summary>Architecture & roads</summary>
  <label>Style<select data-key="style">${options(styles, site.style)}</select></label>
- ${knob('units', 'Units / building', site.units ?? 2)}${knob('priority', 'Priority', site.priority)}${knob('prosperity', 'Prosperity', site.prosperity ?? 0.5)}
+ ${knob('units', site.units ?? 2)}${knob('priority', site.priority)}${knob('prosperity', site.prosperity ?? 0.5)}
  <div class="grid">${buttons([site.expansion ? 'compact' : 'expand', 'accept shortfall', 'via', 'clear via', 'no-roads', 'corridor'])}</div>
- ${knob('radius', 'Town radius · m', site.radius)}${knob('reuse', 'Road reuse', site.reuse)}</details>
+ ${knob('radius', site.radius)}${knob('reuse', site.reuse)}</details>
  <details><summary>District locks & parcels</summary><div class="grid">${buttons([site.planLock ? 'release plan' : 'lock plan', site.buildingLock ? 'release buildings' : 'lock buildings', 'parcels'])}</div></details>`
      : ''
  }
  <h3>All settlements</h3>
- ${knob('growth', 'Growth timeline')}
- <details><summary>Demand & suggestions</summary>${knob('count', 'Site count')}${knob('population_total', 'Total · 0 auto')}${knob('household', 'People / home')}${knob('vacancy', 'Vacancy ratio')}</details>
- <details><summary>Land use & services</summary>${knob('agriculture', 'Fields · 0 off')}${knob('service_range', 'Service reach · m')}</details>
- ${settlementPanel(recipe, bake, sites, site, showRejects, buttons)}`;
+ ${knob('growth')}
+ <details><summary>Demand & suggestions</summary>${knob('population_total')}${knob('household')}${knob('vacancy')}</details>
+ <details><summary>Land use & services</summary>${knob('agriculture')}${knob('service_range')}</details>
+ ${site ? waypoints(site) : ''}`;
 }
 let gateMesh,
   directionMesh,
   chosenGate = 0;
 function refreshGates(r = recipe, inspection) {
   if (!bake) return;
-  terrainView.surfaceZones = surfaceZones(r.strokes);
+  terrainView.surfaceZones = surfaceZones(r.strokes, bake.plan.roads);
   report = inspection ?? preflight(bake, objects.colliders, r);
   spawn = report.spawn;
   dispose(gateMesh);
   dispose(directionMesh);
   directionMesh = directions(report.gates);
   if (directionMesh) {
-    directionMesh.visible = stage === 5;
+    directionMesh.visible = visibility.gates && stage === 5;
     scene.add(directionMesh);
   }
   gateMesh = markers(report.gates, report.issues);
   available();
-  if (gateMesh) scene.add(gateMesh);
+  if (gateMesh) {
+    gateMesh.visible = visibility.gates;
+    scene.add(gateMesh);
+  }
 }
 function racePanel() {
   const gates = recipe.gates ?? [];
@@ -947,6 +1172,34 @@ function waterBalance() {
     ' m³ below spill.'
   );
 }
+function reports() {
+  const panel = $('report-body');
+  if (!bake || !report || compareMode) return;
+  const open = new Set(
+    [...panel.querySelectorAll('details[open]')].map(
+      (d) => d.id || d.querySelector('summary').textContent,
+    ),
+  );
+  const { ready, warnings, flags } = flightChecks(report, buttons);
+  const sites = currentSites();
+  const specific =
+    stage === 3
+      ? settlementPanel(recipe, bake, sites, sites[selected], showRejects, buttons)
+      : stage === 1
+        ? `<p id="balance">${waterBalance()}</p>${waterAudit(bake)}`
+        : stage === 2
+          ? `<p>${(bake.trees.length / 6).toLocaleString()} trees · ${(bake.cover.length / 4).toLocaleString()} ground cover clusters</p>`
+          : stage === 4
+            ? `<p>${recipe.strokes.filter((s) => !s.hidden).length} visible strokes · ${surfaceZones(recipe.strokes).length / 4} traction samples</p>`
+            : stage === 0
+              ? `<p>${stats(bake)}</p>`
+              : '';
+  panel.innerHTML = `${specific ? '<h3>' + stages[stage] + '</h3>' + specific : ''}
+    <h3>Flight checks</h3><div id="ready">${ready}</div>
+    <div id="warnings">${warnings}</div><div id="flags">${flags}</div>`;
+  for (const d of panel.querySelectorAll('details'))
+    if (open.has(d.id || d.querySelector('summary').textContent)) d.open = true;
+}
 function toolHint() {
   const subject = stage === 5 ? 'gate ' + (chosenGate + 1) : 'site ' + (selected + 1);
   const twoPoints = firstPoint ? 'Pick the end point' : 'Pick the first point';
@@ -969,7 +1222,7 @@ function toolHint() {
     }[mode] ?? '';
 }
 function inspector() {
-  if (directionMesh) directionMesh.visible = stage === 5 && !flying;
+  if (directionMesh) directionMesh.visible = visibility.gates && stage === 5 && !flying;
   const panel = $('inspector');
   const sameStage = panel.dataset.stage === String(stage);
   const scroll = sameStage ? $('scroll').scrollTop : 0;
@@ -985,20 +1238,20 @@ function inspector() {
   $('back').hidden = !stage;
   $('back').textContent = '← ' + stages[stage - 1];
   $('steps').querySelector('span').textContent = stage + 1 + ' / ' + stages.length;
-  $('next').textContent = stage === 5 ? 'Launch options ↑' : 'Next · ' + stages[stage + 1] + ' →';
+  $('next').textContent = stage === 5 ? 'Flight checks ↗' : 'Next · ' + stages[stage + 1] + ' →';
   let body;
   if (stage === 0) body = worldPanel(recipe, bake, knob, options, buttons);
   if (stage === 1)
     body = `<h2>Water & erosion</h2><p>Rain cuts through exposed strata. Higher flow widens streams and fills basins to their spillways.</p>
- ${knob('age', 'Erosion passes')}${knob('rain', 'Erosion rain ×')}${knob('flow', 'Streamflow ×')}${knob('sea', 'Sea level · m')}
+ ${knob('age')}${knob('rain')}${knob('flow')}${knob('sea')}
  <label>Outlets<select data-key="outlet">${options(['all', 'north', 'east', 'south', 'west'], recipe.outlet)}</select></label>
  <h3>Map layers</h3><div class="grid trio">${buttons(['Flow', 'Hardness', 'Flood risk'])}</div>
  <div class="grid trio">${buttons(['trace', 'Flow arrows', 'section'], showFlowArrows ? 'Flow arrows' : '')}</div>
- <details><summary>Runoff & storage</summary><p id="balance">${waterBalance()}</p>${knob('infiltration', 'Infiltration')}${knob('evaporation', 'Lake drawdown · m')}${knob('shadow', 'Rain shadow')}${knob('flood_bias', 'Flood avoidance')}${knob('high_flow', 'High flow ×')}${knob('meander', 'Bend erosion')}<h3>Local rainfall</h3>${buttons(['rainfall'])}</details>
- ${waterAudit(bake)}`;
+ <details><summary>Runoff & storage</summary>${knob('infiltration')}${knob('evaporation')}${knob('shadow')}${knob('flood_bias')}${knob('high_flow')}${knob('meander')}<h3>Local rainfall</h3>${buttons(['rainfall'])}</details>
+ `;
   if (stage === 2)
     body = `<h2>Plant ecology</h2><p>Soil, slope, shelter and water access favor different species. Use Paint for local changes.</p>
- ${knob('forest', 'Tree density')}${knob('temperature', 'Temperature Δ °C')}${knob('regrowth', 'Regrowth')}${knob('transition', 'Species mixing')}
+ ${knob('forest')}${knob('temperature')}${knob('regrowth')}${knob('transition')}
  <h3>Inspect habitat</h3><div class="grid trio">${buttons(['Fertility', 'Moisture', 'inspect'])}</div>
  <h3>Local brushes in Paint</h3><div class="grid trio">${buttons(['forest', 'moisture', 'clearing'])}</div>`;
   if (stage === 3) body = towns();
@@ -1017,6 +1270,7 @@ function inspector() {
     });
   if (stage === 5) body = racePanel();
   panel.innerHTML = body;
+  reports();
   panel.dataset.stage = stage;
   for (const button of panel.querySelectorAll('[data-action]')) {
     const a = button.dataset.action;
@@ -1044,16 +1298,13 @@ function inspector() {
 }
 function updateNavigation() {
   const map = camera === mapCamera;
-  controls.mouseButtons.LEFT = mode === 'orbit' ? (map ? T.MOUSE.PAN : T.MOUSE.ROTATE) : null;
-  controls.touches.ONE = mode === 'orbit' ? (map ? T.TOUCH.PAN : T.TOUCH.ROTATE) : null;
+  controls.navigate = mode === 'orbit';
   for (const button of $('inspector').querySelectorAll('[data-action=orbit]'))
-    button.textContent = map ? 'Pan' : 'Orbit';
+    button.textContent = map ? 'Pan' : 'Navigate';
   canvas.style.cursor = mode === 'orbit' ? 'grab' : 'crosshair';
   $('help').textContent =
     mode === 'orbit'
-      ? map
-        ? 'Drag to pan · Scroll to zoom · Map to fit'
-        : 'Drag to orbit · Right drag to pan · Scroll to zoom'
+      ? bindings[controls.preset]
       : 'Esc to finish · Right drag to pan · Scroll to zoom';
 }
 function switchStage(index) {
@@ -1079,10 +1330,13 @@ $('stages').onclick = (e) => {
   const b = e.target.closest('button');
   if (b) switchStage([...$('stages').children].indexOf(b));
 };
-$('review').onclick = () => switchStage(5);
+$('review').onclick = () => {
+  switchStage(5);
+  showPanel('reports');
+};
 $('back').onclick = () => switchStage(stage - 1);
 $('next').onclick = () => {
-  if (stage === 5) $('scroll').scrollTop = 0;
+  if (stage === 5) showPanel('reports');
   else switchStage(stage + 1);
 };
 $('pins').onclick = (e) => {
@@ -1126,11 +1380,6 @@ function syncTool(k, value) {
       (layer === 'raise' ? '+' : '−') + (strength * 6).toFixed(2) + ' m peak change';
 }
 function update(k, v, input) {
-  if (k === 'brushResolution' && !gridSpec({ ...recipe, brushResolution: v }).valid) {
-    status('Paint resolution exceeds this world’s memory budget');
-    inspector();
-    return;
-  }
   // Keep the native focus and pointer sequence intact when an exact field commits on blur.
   if (input?.dataset.exact)
     input.closest('.knob').querySelector('[type=range]').value = sliderValue(k, v);
@@ -1139,7 +1388,7 @@ function update(k, v, input) {
     if (!input) inspector();
     return;
   }
-  clearTimeout(delay);
+  stopDwells();
   gesture = null;
   const next = structuredClone(recipe);
   setValue(next, k, v);
@@ -1164,20 +1413,18 @@ $('inspector').oninput = (e) => {
   const value = readSlider(el);
   el.parentElement.querySelector('[data-exact]').value = value;
   if (k in tools) return syncTool(k, value);
-  if (k === 'brushResolution' && !gridSpec({ ...recipe, brushResolution: value }).valid) {
-    cancelGesture();
-    return;
+  if (!gesture) {
+    gesture = structuredClone(recipe);
+    available();
   }
-  gesture = structuredClone(recipe);
   setValue(gesture, k, value);
-  available();
-  clearTimeout(delay);
-  delay = setTimeout(() => generate(gesture), 150);
+  schedulePreview(k);
 };
 $('inspector').onchange = (e) => {
   const el = e.target,
     k = el.dataset.exact ?? el.dataset.key;
   if (!k) return;
+  if (el.type === 'range' && (drag || !gesture)) return;
   if (!el.checkValidity() || (el.value === '' && k !== 'name')) {
     const reason = el.validationMessage || 'Enter a value';
     cancelGesture();
@@ -1261,60 +1508,78 @@ $('inspector').onchange = (e) => {
   );
 };
 function resizeDialog() {
-  const dialog = $('library');
-  dialog.innerHTML = `<h2>Resize or resample</h2><form><label>Width · m<input name="width" type="number" value="${recipe.width}"></label>
- <label>Depth · m<input name="depth" type="number" value="${recipe.depth}"></label>
- <label>Spacing · m<select name="spacing">${options(['2', '4', '8'], String(recipe.spacing))}</select></label>
+  const dialog = $('dialog');
+  dialog.innerHTML = `<h2>Resize or resample</h2><form><label>Width · m<input name="width" type="number" min="4" required value="${recipe.width}"></label>
+ <label>Depth · m<input name="depth" type="number" min="4" required value="${recipe.depth}"></label>
+ <label>Spacing · m<select name="spacing">${spacingOptions(recipe.spacing)}</select></label>
  <label>Anchor<select name="anchor">${options(['Center', 'North', 'West', 'South', 'East'])}</select></label>
  <p></p><button>Apply</button> <button type="button" id="branch-size">Branch</button> <button type="button" id="cancel-size">Cancel</button></form>`;
   const form = dialog.querySelector('form'),
     f = form.elements;
   function preview() {
+    const width = +f.width.value,
+      depth = +f.depth.value;
+    const g = fitGrid(width, depth, f.spacing.value, recipe.brushResolution);
+    const message = form.querySelector('p');
+    message.textContent = describeGrid(g, width, depth, recipe.brushResolution);
+    message.classList.toggle('warning', !g.valid || !!g.adjusted);
+    $('branch-size').disabled = !g.valid;
+    const apply = form.querySelector('button:not([type=button])');
+    apply.disabled = true;
+    if (!g.valid) return;
     const { next, lost } = resize(
       recipe,
-      { width: +f.width.value, depth: +f.depth.value, spacing: +f.spacing.value },
+      { width: g.width, depth: g.depth, spacing: g.spacing },
       f.anchor.value,
     );
-    const g = gridSpec(next);
-    form.querySelector('p').textContent =
-      g.cols +
-      ' × ' +
-      g.rows +
-      ' samples · ~' +
-      g.mib +
-      ' MiB · ' +
-      (g.valid
-        ? lost.length
-          ? 'Branch will remove ' + lost.join(', ')
-          : 'All landmarks fit'
-        : 'Try 8 m spacing and dimensions divisible by spacing, up to 4 km²');
-    form.querySelector('button').disabled = !!lost.length || !g.valid;
-    $('branch-size').disabled = !g.valid;
+    message.textContent += lost.length
+      ? ' · Branch will remove ' + lost.join(', ')
+      : ' · All landmarks fit';
+    apply.disabled = !!lost.length;
     return next;
   }
   form.oninput = preview;
   preview();
   form.onsubmit = (e) => {
     e.preventDefault();
+    const next = preview();
+    if (!next || form.querySelector('button:not([type=button])').disabled) return;
     remember();
-    recipe = preview();
+    recipe = next;
     dialog.close();
     inspector();
     generate();
     saveEdit();
   };
-  $('branch-size').onclick = () => projects.fork(preview());
+  $('branch-size').onclick = () => {
+    const next = preview();
+    if (next) projects.fork(next);
+  };
   $('cancel-size').onclick = () => dialog.close();
   dialog.showModal();
 }
+$('play').onclick = () => launch('main');
 async function launch(a) {
-  if (busy || gesture || (a === 'race' ? !report.canRace : report.blocked)) return;
+  if (
+    !report ||
+    busy ||
+    gesture ||
+    compareMode ||
+    stroke ||
+    flying ||
+    failedRecipe ||
+    (a === 'race' ? !report.canRace : report.blocked)
+  )
+    return;
   const tab = window.open('about:blank', '_blank');
   if (!tab) {
     status('Allow popups to open the simulator');
     return;
   }
   try {
+    tab.document.title = 'Opening simulator…';
+    tab.document.body.textContent = 'Saving world and opening the simulator…';
+    status('Saving checkpoint for the simulator…');
     const snapshot = structuredClone(recipe);
     const json = JSON.stringify(snapshot);
     readRecipe(json);
@@ -1328,6 +1593,7 @@ async function launch(a) {
     else tab.sessionStorage.setItem('fpv.studio.v2', json);
     tab.opener = null;
     tab.location.replace(url);
+    status(saved ? 'Simulator opened · Checkpoint saved' : 'Simulator opened · Session copy only');
   } catch (e) {
     tab.close();
     status('Transfer failed · ' + e.message + ' · Export JSON to retry');
@@ -1347,7 +1613,7 @@ function focusGate(i) {
   inspector();
 }
 function editCourse(a) {
-  if (a === 'main' || a === 'race') return launch(a);
+  if (a === 'race') return launch(a);
   const gates = recipe.gates ?? [],
     g = gates[chosenGate];
   if (a === 'repair') {
@@ -1433,10 +1699,16 @@ function editCourse(a) {
   saveEdit();
   inspector();
 }
-$('inspector').onclick = async (e) => {
+$('reports').onclick = $('inspector').onclick = async (e) => {
   const button = e.target.closest('button');
   if (!button) return;
   if (button.dataset.reset) return update(button.dataset.reset, +button.dataset.value);
+  if (
+    button.closest('#reports') &&
+    (button.dataset.conflict || ['repair', 'alternative'].includes(button.dataset.action)) &&
+    stage !== 5
+  )
+    switchStage(5);
   if (button.dataset.conflict) return focusGate(+button.dataset.conflict);
   if (button.dataset.blocked) {
     const pt = bake?.plan?.drainage?.blocked?.[+button.dataset.blocked];
@@ -1827,7 +2099,7 @@ function finishStroke() {
   )
     strokeEstimate = { id: id + 1, bed: bake.bed };
   recipe.strokes.push(stroke);
-  terrainView.surfaceZones = surfaceZones(recipe.strokes);
+  terrainView.surfaceZones = surfaceZones(recipe.strokes, bake.plan.roads);
   // Replay the committed polyline to avoid accumulating alpha at dab joins.
   if (surface(stroke)) terrainView.repaint(recipe.strokes, clipped ? undefined : stroke, renderer);
   if (!surface(stroke) || stroke.clearCover) generate();
@@ -1870,6 +2142,8 @@ $('fly').onclick = async () => {
   $('exit-flight').disabled = true;
   delete $('scene').dataset.flight;
   flying = true;
+  applyVisibility(terrainView, objects, 0, true);
+  if (gateMesh) gateMesh.visible = true;
   scene.fog.density = 0.00059;
   if (directionMesh) directionMesh.visible = false;
   controls.enabled = false;
@@ -1885,7 +2159,7 @@ $('fly').onclick = async () => {
       terrainView.metreGrid.value = gridLines;
       terrainView.showCatchment.value = catchment;
       for (const mesh of overlaysToRestore) mesh.visible = true;
-      if (directionMesh) directionMesh.visible = stage === 5;
+      if (directionMesh) directionMesh.visible = visibility.gates && stage === 5;
       controls.enabled = true;
       document.body.classList.remove('fly');
     },
@@ -1893,7 +2167,7 @@ $('fly').onclick = async () => {
     {
       spawn: testPad,
       gates: report.gates,
-      surfaceZones: surfaceZones(recipe.strokes),
+      surfaceZones: terrainView.surfaceZones,
       colliders: objects.colliders,
       onFrame: ({ agl, position, crashed }) => {
         $('scene').dataset.flight = JSON.stringify({ agl, position, crashed });
@@ -1907,19 +2181,23 @@ let last = performance.now(),
 const pin = new T.Vector3();
 function animate(now) {
   requestAnimationFrame(animate);
-  if (objects) objects.breeze.value.z = now * 0.0019;
-  if (terrainView) terrainView.time.value = now * 0.001;
+  const liveObjects = staged?.built.objects ?? objects;
+  const liveTerrain = staged?.built.view ?? terrainView;
+  if (liveObjects) liveObjects.breeze.value.z = now * 0.0019;
+  if (liveTerrain) liveTerrain.time.value = now * 0.001;
   if (!flying) {
     // Hide the non-editable horizon when looking straight down at the map.
     const overhead = camera === mapCamera;
     sky.visible = !overhead;
     if (terrainView?.horizon) terrainView.horizon.visible = !overhead;
+    if (staged?.built.view.horizon) staged.built.view.horizon.visible = !overhead;
     // Keep high map views readable on large worlds.
     scene.fog.density = overhead ? 0 : Math.min(0.00059, 0.5 / Math.max(1, camera.position.y));
     $('compass').style.transform = 'rotate(' + controls.getAzimuthalAngle() + 'rad)';
     renderer.render(scene, camera);
     const marker = $('start-marker');
-    marker.hidden = stage !== 5 || !recipe.spawn || busy || compareMode || !bake;
+    marker.hidden =
+      stage !== 5 || !visibility.gates || !recipe.spawn || busy || compareMode || !bake;
     if (!marker.hidden) {
       const { x, y } = recipe.spawn;
       pin.set(x, sample(bake.ground, x, y) + 1, -y).project(camera);

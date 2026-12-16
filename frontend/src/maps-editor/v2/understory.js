@@ -100,7 +100,7 @@ export function understory(bake, group, brush, streets, wind) {
     vec4 soil=f.x+f.y<=1.?a*(1.-f.x-f.y)+b*f.x+c*f.y:d*(f.x+f.y-1.)+b*(1.-f.y)+c*(1.-f.x);
     vec4 edit=texture2D(brush,tc);
     float cover=1.-smoothstep(19.,31.,distance(cameraPosition,vec3(p.x,soil.x,p.y)));
-    if(any(greaterThan(abs(p),extent*.5-.2))||soil.y>-.025||soil.z<.24||jitter.x>soil.z||texture2D(paths,tc).a>.09||edit.a>.45)cover=0.;
+    if(any(greaterThan(abs(p),extent*.5-.2))||soil.y>-.025||soil.z<.24||fract(dot(jitter,vec2(17.,31.)))>soil.z||texture2D(paths,tc).a>.09||edit.a>.45)cover=0.;
     float kind=soil.w>3.5?3.:jitter.y<.11?1.:jitter.y>.82?2.:0.;
     vMapUv.x=(kind+uv.x)*.25;
     float height=(.22+.33*jitter.y)*(kind==3.?2.2:1.);

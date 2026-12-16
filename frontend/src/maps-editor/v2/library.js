@@ -1,3 +1,5 @@
+import { closeWindow, isWindowOpen } from '../../window-chrome.js';
+import { showPanel } from './workspace.js';
 import {
   listProjects,
   project,
@@ -7,7 +9,8 @@ import {
   portable,
   importFile,
 } from './projects.js';
-import { defaults, gridSpec } from './recipe.js';
+import { defaults } from './recipe.js';
+import { fitGrid, describeGrid, spacingOptions } from './sizing.js';
 
 export const escapeText = (s) =>
   String(s).replace(
@@ -32,10 +35,13 @@ export function library({ current, replace, capture, compare, ready }) {
     failed = false;
   const notices =
     typeof BroadcastChannel === 'function' ? new BroadcastChannel('fpv.studio.worlds') : null;
-  const dialog = $('library');
+  const dialog = $('dialog');
+  const browser = $('library');
+  const hideBrowser = () => closeWindow('library');
   const state = (message) => {
     $('storage').textContent = message;
-    $('project').querySelector('span').textContent = active.name;
+    $('world-name').textContent = active.name;
+    $('world-name').title = active.name;
     $('project').title = active.name + ' · Open projects, pins and history';
     $('storage').title = dirty
       ? 'Draft autosaved in this browser. Save creates a checkpoint.'
@@ -91,6 +97,7 @@ export function library({ current, replace, capture, compare, ready }) {
     return task;
   }
   function activate(record, recipe, isNew = false) {
+    hideBrowser();
     dialog.close();
     active = record;
     dirty = !!record.draft;
@@ -137,7 +144,7 @@ export function library({ current, replace, capture, compare, ready }) {
   async function open(p, id = p.draft ?? p.saved, copy = false) {
     const r = await revision(id);
     if (!copy && p.id === active.id && !failed) {
-      dialog.close();
+      hideBrowser();
       return;
     }
     if (!copy && !(await guard())) return;
@@ -148,7 +155,28 @@ export function library({ current, replace, capture, compare, ready }) {
     const head = latest.draft ?? latest.saved;
     activate(latest, head === id ? r : await revision(head));
   }
+  function rename(name, saveName) {
+    dialog.innerHTML =
+      '<h2>Rename world</h2><form><label>Name<input name="name" required maxlength="80"></label><div class="dialog-actions"><button type="button">Cancel</button><button class="primary">Rename</button></div></form>';
+    const form = dialog.querySelector('form');
+    const field = form.elements.namedItem('name');
+    field.value = name;
+    form.querySelector('button').onclick = () => dialog.close();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!field.value.trim()) return;
+      dialog.close();
+      try {
+        await saveName(field.value.trim());
+      } catch (err) {
+        error(err);
+      }
+    };
+    dialog.showModal();
+    field.select();
+  }
   function newWorld() {
+    hideBrowser();
     dialog.innerHTML = `<h2>New world</h2><form id="new-world">
  <p>Choose your starting landscape. Adjust the landscape in Terrain and settlements in Towns.</p>
  <label>Name <input name="name" required maxlength="80" value="New valley"></label>
@@ -156,10 +184,10 @@ export function library({ current, replace, capture, compare, ready }) {
  <div class="seed-row"><label for="new-seed">Seed</label><input id="new-seed" name="seed" type="number" min="0" max="4294967295" required value="42"><button type="button" id="randomize">Shuffle</button></div>
  <label>Settlements<select name="placement"><option value="automatic">Automatic</option><option value="wilderness">Wilderness</option></select></label>
  <h3>Map size</h3>
- <label>Shape <select name="shape"><option>Square</option><option>2048 × 1024</option><option>1024 × 2048</option><option>Custom</option></select></label>
- <label>Width · m<input name="width" type="number" required min="256" max="4096" value="1024"></label>
- <label>Depth · m<input name="depth" type="number" required min="256" max="4096" value="1024" readonly></label>
- <label>Spacing · m<select name="spacing"><option>2</option><option selected>4</option><option>8</option></select></label>
+ <label>Shape <select name="shape"><option>Square</option><option>2048 × 1024</option><option>1024 × 2048</option><option>4096 × 4096</option><option>8192 × 4096</option><option>Custom</option></select></label>
+ <label>Width · m<input name="width" type="number" required min="4" value="1024"></label>
+ <label>Depth · m<input name="depth" type="number" required min="4" value="1024" readonly></label>
+ <label>Spacing · m<select name="spacing">${spacingOptions()}</select></label>
  <p id="cost" role="status"></p><div class="dialog-actions"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">Create world</button></div></form>`;
     const form = $('new-world'),
       f = form.elements;
@@ -178,61 +206,61 @@ export function library({ current, replace, capture, compare, ready }) {
         f.shape.value = 'Custom';
       f.depth.readOnly = f.shape.value === 'Square';
       if (f.depth.readOnly) f.depth.value = f.width.value;
-      const r = {
+      const width = +f.width.value,
+        depth = +f.depth.value;
+      const g = fitGrid(width, depth, f.spacing.value);
+      $('cost').classList.toggle('warning', !g.valid || !!g.adjusted);
+      $('cost').textContent = describeGrid(g, width, depth);
+      form.querySelector('[type=submit]').disabled = !g.valid;
+      if (!g.valid) return;
+      return {
         ...structuredClone(defaults),
-        width: +f.width.value,
-        depth: +f.depth.value,
-        spacing: +f.spacing.value,
+        width: g.width,
+        depth: g.depth,
+        spacing: g.spacing,
         seed: +f.seed.value,
         frame: f.frame.value,
         placement: f.placement.value,
       };
-      const { cells, mib, valid } = gridSpec(r);
-      $('cost').classList.toggle('warning', !valid);
-      $('cost').textContent = valid
-        ? `${((r.width * r.depth) / 1e6).toFixed(2)} km² · ${cells.toLocaleString()} cells · about ${mib} MiB in memory`
-        : 'Use 256–4096 m per side in multiples of the spacing, up to 4.19 km². Increase spacing for large maps.';
-      form.querySelector('[type=submit]').disabled = !valid;
-      return r;
     }
     form.oninput = update;
     update();
     form.onsubmit = async (e) => {
       e.preventDefault();
       const r = update();
-      if (gridSpec(r).valid && (await guard()))
+      if (r && (await guard()))
         await fork(r, f.namedItem('name').value.trim() || 'New world', true);
     };
     if (!dialog.open) dialog.showModal();
   }
   async function hub(tab = 'Recent', owner = active) {
     await queue;
-    dialog.innerHTML =
-      '<header><h2>Worlds</h2><button id="close-hub">Close</button></header><div class="row" id="tabs"></div><section></section>';
-    if (!dialog.open) dialog.showModal();
-    $('close-hub').onclick = () => dialog.close();
-    const root = dialog.querySelector('section');
+    browser.innerHTML = `<div id="tabs"></div><div class="collection"><div class="collection-head"><h2>${tab === 'Revisions' ? escapeText(owner.name) + ' · History' : tab}</h2><button id="hub-new">New world</button><button id="hub-import">Import</button></div><section></section></div>`;
+    showPanel('library');
+    const root = browser.querySelector('section');
     function button(parent, title, fn, selected) {
       const b = document.createElement('button');
       b.textContent = title;
       b.classList.toggle('selected', !!selected);
+      if (parent.id === 'tabs') b.setAttribute('aria-pressed', String(!!selected));
       parent.append(b);
       b.onclick = async () => {
         try {
           await fn();
         } catch (e) {
-          dialog.close();
+          hideBrowser();
           error(e);
         }
       };
+      return b;
     }
-    button($('tabs'), 'New', newWorld);
     for (const key of ['Recent', 'Pinned', 'Shuffles', 'Revisions', 'Courses', 'Trash'])
       button($('tabs'), key, () => hub(key), tab === key);
-    button($('tabs'), 'Import recipe', () => {
-      dialog.close();
+    $('hub-new').onclick = newWorld;
+    $('hub-import').onclick = () => {
+      hideBrowser();
       $('file').click();
-    });
+    };
     let records;
     try {
       records = await listProjects();
@@ -255,6 +283,7 @@ export function library({ current, replace, capture, compare, ready }) {
                 ? p.candidates
                 : [{ id: p.draft ?? p.saved, updated: p.updated }];
       for (const item of entries) {
+        if (!root.isConnected) return;
         const card = document.createElement('article');
         root.append(card);
         const info = document.createElement('div');
@@ -274,12 +303,33 @@ export function library({ current, replace, capture, compare, ready }) {
             : p.draft
               ? ' · Draft'
               : '');
-        const src = (await thumbnail(item.id)) ?? (p.saved && (await thumbnail(p.saved)));
+        let src = await thumbnail(item.id);
+        if (
+          !src &&
+          p.id === active.id &&
+          item.id === (active.draft ?? active.saved) &&
+          ready(current())
+        ) {
+          try {
+            src = capture();
+          } catch {
+            /* The project remains available without a thumbnail. */
+          }
+        }
+        if (!src && p.saved && tab === 'Recent') src = await thumbnail(p.saved);
         if (src) {
           const img = new Image();
           img.src = src;
           card.prepend(img);
+        } else {
+          const placeholder = document.createElement('span');
+          placeholder.className = 'no-thumb';
+          placeholder.textContent = '◇';
+          card.prepend(placeholder);
         }
+        const actions = document.createElement('div');
+        actions.className = 'project-actions';
+        card.append(actions);
         const change = async (changes) => {
           if (p.id === active.id) {
             if (!(await save('metadata', null, changes))) return;
@@ -290,19 +340,19 @@ export function library({ current, replace, capture, compare, ready }) {
           await hub(tab, owner);
         };
         if (p.deleted) {
-          button(card, 'Restore', () => change({ deleted: false }));
+          button(actions, 'Restore', () => change({ deleted: false }));
           continue;
         }
         if (tab === 'Recent') {
-          if (p.id === active.id && !failed) info.append(' · Current');
-          button(card, 'Open', () => open(p));
-          button(card, 'Duplicate', () => open(p, item.id, true));
-          button(card, 'Rename', () => {
-            const name = prompt('World name', p.name)?.trim();
-            if (name) return change({ name: name.slice(0, 80) });
-          });
-          button(card, 'History', () => hub('Revisions', p));
-          button(card, 'Trash', async () => {
+          if (p.id === active.id && !failed) {
+            card.classList.add('current');
+            info.append(' · Current');
+          }
+          button(actions, 'Open', () => open(p)).classList.add('primary');
+          button(actions, 'Duplicate', () => open(p, item.id, true));
+          button(actions, 'Rename', () => rename(p.name, (name) => change({ name })));
+          button(actions, 'History', () => hub('Revisions', p));
+          button(actions, 'Trash', async () => {
             if (active.id === p.id) {
               if (!(await guard())) return;
               if (active.id === p.id) {
@@ -314,17 +364,17 @@ export function library({ current, replace, capture, compare, ready }) {
             await change({ deleted: true });
           });
         } else {
-          button(card, 'Restore as copy', () => open(p, item.id, true));
-          button(card, 'Compare', async () => {
+          button(actions, 'Restore as copy', () => open(p, item.id, true));
+          button(actions, 'Compare', async () => {
             const r = await revision(item.id);
-            dialog.close();
+            hideBrowser();
             compare(r);
           });
           if (tab === 'Courses')
-            button(card, 'Export bundle', async () =>
+            button(actions, 'Export bundle', async () =>
               exportJSON(await portable(await revision(item.id))),
             );
-          button(card, 'Copy seed', () => navigator.clipboard.writeText(String(item.seed)));
+          button(actions, 'Copy seed', () => navigator.clipboard.writeText(String(item.seed)));
         }
       }
     }
@@ -338,14 +388,19 @@ export function library({ current, replace, capture, compare, ready }) {
         Trash: 'No deleted worlds.',
       }[tab];
   }
-  $('project').onclick = () => hub();
-  $('project').setAttribute('aria-label', 'World projects');
+  $('project').onclick = () => (isWindowOpen('library') ? hideBrowser() : hub());
+  $('browse').onclick = () => hub();
+  $('versions').onclick = () => hub('Revisions');
+  $('rename').onclick = () => rename(active.name, (name) => save('metadata', null, { name }));
   $('new').onclick = newWorld;
   $('fork').onclick = () => fork();
   $('retry-save').onclick = () => save();
   $('checkpoint').onclick = () => save('checkpoint');
   $('save').onclick = () => exportJSON(current());
-  $('open').onclick = () => $('file').click();
+  $('open').onclick = () => {
+    hideBrowser();
+    $('file').click();
+  };
   $('file').onchange = async (e) => {
     try {
       const file = e.target.files[0];

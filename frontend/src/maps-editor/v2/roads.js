@@ -38,13 +38,29 @@ export function ribbons(bake, group, frame, grain) {
   const at = (x, y) => sample(bake.ground, x, y);
   const civicAccess = bake.plan.houses.filter((h) => h.use === 'civic').map((h) => h.access[1]);
   const crossed = new Set();
+  const paint = [];
+  // Width takes precedence at shared nodes. The yielding arm flares
+  // over the last few metres and leaves the intersection unmarked.
+  const nodes = new Map();
+  for (const road of bake.plan.roads)
+    for (const run of road.runs) {
+      for (const p of [run[0], run.at(-1)]) {
+        if (!p) continue;
+        const widths = nodes.get(String(p)) ?? [];
+        widths.push(road.width);
+        nodes.set(String(p), widths);
+      }
+    }
   for (const road of bake.plan.roads) {
     let s = 0;
     const isService = road.class === 'service' || road.width < 4.2;
-    const noDash = road.class === 'local' || isService;
+    const markings =
+      road.spec?.markings ?? (road.class === 'local' || isService ? 'none' : 'dashed');
     function strip(run, top, runIndex) {
       const deck = top != null;
-      const half = road.width / 2;
+      const junctions = deck
+        ? []
+        : [run[0], run.at(-1)].filter((p) => p && nodes.get(String(p))?.length > 1);
       let prev, prevAbutment;
       const entrances = bake.plan.houses.map((h) => h.access[1]);
       const access = ([x, y]) => entrances.some(([u, v]) => Math.hypot(u - x, v - y) < 3);
@@ -59,6 +75,20 @@ export function ribbons(bake, group, frame, grain) {
             : i === run.length - 1
               ? road.bridges[runIndex]
               : null;
+        let flare = 0,
+          opacity = 1;
+        for (const p of junctions) {
+          const span = Math.max(...nodes.get(String(p)));
+          const dist = Math.hypot(p[0] - x, p[1] - y);
+          if (span > road.width)
+            flare = Math.max(
+              flare,
+              Math.min(1.6, (span - road.width) / 2) * Math.max(0, 1 - dist / 10),
+            );
+          if (span >= road.width)
+            opacity = Math.min(opacity, T.MathUtils.smoothstep(dist, span * 0.45, span));
+        }
+        const half = road.width / 2 + flare;
         const angle = abutment
           ? Math.atan2(abutment.b[1] - abutment.a[1], abutment.b[0] - abutment.a[0])
           : Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -67,7 +97,10 @@ export function ribbons(bake, group, frame, grain) {
         const edge = (sign) => [...point(0, half * sign), sign, s, abutment ? 1 : 0];
         const pair = [edge(-1), edge(1)];
         const town =
-          !deck && bake.plan.houses.some(({ center: [u, v] }) => (x - u) ** 2 + (y - v) ** 2 < 460);
+          !deck &&
+          !isService &&
+          road.spec?.edge !== 'shoulder' &&
+          bake.plan.houses.some(({ center: [u, v] }) => (x - u) ** 2 + (y - v) ** 2 < 460);
         if (prev) {
           const bridgeTop = abutment?.top ?? prevAbutment?.top ?? null;
           const emit = (poly, surfaceKind = 0) => {
@@ -89,7 +122,12 @@ export function ribbons(bake, group, frame, grain) {
                     : isService
                       ? 2 + t * 0.25
                       : t;
-              uv.push(ux, noDash && !surfaceKind ? -Math.abs(d) - 1 : d);
+              uv.push(ux, d);
+              paint.push(
+                markings === 'double' ? 2 : markings === 'none' ? 0 : 1,
+                opacity,
+                road.spec?.surface === 'earth' ? 1 : 0,
+              );
             }
             for (let j = 2; j < poly.length; j++) idx.push(first, first + j - 1, first + j);
           };
@@ -125,7 +163,7 @@ export function ribbons(bake, group, frame, grain) {
         }
         prev = pair;
         prevAbutment = abutment;
-        if (deck || !i || i === run.length - 1 || access([x, y])) continue;
+        if (deck || isService || !i || i === run.length - 1 || access([x, y])) continue;
         for (const sign of [-1, 1]) {
           const v = sign * (half + 0.64),
             h = at(...point(0, v));
@@ -159,6 +197,7 @@ export function ribbons(bake, group, frame, grain) {
   const geo = new T.BufferGeometry();
   geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
   geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('mark', new T.Float32BufferAttribute(paint, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   const mat = new T.MeshLambertMaterial({
@@ -170,20 +209,25 @@ export function ribbons(bake, group, frame, grain) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.aggregate = { value: grain };
     shader.vertexShader =
-      'varying vec2 lane;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n lane=uv;');
+      'attribute vec3 mark;varying vec3 stripe;varying vec2 lane;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n lane=uv;stripe=mark;',
+      );
     shader.fragmentShader =
-      'varying vec2 lane;uniform sampler2D aggregate;\n' +
+      'varying vec3 stripe;varying vec2 lane;uniform sampler2D aggregate;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `
    float x=abs(lane.x),aa=max(.002,fwidth(lane.x)*.5);
    float dash=lane.y>=0.?1.-smoothstep(1.48,1.6,abs(mod(lane.y,8.)-4.)):0.;
    float paint=max(dash*(1.-smoothstep(.024-aa,.024+aa,x)),1.-smoothstep(.015-aa,.015+aa,abs(x-.927)));
+   if(stripe.x>1.5)paint=max(paint,1.-smoothstep(.013-aa,.013+aa,abs(x-.05)));
+   paint*=step(.5,stripe.x)*stripe.y;
    float grit=texture2D(aggregate,lane*vec2(.52,.15)).r-.5;
    vec3 base=vec3(.078,.087,.094)+grit*.069+.012*cos(x*14.);
    vec3 walk=vec3(.42,.397,.34)*(.85+.15*smoothstep(.0,.04,fract(abs(lane.y)*.6))+grit*.22);
-   vec3 laneCol=x>3.6?vec3(.13,.12,.09)+grit*.08:x>2.6?walk:vec3(.24,.23,.20)+grit*.12;
+   vec3 laneCol=x>3.6?vec3(.13,.12,.09)+grit*.08:x>2.6?walk:mix(vec3(.24,.208,.16),vec3(.154,.101,.063),stripe.z)+grit*.12;
    diffuseColor.rgb=x>1.5?laneCol:mix(base,vec3(.82,.77,.6),paint*.91);
   `,
       );

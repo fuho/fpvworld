@@ -24,6 +24,8 @@ export const genesis_heights: (a: number, b: number) => void;
 export const genesis_lakes: (a: number, b: number) => void;
 export const genesis_new: (a: number, b: number, c: number) => void;
 export const genesis_original: (a: number, b: number) => void;
+export const genesis_preview_ecology: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const genesis_preview_towns: (a: number, b: number, c: number, d: number) => void;
 export const genesis_receivers: (a: number, b: number) => void;
 export const genesis_resculpt: (a: number, b: number, c: number, d: number) => void;
 export const genesis_runoff: (a: number, b: number) => void;
@@ -89,6 +91,7 @@ export const wasmsimulation_sample_micro_height: (a: number, b: number, c: numbe
 export const wasmsimulation_sample_micro_height_full: (a: number, b: number, c: number) => number;
 export const wasmsimulation_sample_support: (a: number, b: number, c: number, d: number) => number;
 export const wasmsimulation_sample_surface_type: (a: number, b: number, c: number) => number;
+export const wasmsimulation_sample_water: (a: number, b: number, c: number) => number;
 export const wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

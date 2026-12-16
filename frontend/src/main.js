@@ -1031,6 +1031,16 @@ async function main() {
     flashBanner('truck-mode', 'Truck — Space Start/Stop Engine · 1–3 Switch Rig · V Camera · R Reset · RR Home · Tab Fly', 4500);
   }
 
+  function recallTruck() {
+    if (!truckCtrl || truckCtrl.driving || droneRthToTruck || droneRidingTailgate) return;
+    const drone = sim.get_drone_state(getActiveDroneId())?.position;
+    if (!drone) return;
+    const result = truckCtrl.bringToDrone(drone, renderer.activeCamera, activeTerrain,
+      raceWorld?.roads ?? [], (raceWorld?.layout ?? baseWorldLayout).colliders);
+    flashBanner('truck-call', result, 3500);
+    if (truckCtrl.arrival) truckTailgateHome = false;
+  }
+
   function toggleDriveTruck(forceState) {
     if (!truckCtrl) return false;
     if (flightDialogOpen() || isPhotoMode() || isFlightMenuOpen()) return truckCtrl.driving;
@@ -1043,6 +1053,7 @@ async function main() {
       return true;
     }
 
+    truckCtrl.cancelArrival();
     const next = typeof forceState === 'boolean' ? forceState : !truckCtrl.driving;
     if (next === truckCtrl.driving) return next;
 
@@ -1616,6 +1627,7 @@ async function main() {
   initGameModeHud({
     openMenu: () => { if (!flightDialogOpen() && !isPhotoMode()) openFlightMenu(); },
     openCourses: () => getRuntime('fpvOpenCoursePicker')?.(),
+    recallTruck,
     toggleTruck: () => toggleDriveTruck(),
     openController: () => openControllerDiagramModal(),
     toggleOsd: () => handleActions({ toggleOsd: true }, { renderer, mapping: getControllerMapping(), loopState, ghost, race }),
@@ -1624,12 +1636,13 @@ async function main() {
   // `Tab` key toggles Drive Pickup Truck ↔ Park & Fly Drone cleanly outside dialogs/inputs.
   const onTruckKey = (event) => {
     if (event.code !== 'Tab' || event.repeat || event.defaultPrevented ||
-        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.ctrlKey || event.metaKey || event.altKey ||
         event.target?.matches?.('input, textarea, select, [contenteditable=true]') ||
         flightDialogOpen() || isPhotoMode() || isFlightMenuOpen()) return;
     event.preventDefault();
     event.stopPropagation();
-    toggleDriveTruck();
+    if (event.shiftKey) recallTruck();
+    else toggleDriveTruck();
   };
   document.addEventListener('keydown', onTruckKey, true);
   if (import.meta.hot) import.meta.hot.dispose(() => document.removeEventListener('keydown', onTruckKey, true));

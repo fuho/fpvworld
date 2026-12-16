@@ -25,6 +25,14 @@ export class Genesis {
     lakes(): Float32Array;
     constructor(json: string);
     original(): Float32Array;
+    /**
+     * Habitat fields before roads, parcels or vegetation instances.
+     */
+    preview_ecology(json: string, field: string): Float32Array;
+    /**
+     * The actual settlement plan without ground cover or tree placement.
+     */
+    preview_towns(json: string): Bake;
     receivers(): Uint32Array;
     resculpt(json: string): void;
     runoff(): Float32Array;
@@ -160,6 +168,7 @@ export class WasmSimulation {
     sample_micro_height_full(x: number, y: number): number;
     sample_support(x: number, y: number, z: number): number;
     sample_surface_type(x: number, y: number): number;
+    sample_water(x: number, y: number): number;
     set_controller_input(controller_id: number, throttle: number, yaw: number, pitch: number, roll: number, armed: boolean, aux1: number, aux2: number): void;
     set_drone_config(drone_id: number, json: string): void;
     set_drone_position(drone_id: number, x: number, y: number, z: number): void;
@@ -300,6 +309,8 @@ export interface InitOutput {
     readonly genesis_lakes: (a: number, b: number) => void;
     readonly genesis_new: (a: number, b: number, c: number) => void;
     readonly genesis_original: (a: number, b: number) => void;
+    readonly genesis_preview_ecology: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly genesis_preview_towns: (a: number, b: number, c: number, d: number) => void;
     readonly genesis_receivers: (a: number, b: number) => void;
     readonly genesis_resculpt: (a: number, b: number, c: number, d: number) => void;
     readonly genesis_runoff: (a: number, b: number) => void;
@@ -365,6 +376,7 @@ export interface InitOutput {
     readonly wasmsimulation_sample_micro_height_full: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_sample_support: (a: number, b: number, c: number, d: number) => number;
     readonly wasmsimulation_sample_surface_type: (a: number, b: number, c: number) => number;
+    readonly wasmsimulation_sample_water: (a: number, b: number, c: number) => number;
     readonly wasmsimulation_set_controller_input: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsimulation_set_drone_config: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmsimulation_set_drone_position: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

@@ -69,12 +69,13 @@ export function frameView(camera, controls, name, bake, spawn) {
   };
   if (name === 'Aerial' || !bake) {
     const scale = Math.max(bake?.grid?.width ?? 1024, bake?.grid?.depth ?? 1024) / 1024;
-    return pose(260 * scale, 494 * scale, -655 * scale, 0, 20, 20);
+    const focus = bake && scale < 0.5 ? at(0, 0) : 20;
+    return pose(260 * scale, focus + 474 * scale, -655 * scale, 0, focus, Math.min(20, 20 * scale));
   }
   if (name === 'Map') {
     camera.zoom = 1;
     camera.updateProjectionMatrix();
-    return pose(0, 2000, -0.01, 0, 0, 0);
+    return pose(0, Math.max(2000, bake.grid.depth * 0.25), -0.01, 0, 0, 0);
   }
   if (name === 'Tunnel') {
     const t = bake.plan.tunnels[0],
@@ -82,13 +83,13 @@ export function frameView(camera, controls, name, bake, spawn) {
       b = approach(t, -6);
     return pose(a.x, a.z + 2.25, a.y, b.x, b.z + 3, b.y);
   }
-  if (name === 'Street') {
+  if (name === 'Launch') {
     const { x, y, yaw_rad: yaw } = spawn;
     const a = x + Math.sin(yaw) * 19,
       b = y + Math.cos(yaw) * 19;
     return pose(x, at(x, y) + 1.65, y, a, at(a, b) + 2.25, b);
   }
-  if (name === 'Valley') {
+  if (name === 'Bridge') {
     const span = bake.plan.roads
       .flatMap((r) => r.bridges)
       .sort(
@@ -97,8 +98,9 @@ export function frameView(camera, controls, name, bake, spawn) {
           Math.hypot(...b.a.map((v, i) => v - b.b[i])),
       )
       .at(-1);
-    const x = span ? (span.a[0] + span.b[0]) / 2 : 0,
-      y = span ? (span.a[1] + span.b[1]) / 2 : 90;
+    if (!span) return frameView(camera, controls, 'Aerial', bake, spawn);
+    const x = (span.a[0] + span.b[0]) / 2,
+      y = (span.a[1] + span.b[1]) / 2;
     return pose(x + 36, Math.max(at(x + 36, y - 43), at(x, y)) + 19, y - 43, x, at(x, y) + 4, y);
   }
   let best = -Infinity,

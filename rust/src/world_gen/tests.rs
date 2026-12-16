@@ -348,6 +348,11 @@ fn rectangular_world_grid_and_grading() {
         (1024, 2048, 8),
         (1024, 512, 2),
         (256, 256, 8),
+        (128, 96, 1),
+        (4, 4, 1),
+        (5120, 2048, 16),
+        (10000, 5000, 25),
+        (16384, 8192, 64),
     ] {
         let grid = Grid {
             width,
@@ -550,7 +555,10 @@ fn growing_district_adds_collector_streets_and_houses() {
 
     let h100 = p100["houses"].as_array().unwrap().len();
     let h600 = p600["houses"].as_array().unwrap().len();
-    assert!(h600 > h100, "expected more houses at pop 600 ({h600} vs {h100})");
+    assert!(
+        h600 > h100,
+        "expected more houses at pop 600 ({h600} vs {h100})"
+    );
     assert!(p600["roads"]
         .as_array()
         .unwrap()
@@ -609,6 +617,140 @@ fn cover_jitter_stays_dry_and_off_pavement() {
     let bake = g.plan(&g.r);
     for c in bake.cover.chunks_exact(4) {
         let i = GRID.index([c[0], c[1]]);
-        assert!(g.water[i] <= g.ground[i], "cover landed on wet cell at {:?}", &c[..2]);
+        assert!(
+            g.water[i] <= g.ground[i],
+            "cover landed on wet cell at {:?}",
+            &c[..2]
+        );
+    }
+}
+
+#[test]
+fn preview_paths_keep_final_planning_and_skip_later_stages() {
+    let g = world();
+    let preview = g.plan_until(&g.r, false);
+    let full = g.plan(&g.r);
+    assert_eq!(preview.graded, full.graded);
+    assert!(preview.trees.is_empty() && preview.layers.is_empty() && preview.cover.is_empty());
+    let a: serde_json::Value = serde_json::from_str(&preview.plan).unwrap();
+    let b: serde_json::Value = serde_json::from_str(&full.plan).unwrap();
+    for key in ["roads", "houses", "sites"] {
+        assert_eq!(a[key], b[key]);
+    }
+    let mut r = recipe();
+    r.forest = 0.;
+    assert!(g.habitats(&r).iter().all(|env| env.forest == 0.));
+}
+
+#[test]
+fn grid_validation_bounds_allocations_independently_of_land_area() {
+    let grid = Grid {
+        width: 4096,
+        depth: 4096,
+        spacing: 4,
+    };
+    assert!(grid.valid());
+    assert!(!Grid { spacing: 2, ..grid }.valid());
+    assert!(!Grid { spacing: 0, ..grid }.valid());
+    assert!(!Grid {
+        width: usize::MAX - 3,
+        ..grid
+    }
+    .valid());
+    assert!(!Grid {
+        width: 4095,
+        ..grid
+    }
+    .valid());
+}
+
+#[test]
+fn basin_moves_and_temperature_does_not_flip_the_highlands() {
+    let mut r = recipe();
+    r.basin_east = 256.;
+    r.basin_north = Some(-200.);
+    r.basin = Some(60.);
+    let mut g = Genesis::build(r.clone());
+    r.basin = Some(0.);
+    let plain = Genesis::build(r.clone());
+    let drop = |p| plain.bed[index(p)] - g.bed[index(p)];
+    assert!(drop([256., -200.]) > 12.);
+    assert_eq!(drop([0., 162.]), 0.);
+    g.finish();
+    g.ground.fill(155.);
+    g.water.fill(0.);
+    for t in [2., 3.] {
+        r.temperature = t;
+        assert_eq!(g.habitats(&r)[LEN / 2].biome, 0);
+    }
+}
+
+#[test]
+fn tree_spacing_is_metric_and_suggestions_have_an_independent_seed() {
+    let g = world();
+    let a = g.plan(&g.r);
+    let mut r = g.r.clone();
+    r.settlement_seed = 97;
+    let sites =
+        |b: &Bake| serde_json::from_str::<serde_json::Value>(&b.plan).unwrap()["sites"].clone();
+    assert_ne!(sites(&a), sites(&g.plan(&r)));
+    let mut bins = std::collections::HashMap::<(i32, i32), Vec<Point>>::new();
+    for t in a.trees.chunks_exact(6) {
+        let p = [t[0], t[1]];
+        let (x, y) = ((p[0] / 5.).floor() as i32, (p[1] / 5.).floor() as i32);
+        for i in x - 1..=x + 1 {
+            for j in y - 1..=y + 1 {
+                assert!(bins
+                    .get(&(i, j))
+                    .into_iter()
+                    .flatten()
+                    .all(|&q| distance(p, q) >= 5.));
+            }
+        }
+        bins.entry((x, y)).or_default().push(p);
+    }
+}
+
+#[test]
+fn road_classes_reach_the_bake_with_off_grid_curves_and_fixed_decks() {
+    let g = world();
+    for (class, width, speed) in [
+        ("highway", 9., 100),
+        ("major", 7., 70),
+        ("minor", 5., 30),
+        ("dirt", 3.5, 20),
+        ("track", 1.8, 8),
+    ] {
+        let mut r = g.r.clone();
+        r.connection = class.into();
+        let b = g.plan(&r);
+        let plan: serde_json::Value = serde_json::from_str(&b.plan).unwrap();
+        let roads = plan["roads"].as_array().unwrap();
+        let matching: Vec<_> = roads
+            .iter()
+            .filter(|road| road["spec"]["speed_kmh"] == speed)
+            .collect();
+        assert!(!matching.is_empty(), "{class}");
+        let mut free_angle = false;
+        for road in matching {
+            assert_eq!(road["width"], width);
+            let runs: Vec<Vec<Point>> = serde_json::from_value(road["runs"].clone()).unwrap();
+            for run in &runs {
+                for edge in run.windows(2) {
+                    let [a, b] = [edge[0], edge[1]];
+                    let dx = (a[0] - b[0]).abs();
+                    let dy = (a[1] - b[1]).abs();
+                    free_angle |= dx.min(dy) > 0.1 && (dx - dy).abs() > 0.1;
+                }
+            }
+            for (i, span) in road["bridges"].as_array().unwrap().iter().enumerate() {
+                assert_eq!(
+                    serde_json::to_value(runs[i].last().unwrap()).unwrap(),
+                    span["a"]
+                );
+                assert_eq!(serde_json::to_value(runs[i + 1][0]).unwrap(), span["b"]);
+            }
+        }
+        assert!(free_angle, "{class} stayed on the lattice");
     }
 }

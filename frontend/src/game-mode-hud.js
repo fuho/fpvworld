@@ -88,6 +88,7 @@ export function initGameModeHud(callbacks = {}) {
       <button type="button" class="gm-pill" id="gm-truck-btn" title="Drive FPV overland pickup truck & launch off tailgate (Tab)">
         Drive Truck <kbd>Tab</kbd>
       </button>
+      <button type="button" class="gm-pill" id="gm-recall" title="Bring truck to drone (Shift + Tab)">Bring truck to drone</button>
       <button type="button" class="gm-pill" id="gm-controller-btn" title="Interactive controller setup & visual diagram">
         Controller
       </button>
@@ -142,6 +143,7 @@ export function initGameModeHud(callbacks = {}) {
     venueLabel: root.querySelector('#gm-venue-label'),
     droneLabel: root.querySelector('#gm-drone-label'),
     coursesBtn: root.querySelector('#gm-courses-btn'),
+    recallBtn:root.querySelector('#gm-recall'),
     truckBtn: root.querySelector('#gm-truck-btn'),
     controllerBtn: root.querySelector('#gm-controller-btn'),
     osdBtn: root.querySelector('#gm-osd-btn'),
@@ -180,6 +182,7 @@ export function initGameModeHud(callbacks = {}) {
   wireBtn(_els.menuBtn, () => _callbacks?.openMenu?.());
   wireBtn(_els.statusPill, () => _callbacks?.openMenu?.());
   wireBtn(_els.coursesBtn, () => _callbacks?.openCourses?.());
+  wireBtn(_els.recallBtn,()=>_callbacks?.recallTruck?.());
   wireBtn(_els.truckBtn, () => _callbacks?.toggleTruck?.());
   wireBtn(_els.controllerBtn, () => _callbacks?.openController?.());
   wireBtn(_els.osdBtn, () => _callbacks?.toggleOsd?.());

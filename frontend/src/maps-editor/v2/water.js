@@ -44,7 +44,7 @@ function horizon(ground, { cols, rows, width, depth, spacing }) {
   geo.computeVertexNormals();
   return new T.Mesh(geo, new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
 }
-export function waters({ ground, lakes, plan, grid }, recipe, grain) {
+export function waters({ ground, lakes, water, plan, grid }, recipe, grain) {
   const { cols: N, rows, width, depth, spacing } = grid;
   const group = new T.Group(),
     xyz = [],
@@ -57,15 +57,78 @@ export function waters({ ground, lakes, plan, grid }, recipe, grain) {
   const island = recipe.frame === 'island';
   const backdrop = island ? null : horizon(ground, grid);
   if (backdrop) group.add(backdrop);
+  // The receiver forest is already decomposed into spline reaches in Rust.
+  // Splat those onto one shared surface. A junction has a single elevation
+  // (the physics surface) and a flow vector blended by distance and discharge.
+  // Union all variable-width spline strokes into one coverage atlas.
+  // This retains sub-cell bank detail without intersecting ribbon faces.
+  const scale = Math.min(2, 4096 / Math.max(width, depth), Math.sqrt(4194304 / (width * depth)));
+  const w = Math.ceil(width * scale),
+    h = Math.ceil(depth * scale);
+  const mask = new Uint8Array(w * h);
+  const current = new Map();
+  for (const river of plan.rivers) {
+    river.forEach(([x, y, , radius], k) => {
+      const a = river[Math.max(0, k - 2)],
+        b = river[Math.min(river.length - 1, k + 2)];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const cx = (x / width + 0.5) * w - 0.5,
+        cy = (0.5 - y / depth) * h - 0.5;
+      const r = radius * scale;
+      for (
+        let row = Math.max(0, Math.floor(cy - r - 1));
+        row <= Math.min(h - 1, cy + r + 1);
+        row++
+      ) {
+        for (
+          let col = Math.max(0, Math.floor(cx - r - 1));
+          col <= Math.min(w - 1, cx + r + 1);
+          col++
+        ) {
+          const coverage = T.MathUtils.clamp(r + 0.75 - Math.hypot(col - cx, row - cy), 0, 1);
+          const pixel = row * w + col;
+          mask[pixel] = Math.max(mask[pixel], coverage * 255);
+        }
+      }
+      const foam = T.MathUtils.smoothstep((a[2] - b[2]) / length, 0.035, 0.23);
+      const u = (x + width / 2) / spacing,
+        v = (depth / 2 - y) / spacing,
+        reach = radius / spacing + 1;
+      for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(rows - 1, v + reach); j++)
+        for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(N - 1, u + reach); i++) {
+          const d = Math.hypot(i - u, j - v) / reach;
+          if (d >= 1) continue;
+          const weight = (1 - d) ** 2 * radius;
+          const id = j * N + i,
+            f = current.get(id) ?? [0, 0, 0, 0];
+          f[0] += (weight * (b[0] - a[0])) / length;
+          f[1] -= (weight * (b[1] - a[1])) / length;
+          f[2] += weight * foam;
+          f[3] += weight;
+          current.set(id, f);
+        }
+    });
+  }
+  const coverage = new T.DataTexture(mask, w, h, T.RedFormat);
+  coverage.magFilter = coverage.minFilter = T.LinearFilter;
+  coverage.needsUpdate = true;
+  const lakeDepth = [];
   const lookup = new Uint32Array(ground.length);
-  function lakeVertex(i) {
+  function vertex(i) {
     if (!lookup[i]) {
       lookup[i] = 1 + xyz.length / 3;
+      lakeDepth.push(lakes[i] - ground[i]);
+      const f = current.get(i),
+        still = lakes[i] > ground[i];
+      const blend = f ? 1 / (f[3] + (still ? 4 : 0)) : 0;
       add(
         (i % N) * spacing - width / 2,
-        lakes[i],
+        water[i],
         Math.floor(i / N) * spacing - depth / 2,
-        lakes[i] - ground[i],
+        water[i] - ground[i],
+        f ? f[0] * blend : 0.7,
+        f ? f[1] * blend : 0.4,
+        f ? f[2] * blend : 0,
       );
     }
     return lookup[i] - 1;
@@ -74,65 +137,40 @@ export function waters({ ground, lakes, plan, grid }, recipe, grain) {
     for (let k = 0; k < N - 1; k++) {
       const i = j * N + k;
       if (
-        lakes[i] <= ground[i] &&
-        lakes[i + 1] <= ground[i + 1] &&
-        lakes[i + N] <= ground[i + N] &&
-        lakes[i + N + 1] <= ground[i + N + 1]
+        water[i] <= ground[i] &&
+        water[i + 1] <= ground[i + 1] &&
+        water[i + N] <= ground[i + N] &&
+        water[i + N + 1] <= ground[i + N + 1]
       )
         continue;
-      const a = lakeVertex(i),
-        b = lakeVertex(i + 1),
-        c = lakeVertex(i + N),
-        d = lakeVertex(i + N + 1);
+      const a = vertex(i),
+        b = vertex(i + 1),
+        c = vertex(i + N),
+        d = vertex(i + N + 1);
       idx.push(a, c, b, b, c, d);
     }
   if (island) {
-    const i = xyz.length / 3;
-    for (const z of [-3200, 3200]) for (const x of [-3200, 3200]) add(x, recipe.sea - 0.08, z, 9);
-    idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
-  }
-  for (const river of plan.rivers) {
-    let prev;
-    river.forEach(([x, y, h, r], k) => {
-      const a = river[Math.max(0, k - 2)],
-        b = river[Math.min(river.length - 1, k + 2)];
-      const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-        dx = (b[0] - a[0]) / d,
-        dy = (b[1] - a[1]) / d;
-      const foam = T.MathUtils.smoothstep((a[2] - b[2]) / d, 0.035, 0.23);
-      // Round open ends into the standing water and confluences.
-      if (!k || k === river.length - 1) {
-        const center = xyz.length / 3,
-          sign = k ? 1 : -1;
-        add(x, h + 0.013, -y, 0.84, dx, -dy, foam);
-        for (let j = 0; j <= 12; j++) {
-          const a = (j * Math.PI) / 12;
-          const u = sign * Math.sin(a) * r * 0.82,
-            v = Math.cos(a) * r;
-          const i = xyz.length / 3;
-          add(x + dx * u - dy * v, h + 0.013, -y - dy * u - dx * v, 0.08, dx, -dy, foam);
-          if (j) idx.push(center, i - 1, i);
-        }
-      }
-      const current = xyz.length / 3;
-      for (const side of [-1, 0, 1]) {
-        const i = xyz.length / 3;
-        add(
-          x - dy * r * side,
-          h + 0.018,
-          -y - dx * r * side,
-          side ? 0.04 : 0.8 + r * 0.09,
-          dx,
-          -dy,
-          foam,
-        );
-        if (k && side !== -1) idx.push(prev + side, prev + side + 1, i, prev + side, i, i - 1);
-      }
-      prev = current;
-    });
+    // Extend only outside the map, never through an inland depression.
+    const edge = Math.max(3200, Math.max(width, depth) / 2 + 1500);
+    for (const [x, z, u, v] of [
+      [-width / 2, -depth / 2, width / 2, -depth / 2],
+      [width / 2, -depth / 2, width / 2, depth / 2],
+      [width / 2, depth / 2, -width / 2, depth / 2],
+      [-width / 2, depth / 2, -width / 2, -depth / 2],
+    ]) {
+      const i = xyz.length / 3;
+      lakeDepth.push(9, 9, 9, 9);
+      add(x, recipe.sea, z, 9);
+      add(u, recipe.sea, v, 9);
+      add(Math.sign(x) * edge, recipe.sea, Math.sign(z) * edge, 9);
+      add(Math.sign(u) * edge, recipe.sea, Math.sign(v) * edge, 9);
+      idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    }
   }
   const geo = new T.BufferGeometry();
   geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
+  geo.addEventListener('dispose', () => coverage.dispose());
+  geo.setAttribute('stillDepth', new T.Float32BufferAttribute(lakeDepth, 1));
   geo.setAttribute('stream', new T.Float32BufferAttribute(flow, 4));
   geo.setIndex(idx);
   const time = { value: 0 };
@@ -140,21 +178,29 @@ export function waters({ ground, lakes, plan, grid }, recipe, grain) {
     new T.Mesh(
       geo,
       new T.ShaderMaterial({
-        uniforms: { grain: { value: grain }, time, ...T.UniformsLib.fog },
+        uniforms: {
+          coverage: { value: coverage },
+          dimensions: { value: new T.Vector2(width, depth) },
+          grain: { value: grain },
+          time,
+          ...T.UniformsLib.fog,
+        },
         fog: true,
         side: T.DoubleSide,
         vertexShader: `
   #include <fog_pars_vertex>
-  attribute vec4 stream; varying vec4 v; varying vec3 p;
-  void main(){p=position;v=stream; vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+  attribute float stillDepth;varying float lake;attribute vec4 stream; varying vec4 v; varying vec3 p;
+  void main(){lake=stillDepth;p=position;v=stream; vec4 mvPosition=modelViewMatrix*vec4(position,1.);
   gl_Position=projectionMatrix*mvPosition;
   #include <fog_vertex>
   }`,
         fragmentShader: `
   #include <fog_pars_fragment>
-  varying vec4 v; varying vec3 p; uniform sampler2D grain;uniform float time;
+  varying float lake;uniform sampler2D coverage;uniform vec2 dimensions;varying vec4 v; varying vec3 p; uniform sampler2D grain;uniform float time;
   void main(){
-   vec2 along=normalize(v.yz),across=vec2(-along.y,along.x);
+   float channel=texture2D(coverage,p.xz/dimensions+.5).r;
+   if(lake<-.04 && channel<.3 && length(v.yz)>.02) discard;
+   vec2 along=v.yz/max(.001,length(v.yz)),across=vec2(-along.y,along.x);
    vec2 uv=p.xz-along*(.55+v.w)*time;
    vec2 wave=vec2(texture2D(grain,uv/46.).r,texture2D(grain,(p.xz+across*time*.28)/105.).r)-.5;
    vec2 tilt=along*wave.x*.24+across*wave.y*.13;
@@ -174,5 +220,5 @@ export function waters({ ground, lakes, plan, grid }, recipe, grain) {
       }),
     ),
   );
-  return { lake: group, time, horizon: backdrop };
+  return { lake: group, waterMesh: group.children.at(-1), time, horizon: backdrop };
 }

@@ -1,7 +1,9 @@
+import { fitGrid, describeGrid } from './sizing.js';
 import { distantIndices, dirtyTiles } from './detail.js';
 import { districts } from './districts.js';
 import { it, expect } from 'vitest';
 import {
+  atlasSize,
   attachGrid,
   defaults,
   readRecipe,
@@ -287,4 +289,36 @@ it('guards watershed cycles, builds catchment mask, and discounts roadless capac
   ];
   const steepCap = estimateCapacity(steep, { x: 0, y: 0, radius: 100, units: 2 });
   expect(flatCap).toBeGreaterThan(steepCap);
+});
+
+it('fits actual work instead of limiting the land area', () => {
+  for (const [width, depth, spacing] of [
+    [1024, 1024, 4],
+    [257, 257, 1],
+    [4096, 4096, 8],
+    [5000, 5000, 10],
+    [8192, 8192, 16],
+    [10000, 5000, 10],
+  ]) {
+    const g = fitGrid(width, depth);
+    expect(g).toMatchObject({ width, depth, spacing, valid: true });
+    const saved = { ...defaults, width, depth, spacing };
+    expect(readRecipe(JSON.stringify(saved))).toEqual(saved);
+  }
+  expect(fitGrid(4096, 4096, '4')).toMatchObject({ spacing: 4, valid: true });
+  expect(fitGrid(4096, 4096, '2')).toMatchObject({ spacing: 8, adjusted: true });
+  expect(fitGrid(2560, 2048, '4')).toMatchObject({ spacing: 4, valid: true });
+  expect(fitGrid(4097, 2111, '8')).toMatchObject({ width: 4104, depth: 2112, spacing: 8 });
+  expect(describeGrid(fitGrid(4097, 2111, '8'), 4097, 2111)).toContain('Rounded up');
+  expect(fitGrid(1000000000, 1000000000).error).toBeTruthy();
+  expect(fitGrid(0, 512).error).toBeTruthy();
+  expect(() => readRecipe(JSON.stringify({ ...defaults, width: 4097 }))).toThrow('terrain grid');
+});
+it('keeps large paint atlases within texture bounds independently of terrain spacing', () => {
+  const size = atlasSize({ width: 10000, depth: 5000 }, 2);
+  expect(size).toMatchObject({ width: 4096, depth: 2048 });
+  expect(atlasSize(defaults, 2)).toMatchObject({ width: 2048, depth: 2048 });
+  expect(
+    gridSpec({ ...defaults, width: 8192, depth: 8192, spacing: 16, brushResolution: 2 }).mib,
+  ).toBeLessThan(500);
 });
