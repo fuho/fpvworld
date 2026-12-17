@@ -61,6 +61,19 @@
           <div id="stats"></div>
           <div id="budget" hidden></div>
           <div id="origins" hidden></div>
+          <div id="sitePanel" hidden>
+            <div class="row">
+              <small id="siteLabel"></small>
+              <button
+                id="findRiver"
+                title="Move the selection to a nearby wet channel in the current map."
+              >
+                Find river
+              </button>
+            </div>
+            <div id="site"></div>
+            <div id="mesh"></div>
+          </div>
           <div id="controls"></div>
         </div>
         <footer>
@@ -123,6 +136,7 @@
             <span>Preparing the planet</span
             ><button id="cancel" title="Cancel"><i data-lucide="x"></i></button>
           </div>
+          <div id="legend" hidden></div>
           <div id="bottom">
             <div id="location"></div>
             <div id="help"></div>

@@ -1,3 +1,4 @@
+import { site, riverSite } from "./site";
 import { origins } from "./origins";
 import {
   createIcons,
@@ -254,7 +255,47 @@ function place(p: Place, heading?: number) {
   for (const [k, v] of Object.entries(world.extract))
     if ($(k)) input(k).value = String(v);
   invalidate(step + 1);
+  clearTimeout(siteTimer);
+  siteTimer = window.setTimeout(refreshSite, 90);
 }
+let siteTimer = 0;
+function refreshSite() {
+  clearTimeout(siteTimer);
+  if (step < 2) return;
+  const ready = $("viewport").dataset.ready === String(step);
+  const map = view.terrain;
+  $("sitePanel").hidden = false;
+  $("findRiver").hidden = step === 6;
+  $<HTMLButtonElement>("findRiver").disabled = !ready;
+  text("siteLabel", step === 6 ? "View centre · final" : "Focus · present");
+  $("site").innerHTML = ready ? site(view) : "Waiting for map";
+  text(
+    "mesh",
+    !ready
+      ? ""
+      : step === 2
+        ? "Air · 163,842 cells   /   Flow · 655,362"
+        : map.w +
+          " × " +
+          map.h +
+          " display samples" +
+          (map.reduced ? " · reduced solve" : ""),
+  );
+}
+$("findRiver").onclick = () => {
+  const p = riverSite(view);
+  if (!p) {
+    notice("No wet channel found here. Try a wider map.");
+    return;
+  }
+  place(p);
+  if (step === 2) {
+    view.home();
+    $("views").querySelectorAll("button")[1].click();
+  }
+  text("location", format(p));
+  refreshSite();
+};
 view.onSelect = place;
 view.onSlice = (v) => {
   if ($("slice")) {
@@ -269,7 +310,9 @@ function invalidate(from: number) {
 
   document
     .querySelectorAll("nav button")
-    .forEach((el, i) => el.classList.toggle("visited", i + 1 < dirty));
+    .forEach((el, i) =>
+      el.classList.toggle("visited", i + 1 < dirty && i + 1 !== step),
+    );
 }
 function progress(s: string) {
   $("progress").hidden = !s;
@@ -491,6 +534,7 @@ function connect(coarse: boolean) {
       );
       time();
       stats();
+      refreshSite();
     }
   };
   return w;
@@ -520,6 +564,7 @@ function run(coarse = false, exporting = false) {
       exporting ? "Preparing export" : "Computing " + steps[step].toLowerCase(),
     );
     delete $("viewport").dataset.ready;
+    refreshSite();
   }
   const w = coarse ? (previewWorker ??= connect(true)) : worker;
   if (step > 2 && !exporting)
@@ -876,6 +921,7 @@ function focusFields() {
 }
 function render() {
   $("origins").hidden = step !== 1;
+  $("sitePanel").hidden = step === 1;
   text(
     "guide",
     [
@@ -1023,8 +1069,6 @@ function render() {
     b.id = "bake";
     b.className = "primary";
     b.style.cssText = "width:100%;margin-top:16px;height:38px";
-    b.textContent =
-      "Bake full resolution · " + world.extract.output_resolution_m + " m/px";
     b.onclick = () => {
       if (zoomArea) leaveZoom(false);
       baked = true;
@@ -1209,8 +1253,85 @@ function layers() {
             "Insolation",
             "Slope",
             "Flood & hazards",
+            "Biomass",
+            "Soil moisture",
+            "Surface material",
+            "Sediment depth",
           ];
   const ids = step === 2 ? [0, 1, 4, 5, 6, 7] : names.map((_, i) => i);
+  if (step >= 3 && step < 6) {
+    for (let i = ids.length - 1; i >= 0; i--) {
+      if (![0, 1, 2, 7, 11, 12].includes(ids[i])) {
+        ids.splice(i, 1);
+        names.splice(i, 1);
+      }
+    }
+  }
+  const legend = () => {
+    $("legend").hidden = layer === 0;
+    const keys =
+      step === 1
+        ? [
+            "",
+            "Blue depths · Green lowlands · White peaks",
+            "Plate colors · Orange subduction",
+            "Thin 5 km → Thick 58 km",
+          ]
+        : step === 2
+          ? [
+              "",
+              "Blue depths · Green lowlands · White peaks",
+              "",
+              "",
+              "Dry → 1,000 → 3,700 mm/yr",
+              "Cold −24 → Warm 38 °C",
+              "Ice · cyan at 1,200 m",
+              "Cyan flow · Blue lakes · Amber salt basins",
+            ]
+          : [
+              "",
+              "Lowest → Highest in view",
+              "Cyan · water and strong flow",
+              "Low → High fertility",
+              "0 → 33 cm humus",
+              "Surface → 10 m deep",
+              "Shade → Full sun",
+              "Level → 48° or steeper",
+              "Blue flood · Mint spring · Red unstable",
+              "Bare → Dense cover",
+              "Dry → Saturated",
+              "Gray resistant · Rust erodible",
+              "Bare → 3 m sediment",
+            ];
+    const ramps =
+      step === 1
+        ? ["", "", "", "#192e45,#ffa151"]
+        : step === 2
+          ? ["", "", "", "", "#bf7d36,#29b599,#173bbf", "#0a2663,#fc6629"]
+          : [
+              "",
+              "#1f455e,#f0c469",
+              "",
+              "#70381c,#82e864",
+              "#bd8552,#291008",
+              "#21b8eb,#a35c26",
+              "#2b2466,#ffca36",
+              "#38995c,#eb3d1f",
+              "",
+              "#9e7146,#36d496",
+              "#aa693b,#38bcff",
+              "#7b8998,#ef7950",
+              "#604a3d,#f9dc89",
+            ];
+    text("legend", keys[layer] ?? "");
+    if (ramps[layer])
+      $("legend").style.setProperty(
+        "--ramp",
+        "linear-gradient(90deg," + ramps[layer] + ")",
+      );
+    $("legend").classList.toggle("ramp", !!ramps[layer]);
+  };
+  legend();
   const pop = $("popover");
   pop.innerHTML =
     '<small>Map layer</small><select id="layer" aria-label="Map layer">' +
@@ -1221,9 +1342,13 @@ function layers() {
   input("layer").value = String(layer);
   input("layer").onchange = () => {
     layer = +input("layer").value;
+    legend();
     (step < 3 ? full : view.terrain).u.layer.value = layer;
     if (step === 2) {
       mode = layer === 7 ? 1 : 0;
+      full.clouds = full.wind = layer === 0;
+      input("wind").checked = full.wind;
+      input("clouds").checked = full.clouds;
       views();
       icons();
     }

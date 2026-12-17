@@ -1091,3 +1091,47 @@ footer button {
 .group {
   scroll-margin-top: 54px;
 }
+#sitePanel {
+  margin: -10px 0 7px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+#sitePanel .row {
+  justify-content: space-between;
+}
+#findRiver {
+  border: 1px solid #335553;
+  color: var(--mint);
+  height: 28px;
+  font-size: 12px;
+}
+#site {
+  font-size: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+#mesh {
+  font-size: 11px;
+  color: #a6bacf;
+  margin-top: 5px;
+}
+#legend {
+  position: absolute;
+  bottom: 48px;
+  left: 20px;
+  background: #101923ed;
+  border: 1px solid #364553;
+  padding: 9px 12px;
+  border-radius: 6px;
+  max-width: calc(100% - 40px);
+  pointer-events: none;
+  font-size: 12px;
+}
+#legend.ramp:before {
+  content: "";
+  display: block;
+  height: 4px;
+  background: var(--ramp);
+  margin-bottom: 6px;
+  border-radius: 4px;
+}

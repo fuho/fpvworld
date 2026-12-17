@@ -14,6 +14,7 @@
     "test:playback": "node tests/playback.mjs",
     "test:stress": "node tests/stress.mjs",
     "test:revision": "node tests/revision.mjs",
+    "test:creation": "node tests/creation.mjs",
     "test:visual": "node tests/visual.mjs"
   },
   "dependencies": {

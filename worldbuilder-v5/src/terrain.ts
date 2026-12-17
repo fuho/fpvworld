@@ -3,7 +3,7 @@ import { noise, uniforms, release } from "./shared";
 
 const common = `
 uniform sampler2D topo,soil,materialMap,deltaA,deltaB;
-uniform float timeMix,cut,clock,bottom,rangeM;
+uniform float timeMix,cut,clock,bottom,rangeM,relief;
 uniform vec4 scale;
 uniform vec2 pixel;
 uniform int pass,edge,layer;
@@ -43,7 +43,8 @@ const fs =
 uniform vec3 tint;
 void main(){
  vec4 z=elevation(st),s=texture2D(soil,st),m=texture2D(materialMap,st);
- float code=texture2D(materialMap,(floor(st/pixel)+.5)*pixel).w;
+ float packedCell=floor(texture2D(materialMap,(floor(st/pixel)+.5)*pixel).w+.5);
+ float code=mod(packedCell,1000.);
  float moisture=s.x, fertility=s.y, insolation=s.z, cover=max(0.,s.w+delta(st).w);
  float q=m.x,waterTable=m.y;
  float flow=clamp(log(1.+q)*.22,0.,1.);
@@ -90,7 +91,7 @@ void main(){
         if(z.y<.19)col+=.09;
         alpha=clamp(.27+z.y*.44+stream*.35,.27,.98);
     }else{
-        float bio=clamp(cover*.69+moisture*.22+fertility*.16+.17*grain,0.,1.);
+        float bio=clamp(cover*(.8+moisture*.32+fertility*.18+.24*grain),0.,1.);
         if(layer==0){
             col=mix(vec3(.74,.59,.395),vec3(.4,.51,.23),smoothstep(.04,.4,bio));
             col=mix(col,vec3(.145,.345,.19),smoothstep(.36,.8,bio));
@@ -112,7 +113,11 @@ void main(){
         if(layer==4)col=mix(vec3(.74,.52,.32),vec3(.16,.063,.03),clamp(z.z*3.,0.,1.));
         if(layer==5)col=mix(vec3(.13,.72,.92),vec3(.64,.36,.15),smoothstep(0.,10.,waterTable));
         if(layer==6)col=mix(vec3(.17,.14,.4),vec3(1.,.79,.21),insolation);
-        if(layer==7)col=mix(vec3(.22,.6,.36),vec3(.92,.24,.12),clamp(slope*3.,0.,1.));
+        if(layer==7)col=mix(vec3(.22,.6,.36),vec3(.92,.24,.12),clamp(degrees(atan(length(grad)/relief))/48.,0.,1.));
+        if(layer==9)col=mix(vec3(.62,.44,.27),vec3(.21,.83,.59),cover);
+        if(layer==10)col=mix(vec3(.67,.41,.23),vec3(.22,.74,1.),moisture);
+        if(layer==11)col=mix(vec3(.48,.54,.60),vec3(.94,.47,.31),floor(packedCell/1000.)/130.);
+        if(layer==12)col=mix(vec3(.38,.29,.24),vec3(.98,.86,.54),clamp(z.w/3.,0.,1.));
         if(layer==8){col=vec3(.25,.28,.26);float flags=floor(code/10.);if(flags>.5)col=mod(flags,2.)>=1.?vec3(.1,.56,.95):flags>=4.?vec3(1.,.33,.16):vec3(.3,1.,.78);}
         if(!water && ghost && abs(z.x)<fwidth(z.x))col=vec3(.8,1.,.97);
         col*=light*tint;
@@ -143,6 +148,7 @@ export class Terrain {
     scale: new T.Vector4(),
     bottom: -0.4,
     rangeM: 1,
+    relief: 1,
     tint: new T.Vector3(1, 1, 1),
     pixel: new T.Vector2(),
     timeMix: 0,
@@ -188,6 +194,8 @@ export class Terrain {
     const a = new Float32Array(w * h * 4),
       b = new Float32Array(w * h * 4),
       c = new Float32Array(w * h * 4);
+    // Erodibility coefficients in planet_solvers::rock, scaled by 100.
+    const erodibility = [24, 38, 80, 68, 130, 26];
     for (let i = 0, k = 0; i < v.length; i += 16, k += 4) {
       a[k] = v[i + 15];
       a[k + 1] = v[i + 3];
@@ -200,7 +208,7 @@ export class Terrain {
       c[k] = v[i + 4];
       c[k + 1] = v[i + 5];
       c[k + 2] = v[i + 12];
-      c[k + 3] = v[i + 13] + 10 * v[i + 11];
+      c[k + 3] = v[i + 13] + 10 * v[i + 11] + 1000 * erodibility[v[i + 10]];
       min = Math.min(min, a[k]);
       max = Math.max(max, a[k]);
     }
@@ -270,6 +278,7 @@ export class Terrain {
       this.relief;
     u.bottom.value =
       -0.5 * (this.range[1] - this.range[0]) * u.scale.value.w - 0.25;
+    u.relief.value = this.relief;
     u.clock.value = clock;
     u.cut.value = cut ? slice : 1;
     this.group.children.forEach(

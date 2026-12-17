@@ -60,3 +60,11 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 26. Fixed adjacent latitude/longitude edits overwriting each other by reading the current selection on each edit.
 27. Validate rounded output dimensions, per-side limits and spacing before changing the recipe. Show grid size and the 35-byte-per-pixel raster cost. Bake describes solver spacing separately from export resampling.
 28. Kept the single and threaded code paths. The small native fixture matched Chromium, WebKit and Firefox with each engine in both modes. The production build and type check passed.
+
+## 06 · Exploring a location
+
+29. Focus readouts report present conditions on the nearest solver or display sample, with separate climate and drainage grids. The last step samples the displayed footprint centre. Labels distinguish these from transient timeline states.
+30. Find river searches the current grid for a channel. It works from weather to mesoscale and never moves the selection without a click. A first walkthrough reached a coastal cell that resolved below sea level. The search now prefers inland channels. Repeating the test reached flowing water at 112 m. Refinement can shift a river, so repeat the search on each map as needed.
+31. Added biomass, moisture, material erodibility and sediment maps. Only the local step offers layers requiring the ecology solver. Added persistent color keys. The terrain slope layer now removes display exaggeration.
+32. Bare terrain no longer turns green from soil fertility alone. Preserved climatic potential on the coarser maps. Removed visited styling from the active step to keep its number visible.
+33. Added npm run test:creation. It covers both adjacent coordinates, river search, display progression, material and biomass layers, and a rejected zero-pixel extract. It passed, as did the revision checks including 10 Gyr history and mobile header.
