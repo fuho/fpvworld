@@ -48,7 +48,7 @@ export function origins(
   if ("override.mean_temp_c" in overrides)
     warnings.push("Mean temperature is fixed by an override.");
   if ("override.flux" in overrides)
-    warnings.push("Annual flux is fixed by an override.");
+    warnings.push("Present flux is fixed by an override.");
   const radius = 30,
     x = 40 + radius * e;
   const desc =
@@ -66,7 +66,7 @@ export function origins(
       <circle cx="${x}" cy="37" r="5" fill="#ffd38a"/>
       <circle cx="10" cy="37" r="3.7" fill="#6fe5cb"/>
     </svg>
-    <div><small>Annual flux</small><strong>${fmt(c.flux)} W/m²</strong><span>${fmt(c.year_days)} d orbit · ${fmt(c.mean_temp_c)} °C</span></div>
+    <div><small>Present flux</small><strong>${fmt(c.flux)} W/m²</strong><span>${fmt(c.year_days)} d orbit · ${fmt(c.mean_temp_c)} °C</span></div>
   </div>
   <div class="dataRows">
     <span>Min / max W/m²</span><b>${fmt(c.apo_flux)} / ${fmt(c.peri_flux)}</b>

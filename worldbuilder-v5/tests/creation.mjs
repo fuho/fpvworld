@@ -30,6 +30,10 @@ try {
   await ready(1);
   await screenshot("origins");
   assert.match(await p.innerText("#origins"), /1,361/);
+  await p.locator("#time").fill("0");
+  assert.match(await p.innerText("#pastEnergy"), /1,253/);
+  await p.locator("#time").fill("1");
+  assert.equal(await p.isVisible("#pastEnergy"), false);
   const spacing = await p.locator(".resolution").allTextContents();
   assert.equal(spacing.length, 6);
   const cells = spacing.map(

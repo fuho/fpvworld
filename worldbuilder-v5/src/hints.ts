@@ -56,6 +56,8 @@ const fields: Record<string, string> = {
   "planet.core_iron_fraction": "Fraction of planetary mass in the iron core.",
   "planet.mantle_heat_mult":
     "Internal heating relative to Earth. Affects plate motion and core cooling.",
+  "star.early_fraction":
+    "Starlight at formation relative to today. The history interpolates linearly. Use 100% for a constant star. A flux override fixes every era.",
   "star.mass_solar":
     "Star mass relative to the Sun. Changes luminosity, temperature and year length.",
   "orbit.rotation_period_hr":

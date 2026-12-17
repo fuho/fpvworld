@@ -109,6 +109,8 @@ void main(){
 }`;
 
 type Budget = {
+  mean_temp_c: number;
+  flux: number;
   coverage: number;
   level_m: number;
   land_ice_m3: number;
@@ -167,6 +169,8 @@ export class Globe {
         Math.max(1e-8, this.frames[j].year - this.frames[i].year);
     const mix = (k: keyof Budget) => a[k] + (b[k] - a[k]) * f;
     return {
+      mean: climate ? 0 : mix("mean_temp_c"),
+      flux: climate ? 0 : mix("flux"),
       coverage: mix("coverage"),
       level: mix("level_m") - (this.budgets[0]?.level_m ?? 0),
       ice: mix("land_ice_m3"),

@@ -118,6 +118,7 @@ pub struct Planet {
     pub lowstand: f64,
     pub reservoir: Option<f64>,
     pub water: crate::water::Budget,
+    pub epoch: [f64; 2],
     pub cycle: Vec<crate::water::Budget>,
     pub present_ice: Vec<f32>,
     pub snow: Vec<f32>,
@@ -162,6 +163,7 @@ impl Planet {
             lowstand: 0.,
             reservoir: None,
             water: Default::default(),
+            epoch: [0.; 2],
             cycle: vec![],
             present_ice: vec![0.; n],
             snow: vec![0.; n],
@@ -471,7 +473,8 @@ fn tectonics(w: &World, t: &mut Planet) {
                     z * 1.28
                 };
             }
-            t.equilibrate();
+            t.epoch = t.phys.epoch(w, duration - myr);
+            t.equilibrate(t.epoch[1]);
             if let Some(send) = t.observer {
                 let mut data = Vec::with_capacity(n * 6);
                 for i in 0..n {

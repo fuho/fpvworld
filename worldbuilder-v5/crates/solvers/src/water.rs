@@ -53,7 +53,7 @@ fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f64) {
 impl Planet {
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
-    pub(crate) fn equilibrate(&mut self) {
+    pub(crate) fn equilibrate(&mut self, mean_temp_c: f64) {
         let r2 = (self.phys.radius_km * 1000.).powi(2);
         let a = &self.mesh.area;
         let area: f64 = a.iter().map(|&v| v as f64).sum();
@@ -64,7 +64,7 @@ impl Planet {
         let (mut ice, mut snow) = (0., 0.);
         for (i, p) in self.mesh.p.iter().enumerate() {
             let land = self.z[i] as f64 - open;
-            let temp = self.phys.mean_temp_c + (0.30 - p.2 * p.2) * self.phys.thermal_gradient
+            let temp = mean_temp_c + (0.30 - p.2 * p.2) * self.phys.thermal_gradient
                 - land.max(0.) * 0.0065 * self.phys.gravity_g;
             let cold = (-temp).max(0.);
             let extent = (land / 60.).clamp(0., 1.);
@@ -145,6 +145,29 @@ mod tests {
     use super::*;
     use planet_core::World;
     #[test]
+    fn faint_star_changes_ice_at_fixed_water_mass() {
+        let mut w = World::parse(r#"{"schema_version":2,"master_seed":"faint"}"#).unwrap();
+        let mut p = Planet::new(&w, true);
+        let z: Vec<_> = p.mesh.p.iter().map(|v| (v.0 * 1800.) as f32).collect();
+        let [flux, temp] = p.phys.epoch(&w, 4540.);
+        assert!((flux / p.phys.flux - 0.7).abs() < 1e-10);
+        assert_eq!(p.phys.epoch(&w, 10000.), [flux, temp]);
+        p.z.clone_from(&z);
+        p.equilibrate(temp);
+        let early = p.water;
+        p.z = z;
+        p.equilibrate(p.phys.mean_temp_c);
+        assert_eq!(early.total_m3, p.water.total_m3);
+        assert!(early.land_ice_m3 > p.water.land_ice_m3);
+        assert!(early.level_m < p.water.level_m);
+        w.overrides.insert("star.early_fraction".into(), 1.);
+        assert_eq!(p.phys.epoch(&w, 4540.), p.phys.epoch(&w, 0.));
+        w.overrides.insert("star.early_fraction".into(), 0.3);
+        w.overrides.insert("override.flux".into(), 500.);
+        let c = planet_core::Physics::new(&w);
+        assert_eq!(c.epoch(&w, 4540.), [500., c.mean_temp_c]);
+    }
+    #[test]
     fn changing_basins_freeze_and_thaw() {
         let w = World::parse(r#"{"schema_version":2,"master_seed":"water"}"#).unwrap();
         let mut p = Planet::new(&w, true);
@@ -153,7 +176,7 @@ mod tests {
         for (k, c) in [70., -10., 70.].into_iter().enumerate() {
             p.phys.mean_temp_c = c;
             p.z.clone_from(&z);
-            p.equilibrate();
+            p.equilibrate(p.phys.mean_temp_c);
             let b = p.water;
             if k == 0 {
                 total = b.total_m3;
@@ -176,7 +199,7 @@ mod tests {
             }
         }
         p.z = z.iter().map(|&h| h * 1.5).collect();
-        p.equilibrate();
+        p.equilibrate(p.phys.mean_temp_c);
         assert!(p.water.coverage < 0.5 && p.water.level_m < 0.);
         p.ice.fill(500.);
         p.glacial_budget();

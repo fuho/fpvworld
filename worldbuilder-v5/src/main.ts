@@ -414,6 +414,18 @@ function displayBudget() {
   const box = $("budget");
   const b = step <= 2 ? full.budget(step, t) : undefined;
   box.hidden = !b;
+  const early = step === 1 && t < 1 && b;
+  $("pastEnergy").hidden = !early;
+  if (early) {
+    full.u.meanTemp.value = early.mean;
+    text(
+      "pastEnergy",
+      Math.round(early.flux).toLocaleString("en-US") +
+        " W/m² · " +
+        round(early.mean, 1) +
+        " °C",
+    );
+  } else if (info) full.u.meanTemp.value = info.constants.mean_temp_c;
   if (!b) return;
   const html =
     "<span>Ocean <b>" +

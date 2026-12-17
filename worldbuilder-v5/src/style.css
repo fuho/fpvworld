@@ -1115,6 +1115,17 @@ footer button {
   color: #a6bacf;
   margin-top: 5px;
 }
+#pastEnergy {
+  position: absolute;
+  top: 68px;
+  right: 20px;
+  pointer-events: none;
+  color: #ffdca1;
+  background: #101923db;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: 12px var(--mono);
+}
 #legend {
   position: absolute;
   bottom: 48px;

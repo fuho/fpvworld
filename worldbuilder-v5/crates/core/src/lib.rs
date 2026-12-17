@@ -19,6 +19,17 @@ pub struct ParamDef {
 macro_rules! params{($(($s:expr,$t:expr,$k:expr,$l:expr,$d:expr,$a:expr,$b:expr,$i:expr,$u:expr)),*)=>{pub const PARAMS:&[ParamDef]=&[$(ParamDef{stage:$s,tier:$t,key:$k,label:$l,default:$d,min:$a,max:$b,step:$i,unit:$u}),*];}}
 params!(
     (
+        0,
+        0,
+        "star.early_fraction",
+        "Early luminosity",
+        0.7,
+        0.1,
+        1.5,
+        0.01,
+        "%"
+    ),
+    (
         5,
         0,
         "detail.colonization",
@@ -893,6 +904,23 @@ pub struct Physics {
     pub spacing: [f64; 4],
 }
 impl Physics {
+    /// Linear scenario anchored at today's flux. Beyond the formation date
+    /// retain the earliest forcing instead of extrapolating negative energy.
+    pub fn epoch(&self, w: &World, lookback_myr: f64) -> [f64; 2] {
+        let age = w.get("planet.age_gyr") * 1000.;
+        let fraction = if age > 0. && !w.overrides.contains_key("override.flux") {
+            (lookback_myr / age).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let ratio = 1. + fraction * (w.get("star.early_fraction") - 1.);
+        let warming = if w.overrides.contains_key("override.mean_temp_c") {
+            0.
+        } else {
+            (self.equilibrium_c + 273.15) * (pow(ratio, 0.25) - 1.)
+        };
+        [self.flux * ratio, self.mean_temp_c + warming]
+    }
     pub fn new(w: &World) -> Self {
         let g = |k| w.get(k);
         let dec = |k: &str, v: f64| w.overrides.get(k).copied().unwrap_or(v);

@@ -155,7 +155,10 @@ fn observe(stage: u8, step: usize, t: &TileData) {
     })
 }
 pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
-    let budget = serde_json::to_string(&t.water).unwrap();
+    let mut meta = serde_json::to_value(t.water).unwrap();
+    meta["flux"] = t.epoch[0].into();
+    meta["mean_temp_c"] = t.epoch[1].into();
+    let budget = meta.to_string();
     if year == 0. {
         let points: Vec<_> = t
             .mesh

@@ -119,14 +119,19 @@ impl Engine {
                 }
             }
             geology.solvers = self.world.solvers.clone();
+            let updated = Physics::new(&w);
+            // Equal present temperatures alone do not guarantee equal ice
+            // histories. Compare the early forcing as well.
             if self.completed >= 2
+                && updated.epoch(&w, 1_000_000.) == self.planet.phys.epoch(&self.world, 1_000_000.)
                 && self.world.get("orbit.axial_tilt_deg") == w.get("orbit.axial_tilt_deg")
-                && self.planet.phys.mean_temp_c == Physics::new(&w).mean_temp_c
+                && self.planet.phys.mean_temp_c == updated.mean_temp_c
+                && self.planet.phys.flux == updated.flux
                 && self.planet.preview == preview
                 && geology.key(1, preview, None) == self.world.key(1, preview, None)
             {
                 let t = &mut self.planet;
-                t.phys = Physics::new(&w);
+                t.phys = updated;
                 if !preview && self.completed == 4 {
                     t.mesh = ico::Globe::new(7);
                 }
