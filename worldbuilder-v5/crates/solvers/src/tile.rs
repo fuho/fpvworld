@@ -123,7 +123,10 @@ impl TileData {
     }
 }
 pub fn cubic(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
-    b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
+    // Bound overshoot at cliffs and narrow channels. Cubic ringing
+    // otherwise feeds artificial peaks back into the child lattice.
+    (b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a))))
+        .clamp(b.min(c), b.max(c))
 }
 pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> Sample {
     let (i, j) = (libm::floor(x) as i32, libm::floor(y) as i32);
@@ -151,6 +154,51 @@ pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> 
     result
 }
 
+// Thin the discharge mask in a private parent window. A broad reach
+// crossing a child tile must become one polyline before width is restored.
+// Two Zhang-Suen iterations use at most four extra parent cells on each
+// side. Each half-step deletes simultaneously and preserves junctions.
+fn centerlines(parent: &mut [Sample], n: usize, threshold: f32) {
+    let mut remove = Vec::new();
+    for pass in 0..4 {
+        for y in 1..n - 1 {
+            for i in y * n + 1..(y + 1) * n - 1 {
+                if parent[i].v[FLOW] < threshold {
+                    continue;
+                }
+                let around = [
+                    i - n,
+                    i - n + 1,
+                    i + 1,
+                    i + n + 1,
+                    i + n,
+                    i + n - 1,
+                    i - 1,
+                    i - n - 1,
+                ];
+                let p = around.map(|j| parent[j].v[FLOW] >= threshold);
+                if !(2..=6).contains(&p.iter().filter(|&&b| b).count()) {
+                    continue;
+                }
+                if (0..8).filter(|&j| !p[j] && p[(j + 1) % 8]).count() != 1 {
+                    continue;
+                }
+                let keep = if pass % 2 == 0 {
+                    p[2] && p[4] && (p[0] || p[6])
+                } else {
+                    p[0] && p[6] && (p[2] || p[4])
+                };
+                if !keep {
+                    remove.push(i);
+                }
+            }
+        }
+        for i in remove.drain(..) {
+            parent[i].v[FLOW] = 0.;
+        }
+    }
+}
+
 // Distance to a discharge segment. Include all eight directions once, with
 // a radial kernel for lone headwaters and segments ending at an ocean.
 fn channel_at(parent: &[Sample], stride: i32, u: f64, v: f64, min_q: f32, scale: f64) -> f32 {
@@ -175,6 +223,16 @@ fn channel_at(parent: &[Sample], stride: i32, u: f64, v: f64, min_q: f32, scale:
             for (sx, sy) in [(1, 0), (0, 1), (1, 1), (-1, 1)] {
                 let b = parent[(i + sx + sy * stride) as usize].v[FLOW];
                 if b < min_q {
+                    continue;
+                }
+                // A right-angle turn already has two connected reaches.
+                // Adding the diagonal as a third creates triangular islands
+                // which are then magnified at the next level of detail.
+                if sx != 0
+                    && sy != 0
+                    && (parent[(i + sx) as usize].v[FLOW] >= min_q
+                        || parent[(i + sy * stride) as usize].v[FLOW] >= min_q)
+                {
                     continue;
                 }
                 let f =
@@ -278,7 +336,7 @@ impl Cache {
         if stage > 2 {
             let level = p.phys.levels[stage as usize - 3];
             scale = (1 << (id.level - level)) as f64 * n as f64 / parent_n as f64;
-            let pad = (a as f64 / scale) as i32 + 4;
+            let pad = (a as f64 / scale) as i32 + if stage >= 4 { 8 } else { 4 };
             span = (n as f64 / scale) as i32 + 2 * pad + 1;
             let mut dependencies = BTreeMap::new();
             let mut window = Vec::with_capacity((span * span) as usize);
@@ -395,6 +453,10 @@ impl Cache {
                 guide: vec![0.; len],
             }
         };
+        let min_q = [0., 0., 0., 55., 5., 0.45][stage as usize];
+        if stage >= 4 {
+            centerlines(&mut parent, span as usize, min_q);
+        }
         let [_, east, north] = basis(id.face);
         let floor = w.get("meso.river_noise_floor") as f32;
         let refinement = w.get("watershed.refinement") as f32;
@@ -431,7 +493,7 @@ impl Cache {
                     value.v[WATER] = (at(&p.lake) - 125.).max(0.);
                     q = at(&p.q);
                 } else {
-                    let pad = (a as f64 / scale) as i32 + 4;
+                    let pad = (a as f64 / scale) as i32 + if stage >= 4 { 8 } else { 4 };
                     let uv = |x| pos(x) * n as f64 / scale - 0.5 + pad as f64;
                     value = interpolate(uv(x), uv(y), |i, j| parent[(j * span + i) as usize]);
                     q = value.v[FLOW];
@@ -442,7 +504,6 @@ impl Cache {
                         let warp = pt * (freq / (scale * 2.7));
                         let u = uv(x) + noise(seed ^ 73, warp) * 0.63;
                         let v = uv(y) + noise(seed ^ 84, warp) * 0.63;
-                        let min_q = [0., 0., 0., 55., 5., 0.45][stage as usize];
                         let guide = channel_at(&parent, span, u, v, min_q, scale);
                         if value.height() > 0. && (q > min_q * 0.025 || value.v[WATER] < 3.) {
                             value.v[WATER] = 0.;
@@ -452,18 +513,22 @@ impl Cache {
                     }
                 }
                 let anchor = value.height();
-                let rough = fbm(seed, pt * (freq / 13.), 4) as f32;
-                let ridge = 0.23 - (noise(seed ^ 32, pt * (freq / 9.)) as f32).abs();
+                // Keep the shortest octave above the Nyquist limit, including
+                // where cubed-sphere cells are foreshortened. Fine-scale
+                // relief has a smaller slope budget than the inherited hills.
+                let rough = fbm(seed, pt * (freq / 22.), 3) as f32;
+                let ridge_noise = noise(seed ^ 32, pt * (freq / 17.)) as f32;
+                let ridge = 0.24 - libm::sqrtf(ridge_noise * ridge_noise + 0.008);
                 let hardness = strata((climate.fold + anchor) as f64, province).k as f32;
                 let mask = q / (q + if stage == 2 { 2500. } else { 18. });
                 let amp = match stage {
                     2 => 0.15 * refinement,
-                    3 => 0.24,
-                    4 => 0.27 * contrast,
-                    _ => 0.19,
+                    3 => 0.12,
+                    4 => 0.078 * libm::sqrtf(contrast),
+                    _ => 0.047,
                 } * (0.46 + (anchor.abs() / 2600.).min(1.3));
                 let burn = if stage >= 4 {
-                    libm::log1pf(q) * 0.033
+                    libm::log1pf(q) * 0.008
                 } else {
                     mask * if stage == 2 { 0.18 } else { 0.037 }
                 };
@@ -526,6 +591,14 @@ impl Cache {
         if stage != 5 || w.get("detail.erosion_ecology_ratio") > 0. {
             crate::terrain::channels(&mut tile, stage);
         }
+        if p.water.total_m3 == 0. {
+            // No liquid sources or standing water on an air-dry planet.
+            for field in [FLOW, WATER, M, BIO, H] {
+                tile.values[field].fill(0.);
+            }
+            tile.flags.iter_mut().for_each(|f| *f &= !3);
+            tile.weights.fill([255, 0, 0, 0]);
+        }
         if let Some(snapshot) = self.observer {
             snapshot(stage, usize::MAX, &tile)
         }
@@ -583,4 +656,53 @@ fn shared_outlet_waits_for_both_donors() {
         (id(2), (2, id(1))),
     ]));
     assert_eq!(order, vec![id(3), id(2), id(1)]);
+}
+
+#[test]
+fn interpolation_bounds_at_cliff_and_river() {
+    for profile in [
+        [0., 0., 0., 100.],
+        [60., 60., -10., -10.],
+        [2., -1., 2., 800.],
+    ] {
+        let [a, b, c, d] = profile;
+        for i in 0..=100 {
+            let v = cubic(a, b, c, d, i as f32 / 100.);
+            assert!(v >= b.min(c) && v <= b.max(c));
+        }
+    }
+}
+
+#[test]
+fn no_shortcut_across_channel_bend() {
+    let mut parent = vec![Sample::default(); 49];
+    for i in [16, 17, 24] {
+        parent[i].v[FLOW] = 50.;
+    }
+    assert_eq!(channel_at(&parent, 7, 2.5, 2.5, 5., 8.), 0.);
+    assert_eq!(channel_at(&parent, 7, 2.5, 2., 5., 8.), 50.);
+    assert_eq!(channel_at(&parent, 7, 3., 2.5, 5., 8.), 50.);
+    parent[17].v[FLOW] = 0.;
+    assert_eq!(channel_at(&parent, 7, 2.5, 2.5, 5., 8.), 50.);
+}
+
+#[test]
+fn broad_discharge_has_one_centerline() {
+    let n = 20;
+    let mut parent = vec![Sample::default(); n * n];
+    for y in 0..n {
+        for x in 8..11 {
+            parent[y * n + x].v[FLOW] = 30.;
+        }
+    }
+    centerlines(&mut parent, n, 5.);
+    for y in 4..n - 4 {
+        assert_eq!(
+            parent[y * n..(y + 1) * n]
+                .iter()
+                .filter(|p| p.v[FLOW] >= 5.)
+                .count(),
+            1
+        );
+    }
 }

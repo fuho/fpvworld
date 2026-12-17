@@ -12,7 +12,7 @@ void main(){
   c=climate;c.z=mix(advances.x,advances.y,iceMix);h=humidity;w=weather;
   p=position;
   float r=1.;
-  if(pass==1)r+=.0002+lowstand*ice*.00000084;
+  if(pass==1)r+=.0002;
   if(pass==2)r-=rock.y*.00085;
   if(pass>=3)r+=.003+float(pass-3)*.004;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position*r,1.);
@@ -23,8 +23,8 @@ const fs =
 varying vec3 p;
 varying vec4 rock,c,h,w;
 uniform int pass,layer;
-uniform bool grid,cut,ghost,water;
-uniform float ice,opacity,season,clock,clouds,lowstand;
+uniform bool grid,cut,ghost,water,dryWorld;
+uniform float ice,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
 uniform mat3 wedge;
 void main(){
@@ -54,14 +54,16 @@ void main(){
  float fine=fb(n*540.+rough*2.);
  float detail=rough-.49+(fine-.5)*.35;
  float z=rock.x+detail*480.+(large-.5)*400.;
- float sea=lowstand*ice;
+ float sea=lowstand;
  float depth=max(sea-z,0.);
  float temp=c.x+mix(w.x-c.x,c.x-w.y,step(season,0.))*season*sign(n.y)-ice*6.;
+ if(geologic>0.)temp=meanTemp+(.30-n.y*n.y)*thermalGradient-max(z,0.)*lapse;
  float rain=mix(c.y,h.z,ice);
  float moisture=clamp(rain/1730.+detail*.37,0.,1.);
- float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+c.z*.002);
+ float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+c.z*.002*(1.-geologic));
+ if(dryWorld)frost=0.;
  if(pass==1){
-    float lake=c.w-105.-detail*560.-large*115.;
+    float lake=(1.-geologic)*c.w-105.-detail*560.-large*115.;
     if(depth<=0. && lake<=0.)discard;
     if(depth<=0.)depth=lake*3.+350.;
     vec3 shelf=mix(vec3(.12,.58,.61),vec3(.055,.32,.49),smoothstep(.0,320.,depth));
@@ -106,6 +108,14 @@ void main(){
  gl_FragColor=vec4(col,alpha);
 }`;
 
+type Budget = {
+  coverage: number;
+  level_m: number;
+  land_ice_m3: number;
+  snow_m3: number;
+  ocean_m3: number;
+  total_m3: number;
+};
 export class Globe {
   group = new T.Group();
   surface = new T.BufferGeometry();
@@ -113,7 +123,12 @@ export class Globe {
     timeMix: 0,
     ice: 0,
     iceMix: 0,
-    lowstand: -120,
+    lowstand: 0,
+    dryWorld: false,
+    geologic: 0,
+    meanTemp: 15,
+    lapse: 0.0065,
+    thermalGradient: 51,
     season: 0,
     clouds: 0.58,
     clock: 0,
@@ -127,7 +142,39 @@ export class Globe {
     wedge: new T.Matrix3(),
   });
   shells: T.Mesh<T.BufferGeometry, T.ShaderMaterial>[] = [];
-  frames: { year: number; data: Uint8Array }[] = [];
+  frames: { year: number; data: Uint8Array; budget: Budget }[] = [];
+  budgets: Budget[] = [];
+  previewSea = 0;
+  // Interpolate the reservoirs with the same time weight as the mesh.
+  budget(step: number, t: number) {
+    const climate = step === 2;
+    const source = climate ? this.budgets : this.frames;
+    if (!source.length) return;
+    const year = t * (this.frames.at(-1)?.year ?? 0);
+    const x = (1 - t) * (source.length - 1);
+    const j = climate
+      ? Math.ceil(x)
+      : Math.max(
+          0,
+          this.frames.findIndex((f) => f.year >= year),
+        );
+    const i = Math.max(0, j - 1);
+    const a = climate ? this.budgets[i] : this.frames[i].budget;
+    const b = climate ? this.budgets[j] : this.frames[j].budget;
+    const f = climate
+      ? x - i
+      : (year - this.frames[i].year) /
+        Math.max(1e-8, this.frames[j].year - this.frames[i].year);
+    const mix = (k: keyof Budget) => a[k] + (b[k] - a[k]) * f;
+    return {
+      coverage: mix("coverage"),
+      level: mix("level_m") - (this.budgets[0]?.level_m ?? 0),
+      ice: mix("land_ice_m3"),
+      snow: mix("snow_m3"),
+      ocean: mix("ocean_m3"),
+      total: a.total_m3,
+    };
+  }
   points = new Float32Array();
   weather?: Float32Array;
   plumes = new Float32Array();
@@ -233,7 +280,8 @@ export class Globe {
     this.constants = c;
     this.weather = d.climate;
     this.climateReady = true;
-    this.u.lowstand.value = d.lowstand;
+    this.budgets = d.budgets;
+    this.u.dryWorld.value = d.budgets[0]?.total_m3 === 0;
     this.cycle = d.cycle;
     this.prevIce = -1;
     for (const [key, offset] of [
@@ -663,7 +711,10 @@ export class Globe {
       inside = this.mode === 1,
       weather = step === 2;
     x.clock.value = time;
+    x.geologic.value = step === 1 && t < 1 ? 1 : 0;
     x.ice.value = weather ? 1 - t : 0;
+    x.lowstand.value =
+      this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
     x.cut.value = this.mode === 2;
     x.clouds.value = this.clouds
       ? inside
@@ -675,7 +726,7 @@ export class Globe {
     this.interior.visible = inside;
     this.walls.visible = this.mode === 2;
     this.slabs.visible = inside;
-    this.rivers.visible = weather && x.water.value;
+    this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
     this.air.visible = weather;
     this.air.children.forEach(
       (v, i) =>
@@ -701,9 +752,12 @@ export class Globe {
     this.shells.forEach((m, i) => {
       m.visible =
         i === 0 ||
-        (i === 1 && x.water.value) ||
+        (i === 1 &&
+          x.water.value &&
+          (!x.dryWorld.value || !!this.previewSea)) ||
         (i === 2 && inside) ||
         ((weather ? i >= 3 : i === 4) &&
+          !x.dryWorld.value &&
           x.clouds.value > 0 &&
           this.mode !== 2 &&
           this.climateReady &&

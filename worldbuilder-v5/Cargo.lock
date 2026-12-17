@@ -249,6 +249,7 @@ dependencies = [
  "planet-core",
  "planet-math",
  "planet-topology",
+ "serde",
 ]
 
 [[package]]

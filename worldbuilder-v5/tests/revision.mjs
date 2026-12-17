@@ -1,0 +1,127 @@
+import { chromium } from "playwright";
+import { strict as assert } from "node:assert";
+import { mkdirSync, readFileSync } from "node:fs";
+mkdirSync("artifacts", { recursive: true });
+const browser = await chromium.launch({
+  args:
+    process.platform === "darwin"
+      ? ["--use-angle=metal", "--enable-gpu"]
+      : ["--enable-unsafe-swiftshader"],
+});
+const p = await browser.newPage({ viewport: { width: 1366, height: 840 } });
+const errors = [];
+p.setDefaultTimeout(180000);
+p.on("pageerror", (e) => errors.push(String(e)));
+p.on("console", (m) => {
+  if (m.type() === "error") errors.push(m.text());
+});
+const ready = async (n) => p.waitForSelector('[data-ready="' + n + '"]');
+const screenshot = async (name) =>
+  p.screenshot({ path: "artifacts/" + name + ".png" });
+const hints = async () => {
+  const missing = await p.evaluate(() =>
+    Array.from(
+      document.querySelectorAll("button,input:not([type=file]),select,summary"),
+    )
+      .filter((el) => !el.title)
+      .map((el) => el.outerHTML.slice(0, 100)),
+  );
+  assert.deepEqual(missing, []);
+};
+async function save() {
+  const [dl] = await Promise.all([
+    p.waitForEvent("download"),
+    p.click("#save"),
+  ]);
+  return JSON.parse(readFileSync(await dl.path(), "utf8"));
+}
+try {
+  await p.goto("http://127.0.0.1:4515/");
+  await ready(1);
+  await hints();
+  assert.equal(
+    await p.getAttribute('[id="tectonics.age_myr"]', "max"),
+    "20000",
+  );
+  await p.fill("#seed", "ten-billion");
+  await p.click("#applySeed");
+  await ready(1);
+  assert.equal((await save()).master_seed, "ten-billion");
+  console.log("Seed applied");
+  await p.click("#views button:nth-child(2)");
+  await hints();
+  await p.click("#views button:first-child");
+  const slider = p.locator('[id="planet.mass_earth"]');
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await p.mouse.move(box.x + 22, y);
+  await p.mouse.down();
+  for (let i = 0; i < 5; i++) {
+    await p.mouse.move(box.x + 30 + 40 * i, y, { steps: 5 });
+    await p.waitForTimeout(140);
+    assert.equal(await p.getAttribute("#viewport", "data-history"), "100");
+    await screenshot("drag" + i);
+  }
+  await p.mouse.up();
+  await p.waitForSelector("#progress:visible");
+  await ready(1);
+  console.log("Drag finished");
+  await p.click("#reset");
+  await ready(1);
+  const age = p.getByLabel("Plate history value");
+  await age.fill("10000");
+  await age.blur();
+  await p.waitForSelector("#progress:visible");
+  const start = Date.now();
+  await ready(1);
+  console.log("10 Gyr in", Date.now() - start, "ms");
+  assert.equal(await p.getAttribute("#viewport", "data-history"), "100");
+  assert.equal((await save()).overrides["tectonics.age_myr"], 10000);
+  await screenshot("ten-gyr");
+  const water = async () => p.getAttribute("#budget", "title");
+  const now = await water();
+  await p.locator("#time").fill("0");
+  const early = await water();
+  console.log(now, early);
+  assert.notEqual(now, early);
+  assert.equal(now.split("Total ")[1], early.split("Total ")[1]);
+  await p.click('[data-step="2"]');
+  await ready(2);
+  await hints();
+  const present = await water();
+  await p.locator("#time").fill("0");
+  const lgm = await water();
+  console.log(present, lgm);
+  assert.equal(present.split("Total ")[1], lgm.split("Total ")[1]);
+  assert.notEqual(present, lgm);
+  await p.fill("#center_lon", "110");
+  await p.locator("#center_lon").blur();
+  await p.click('[data-step="3"]');
+  await p.waitForTimeout(420);
+  await screenshot("aligning");
+  await p.waitForTimeout(700);
+  await screenshot("aligned");
+  await ready(3);
+  await hints();
+  await p.waitForTimeout(720);
+  await screenshot("after-flight");
+  for (const step of [4, 5, 6]) {
+    await p.click('[data-step="' + step + '"]');
+    await ready(step);
+    await p.click("#views button:nth-child(2)");
+    await hints();
+    await p.waitForTimeout(600);
+  }
+  await p.setViewportSize({ width: 390, height: 844 });
+  await screenshot("seed-mobile");
+  assert.ok(
+    await p.evaluate(
+      () => document.querySelector("header").scrollWidth <= innerWidth,
+    ),
+  );
+  assert.deepEqual(errors, []);
+  console.log("All revision checks passed");
+} finally {
+  console.log(errors);
+  await browser.close();
+}

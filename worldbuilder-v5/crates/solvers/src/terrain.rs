@@ -317,7 +317,8 @@ fn meso(w: &World, t: &mut TileData) {
                 .iter()
                 .min_by(|&&a, &&b| t.z(a).total_cmp(&t.z(b)))
                 .unwrap();
-            let excess = (t.z(i) - t.z(j) - t.dx * tanf(critical.to_radians())).max(0.);
+            let excess =
+                (t.z(i) - t.z(j) - t.dx * tanf(critical.clamp(1., 89.).to_radians())).max(0.);
             let move_soil = (excess * 0.2).min((t.values[S][i] - loose).max(0.) * 0.5);
             let weather = excess * 0.018;
             bed[i] -= weather;
@@ -440,7 +441,7 @@ fn column_budget(t: &TileData, steps: &[Step]) -> (f64, f64, f64) {
 fn detail(w: &World, t: &mut TileData) {
     let n = t.side;
     let layers = n * n;
-    let epochs = (w.get("detail.epoch_count") as usize).min(if t.preview { 5 } else { 100 });
+    let epochs = (w.get("detail.epoch_count") as usize).min(if t.preview { 5 } else { 200 });
     let dt = w.get("detail.ecology_sim_years") as f32 / epochs as f32;
     let alpha = w.get("detail.erosion_ecology_ratio") as f32;
     let armor = w.get("detail.root_armor_strength") as f32;
@@ -587,8 +588,11 @@ fn detail(w: &World, t: &mut TileData) {
                 let runoff = rain * 0.01 + stream.min(2.) + moved;
                 let transfer = alpha * clamp(dt / 4000.) * expf(-armor * growth);
                 let talus = (steep - tanf(rock.angle.to_radians() as f32)).max(0.) * t.dx * 0.14;
-                let flux =
-                    transfer * (talus + velocity * runoff * steep * 0.014 + rain * drop * 0.002);
+                // Even if all four neighbours drain into one cell, sediment
+                // transport cannot invert the steepest donor gradient.
+                let flux = (transfer
+                    * (talus + velocity * runoff * steep * 0.014 + rain * drop * 0.002))
+                    .min(drop * 0.16);
                 let mut flags = t.flags[i] & 8;
                 if spring > 0.001 {
                     flags |= 2
@@ -840,6 +844,19 @@ mod fixtures {
         assert!(t.values[WATER][48 * n + 46] > 0.);
     }
     #[test]
+    fn preexisting_trough_fills_without_excavation() {
+        let mut t = field();
+        let i = 48 * t.side + 48;
+        t.values[B].fill(100.);
+        t.values[B][i + 1] = 95.;
+        t.guide[i] = 400.;
+        let before = t.z(i + 1);
+        channels(&mut t, 5);
+        assert_eq!(t.z(i + 1), before);
+        assert!(t.values[WATER][i + 1] > 0.);
+        assert!((t.z(i) + t.values[WATER][i] - t.z(i + 1) - t.values[WATER][i + 1]).abs() < 1e-4);
+    }
+    #[test]
     fn channel() {
         let mut t = field();
         let n = t.side;
@@ -912,7 +929,7 @@ pub fn channels(t: &mut TileData, stage: u8) {
     }
     for i in t.inside() {
         let cut = if depth[i] > 0. {
-            (t.z(i) - surface[i] + depth[i]).max(0.)
+            (t.z(i) - surface[i] + depth[i]).clamp(0., incise[i] + t.dx * 0.35)
         } else {
             incise[i]
         };
@@ -923,7 +940,11 @@ pub fn channels(t: &mut TileData, stage: u8) {
             let loose = cut.min(t.values[S][i]);
             t.values[S][i] -= loose;
             t.values[B][i] -= cut - loose;
-            t.values[WATER][i] = t.values[WATER][i].max(depth[i]).max(surface[i] - t.z(i));
+        }
+        // Existing troughs may already be below the carved profile. They
+        // still fill to the channel surface even when no incision is needed.
+        if depth[i] > 0. {
+            t.values[WATER][i] = t.values[WATER][i].max(surface[i] - t.z(i));
         }
         if t.z(i) < 0. {
             t.values[WATER][i] = t.values[WATER][i].max(-t.z(i));

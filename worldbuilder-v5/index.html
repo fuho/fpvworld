@@ -24,15 +24,16 @@
         >WorldBuilder <span>V5</span>
       </div>
       <div class="seed">
-        <i data-lucide="fingerprint"></i><label for="seed">Seed</label
+        <i data-lucide="fingerprint"></i><label for="seed">World seed</label
         ><input
           id="seed"
+          aria-label="World seed"
           maxlength="128"
           value="atlas"
           spellcheck="false"
-        /><button id="random" title="New seed">
-          <i data-lucide="dices"></i>
-        </button>
+        /><button id="random" aria-label="Random seed">
+          <i data-lucide="dices"></i><span>Random</span></button
+        ><button id="applySeed">Apply</button>
       </div>
       <div class="files">
         <button id="open" title="Open descriptor">
@@ -57,6 +58,7 @@
           </div>
           <h1></h1>
           <div id="stats"></div>
+          <div id="budget" hidden></div>
           <div id="controls"></div>
         </div>
         <footer>

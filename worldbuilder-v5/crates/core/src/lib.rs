@@ -24,8 +24,8 @@ params!(
         "tectonics.hotspot_count",
         "Mantle plumes",
         22.,
-        0.,
-        80.,
+        0.0,
+        160.0,
         1.,
         ""
     ),
@@ -35,8 +35,8 @@ params!(
         "geology.folding",
         "Strata folding",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -46,8 +46,8 @@ params!(
         "climate.evapotranspiration_recycle",
         "Rainfall recycling",
         0.45,
-        0.,
-        0.95,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -57,8 +57,8 @@ params!(
         "watershed.bias",
         "Upstream inflow",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -68,8 +68,8 @@ params!(
         "watershed.evaporation",
         "Basin evaporation",
         1.,
-        0.,
-        4.,
+        0.0,
+        8.0,
         0.01,
         "×"
     ),
@@ -79,20 +79,20 @@ params!(
         "watershed.refinement",
         "Ridge relief",
         1.,
-        0.,
-        2.,
+        0.0,
+        4.0,
         0.01,
         "×"
     ),
-    (3, 0, "regional.uplift", "Uplift", 1., 0., 4., 0.01, "×"),
+    (3, 0, "regional.uplift", "Uplift", 1., 0.0, 8.0, 0.01, "×"),
     (
         3,
         0,
         "regional.wave_energy",
         "Wave energy",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -102,8 +102,8 @@ params!(
         "regional.lowstand",
         "Lowstand duration",
         0.6,
-        0.,
-        1.,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -113,20 +113,20 @@ params!(
         "meso.hydraulics",
         "Hydraulic transport",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
-    (4, 0, "meso.wind", "Dune transport", 1., 0., 3., 0.01, "×"),
+    (4, 0, "meso.wind", "Dune transport", 1., 0.0, 6.0, 0.01, "×"),
     (
         5,
         0,
         "detail.recharge",
         "Groundwater recharge",
         1.,
-        0.,
-        4.,
+        0.0,
+        8.0,
         0.01,
         "×"
     ),
@@ -136,8 +136,8 @@ params!(
         "override.transition_km",
         "Mantle transition",
         660.,
-        20.,
-        2500.,
+        20.0,
+        5000.0,
         10.,
         " km"
     ),
@@ -147,8 +147,8 @@ params!(
         "override.wind_cells",
         "Wind cells",
         3.,
-        1.,
-        18.,
+        1.0,
+        36.0,
         1.,
         ""
     ),
@@ -158,8 +158,8 @@ params!(
         "override.outer_core",
         "Outer core radius",
         0.54,
-        0.05,
-        0.95,
+        0.01,
+        0.99,
         0.01,
         "%"
     ),
@@ -169,8 +169,8 @@ params!(
         "override.inner_core",
         "Inner core radius",
         0.19,
-        0.01,
-        0.95,
+        0.0,
+        0.99,
         0.01,
         "%"
     ),
@@ -180,8 +180,8 @@ params!(
         "override.year_days",
         "Year",
         365.,
-        1.,
-        10000.,
+        1.0,
+        20000.0,
         1.,
         " d"
     ),
@@ -192,7 +192,7 @@ params!(
         "Air density",
         1.23,
         0.01,
-        15.,
+        30.0,
         0.01,
         " kg/m³"
     ),
@@ -202,8 +202,8 @@ params!(
         "override.flux",
         "Stellar flux",
         1361.,
-        1.,
-        8000.,
+        1.0,
+        16000.0,
         1.,
         " W/m²"
     ),
@@ -214,7 +214,7 @@ params!(
         "Luminosity",
         1.,
         0.01,
-        15.,
+        30.0,
         0.01,
         " L☉"
     ),
@@ -225,18 +225,18 @@ params!(
         "Star radius",
         1.,
         0.1,
-        3.,
+        6.0,
         0.01,
         " R☉"
     ),
     (
         0,
-        1,
+        0,
         "planet.age_gyr",
         "Planet age",
         4.54,
-        0.5,
-        10.,
+        0.0,
+        30.0,
         0.01,
         " Gyr"
     ),
@@ -246,8 +246,8 @@ params!(
         "planet.mass_earth",
         "Planet mass",
         1.,
-        0.1,
-        5.,
+        0.01,
+        12.0,
         0.01,
         " M⊕"
     ),
@@ -255,10 +255,10 @@ params!(
         0,
         0,
         "planet.ocean_frac",
-        "Ocean coverage",
+        "Initial ocean coverage",
         0.68,
-        0.,
-        0.95,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -268,8 +268,8 @@ params!(
         "orbit.distance_au",
         "Orbital distance",
         1.,
-        0.1,
-        6.,
+        0.01,
+        15.0,
         0.01,
         " AU"
     ),
@@ -279,8 +279,8 @@ params!(
         "orbit.axial_tilt_deg",
         "Axial tilt",
         23.4,
-        0.,
-        60.,
+        0.0,
+        180.0,
         0.1,
         "°"
     ),
@@ -290,8 +290,8 @@ params!(
         "tectonics.vigor",
         "Tectonic activity",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -301,8 +301,8 @@ params!(
         "regional.glacial_strength",
         "Glacial carving",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -312,8 +312,8 @@ params!(
         "detail.ecology_sim_years",
         "Ecology duration",
         100000.,
-        0.,
-        500000.,
+        0.0,
+        3000000.0,
         1000.,
         " yr"
     ),
@@ -323,8 +323,8 @@ params!(
         "detail.erosion_ecology_ratio",
         "Erosion balance",
         0.45,
-        0.,
-        1.,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -334,8 +334,8 @@ params!(
         "planet.core_iron_fraction",
         "Iron fraction",
         0.32,
-        0.05,
-        0.7,
+        0.0,
+        0.98,
         0.01,
         "%"
     ),
@@ -345,8 +345,8 @@ params!(
         "planet.mantle_heat_mult",
         "Mantle heat",
         1.,
-        0.2,
-        3.,
+        0.05,
+        6.0,
         0.01,
         "×"
     ),
@@ -356,8 +356,8 @@ params!(
         "star.mass_solar",
         "Star mass",
         1.,
-        0.2,
-        2.,
+        0.08,
+        5.0,
         0.01,
         " M☉"
     ),
@@ -367,8 +367,8 @@ params!(
         "orbit.rotation_period_hr",
         "Rotation",
         24.,
-        4.,
-        240.,
+        1.0,
+        720.0,
         1.,
         " h"
     ),
@@ -378,8 +378,8 @@ params!(
         "orbit.eccentricity",
         "Eccentricity",
         0.017,
-        0.,
-        0.35,
+        0.0,
+        0.95,
         0.001,
         ""
     ),
@@ -389,8 +389,8 @@ params!(
         "atmo.surface_pressure_bar",
         "Pressure",
         1.,
-        0.05,
-        5.,
+        0.01,
+        15.0,
         0.01,
         " bar"
     ),
@@ -400,8 +400,8 @@ params!(
         "atmo.greenhouse_warming_c",
         "Greenhouse",
         33.,
-        0.,
-        150.,
+        0.0,
+        400.0,
         1.,
         " °C"
     ),
@@ -411,8 +411,8 @@ params!(
         "atmo.base_albedo",
         "Albedo",
         0.30,
-        0.,
-        0.95,
+        0.0,
+        0.99,
         0.01,
         "%"
     ),
@@ -422,19 +422,19 @@ params!(
         "tectonics.plate_count",
         "Plates",
         19.,
-        3.,
-        64.,
+        2.0,
+        150.0,
         1.,
         ""
     ),
     (
         1,
-        1,
+        0,
         "tectonics.age_myr",
         "Plate history",
         1200.,
-        0.,
-        2000.,
+        0.0,
+        20000.0,
         1.,
         " Myr"
     ),
@@ -444,8 +444,8 @@ params!(
         "climate.glacial_intensity",
         "Ice maximum",
         1.,
-        0.,
-        3.,
+        0.0,
+        6.0,
         0.01,
         "×"
     ),
@@ -455,8 +455,8 @@ params!(
         "regional.erosion_k",
         "Incision",
         1.,
-        0.,
-        4.,
+        0.0,
+        8.0,
         0.01,
         "×"
     ),
@@ -466,8 +466,8 @@ params!(
         "meso.strata_contrast",
         "Strata contrast",
         1.,
-        0.,
-        4.,
+        0.0,
+        8.0,
         0.01,
         "×"
     ),
@@ -477,8 +477,8 @@ params!(
         "meso.talus_angle_deg",
         "Talus angle",
         33.,
-        10.,
-        60.,
+        1.0,
+        89.0,
         1.,
         "°"
     ),
@@ -488,8 +488,8 @@ params!(
         "meso.catastrophe_freq",
         "Disturbances",
         0.1,
-        0.,
-        1.,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -499,8 +499,8 @@ params!(
         "detail.fertility_wash_rate",
         "Fertility wash",
         0.35,
-        0.,
-        1.,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -510,8 +510,8 @@ params!(
         "detail.root_armor_strength",
         "Root armor",
         3.,
-        0.,
-        12.,
+        0.0,
+        24.0,
         0.1,
         "×"
     ),
@@ -521,8 +521,8 @@ params!(
         "detail.wildfire_freq",
         "Wildfire",
         0.04,
-        0.,
-        1.,
+        0.0,
+        1.0,
         0.01,
         "%"
     ),
@@ -532,8 +532,8 @@ params!(
         "override.radius_km",
         "Radius",
         6371.,
-        1000.,
-        20000.,
+        1000.0,
+        40000.0,
         1.,
         " km"
     ),
@@ -543,8 +543,8 @@ params!(
         "override.gravity_g",
         "Gravity",
         1.,
-        0.1,
-        5.,
+        0.01,
+        12.0,
         0.01,
         " g"
     ),
@@ -554,8 +554,8 @@ params!(
         "override.mean_temp_c",
         "Mean temperature",
         15.,
-        -150.,
-        200.,
+        -270.0,
+        600.0,
         1.,
         " °C"
     ),
@@ -565,8 +565,8 @@ params!(
         "override.star_temp_k",
         "Star temperature",
         5778.,
-        2000.,
-        15000.,
+        500.0,
+        35000.0,
         1.,
         " K"
     ),
@@ -577,7 +577,7 @@ params!(
         "Area exponent",
         0.45,
         0.1,
-        1.,
+        2.0,
         0.01,
         ""
     ),
@@ -587,8 +587,8 @@ params!(
         "fluvial.stream_n",
         "Slope exponent",
         1.,
-        0.5,
-        2.,
+        0.1,
+        3.5,
         0.01,
         ""
     ),
@@ -598,21 +598,31 @@ params!(
         "meso.river_noise_floor",
         "River roughness",
         0.18,
-        0.15,
-        0.2,
+        0.0,
+        0.5,
         0.01,
         "%"
     ),
-    (5, 2, "detail.epoch_count", "Epochs", 25., 1., 100., 1., ""),
+    (
+        5,
+        2,
+        "detail.epoch_count",
+        "Epochs",
+        25.,
+        1.0,
+        200.0,
+        1.,
+        ""
+    ),
     (
         5,
         2,
         "detail.humus_decay_halflife_yr",
         "Humus half-life",
         6000.,
-        100.,
-        30000.,
-        100.,
+        10.0,
+        180000.0,
+        10.,
         " yr"
     ),
     (
@@ -621,8 +631,8 @@ params!(
         "topology.apron_radius_px",
         "Apron",
         64.,
-        32.,
-        64.,
+        32.0,
+        112.0,
         1.,
         " px"
     )
@@ -715,7 +725,14 @@ impl World {
                 .iter()
                 .find(|p| p.key == k)
                 .ok_or(format!("Unknown parameter {k}"))?;
-            if *v < p.min || *v > p.max {
+            // The slider is a convenient window. Typed durations can extend it.
+            // Keep tick counters and keyframe scheduling safe on wasm32.
+            let limit = if k == "tectonics.age_myr" {
+                1_000_000.
+            } else {
+                p.max
+            };
+            if *v < p.min || *v > limit {
                 return Err(format!("Out of bounds: {k}"));
             }
         }
@@ -781,7 +798,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-5.0")
+        h.update(b"worldbuilder-5.1")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {
@@ -958,5 +975,20 @@ fn earth() {
     for m in [0.11, 1., 3., 5.] {
         w.overrides.insert("planet.mass_earth".into(), m);
         assert!((0.7..=1.4143).contains(&Physics::new(&w).spacing[3]))
+    }
+}
+
+#[test]
+fn parameter_defaults_and_endpoints_are_reachable() {
+    for p in PARAMS {
+        assert!(
+            p.step > 0. && p.min <= p.default && p.default <= p.max,
+            "{}",
+            p.key
+        );
+        for value in [p.default, p.max] {
+            let ticks = (value - p.min) / p.step;
+            assert!((ticks - ticks.round()).abs() < 1e-6, "{}", p.key);
+        }
     }
 }

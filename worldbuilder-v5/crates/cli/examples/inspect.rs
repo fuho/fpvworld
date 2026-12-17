@@ -7,6 +7,12 @@ fn main() {
     for _ in 0..4 {
         e.advance()
     }
+    println!("Water {:?}, LGM {} m", e.planet.water, e.planet.lowstand);
+    let fixed = std::env::args().any(|a| a == "--fixed");
+    if fixed {
+        e.world.extract.center_lat = 21.6919004;
+        e.world.extract.center_lon = -49.2137032;
+    }
     for (stage, size) in [(2, 625000.), (3, 80000.), (4, 10000.), (5, 1000.)] {
         let start = std::time::Instant::now();
         e.world.extract.width_m = size;
@@ -15,6 +21,23 @@ fn main() {
         let n = 512;
         let data = e.stripe(stage, n, n, 0, n);
         let frame = e.frame();
+        let mut curvature = Vec::new();
+        for i in n..data.len() - n {
+            if i % n == 0 || i % n == n - 1 {
+                continue;
+            }
+            let avg = [i - n, i + n, i - 1, i + 1]
+                .into_iter()
+                .map(|j| data[j].height())
+                .sum::<f32>()
+                * 0.25;
+            curvature.push((avg - data[i].height()).abs() * n as f32 / size as f32);
+        }
+        curvature.sort_by(f32::total_cmp);
+        println!(
+            "Stage {stage} local deviation / spacing (median, p95, p99, max) {:?}",
+            [50, 95, 99, 100].map(|p| curvature[(curvature.len() - 1) * p / 100])
+        );
         let mut ranked = vec![];
         for (i, p) in data.iter().enumerate() {
             let x = i % n;
@@ -45,7 +68,7 @@ fn main() {
         println!("Center {:?}", data[n * (n / 2) + n / 2].v);
         if let Some(&(_, lat, lon, depth, q, h)) = ranked.first() {
             println!("Candidate at {lat:.7}, {lon:.7}. Depth {depth:.2}, Q {q:.2}, height {h:.2}");
-            if stage >= 3 {
+            if !fixed {
                 e.world.extract.center_lat = lat;
                 e.world.extract.center_lon = lon;
             }

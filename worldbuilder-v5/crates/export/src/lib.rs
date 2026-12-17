@@ -120,6 +120,8 @@ impl Engine {
             }
             geology.solvers = self.world.solvers.clone();
             if self.completed >= 2
+                && self.world.get("orbit.axial_tilt_deg") == w.get("orbit.axial_tilt_deg")
+                && self.planet.phys.mean_temp_c == Physics::new(&w).mean_temp_c
                 && self.planet.preview == preview
                 && geology.key(1, preview, None) == self.world.key(1, preview, None)
             {
@@ -155,6 +157,7 @@ impl Engine {
     pub fn preview_level(&self, width: usize, height: usize) -> Option<u8> {
         let frame = self.frame();
         let levels = self.planet.phys.levels;
+        let side = 128 + 2 * (self.world.get("topology.apron_radius_px") as usize / 4);
         for level in (levels[2]..=levels[3]).rev() {
             let mut ids = std::collections::BTreeSet::new();
             'rows: for y in 0..height {
@@ -175,12 +178,12 @@ impl Engine {
                             }
                         }
                     }
-                    if ids.len() * 160 * 160 > 2_000_000 {
+                    if ids.len() * side * side > 2_000_000 {
                         break 'rows;
                     }
                 }
             }
-            if ids.len() * 160 * 160 <= 2_000_000 {
+            if ids.len() * side * side <= 2_000_000 {
                 return Some(level);
             }
         }
@@ -339,7 +342,7 @@ impl Engine {
         let corners = [[-1., 1.], [1., 1.], [1., -1.], [-1., -1.]]
             .map(|[x, y]| f.north(x * f.width / 2., y * f.height / 2.));
         let vec = |V(x, y, z)| [x, y, z];
-        json!({"world":self.world,"constants":self.planet.phys,"frame":{"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
+        json!({"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
     }
 }
 pub struct Stats {

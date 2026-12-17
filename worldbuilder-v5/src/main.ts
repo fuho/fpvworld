@@ -41,7 +41,7 @@ import {
   format,
   pointInArea,
 } from "./view";
-import { Globe } from "./globe";
+import { hints, paramHint } from "./hints";
 
 const icons = () =>
   createIcons({
@@ -107,6 +107,7 @@ type World = {
   extract: Area;
   overrides: Record<string, number>;
   solvers: Record<string, string>;
+  seed_override?: Record<string, string>;
 };
 type Param = {
   key: string;
@@ -121,11 +122,9 @@ type Param = {
 };
 let redraw = true;
 const view = new View(),
-  full = view.globe,
-  quick = new Globe();
-view.scene.add(quick.group);
-quick.group.visible = false;
-const origin = { center_lat: 21.6919004, center_lon: -49.2137032 };
+  full = view.globe;
+let incoming: any[] = [];
+const origin = { center_lat: 21.9900915, center_lon: -49.1389802 };
 let world: World = {
   schema_version: 2,
   master_seed: "atlas",
@@ -323,13 +322,37 @@ view.onZoom = () => {
     run();
   }, 350);
 };
-function fullView() {
+function displayBudget() {
+  const box = $("budget");
+  const b = step <= 2 ? full.budget(step, t) : undefined;
+  box.hidden = !b;
+  if (!b) return;
+  const html =
+    "<span>Ocean <b>" +
+    round(b.coverage * 100, 1) +
+    "%</b></span><span>Sea level <b>" +
+    (b.level >= 0 ? "+" : "") +
+    round(b.level, 1) +
+    " m</b></span><span>Frozen <b>" +
+    round((100 * (b.ice + b.snow)) / Math.max(1, b.total), 2) +
+    "%</b></span>";
+  if (box.innerHTML !== html) box.innerHTML = html;
+  box.title =
+    "Sea level relative to the present. Liquid equivalent in km³\nOcean " +
+    Math.round(b.ocean / 1e9).toLocaleString() +
+    " · Land ice " +
+    Math.round(b.ice / 1e9).toLocaleString() +
+    " · Snow " +
+    Math.round(b.snow / 1e9).toLocaleString() +
+    "\nTotal " +
+    Math.round(b.total / 1e9).toLocaleString();
+}
+function flushHistory() {
+  if (!incoming.length) return;
+  parked = undefined;
+  for (const frame of incoming) full.addFrame(frame, info.constants);
+  incoming = [];
   redraw = true;
-  if (view.globe === quick) {
-    view.globe = full;
-    quick.group.visible = false;
-    full.group.visible = step <= 2;
-  }
 }
 function connect(coarse: boolean) {
   const w = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -340,8 +363,11 @@ function connect(coarse: boolean) {
     progress("");
   };
   w.onmessage = ({ data: d }) => {
-    if (coarse ? !drag || d.job > previewJob : d.job !== job) return;
+    if (coarse ? !drag || d.job !== previewJob : d.job !== job) return;
     if (d.type === "error") {
+      view.interrupt();
+      incoming = [];
+      full.previewSea = 0;
       notice(d.message);
       progress("");
       waitingImport = false;
@@ -376,17 +402,14 @@ function connect(coarse: boolean) {
     }
     if (d.type === "era") {
       redraw = true;
-      const globe = coarse ? quick : full;
-      if (coarse) {
-        full.group.visible = false;
-        view.globe = quick;
-        quick.mode = 0;
-      }
-      if (!coarse && d.year === 0) {
+      if (coarse) return;
+      if (d.year === 0) {
+        incoming = [];
         orbitKey = info.key;
-        parked = undefined;
       }
-      globe.addFrame(d, info.constants);
+      // Never replay intermediate histories over an already visible world.
+      if (full.climateReady || incoming.length) incoming.push(d);
+      else full.addFrame(d, info.constants);
       if (!coarse && step < 3)
         progress(
           "Plate history   " +
@@ -398,7 +421,9 @@ function connect(coarse: boolean) {
     }
     if (d.type === "climate") {
       redraw = true;
-      const g = coarse ? quick : full;
+      flushHistory();
+      full.previewSea = 0;
+      const g = full;
       g.setClimate(d, info.constants);
       if (g.mode === 2) g.setMode(2, view.camera);
     }
@@ -407,7 +432,7 @@ function connect(coarse: boolean) {
         frames[d.step - 1000] = d;
         return;
       }
-      if (step > 2 && !coarse && d.stage <= step - 1) {
+      if (step > 2 && !coarse && d.stage <= step - 1 && !view.cover) {
         view.terrain.show(d, selectedArea, []);
         progress(
           [
@@ -452,6 +477,8 @@ function connect(coarse: boolean) {
       notice("World bundle ready");
     }
     if (d.type === "done" && !coarse) {
+      flushHistory();
+      view.reveal();
       progress("");
       dirty = Math.max(dirty, step + 1);
       info = d.info;
@@ -486,7 +513,7 @@ function run(coarse = false, exporting = false) {
   const modelStage = Math.max(1, step - 1);
   const id = coarse ? ++previewJob : ++job;
   if (!coarse) {
-    fullView();
+    redraw = true;
     if (!exporting) frames = [];
     progress(
       exporting ? "Preparing export" : "Computing " + steps[step].toLowerCase(),
@@ -521,7 +548,7 @@ function releaseDrag() {
   drag = false;
   if (wasPreview) {
     wasPreview = false;
-    fullView();
+    redraw = true;
     clearTimeout(pending);
     pending = window.setTimeout(() => run(), 200);
   }
@@ -532,7 +559,12 @@ function stats() {
   if (!info) return;
   const c = info.constants;
   const tint = c.star_temp_k / 5778;
-  for (const u of [full.u, quick.u, view.terrain.u])
+  full.u.meanTemp.value = c.mean_temp_c;
+  full.u.lapse.value = c.gravity_g * 0.0065;
+  full.u.thermalGradient.value =
+    60 - (9 * value("orbit.axial_tilt_deg")) / 23.4;
+  displayBudget();
+  for (const u of [full.u, view.terrain.u])
     u.tint.value.set(
       Math.min(1.08, 1.43 - 0.43 * tint),
       Math.min(1, 0.7 + 0.3 * tint),
@@ -617,21 +649,54 @@ function slider(p: Param, root: HTMLElement) {
     '">';
   root.append(el);
   const [num, range] = el.querySelectorAll("input");
+  if (p.key === "tectonics.age_myr") {
+    num.max = "1000000";
+    range.max = String(Math.max(v, p.max));
+    range.step = "any";
+    range.value = String(v);
+  }
+  const hint = paramHint(p.key, p.label);
+  range.title = num.title = el.querySelector("label")!.title = hint;
+  let startOcean = v;
+  let heights: Float32Array | undefined;
   function refresh() {
     num.value = String(round(+range.value * factor, 5));
     num.style.width = Math.max(3, num.value.length + 0.4) + "ch";
     fill(range);
   }
   function edit() {
+    if (p.key === "tectonics.age_myr" && drag)
+      range.value = String(Math.round(+range.value));
     const x = +range.value;
+    if (p.key === "planet.ocean_frac" && heights && drag) {
+      const sea = (v: number) =>
+        heights![Math.round(v * (heights!.length - 1))];
+      full.previewSea = sea(x) - sea(startOcean);
+    }
     if (!special && x === p.default) delete world.overrides[p.key];
     else world.overrides[p.key] = x;
     refresh();
     change();
   }
-  range.onpointerdown = () => (drag = true);
+  range.onpointerdown = () => {
+    drag = true;
+    if (p.key === "planet.ocean_frac" && full.frames.length) {
+      startOcean = +range.value;
+      const data = full.frames.at(-1)!.data;
+      heights = Float32Array.from(
+        { length: data.length / 6 },
+        (_, i) => ((data[6 * i] | (data[6 * i + 1] << 8)) << 16) >> 16,
+      ).sort();
+    }
+  };
   range.oninput = edit;
   num.onchange = () => {
+    if (!num.value || !Number.isFinite(+num.value)) {
+      refresh();
+      return;
+    }
+    if (p.key === "tectonics.age_myr")
+      range.max = String(Math.max(p.max, Math.min(+num.max, +num.value)));
     range.value = String(+num.value / factor);
     edit();
   };
@@ -770,13 +835,19 @@ function render() {
     .join("");
   $("steps")
     .querySelectorAll("button")
-    .forEach((b, i) => (b.onclick = () => go(i + 1)));
+    .forEach((b, i) => (b.onclick = () => navigate(i + 1)));
   $("controls").replaceChildren();
   if (step > 1) focusFields();
   const list = params.filter((p) => scope(p) === step);
   for (const tier of [0, 1, 2]) {
     let root = $("controls");
-    const subset = list.filter((p) => p.tier === tier);
+    const subset = list
+      .filter((p) => p.tier === tier)
+      .sort(
+        (a, b) =>
+          Number(b.key === "tectonics.age_myr") -
+          Number(a.key === "tectonics.age_myr"),
+      );
     if (tier === 1 && !subset.length) continue;
     if (tier) {
       const drawer = document.createElement("details");
@@ -856,6 +927,7 @@ function render() {
   }
   $("timeline").hidden = step === 3;
   $("lock").hidden = step !== 1;
+  displayBudget();
   text(
     "help",
     step === 1
@@ -1094,13 +1166,17 @@ function layers() {
   if (step >= 3) {
     pop.insertAdjacentHTML(
       "beforeend",
-      '<label>Vertical exaggeration<input id="relief" type="range" min="0.1" max="2.5" step=".05" value="' +
+      '<label>Vertical exaggeration<input id="relief" type="range" min="0.1" max="6" step=".05" value="' +
         view.terrain.relief +
         '"></label>',
     );
     input("relief").oninput = () => {
       view.terrain.relief = +input("relief").value;
       fill(input("relief"));
+      input("relief").title =
+        "Vertical scale " +
+        round(view.terrain.relief, 2) +
+        "×. Set to 1 for true proportions.";
     };
     fill(input("relief"));
   }
@@ -1108,7 +1184,15 @@ function layers() {
     full.u.ghost.value = view.terrain.u.ghost.value = v;
   });
 }
-function go(next: number) {
+async function navigate(next: number) {
+  if (step === next) return;
+  stop();
+  clearTimeout(zoomTimer);
+  const from = step;
+  if ((await view.align(next, parked ? 1 : t)) && step === from) go(next, true);
+}
+function go(next: number, aligned = false) {
+  if (!aligned) view.interrupt();
   clearTimeout(zoomTimer);
   zoomArea = undefined;
   $("whole").hidden = true;
@@ -1116,7 +1200,7 @@ function go(next: number) {
   if (step === 6 && next < 6) invalidate(6);
   clearTimeout(pending);
   stop();
-  fullView();
+  redraw = true;
   step = view.step = next;
   t = 1;
   mode = layer = 0;
@@ -1140,6 +1224,7 @@ function go(next: number) {
   run();
 }
 function time() {
+  displayBudget();
   const elapsed = round(
     (1 - t) * [0, value("tectonics.age_myr"), 21, 0, 2000, 50][step],
     2,
@@ -1219,9 +1304,9 @@ document.onkeydown = (e) => {
 };
 $("panel").onclick = () =>
   document.querySelector("aside")!.classList.toggle("show");
-$("next").onclick = () => (step === 6 ? run(false, true) : go(step + 1));
-$("back").onclick = () => go(step - 1);
-$("export").onclick = () => (step === 6 ? run(false, true) : go(6));
+$("next").onclick = () => (step === 6 ? run(false, true) : navigate(step + 1));
+$("back").onclick = () => navigate(step - 1);
+$("export").onclick = () => (step === 6 ? run(false, true) : navigate(6));
 $("reset").onclick = () => {
   for (const p of params) if (scope(p) === step) delete world.overrides[p.key];
   if (info)
@@ -1231,6 +1316,9 @@ $("reset").onclick = () => {
   go(step);
 };
 $("cancel").onclick = () => {
+  view.interrupt();
+  incoming = [];
+  full.previewSea = 0;
   ++job;
   worker.terminate();
   worker = connect(false);
@@ -1238,22 +1326,32 @@ $("cancel").onclick = () => {
   waitingImport = false;
   notice("Computation cancelled");
 };
-input("seed").onchange = () => {
+function applySeed() {
   const seed = input("seed").value.trim();
-  if (!seed) {
+  if (new TextEncoder().encode(seed).length > 128) {
+    notice("Use a seed of up to 128 UTF-8 bytes");
+    return;
+  }
+  if (!seed || seed === world.master_seed) {
     input("seed").value = world.master_seed;
     return;
   }
-  world.master_seed = seed;
+  input("seed").value = world.master_seed = seed;
+  delete world.seed_override;
   invalidate(1);
   go(1);
+}
+$("applySeed").onclick = applySeed;
+input("seed").onkeydown = (e) => {
+  if (e.key === "Enter") applySeed();
+  if (e.key === "Escape") input("seed").value = world.master_seed;
 };
 $("random").onclick = () => {
   input("seed").value = crypto
     .getRandomValues(new BigUint64Array(1))[0]
     .toString(16)
     .padStart(16, "0");
-  input("seed").dispatchEvent(new Event("change"));
+  applySeed();
 };
 function download(blob: Blob, name: string) {
   const link = document.createElement("a");
@@ -1316,6 +1414,7 @@ function draw(ms: number) {
   }
   requestAnimationFrame(draw);
 }
+hints();
 render();
 run();
 requestAnimationFrame(draw);

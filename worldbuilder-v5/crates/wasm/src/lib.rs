@@ -39,7 +39,7 @@ impl Studio {
     }
     pub fn info(&self) -> String {
         let e = &self.engine;
-        json!({"key":e.world.key(1,e.planet.preview,None),"world":e.world,"params":PARAMS,"ids":IDS,"alternates":ALTERNATES,"names":NAMES,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
+        json!({"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"params":PARAMS,"ids":IDS,"alternates":ALTERNATES,"names":NAMES,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
     }
     pub fn weather(&self) -> Vec<f32> {
         let t = &self.engine.planet;
@@ -81,14 +81,12 @@ impl Studio {
         let t = &self.engine.planet;
         let n = t.z.len().min(163842);
         let mut history = Vec::with_capacity(n * 12);
-        // Accumulation begins when the local seasonal cold margin crosses
-        // freezing. The LGM endpoint comes directly from the SIA pass.
         for k in 0..12 {
-            let phase = k as f32 / 11.;
+            let phase = planet_solvers::water::phase(k) as f32;
             for i in 0..n {
-                let onset = (t.temp[i] / (1. + (-t.lowstand as f32) * 0.05)).clamp(0., 0.92);
-                let x = ((phase - onset) / (1. - onset)).clamp(0., 1.);
-                history.push((t.ice[i] * x * x * (3. - 2. * x)) as u16);
+                history.push(
+                    (t.present_ice[i] + t.snow[i] + (t.ice[i] - t.present_ice[i]) * phase) as u16,
+                );
             }
         }
         history

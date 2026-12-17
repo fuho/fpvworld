@@ -116,6 +116,11 @@ pub struct Planet {
     pub receiver: Vec<usize>,
     pub drainage_rank: Vec<u32>,
     pub lowstand: f64,
+    pub reservoir: Option<f64>,
+    pub water: crate::water::Budget,
+    pub cycle: Vec<crate::water::Budget>,
+    pub present_ice: Vec<f32>,
+    pub snow: Vec<f32>,
 }
 impl Planet {
     pub fn new(w: &World, preview: bool) -> Self {
@@ -155,6 +160,11 @@ impl Planet {
             receiver: vec![],
             drainage_rank: vec![],
             lowstand: 0.,
+            reservoir: None,
+            water: Default::default(),
+            cycle: vec![],
+            present_ice: vec![0.; n],
+            snow: vec![0.; n],
         }
     }
     pub fn build(w: &World, preview: bool) -> Self {
@@ -192,7 +202,6 @@ impl Planet {
     }
 }
 fn tectonics(w: &World, t: &mut Planet) {
-    let g = &t.mesh;
     let s = t.seed;
     let count = w.get("tectonics.plate_count") as usize;
     let heat = w.get("planet.mantle_heat_mult");
@@ -200,6 +209,7 @@ fn tectonics(w: &World, t: &mut Planet) {
     let ocean = w.get("planet.ocean_frac");
     let duration = w.get("tectonics.age_myr");
     let steps = libm::ceil(duration / 5.) as usize;
+    let g = &t.mesh;
     let n = g.p.len();
     let mut seen = vec![false; n];
     let mut queue = VecDeque::new();
@@ -285,10 +295,13 @@ fn tectonics(w: &World, t: &mut Planet) {
     let mut tmp = vec![0.; n];
     let mut changed = vec![0; n];
     let mut tick = 0;
-    let stride = if t.preview { 20 } else { 1 };
+    let stride = if t.preview { 8 } else { 1 };
+    let mut datum = 0.;
+    let tilt = w.get("orbit.axial_tilt_deg") / 23.4;
     let mut frame = 0;
     let frames = steps.min(99);
     loop {
+        let g = &t.mesh;
         let myr = (tick as f64 * 5.).min(duration);
         // Sphere Voronoi walk. Between bisector crossings the same donor
         // remains nearest, so skip directly to its next possible crossing.
@@ -396,7 +409,7 @@ fn tectonics(w: &World, t: &mut Planet) {
         }
         std::mem::swap(&mut tmp, &mut uplift);
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
-        if capture || tick == steps {
+        if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
             for i in 0..n {
                 let a = t.plates[t.plate[i] as usize];
@@ -407,7 +420,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                     + if a.continental {
                         1650.
                     } else {
-                        -400. - 32. * sqrt(age[i])
+                        -400. - 32. * sqrt(age[i].min(200.))
                     };
                 t.z[i] = ((airy
                     + base[i] * 4100.
@@ -417,18 +430,27 @@ fn tectonics(w: &World, t: &mut Planet) {
                     / grav)
                     .clamp(-30000., 30000.) as f32;
             }
-            let mut sorted = t.z.clone();
-            let level = *sorted
-                .select_nth_unstable_by((ocean * n as f64) as usize, f32::total_cmp)
-                .1;
+            if tick == 0 {
+                let mut sorted = t.z.clone();
+                datum = *sorted
+                    .select_nth_unstable_by(
+                        ((ocean * n as f64) as usize).min(n - 1),
+                        f32::total_cmp,
+                    )
+                    .1;
+                if ocean == 1. {
+                    datum += 1.;
+                }
+            }
             for h in &mut t.z {
-                let z = *h - level;
+                let z = *h - datum;
                 *h = if z > 0. {
                     z * (0.32 + 0.000055 * z).min(1.)
                 } else {
                     z * 1.28
                 };
             }
+            t.equilibrate(tilt);
             if let Some(send) = t.observer {
                 let mut data = Vec::with_capacity(n * 6);
                 for i in 0..n {
@@ -524,7 +546,7 @@ fn climate(w: &World, t: &mut Planet) {
     let tilt = w.get("orbit.axial_tilt_deg") / 23.4;
     let glacial =
         w.get("climate.glacial_intensity") * (0.7 + tilt * 0.25 + w.get("orbit.eccentricity") * 3.);
-    t.lowstand = -120. * glacial;
+    t.lowstand = 0.;
     let mut up = vec![[0f32; 6]; n];
     let mut mid = vec![0; n];
     let mut jet = vec![0; n];
@@ -682,6 +704,16 @@ fn climate(w: &World, t: &mut Planet) {
             }
         }
     }
+    if t.reservoir.is_some() {
+        t.glacial_budget();
+        if t.water.total_m3 == 0. {
+            t.rain.fill(0.);
+            t.cloud.fill(0.);
+            t.lgm_rain.fill(0.);
+            t.lgm_cloud.fill(0.);
+            t.vapor.fill(0.);
+        }
+    }
 }
 fn drainage(_: &World, t: &mut Planet) {
     let g = &mut t.mesh;
@@ -768,6 +800,25 @@ fn drainage(_: &World, t: &mut Planet) {
 mod tests {
     use super::*;
     #[test]
+    fn extremes_remain_finite() {
+        for high in [false, true] {
+            let mut w = World::parse(r#"{"schema_version":2,"master_seed":"limits"}"#).unwrap();
+            for p in PARAMS {
+                w.overrides
+                    .insert(p.key.to_string(), if high { p.max } else { p.min });
+            }
+            let t = Planet::build(&w, true);
+            for f in [&t.z, &t.temp, &t.ice, &t.q, &t.rain] {
+                assert!(f.iter().all(|v| v.is_finite()));
+            }
+            assert!(t.water.level_m.is_finite());
+            if !high {
+                assert_eq!(t.water.total_m3, 0.);
+                assert!(t.rain.iter().chain(&t.ice).all(|v| *v == 0.));
+            }
+        }
+    }
+    #[test]
     fn planet() {
         let w = World::parse(r#"{"schema_version":1,"master_seed":"atlas"}"#).unwrap();
         for preview in [true, false] {
@@ -798,10 +849,22 @@ mod tests {
                 assert!(i == j || t.drainage_rank[i] > t.drainage_rank[j]);
             }
             assert!(t.ice.iter().any(|&v| v > 5.));
-            assert!(
-                (t.z.iter().filter(|&&v| v <= 0.).count() as f64 / t.z.len() as f64 - 0.68).abs()
-                    < 0.02
-            );
+            // Coverage responds to basin evolution and glaciation. Mass
+            // rather than the present wet fraction is invariant.
+            let wet = t.z.iter().filter(|&&v| v < 0.).count() as f64 / t.z.len() as f64;
+            assert!((wet - t.water.coverage).abs() < 0.02);
+            assert!(t.water.coverage > 0.4 && t.water.coverage < 0.92);
+            assert!(t.lowstand < 0.);
+            let mut last = t.water.ocean_m3;
+            assert_eq!(t.cycle.len(), 12);
+            for b in &t.cycle {
+                assert!(b.ocean_m3 <= last);
+                assert!(
+                    ((b.ocean_m3 + b.land_ice_m3 + b.snow_m3) / t.water.total_m3 - 1.).abs()
+                        < 1e-10
+                );
+                last = b.ocean_m3;
+            }
         }
     }
 }

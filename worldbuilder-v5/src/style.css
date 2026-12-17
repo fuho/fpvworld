@@ -913,3 +913,94 @@ footer button {
     padding: 0 7px;
   }
 }
+
+.seed {
+  border-color: #42635f;
+  padding: 4px 5px 4px 11px;
+  height: 40px;
+}
+.seed label,
+.seed > svg {
+  color: var(--mint);
+  font-weight: 600;
+}
+.seed input {
+  padding: 5px 6px;
+  background: #18232e;
+  border-radius: 4px;
+}
+.seed button {
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+}
+#applySeed {
+  color: #0a2320;
+  background: var(--mint);
+  font-weight: 600;
+  height: 28px;
+  padding: 0 12px;
+}
+#applySeed:hover {
+  background: #94f3dc;
+}
+#budget {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin: -9px 0 15px;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#budget b {
+  color: #b4dacf;
+  font-weight: 500;
+}
+@media (max-width: 1000px) {
+  header {
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .seed {
+    margin: 0;
+    gap: 4px;
+  }
+  .seed input {
+    width: 98px;
+  }
+  #random span,
+  .seed > svg {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .seed {
+    height: 34px;
+    padding: 2px 3px;
+    flex: 1;
+    min-width: 0;
+  }
+  .seed input {
+    width: 30px;
+    flex: 1;
+  }
+  .seed label {
+    display: block;
+    font-size: 10px;
+    max-width: 30px;
+  }
+  #applySeed {
+    padding: 0 5px;
+    height: 24px;
+  }
+  .files {
+    gap: 0;
+  }
+  .files button {
+    padding: 0 5px;
+  }
+  .brand {
+    display: none;
+  }
+}

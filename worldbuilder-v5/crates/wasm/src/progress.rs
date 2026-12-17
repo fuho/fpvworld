@@ -6,12 +6,12 @@ use planet_topology::TileId;
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen(
-    inline_js = "export function due(){return globalThis.frameDue?.()??false} export function frame(s,k,w,h,a){globalThis.tileFrame?.(s,k,w,h,a.slice())} export function orbit(y,a,b,c,d){globalThis.orbitFrame?.(y,a.slice(),b.slice(),c.slice(),d.slice())}"
+    inline_js = "export function due(){return globalThis.frameDue?.()??false} export function frame(s,k,w,h,a){globalThis.tileFrame?.(s,k,w,h,a.slice())} export function orbit(y,w,a,b,c,d){globalThis.orbitFrame?.(y,w,a.slice(),b.slice(),c.slice(),d.slice())}"
 )]
 extern "C" {
     fn due() -> bool;
     fn frame(stage: u8, k: usize, w: usize, h: usize, data: &[f32]);
-    fn orbit(year: f64, data: &[u8], points: &[f32], tri: &[u32], plumes: &[f32]);
+    fn orbit(year: f64, budget: &str, data: &[u8], points: &[f32], tri: &[u32], plumes: &[f32]);
 }
 struct Snapshot {
     f: Frame,
@@ -155,6 +155,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
     })
 }
 pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
+    let budget = serde_json::to_string(&t.water).unwrap();
     if year == 0. {
         let points: Vec<_> = t
             .mesh
@@ -167,8 +168,15 @@ pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
             .iter()
             .flat_map(|p| [p.0 as f32, p.2 as f32, -p.1 as f32])
             .collect();
-        orbit(year, data, &points, t.mesh.tris().as_flattened(), &plumes);
+        orbit(
+            year,
+            &budget,
+            data,
+            &points,
+            t.mesh.tris().as_flattened(),
+            &plumes,
+        );
     } else {
-        orbit(year, data, &[], &[], &[]);
+        orbit(year, &budget, data, &[], &[], &[]);
     }
 }

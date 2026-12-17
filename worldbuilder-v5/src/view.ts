@@ -121,6 +121,9 @@ export class View {
     $("minus").onclick = () => this.zoom(1.28);
     $("home").onclick = () => this.home();
     $("north").onclick = () => this.home();
+    c.addEventListener("start", () => {
+      if (!this.cover) this.flight++;
+    });
     c.addEventListener("end", () => this.onZoom());
     this.canvas.addEventListener("pointerdown", (e) => this.down(e), true);
     this.canvas.addEventListener("pointermove", (e) => this.move(e));
@@ -138,7 +141,152 @@ export class View {
         this.notice("Use Continental watershed for a closer view");
     });
   }
+  flight = 0;
+  cover?: HTMLCanvasElement;
+  get reducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  interrupt() {
+    this.flight++;
+    this.controls.enabled = true;
+    this.cover?.remove();
+    this.cover = undefined;
+  }
+  async align(next: number, t: number) {
+    this.interrupt();
+    const id = this.flight;
+    const orbit = this.step < 3;
+    if (
+      this.reducedMotion ||
+      (orbit ? !this.globe.frames.length : !this.terrain.domain)
+    )
+      return true;
+    const deeper = next > this.step;
+    const to = next === 6 ? this.extract : this.focus[Math.max(3, next)];
+    const c = this.controls;
+    c.enabled = false;
+    // Flush residual orbit inertia before taking ownership of the camera.
+    c.enableDamping = false;
+    c.update();
+    c.enableDamping = true;
+    const oldTarget = c.target.clone();
+    const oldDir = this.camera.position.clone().sub(oldTarget);
+    const distance = oldDir.length();
+    oldDir.normalize();
+    let dest = oldTarget.clone(),
+      dir = oldDir.clone(),
+      end = distance;
+    if (orbit) {
+      dest.set(0, 0, 0);
+      dir = point(to);
+      end =
+        next >= 3
+          ? Math.max(c.minDistance, 1.14)
+          : Math.min(c.maxDistance, 3.28 / Math.min(1, this.camera.aspect));
+    } else if (deeper) {
+      const offset = this.local(point(to));
+      const d = this.terrain.domain;
+      const x = offset.x / d.width_m,
+        z = offset.y / d.height_m;
+      if (Math.max(Math.abs(x), Math.abs(z)) < 0.55) {
+        const s = this.terrain.u.scale.value;
+        dest.set(x * s.x, this.terrain.height(0.5 + x, 0.5 + z), z * s.y);
+      }
+      const heading =
+        next === 6 ? (this.extract.heading_deg * Math.PI) / 180 : 0;
+      dir
+        .set(-0.08 * Math.sin(heading), 1, 0.08 * Math.cos(heading))
+        .normalize();
+      const span =
+        next === 6
+          ? Math.max(this.extract.width_m, this.extract.height_m)
+          : sizes[next];
+      end = T.MathUtils.clamp(
+        (3.37 * span) / Math.max(d.width_m, d.height_m),
+        c.minDistance,
+        3.37,
+      );
+    } else {
+      dir.set(0, 0.95, 0.32).normalize();
+      end = Math.min(c.maxDistance, Math.max(4.2, distance * 1.65));
+    }
+    const turn = new T.Quaternion().setFromUnitVectors(oldDir, dir);
+    const duration = orbit && next >= 3 ? 1000 : 680;
+    const start = performance.now();
+    const smooth = (x: number) => T.MathUtils.smoothstep(x, 0, 1);
+    // Rotate and center first. Zoom in the second part of the move.
+    await new Promise<void>((resolve) => {
+      const frame = (now: number) => {
+        if (this.flight !== id) {
+          resolve();
+          return;
+        }
+        const u = Math.min(1, (now - start) / duration);
+        const angle = smooth(u / 0.69),
+          zoom = smooth((u - 0.38) / 0.62);
+        c.target.lerpVectors(oldTarget, dest, angle);
+        const rotation = new T.Quaternion().slerp(turn, angle);
+        const d = orbit
+          ? 1 + (distance - 1) * Math.pow((end - 1) / (distance - 1), zoom)
+          : distance * Math.pow(end / distance, zoom);
+        this.camera.position
+          .copy(oldDir)
+          .applyQuaternion(rotation)
+          .multiplyScalar(d)
+          .add(c.target);
+        this.draw(t, now / 1000);
+        if (u < 1) requestAnimationFrame(frame);
+        else {
+          // Keep the aligned view visible while new canonical tiles solve.
+          const cover = document.createElement("canvas");
+          cover.width = this.canvas.width;
+          cover.height = this.canvas.height;
+          cover.getContext("2d")?.drawImage(this.canvas, 0, 0);
+          cover.style.cssText =
+            "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:radial-gradient(ellipse at 48% 45%,#102334,#070d16 65%,#060b12);";
+          this.canvas.after(cover);
+          this.cover = cover;
+          c.enabled = true;
+          resolve();
+        }
+      };
+      requestAnimationFrame(frame);
+    });
+    return this.flight === id;
+  }
+  reveal() {
+    const cover = this.cover;
+    if (!cover) return;
+    this.cover = undefined;
+    if (this.step > 2 && !this.reducedMotion) {
+      const c = this.controls;
+      const goal = this.camera.position.clone(),
+        distance = goal.length();
+      const id = this.flight,
+        start = performance.now();
+      const from = new T.Vector3(0, 1, 0.08).normalize();
+      const finish = goal.clone().normalize();
+      const frame = (now: number) => {
+        if (this.flight !== id || this.drag) return;
+        const u = T.MathUtils.smoothstep(now - start, 0, 600);
+        this.camera.position
+          .lerpVectors(from, finish, u)
+          .normalize()
+          .multiplyScalar(distance * (1.2 - 0.2 * u));
+        c.update();
+        if (u < 1) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }
+    const fade = cover.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 480,
+      easing: "ease-in-out",
+      fill: "forwards",
+    });
+    fade.onfinish = () => cover.remove();
+  }
   zoom(factor: number) {
+    this.flight++;
     const p = this.camera.position;
     if (
       this.step < 3 &&
@@ -153,6 +301,7 @@ export class View {
     this.onZoom();
   }
   home() {
+    this.flight++;
     const c = this.controls,
       orbit = this.step <= 2;
     c.minDistance = orbit
@@ -226,6 +375,7 @@ export class View {
     );
   }
   down(e: PointerEvent) {
+    if (!this.controls.enabled) return;
     const v = this.coords(e);
     this.pointer = v;
     if (this.cut && this.step >= 3 && v.distanceTo(this.grip) < 17)

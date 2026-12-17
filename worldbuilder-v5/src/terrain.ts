@@ -3,7 +3,7 @@ import { noise, uniforms, release } from "./shared";
 
 const common = `
 uniform sampler2D topo,soil,materialMap,deltaA,deltaB;
-uniform float timeMix,cut,clock,bottom;
+uniform float timeMix,cut,clock,bottom,rangeM;
 uniform vec4 scale;
 uniform vec2 pixel;
 uniform int pass,edge,layer;
@@ -71,10 +71,13 @@ void main(){
  }else{
     vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
     vec2 grad=vec2(elevation(st+dx).r-elevation(st-dx).r,elevation(st+dy).r-elevation(st-dy).r)*scale.w/(2.*pixel*scale.xy);
+    // Separate broad hill shading from fine-grained surface normals.
+    vec2 aspect=vec2(elevation(st+dx*4.).r-elevation(st-dx*4.).r,elevation(st+dy*4.).r-elevation(st-dy*4.).r)*scale.w/(8.*pixel*scale.xy);
     vec3 n=normalize(vec3(-grad.x,1.,-grad.y));float slope=1.-n.y;
-    float grain=fb(world*83.),fine=noise3(world*1040.);
+    float grain=fb(world*45.),fine=noise3(world*470.);
     vec3 view=normalize(cameraPosition-world);
-    float light=.59+.71*max(0.,dot(n,normalize(vec3(-.72,.84,.21))));
+    vec2 hill=grad+aspect*clamp(.15*scale.x/(scale.w*rangeM),1.,9.);
+    float light=.48+.83*max(0.,dot(normalize(vec3(-hill.x,1.,-hill.y)),normalize(vec3(-.76,.72,.28))));
     if(pass==1){
         float stream=smoothstep(.04,1.,q)*smoothstep(.0,.015,z.y);
         if(z.y<.055 && stream<.15)discard;
@@ -94,12 +97,16 @@ void main(){
             vec3 triplanar=abs(n);triplanar/=dot(triplanar,vec3(1.));
             float rock=dot(triplanar,vec3(noise3(world.yzz*150.),noise3(world.xzz*150.),noise3(world.xyy*150.)));
             col=mix(col,vec3(.54,.46,.4)*(.68+.5*rock),smoothstep(.055,.34,slope+grain*.08));
-            col*=.73+.39*grain+.14*fine;
+            float ridge=smoothstep(-.4,.48,(z.x-scale.z)/rangeM);
+        col*=.73+.24*grain+.065*fine+.21*ridge;
+        float riparian=exp(-max(waterTable,0.)*.6)*smoothstep(.15,.55,moisture);
+        col=mix(col,col*vec3(.62,.95,.8),.64*riparian);
+        col+=vec3(.13,.11,.08)*smoothstep(.1,.65,ridge)*(1.-bio);
             col=mix(col,vec3(.115,.087,.07),clamp(z.z*.4,.0,.52));
             if(z.x<0.)col=mix(vec3(.58,.50,.39),vec3(.21,.17,.15),smoothstep(.0,4100.,-z.x))*(.8+grain*.4);
             if(water && z.y>.055)col*=.82;
         }
-        if(layer==1)col=mix(vec3(.12,.27,.37),vec3(.94,.77,.41),smoothstep(-.19,.19,world.y));
+        if(layer==1)col=mix(vec3(.12,.27,.37),vec3(.94,.77,.41),smoothstep(-.5,.5,(z.x-scale.z)/rangeM));
         if(layer==2)col=mix(vec3(.18,.16,.135),vec3(.18,.89,1.),clamp(flow+.4*step(.01,z.y),0.,1.));
         if(layer==3)col=mix(vec3(.44,.22,.11),vec3(.51,.91,.39),fertility);
         if(layer==4)col=mix(vec3(.74,.52,.32),vec3(.16,.063,.03),clamp(z.z*3.,0.,1.));
@@ -135,6 +142,7 @@ export class Terrain {
     cut: 1,
     scale: new T.Vector4(),
     bottom: -0.4,
+    rangeM: 1,
     tint: new T.Vector3(1, 1, 1),
     pixel: new T.Vector2(),
     timeMix: 0,
@@ -197,6 +205,7 @@ export class Terrain {
       this.history.push(texture(new Float32Array(4), 1, 1));
     this.textures.push(...this.history);
     const u = this.u;
+    u.rangeM.value = Math.max(max - min, 8);
     u.topo.value = this.textures[0];
     u.soil.value = this.textures[1];
     u.materialMap.value = this.textures[2];
@@ -205,10 +214,7 @@ export class Terrain {
       (2 * x) / length,
       (2 * y) / length,
       (max + min) / 2,
-      Math.min(
-        0.46 / Math.max(0.5, max - min),
-        (d.stage === 5 ? 12 : 38) / length,
-      ),
+      2 / length,
     );
     this.factor = (u.scale.value.w * length) / 2;
     const g = new T.PlaneGeometry(1, 1, w - 1, h - 1);
@@ -256,7 +262,8 @@ export class Terrain {
       ((this.factor * 2) /
         Math.max(this.domain.width_m, this.domain.height_m)) *
       this.relief;
-    u.bottom.value = -0.23 * this.relief - 0.23;
+    u.bottom.value =
+      -0.5 * (this.range[1] - this.range[0]) * u.scale.value.w - 0.25;
     u.clock.value = clock;
     u.cut.value = cut ? slice : 1;
     this.group.children.forEach(

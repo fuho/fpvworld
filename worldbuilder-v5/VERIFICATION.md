@@ -18,6 +18,7 @@ npm run dev
 With the development server running on 4515, run these separately from a second terminal. The stress check opens its own temporary production preview on 4516 and needs space for a 1.05 GB download.
 
 ```sh
+npm run test:revision
 npm run test:browser
 npm run test:engines
 npm run test:strip
@@ -28,7 +29,27 @@ npm run test:stress
 
 Screenshots and native test exports go under the ignored `artifacts/` directory. The Playwright download is temporary. For a permanent archive, use Export bundle in the workbook. The production build reports warnings about experimental WASM atomics and a roughly 600 kB minified main chunk.
 
-## Observed results
+## Revision checks
+
+- The workspace passed 33 tests, including finite values at expanded parameter limits, conservation during freezing and thawing, bounded interpolation across a cliff, wet pre-existing troughs parameter endpoints, avoiding a false diagonal at river bends and thinning wide flows into one centerline.
+- Chromium completed a 10,000 Myr run with seed `ten-billion` in 9.3 s in one run and kept 100 frames. The test read 851,005,406 km³ of liquid equivalent at both geological endpoints and at the glacial maximum. Ocean storage fell from about 843 million km³ today to 801 million km³ at the glacial maximum.
+- The browser checks exercise the world seed, saving, hover hints, repeated slider movement, orientation toward a distant focus and all six views. Screenshots include intermediate alignment, the mobile header and the globe during drag.
+- `cargo run --release -p planet-cli --example inspect -- --fixed` compares the four terrain scales at the original test site. It samples 512 × 512 elevations and divides the absolute difference from the four-neighbor mean by sample spacing. Lower values indicate less cell-scale roughness. Median values at the original site are shown below. The revised drainage moved the river, so the two runs also differ in landforms. Omit `--fixed` to follow an active river through successive scales.
+
+| Terrain | Original median | Revised median |
+| --- | ---: | ---: |
+| Continental | 0.00243 | 0.00086 |
+| Regional | 0.00437 | 0.00075 |
+| Mesoscale | 0.00648 | 0.00051 |
+| Local | 0.00725 | 0.00044 |
+
+The terrain and water changes invalidate old terrain caches. Existing descriptors still load, but terrain and export digests can change. The camera defaults to true vertical proportions. The angle of illumination and broad hill shading help distinguish subtle relief on level ground.
+
+A 10 × 1 km preview took 0.79 s after its parent solve. On the revised water model, a production 3 × 10 km export finished in 90.3 s using 1.035 GB of WASM memory while other tests were running. The large export and three-engine parity tests preceded the final river centerline change. The small Chromium versus native export check also ran after that change.
+
+## Earlier V5 baseline
+
+The following data records the original V5 benchmark before the water and terrain revisions.
 
 | Check | Result |
 | --- | --- |

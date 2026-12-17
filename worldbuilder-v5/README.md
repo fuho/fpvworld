@@ -20,9 +20,19 @@ Open [WorldBuilder V5](http://127.0.0.1:4515/). Vite binds to loopback and fails
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
 - Serve the production files at the origin root over HTTPS or loopback. Vite sets Cross-Origin-Opener-Policy to same-origin and Cross-Origin-Embedder-Policy to require-corp. The worker uses up to six threads under cross-origin isolation. If unavailable, it loads the single-threaded module. Use [the single-threaded URL](http://127.0.0.1:4515/?single) to force that path.
 
+## Seed, duration and water
+
+Enter a **World seed** and press **Enter** or **Apply** to rebuild with the current parameters. **Random** generates and applies a seed. Applying a different master seed clears any stage seeds from imported JSON. Save a descriptor before changing seeds if you want to keep those overrides.
+
+**Planet age** controls the thermal model and accepts 0–30 billion years. **Plate history** sets the independent tectonic simulation span. The slider covers 0–20,000 Myr. For a longer run, type a value in the number field. The input guard is 1,000,000 Myr. A full history takes one step per 5 Myr and retains up to 100 keyframes. Long durations increase calculation time and reduce the temporal resolution of playback. These are exploratory simulations, especially for ages beyond those of real planets.
+
+**Initial ocean coverage** sets the starting supply before freezing. Basin shape, surface temperature and elevation determine how much liquid remains. Hover over the ocean, sea level and frozen readouts to inspect volumes. Scrub step 1 for geological change and step 2 for glacial retreat. The UI shows sea level relative to the present. The manifest includes the present water budget and 12 glacial states with level_m measured from the initial ice-free datum.
+
+The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/m³, glacier ice at 917 kg/m³ and settled snow at 300 kg/m³. Volumes in the budget are liquid equivalents. Grounded ice and snow draw from a fixed inventory and melting returns the same mass. Floating ice is treated as displaced water. The calculation estimates equilibrium at the sampled ages. Atmospheric moisture, groundwater, lakes and rivers are modeled separately from this global inventory.
+
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square centered on a simulated river near 21.692° N, 49.214° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens with a 1 km square over a simulated river near 21.990° N, 49.139° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
 1. **Planet & tectonics** lets you change planetary properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. Save a copy first to keep both histories.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent.
@@ -31,7 +41,7 @@ The default seed `atlas` opens with a 1 km square centered on a simulated river 
 5. **Mesoscale** shows channel carving and erosion. Position the extract and rotate it with the handle or enter a heading.
 6. **Local extract** shows soil, water and biomass. Edit the dimensions and spacing in metres. Large areas start with a reduced preview. Zoom into a small area and pause to solve it at local detail. **Full strip** returns to the complete footprint. **Bake full resolution** computes the detailed terrain. **Export bundle** always uses the entire requested extent and output spacing, including while zoomed in.
 
-Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses a timeline. **W** toggles water without changing the model. **Layers** exposes diagnostic views. In a block cutaway, drag the section handle or move the section slider. A slider drag requests a coarse preview. Release to refine. Double-click a parameter slider to restore its default.
+Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses a timeline. **W** toggles water without changing the model. **Layers** exposes diagnostic views. In a block cutaway, drag the section handle or move the section slider. Globe sliders retain the detailed mesh while you drag. Derived values and an approximate ocean shoreline preview update immediately. The full model refreshes after release. Terrain sliders can request a reduced preview. The default vertical scale is 1×. Use **Layers** to increase it without changing exports. Camera transitions follow the selected focus and respect the system’s reduced motion preference. Hover over a control for help. Double-click a parameter slider to restore its default.
 
 **Save** downloads a world descriptor, including the seed, overrides and extract. **Open** validates and regenerates a saved world. Camera and playback positions are transient. The browser may cache terrain tiles and park tectonic history in origin-private storage. Clearing that storage discards caches. Keep saved JSON for worlds you want to revisit.
 

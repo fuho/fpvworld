@@ -8,3 +8,4 @@ planet-math.workspace = true
 planet-topology.workspace = true
 planet-core.workspace = true
 half = {version="2",default-features=false}
+serde.workspace = true

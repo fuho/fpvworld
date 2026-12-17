@@ -22,17 +22,17 @@ Object.assign(globalThis, {
   },
   orbitFrame: (
     year: number,
+    budget: string,
     data: Uint8Array,
     points: Float32Array,
     indices: Uint32Array,
     plumes: Float32Array,
   ) => {
-    send("era", { year, data, points, indices, plumes }, [
-      data.buffer,
-      points.buffer,
-      indices.buffer,
-      plumes.buffer,
-    ]);
+    send(
+      "era",
+      { year, budget: JSON.parse(budget), data, points, indices, plumes },
+      [data.buffer, points.buffer, indices.buffer, plumes.buffer],
+    );
   },
 });
 function send(
@@ -142,7 +142,7 @@ async function run(d: any) {
   const info = JSON.parse(studio.info());
   info.stageKey = studio.artifact_key(d.stage ?? 1) + (strip ? "-strip" : "");
   send("info", { info });
-  if (d.validate) return;
+  if (d.validate || (d.preview && d.stage === 1)) return;
   studio.watch_globe(!d.exporting && (d.stage === 1 || !d.preview));
   for (let i = done; i < 4; i++) {
     send("progress", {
@@ -164,12 +164,18 @@ async function run(d: any) {
     const cycle = studio.ice_cycle(),
       winds = studio.winds(),
       lowstand = studio.lowstand();
-    send("climate", { climate, rivers, cycle, winds, lowstand }, [
-      climate.buffer,
-      rivers.buffer,
-      cycle.buffer,
-      winds.buffer,
-    ]);
+    send(
+      "climate",
+      {
+        climate,
+        rivers,
+        cycle,
+        winds,
+        lowstand,
+        budgets: JSON.parse(studio.info()).cycle,
+      },
+      [climate.buffer, rivers.buffer, cycle.buffer, winds.buffer],
+    );
   } else {
     const stage = d.stage;
     const scale =
