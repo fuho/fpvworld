@@ -94,6 +94,39 @@ impl Studio {
     pub fn lowstand(&self) -> f64 {
         self.engine.planet.lowstand
     }
+    // Publish the refined receiver mesh separately. Geological history and
+    // atmospheric transport remain on the parent grid.
+    pub fn drainage_nodes(&self) -> Vec<f32> {
+        let t = &self.engine.planet;
+        let mut out = Vec::with_capacity(t.z.len() * 7);
+        for (i, p) in t.mesh.p.iter().enumerate() {
+            out.extend([
+                p.0 as f32,
+                p.2 as f32,
+                -p.1 as f32,
+                t.z[i],
+                t.q[i],
+                t.lake[i],
+                t.salt[i] as u8 as f32,
+            ]);
+        }
+        out
+    }
+    pub fn drainage_indices(&self) -> Vec<u32> {
+        self.engine.planet.mesh.tris().as_flattened().to_vec()
+    }
+    pub fn view_spacing(&self, stage: u8, width: usize, height: usize) -> f64 {
+        let p = &self.engine.planet;
+        let index = (stage - 2) as usize;
+        if stage == 5 && self.engine.cache.interactive {
+            let lvl = self
+                .engine
+                .preview_level(width, height)
+                .unwrap_or(p.phys.levels[2]);
+            return p.phys.spacing[index] * 4. * (1u32 << (p.phys.levels[3] - lvl)) as f64;
+        }
+        p.phys.spacing[index] * if p.preview { 4. } else { 1. }
+    }
     pub fn rivers(&self) -> Vec<f32> {
         let t = &self.engine.planet;
         let mut data = vec![];

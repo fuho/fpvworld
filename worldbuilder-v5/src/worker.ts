@@ -161,25 +161,27 @@ async function run(d: any) {
   else if (d.stage === 1) {
     const climate = studio.weather(),
       rivers = studio.rivers();
+    const nodes = d.drainage ? studio.drainage_nodes() : new Float32Array(),
+      indices = d.drainage ? studio.drainage_indices() : new Uint32Array();
     const cycle = studio.ice_cycle(),
       winds = studio.winds(),
       lowstand = studio.lowstand();
     send(
       "climate",
       {
-        climate,
+        climate, nodes, indices,
         rivers,
         cycle,
         winds,
         lowstand,
         budgets: JSON.parse(studio.info()).cycle,
       },
-      [climate.buffer, rivers.buffer, cycle.buffer, winds.buffer],
+      [climate.buffer, rivers.buffer, cycle.buffer, winds.buffer, nodes.buffer, indices.buffer],
     );
   } else {
     const stage = d.stage;
     const scale =
-      (d.preview ? 128 : stage === 5 ? 768 : 512) /
+      (d.preview ? 128 : [0, 0, 512, 640, 768, 896][stage]) /
       Math.max(e.width_m, e.height_m);
     const w = Math.max(4, Math.round(scale * e.width_m)),
       h = Math.max(4, Math.round(scale * e.height_m));
@@ -195,7 +197,7 @@ async function run(d: any) {
     });
     if (!d.preview && !strip) await restore(stage, w, h, 0, h);
     const vertices = studio.view(stage, w, h);
-    send("terrain", { vertices, w, h, stage, strip, preview: d.preview }, [
+    send("terrain", { vertices, w, h, stage, strip, spacing: studio.view_spacing(stage,w,h), preview: d.preview }, [
       vertices.buffer,
     ]);
     await persist();

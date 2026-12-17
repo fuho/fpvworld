@@ -527,6 +527,7 @@ function run(coarse = false, exporting = false) {
     job: id,
     world,
     stage: exporting ? 5 : modelStage,
+    drainage: step === 2,
     single: location.search.includes("single"),
     domain: step > 2 && !exporting ? selectedArea : null,
     preview: coarse,
@@ -570,6 +571,13 @@ function stats() {
       Math.min(1.1, tint),
     );
   const r = view.terrain.range;
+  const sphereCell = (count:number) => c.radius_km * 1000 * Math.sqrt(4*Math.PI/count);
+  const cells = [sphereCell(163842), sphereCell(655362), ...c.spacing];
+  document.querySelectorAll<HTMLElement>(".resolution").forEach((tag,i) => {
+    const m = cells[i];
+    tag.textContent = "≈ " + (m >= 1000 ? round(m/1000,1)+" km" : round(m,1)+" m");
+    tag.title = ["Plate history", "Drainage", "Watershed", "Landforms", "Basin", "Full local solve"][i] + " · nominal cell spacing";
+  });
   const metrics =
     step === 1
       ? [
@@ -583,7 +591,7 @@ function stats() {
           ]
         : [
             ["Elevation", Math.round(r[0]) + "–" + Math.round(r[1]) + " m"],
-            ["Cell size", round(c.spacing[step - 3], 2) + " m"],
+            [view.terrain.reduced ? "Preview cell" : "Model cell", round(view.terrain.spacing || c.spacing[step - 3], 2) + " m"],
           ];
   $("stats").innerHTML = metrics
     .map(
@@ -834,7 +842,13 @@ function render() {
     .join("");
   $("steps")
     .querySelectorAll("button")
-    .forEach((b, i) => (b.onclick = () => navigate(i + 1)));
+    .forEach((b, i) => {
+        b.onclick = () => navigate(i + 1);
+        if (i + 1 === step) b.setAttribute("aria-current","step");
+        const tag = document.createElement("span");
+        tag.className = "resolution";
+        b.append(tag);
+    });
   $("controls").replaceChildren();
   if (step > 1) focusFields();
   const list = params.filter((p) => scope(p) === step);
@@ -1003,7 +1017,7 @@ function views() {
           if (step === 1) full.setMode(i, view.camera);
           if (step === 2) {
             full.clouds = full.wind = i === 0;
-            layer = i === 1 ? 1 : 0;
+            layer = i === 1 ? 7 : 0;
             full.u.layer.value = layer;
             layers();
           }
@@ -1087,7 +1101,7 @@ function layers() {
             "Elevation & bathymetry",
             "Precipitation",
             "Temperature",
-            "Glacial ice",
+            "Glacial ice", "Drainage & salt basins",
           ]
         : [
             "Surface",
@@ -1100,7 +1114,7 @@ function layers() {
             "Slope",
             "Flood & hazards",
           ];
-  const ids = step === 2 ? [0, 1, 4, 5, 6] : names.map((_, i) => i);
+  const ids = step === 2 ? [0, 1, 4, 5, 6, 7] : names.map((_, i) => i);
   const pop = $("popover");
   pop.innerHTML =
     '<small>Map layer</small><select id="layer" aria-label="Map layer">' +
@@ -1112,6 +1126,7 @@ function layers() {
   input("layer").onchange = () => {
     layer = +input("layer").value;
     (step < 3 ? full : view.terrain).u.layer.value = layer;
+    if(step === 2) { mode = layer === 7 ? 1 : 0; views(); icons(); }
   };
   function toggle(
     id: string,

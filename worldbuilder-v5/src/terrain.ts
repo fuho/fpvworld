@@ -155,6 +155,8 @@ export class Terrain {
   history: T.DataTexture[] = [];
   textures: T.DataTexture[] = [];
   domain: any;
+  spacing = 0;
+  reduced = false;
   w = 0;
   h = 0;
   data = new Float32Array();
@@ -164,6 +166,8 @@ export class Terrain {
   clear() {
     release(this.group);
     this.textures.forEach((t) => t.dispose());
+    this.spacing = 0;
+    this.reduced = false;
     this.textures = [];
     this.history = [];
   }
@@ -171,6 +175,8 @@ export class Terrain {
     this.clear();
     this.domain = domain;
     const { w, h, vertices: v } = d;
+    this.spacing = d.spacing || 0;
+    this.reduced = !!(d.strip || d.preview);
     this.w = w;
     this.h = h;
     this.data = v;

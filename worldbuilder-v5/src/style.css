@@ -1004,3 +1004,26 @@ footer button {
     display: none;
   }
 }
+
+/* The scale under each stage describes the full solve. */
+@media (min-width: 981px) {
+  nav button {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: 18px 15px;
+    align-content: center;
+    justify-content: center;
+    gap: 1px 9px;
+    text-align: left;
+  }
+  nav b { grid-row: span 2; }
+  nav button:after { top: calc(50% - 3px); }
+  .resolution {
+    font: 10px var(--mono);
+    color: #97abbe;
+  }
+  .current .resolution { color: #9cdbc7; }
+}
+@media (max-width: 980px) {
+  .resolution { display: none; }
+}

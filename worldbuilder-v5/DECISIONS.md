@@ -43,3 +43,10 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 15. Zero establishment allows a mineral-only local run. Zero water now suppresses local growth during simulation, in addition to the pre-existing final dry mask. Upstream vegetation remains a climatic potential.
 16. Converted fire probability to a 4,000-year reference interval, matching the prior default epoch. Subdivision preserves cumulative risk for a continuously eligible patch. Different time steps can still change individual fires.
 17. Integrated litter input and first-order humus decay analytically within each epoch. Kept the three-metre storage cap. All 25 solver tests passed, including dry, sterile, submerged, frost, seasonality and fire checks.
+
+## 04 · Mapping scales
+
+18. Each tab now reports nominal full-solve spacing using radius and the actual lattice levels. Globe values use the square root of mean cell area. The second tab refers to drainage. Air transport still uses the first mesh.
+19. Rivers now draws the 655,362-node receiver grid with discharge, standing water and evaporative sinks. Sending it only to step 2 avoids quadrupling every tectonic frame. The animated sea level changes the shore. Drainage describes present conditions.
+20. Increased terrain display samples along the long axis from 512/512/512/768 to 512/640/768/896. The original model already refined the physical lattice from roughly 1.2 km to 1.2 m. Capped display sampling preserves interactivity and leaves export independent.
+21. Reduced strip previews report the model spacing at their chosen quadtree level and tile size. Added actual pixel dimensions after rounding to the export frame, plus revision and biome order. Both WASM builds, TypeScript and the six-stage visual run passed. The atlas test reached step 6 with 658 MB of WASM memory.

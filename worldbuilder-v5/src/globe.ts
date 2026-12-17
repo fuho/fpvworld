@@ -181,6 +181,8 @@ export class Globe {
   interior = new T.Group();
   air = new T.Group();
   rivers = new T.Group();
+  drainage = new T.Group();
+  nodes: Float32Array = new Float32Array();
   walls = new T.Group();
   slabs = new T.Group();
   mode = 0;
@@ -201,6 +203,7 @@ export class Globe {
       this.interior,
       this.air,
       this.rivers,
+      this.drainage,
       this.walls,
       this.slabs,
     );
@@ -299,6 +302,38 @@ export class Globe {
           d.climate[i + 3],
         );
       attr.needsUpdate = true;
+    }
+    release(this.drainage);
+    this.nodes = d.nodes;
+    if (this.nodes.length) {
+      // Render actual receiver cells. Interpolating discharge on the history
+      // mesh would discard narrow channels and confuse neighbouring sinks.
+      const grid = new T.BufferGeometry();
+      const data = new T.InterleavedBuffer(this.nodes, 7);
+      grid.setAttribute("position", new T.InterleavedBufferAttribute(data,3,0));
+      grid.setAttribute("hydro", new T.InterleavedBufferAttribute(data,4,3));
+      grid.setIndex(new T.BufferAttribute(d.indices,1));
+      const map = new T.Mesh(grid, new T.ShaderMaterial({
+        uniforms: this.u,
+        vertexShader: `attribute vec4 hydro; varying vec4 h;
+        void main(){
+          h=vec4(hydro.x, log(1.+hydro.y),hydro.zw);
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+        fragmentShader: `varying vec4 h; uniform bool water,dryWorld; uniform float lowstand;
+        void main(){
+          float relief = clamp((dFdx(h.x)-dFdy(h.x))*.001,-.28,.25);
+          vec3 col=mix(vec3(.13,.25,.24),vec3(.85,.73,.52),smoothstep(0.,3200.,h.x));
+          col*=1.+relief;
+          if(water && !dryWorld){
+            col=mix(col,vec3(.12,.87,.96),smoothstep(2.,7.,h.y));
+            col=mix(col,mix(vec3(.15,.55,.88),vec3(1.,.52,.16),smoothstep(.4,.8,h.w)),smoothstep(2.,60.,h.z));
+            if(h.x<lowstand)col=mix(vec3(.07,.34,.49),vec3(.025,.085,.17),smoothstep(0.,4200.,lowstand-h.x));
+          }
+          gl_FragColor=vec4(col,1.);
+        }`
+      }));
+      this.drainage.add(map);
     }
     release(this.rivers);
     release(this.air);
@@ -727,7 +762,8 @@ export class Globe {
     this.walls.visible = this.mode === 2;
     this.slabs.visible = inside;
     this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
-    this.air.visible = weather;
+    this.drainage.visible = weather && x.layer.value === 7 && this.nodes.length > 0;
+    this.air.visible = weather && !this.drainage.visible;
     this.air.children.forEach(
       (v, i) =>
         (v.visible = i === 3 ? this.rain : this.wind && i === this.windLayer),
@@ -762,6 +798,7 @@ export class Globe {
           this.mode !== 2 &&
           this.climateReady &&
           x.layer.value === 0);
+      if (this.drainage.visible) m.visible = false;
       m.material.uniforms.opacity.value = inside ? this.opacity[1] : 1;
     });
     if (this.interior.children.length) {
