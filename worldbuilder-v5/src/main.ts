@@ -154,7 +154,7 @@ let params: Param[] = [],
   dirty = 1,
   frames: any[] = [],
   baked = false,
-  worker: Worker,
+  worker: Worker | undefined,
   previewWorker: Worker | undefined;
 let zoomArea: Area | undefined,
   zoomTimer = 0;
@@ -215,8 +215,8 @@ async function restoreTimeline() {
   } catch {
     if (full.frames === frames) {
       parked = undefined;
-      worker.terminate();
-      worker = connect(false);
+      worker?.terminate();
+      worker = undefined;
       run();
     }
   } finally {
@@ -459,13 +459,24 @@ function connect(coarse: boolean) {
     type: "module",
   });
   w.onerror = (e) => {
-    if (!coarse) $("retry").hidden = false;
+    w.terminate();
+    if (coarse) {
+      if (w === previewWorker) previewWorker = undefined;
+      return;
+    }
+    if (w !== worker) return;
+    worker = undefined;
+    waitingImport = false;
+    incoming = [];
+    view.interrupt();
+    $("retry").hidden = false;
     notice(e.message || "Worker failed to load");
     progress("");
   };
   w.onmessage = ({ data: d }) => {
     if (coarse ? !drag || d.job !== previewJob : d.job !== job) return;
     if (d.type === "error") {
+      if (coarse) return;
       view.interrupt();
       incoming = [];
       full.previewSea = 0;
@@ -597,7 +608,6 @@ function connect(coarse: boolean) {
   };
   return w;
 }
-worker = connect(false);
 function run(coarse = false, exporting = false) {
   if (step === 1 || step === 6) {
     const year =
@@ -627,7 +637,9 @@ function run(coarse = false, exporting = false) {
     delete $("viewport").dataset.ready;
     refreshSite();
   }
-  const w = coarse ? (previewWorker ??= connect(true)) : worker;
+  const w = coarse
+    ? (previewWorker ??= connect(true))
+    : (worker ??= connect(false));
   if (step > 2 && !exporting)
     selectedArea = zoomArea ?? domain(step, view.focus, world.extract);
   w.postMessage({
@@ -688,6 +700,7 @@ function stats() {
     const m = cells[i];
     tag.textContent =
       "≈ " + (m >= 1000 ? round(m / 1000, 1) + " km" : round(m, 1) + " m");
+    if (i + 1 === step) $("counter").dataset.cell = tag.textContent;
     tag.title =
       [
         "Plate history",
@@ -710,7 +723,12 @@ function stats() {
             ["Wind cells", c.wind_cells + " / hemi"],
           ]
         : [
-            ["Elevation", Math.round(r[0]) + "–" + Math.round(r[1]) + " m"],
+            [
+              "Elevation",
+              view.terrain.domain
+                ? Math.round(r[0]) + "–" + Math.round(r[1]) + " m"
+                : "Calculating…",
+            ],
             [
               view.terrain.reduced ? "Preview cell" : "Model cell",
               round(view.terrain.spacing || c.spacing[step - 3], 2) + " m",
@@ -894,8 +912,9 @@ function outputInfo() {
   $("outputInfo").title =
     "Before vectors and working memory. Export samples the full local model.";
   if ($("bake"))
-    $("bake").textContent =
-      "Bake full model · " + round(info.constants.spacing[3], 2) + " m cells";
+    $("bake").textContent = info
+      ? "Bake full model · " + round(info.constants.spacing[3], 2) + " m cells"
+      : "Bake full model";
 }
 function focusFields() {
   const target = step === 6 ? world.extract : view.target();
@@ -1653,8 +1672,8 @@ $("cancel").onclick = () => {
   incoming = [];
   full.previewSea = 0;
   ++job;
-  worker.terminate();
-  worker = connect(false);
+  worker?.terminate();
+  worker = undefined;
   progress("");
   waitingImport = false;
   clearTimeout(pending);
@@ -1715,7 +1734,7 @@ input("file").onchange = async () => {
     const json = JSON.parse(await file.text());
     clearTimeout(pending);
     waitingImport = true;
-    worker.postMessage({
+    (worker ??= connect(false)).postMessage({
       job: ++job,
       world: json.world ?? json,
       validate: true,

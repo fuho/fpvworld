@@ -29,6 +29,14 @@ try {
   await p.goto("http://127.0.0.1:4515/");
   await ready(1);
   await screenshot("origins");
+  await p.fill("#seed", "cancel-check");
+  await p.click("#applySeed");
+  await p.click("#cancel");
+  await p.waitForSelector("#retry");
+  await p.click("#undo");
+  await ready(1);
+  assert.equal(await p.inputValue("#seed"), "atlas");
+  assert.equal(await p.isVisible("#retry"), false);
   assert.match(await p.innerText("#origins"), /1,361/);
   await p.locator("#time").fill("0");
   assert.match(await p.innerText("#pastEnergy"), /1,253/);
@@ -83,6 +91,14 @@ try {
       if (n === 6) await screenshot("growth");
     }
   }
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.click("#panel");
+  assert.match(await p.getAttribute("#counter", "data-cell"), /1.2 m/);
+  assert.ok(
+    await p
+      .locator("#scroll")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

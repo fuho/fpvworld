@@ -1,8 +1,8 @@
 # WorldBuilder V5 · planet creation review
 
-Baseline 217debd. The six tabs mix model inputs, time slices and progressively smaller map footprints. A user can jump into a valley without knowing what the star, plates or runoff contributed. The following is the working checklist. Each implementation commit records its scope below.
+Baseline 217debd. The six tabs mix model inputs, time slices and progressively smaller map footprints. A user can jump into a valley without knowing what the star, plates or runoff contributed. The initial checklist is followed by the implemented changes and the reasons for each choice.
 
-## Findings and plan
+## Initial findings
 
 - Origins. Put stellar and orbital conditions before geology. Show the incident energy range, year, temperature balance and lifetime estimate. Flag impossible or extrapolated combinations. Keep fantasy inputs available. Replace the uncalibrated “habitable” bar.
 - Climate. Average irradiance over eccentric orbits. Treat complementary obliquities consistently. Make the annual latitude gradient sensitive to high tilt. Reconcile seasonal endpoints with advected temperature. Use the same gradient in the ice budget and globe preview.
@@ -80,3 +80,8 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 37. Added early luminosity as a fraction of current power. The default 70% is a solar-inspired scenario. A linear ramp is easy to inspect and holds the present endpoint fixed. It is not a stellar evolution track. [NASA on the faint young Sun](https://science.nasa.gov/solar-system/starstruck-nasa-research-shows-how-suns-ancient-history-shaped-earth/).
 38. The epoch temperature changes with the fourth root of flux while albedo and greenhouse warming stay fixed. Grounded ice and sea level now respond at every recorded geological age. The same forcing feeds the history shader and the timeline readout. Weather and local ecology use today's conditions.
 39. Capped the extrapolation at formation. An explicit flux pins the entire history. A temperature override permits changing irradiance while temperature stays fixed. History reuse checks both early and modern conditions. A test verifies more ice, less ocean height and conserved water on identical topography. The browser test checks the default flux at the oldest and newest frames. All 37 Rust tests, clippy, production build and creation walkthrough passed.
+
+## 09 · Recovery and smaller screens
+
+40. Exposed the active step's nominal spacing in the mobile parameters panel. Verified the panel fits a 390 px viewport without horizontal scrolling.
+41. Suppressed stale elevation ranges during transitions and handled jumping to the export panel before constants arrive. A failed worker is recreated lazily on the next action to avoid a retry loop. Added a cancellation and undo regression to the six-step creation test. The test, production frontend build and TypeScript check passed.

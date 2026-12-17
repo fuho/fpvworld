@@ -1017,6 +1017,12 @@ footer button {
   }
 }
 @media (max-width: 980px) {
+  #counter::after {
+    content: "  ·  " attr(data-cell);
+    font: 10px var(--mono);
+    letter-spacing: 0;
+    text-transform: none;
+  }
   .resolution {
     display: none;
   }
