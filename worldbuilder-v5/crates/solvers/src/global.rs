@@ -204,7 +204,7 @@ impl Planet {
 fn tectonics(w: &World, t: &mut Planet) {
     let s = t.seed;
     let count = w.get("tectonics.plate_count") as usize;
-    let heat = w.get("planet.mantle_heat_mult");
+    let heat = t.phys.mantle_activity;
     let vigor = w.get("tectonics.vigor") * heat;
     let ocean = w.get("planet.ocean_frac");
     let duration = w.get("tectonics.age_myr");
@@ -297,7 +297,6 @@ fn tectonics(w: &World, t: &mut Planet) {
     let mut tick = 0;
     let stride = if t.preview { 8 } else { 1 };
     let mut datum = 0.;
-    let tilt = w.get("orbit.axial_tilt_deg") / 23.4;
     let mut frame = 0;
     let frames = steps.min(99);
     loop {
@@ -450,7 +449,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                     z * 1.28
                 };
             }
-            t.equilibrate(tilt);
+            t.equilibrate();
             if let Some(send) = t.observer {
                 let mut data = Vec::with_capacity(n * 6);
                 for i in 0..n {
@@ -543,7 +542,7 @@ fn climate(w: &World, t: &mut Planet) {
     let g = &t.mesh;
     let n = g.p.len();
     let c = &t.phys;
-    let tilt = w.get("orbit.axial_tilt_deg") / 23.4;
+    let tilt = c.season_factor;
     let glacial =
         w.get("climate.glacial_intensity") * (0.7 + tilt * 0.25 + w.get("orbit.eccentricity") * 3.);
     t.lowstand = 0.;
@@ -622,7 +621,7 @@ fn climate(w: &World, t: &mut Planet) {
         for (i, &p) in g.p.iter().enumerate() {
             let land = t.z[i] > sea;
             let season = tilt * p.2.abs() * if land { 26. } else { 7. } / sqrt(c.density.max(0.1));
-            let temp = c.mean_temp_c + (0.30 - p.2 * p.2) * (60. - 9. * tilt)
+            let temp = c.mean_temp_c + (0.30 - p.2 * p.2) * c.thermal_gradient
                 - (t.z[i] - sea).max(0.) as f64 * 0.0065 * c.gravity_g
                 - if lgm { 6. * glacial } else { 0. };
             t.temp[i] = temp as f32;
@@ -672,7 +671,10 @@ fn climate(w: &World, t: &mut Planet) {
             std::mem::swap(&mut air, &mut future);
         }
         for (i, cell) in air.iter().enumerate() {
-            t.temp[i] = t.temp[i] * 0.9 + cell.thermal * 0.1;
+            let shift = (cell.thermal - t.temp[i]) * 0.1;
+            t.temp[i] += shift;
+            t.summer[i] += shift;
+            t.winter[i] += shift;
             t.cloud[i] = (cell.cloud * 6.).min(1.);
             t.vapor[i] = cell.vapor;
             t.rain[i] = cell.rain;

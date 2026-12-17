@@ -561,8 +561,7 @@ function stats() {
   const tint = c.star_temp_k / 5778;
   full.u.meanTemp.value = c.mean_temp_c;
   full.u.lapse.value = c.gravity_g * 0.0065;
-  full.u.thermalGradient.value =
-    60 - (9 * value("orbit.axial_tilt_deg")) / 23.4;
+  full.u.thermalGradient.value = c.thermal_gradient;
   displayBudget();
   for (const u of [full.u, view.terrain.u])
     u.tint.value.set(

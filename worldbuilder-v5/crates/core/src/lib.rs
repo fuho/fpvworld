@@ -789,6 +789,10 @@ impl World {
             .copied()
             .unwrap_or_else(|| PARAMS.iter().find(|p| p.key == k).unwrap().default)
     }
+    pub fn obliquity(&self) -> f64 {
+        let angle = self.get("orbit.axial_tilt_deg");
+        angle.min(180. - angle).to_radians()
+    }
     pub fn rng(&self, s: u8, key: &[u32]) -> u64 {
         seed(
             self.seed_override.get(&s).unwrap_or(&self.master_seed),
@@ -798,7 +802,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-5.1")
+        h.update(b"worldbuilder-5.2")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {
@@ -852,6 +856,13 @@ pub struct Physics {
     pub luminosity: f64,
     pub star_radius: f64,
     pub flux: f64,
+    pub peri_flux: f64,
+    pub apo_flux: f64,
+    pub main_sequence_gyr: f64,
+    pub equilibrium_c: f64,
+    pub thermal_gradient: f64,
+    pub season_factor: f64,
+    pub mantle_activity: f64,
     pub mean_temp_c: f64,
     pub year_days: f64,
     pub wind_cells: f64,
@@ -900,14 +911,29 @@ impl Physics {
             "override.star_temp_k",
             5778. * pow(luminosity / (star_radius * star_radius), 0.25),
         );
-        let flux = dec("override.flux", 1361. * luminosity / (d * d));
+        // Time average of 1/r² for a Kepler ellipse. A flux override fixes
+        // the annual mean while retaining the orbit's relative extremes.
+        let e = g("orbit.eccentricity");
+        let shape = sqrt(1. - e * e);
+        let flux = dec("override.flux", 1361. * luminosity / (d * d * shape));
+        let peri_flux = flux * shape / (1. - e).powi(2);
+        let apo_flux = flux * shape / (1. + e).powi(2);
+        let main_sequence_gyr = 10. * s / luminosity;
+        let tilt = libm::sin(w.obliquity());
+        // Leading even latitude harmonic. Match the old Earth gradient
+        // and reverse the annual contrast near 54.7 degrees.
+        let season_factor = tilt / libm::sin(23.4_f64.to_radians());
+        let thermal_gradient =
+            51. * (1. - 1.5 * tilt * tilt) / (1. - 1.5 * libm::sin(23.4_f64.to_radians()).powi(2));
+        let mantle_activity =
+            g("planet.mantle_heat_mult") * sqrt(5.54 / (1. + g("planet.age_gyr"))).clamp(0.45, 2.);
+        let equilibrium_c = pow(
+            flux * (1. - g("atmo.base_albedo")) / (4. * 5.670374419e-8),
+            0.25,
+        ) - 273.15;
         let mean_temp_c = dec(
             "override.mean_temp_c",
-            pow(
-                flux * (1. - g("atmo.base_albedo")) / (4. * 5.670374419e-8),
-                0.25,
-            ) - 273.15
-                + g("atmo.greenhouse_warming_c"),
+            equilibrium_c + g("atmo.greenhouse_warming_c"),
         );
         let year_days = dec("override.year_days", 365.25 * sqrt(d * d * d / s));
         let wind_cells = dec(
@@ -931,6 +957,13 @@ impl Physics {
             luminosity,
             star_radius,
             flux,
+            peri_flux,
+            apo_flux,
+            main_sequence_gyr,
+            equilibrium_c,
+            thermal_gradient,
+            season_factor,
+            mantle_activity,
             mean_temp_c,
             year_days,
             wind_cells,
@@ -991,4 +1024,23 @@ fn parameter_defaults_and_endpoints_are_reachable() {
             assert!((ticks - ticks.round()).abs() < 1e-6, "{}", p.key);
         }
     }
+}
+
+#[test]
+fn orbit_energy_and_seasons() {
+    let mut w = World::parse(r#"{"schema_version":2,"master_seed":"orbit"}"#).unwrap();
+    w.overrides.insert("orbit.eccentricity".into(), 0.6);
+    let p = Physics::new(&w);
+    assert!((p.flux / 1361. - 1.25).abs() < 1e-10);
+    assert!((p.peri_flux / p.apo_flux - 16.).abs() < 1e-10);
+    assert!((p.main_sequence_gyr - 10.).abs() < 1e-10);
+    w.overrides.insert("override.flux".into(), 800.);
+    w.overrides.insert("orbit.axial_tilt_deg".into(), 156.6);
+    let b = Physics::new(&w);
+    assert_eq!(b.flux, 800.);
+    assert!((b.thermal_gradient - p.thermal_gradient).abs() < 1e-9);
+    w.overrides.insert("orbit.axial_tilt_deg".into(), 90.);
+    assert!(Physics::new(&w).thermal_gradient < 0.);
+    w.overrides.insert("planet.age_gyr".into(), 1.);
+    assert!(Physics::new(&w).mantle_activity > p.mantle_activity);
 }

@@ -53,7 +53,7 @@ fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f64) {
 impl Planet {
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
-    pub(crate) fn equilibrate(&mut self, tilt: f64) {
+    pub(crate) fn equilibrate(&mut self) {
         let r2 = (self.phys.radius_km * 1000.).powi(2);
         let a = &self.mesh.area;
         let area: f64 = a.iter().map(|&v| v as f64).sum();
@@ -64,7 +64,7 @@ impl Planet {
         let (mut ice, mut snow) = (0., 0.);
         for (i, p) in self.mesh.p.iter().enumerate() {
             let land = self.z[i] as f64 - open;
-            let temp = self.phys.mean_temp_c + (0.30 - p.2 * p.2) * (60. - 9. * tilt)
+            let temp = self.phys.mean_temp_c + (0.30 - p.2 * p.2) * self.phys.thermal_gradient
                 - land.max(0.) * 0.0065 * self.phys.gravity_g;
             let cold = (-temp).max(0.);
             let extent = (land / 60.).clamp(0., 1.);
@@ -153,7 +153,7 @@ mod tests {
         for (k, c) in [70., -10., 70.].into_iter().enumerate() {
             p.phys.mean_temp_c = c;
             p.z.clone_from(&z);
-            p.equilibrate(1.);
+            p.equilibrate();
             let b = p.water;
             if k == 0 {
                 total = b.total_m3;
@@ -176,7 +176,7 @@ mod tests {
             }
         }
         p.z = z.iter().map(|&h| h * 1.5).collect();
-        p.equilibrate(1.);
+        p.equilibrate();
         assert!(p.water.coverage < 0.5 && p.water.level_m < 0.);
         p.ice.fill(500.);
         p.glacial_budget();

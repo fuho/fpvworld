@@ -449,7 +449,7 @@ fn detail(w: &World, t: &mut TileData) {
     let recharge_rate = w.get("detail.recharge") as f32;
     let fire = w.get("detail.wildfire_freq");
     let decay = w.get("detail.humus_decay_halflife_yr") as f32;
-    let tilt = w.get("orbit.axial_tilt_deg").to_radians() as f32;
+    let tilt = w.obliquity() as f32;
     let daily = w.solver(8) == ALTERNATES[8];
     let mut steps = vec![Step::default(); layers];
     let mut wt = vec![0.; layers];
