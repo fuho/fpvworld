@@ -723,20 +723,6 @@ footer button {
 #panel {
   display: none;
 }
-#zone {
-  height: 5px;
-  border-radius: 4px;
-  margin: 8px 0 15px;
-  background: linear-gradient(90deg, #e28e51, #67dec2 46%, #5482b1);
-}
-#zone i {
-  display: block;
-  position: relative;
-  height: 11px;
-  top: -3px;
-  border-left: 2px solid white;
-  width: 2px;
-}
 @media (max-height: 820px) {
   #scroll {
     padding-top: 15px;
@@ -1016,14 +1002,92 @@ footer button {
     gap: 1px 9px;
     text-align: left;
   }
-  nav b { grid-row: span 2; }
-  nav button:after { top: calc(50% - 3px); }
+  nav b {
+    grid-row: span 2;
+  }
+  nav button:after {
+    top: calc(50% - 3px);
+  }
   .resolution {
     font: 10px var(--mono);
     color: #97abbe;
   }
-  .current .resolution { color: #9cdbc7; }
+  .current .resolution {
+    color: #9cdbc7;
+  }
 }
 @media (max-width: 980px) {
-  .resolution { display: none; }
+  .resolution {
+    display: none;
+  }
+}
+#guide,
+#outputInfo,
+.caution {
+  color: #aabbca;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: -7px 0 14px;
+}
+#outputInfo {
+  color: #96dfcd;
+  margin: 0;
+  font-size: 11px;
+}
+.caution {
+  color: #ffcb86;
+  margin: 8px 0 0;
+}
+.orbit-readout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding: 6px 0;
+}
+.orbit-readout strong {
+  display: block;
+  font: 15px var(--mono);
+  margin: 4px 0;
+}
+.orbit-readout span,
+.dataRows {
+  color: #a7bacd;
+  font-size: 11.5px;
+}
+.dataRows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.dataRows b {
+  font-weight: 500;
+  color: #dfebf4;
+  text-align: right;
+}
+#jump {
+  display: flex;
+  position: sticky;
+  top: 0;
+  background: var(--bar);
+  padding: 10px 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--border);
+  margin: 6px 0 -7px;
+}
+#jumpEnergy {
+  align-self: center;
+  font: 11px var(--mono);
+  white-space: nowrap;
+}
+#jump button {
+  padding: 0 6px;
+  flex: 1;
+  font-size: 12px;
+  height: 26px;
+  color: var(--mint);
+}
+.group {
+  scroll-margin-top: 54px;
 }

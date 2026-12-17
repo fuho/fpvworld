@@ -46,7 +46,7 @@
       </div>
       <input type="file" id="file" accept=".json" hidden />
     </header>
-    <nav id="steps"></nav>
+    <nav id="steps" aria-label="World creation stages"></nav>
     <main>
       <aside>
         <div id="scroll">
@@ -57,8 +57,10 @@
             </button>
           </div>
           <h1></h1>
+          <p id="guide"></p>
           <div id="stats"></div>
           <div id="budget" hidden></div>
+          <div id="origins" hidden></div>
           <div id="controls"></div>
         </div>
         <footer>
@@ -116,7 +118,7 @@
             </div>
           </div>
           <div id="inspect" hidden></div>
-          <div id="progress">
+          <div id="progress" role="status">
             <div class="spinner"></div>
             <span>Preparing the planet</span
             ><button id="cancel" title="Cancel"><i data-lucide="x"></i></button>
@@ -159,7 +161,7 @@
         </div>
       </section>
     </main>
-    <div id="toast" hidden></div>
+    <div id="toast" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -169,14 +169,23 @@ async function run(d: any) {
     send(
       "climate",
       {
-        climate, nodes, indices,
+        climate,
+        nodes,
+        indices,
         rivers,
         cycle,
         winds,
         lowstand,
         budgets: JSON.parse(studio.info()).cycle,
       },
-      [climate.buffer, rivers.buffer, cycle.buffer, winds.buffer, nodes.buffer, indices.buffer],
+      [
+        climate.buffer,
+        rivers.buffer,
+        cycle.buffer,
+        winds.buffer,
+        nodes.buffer,
+        indices.buffer,
+      ],
     );
   } else {
     const stage = d.stage;
@@ -197,9 +206,19 @@ async function run(d: any) {
     });
     if (!d.preview && !strip) await restore(stage, w, h, 0, h);
     const vertices = studio.view(stage, w, h);
-    send("terrain", { vertices, w, h, stage, strip, spacing: studio.view_spacing(stage,w,h), preview: d.preview }, [
-      vertices.buffer,
-    ]);
+    send(
+      "terrain",
+      {
+        vertices,
+        w,
+        h,
+        stage,
+        strip,
+        spacing: studio.view_spacing(stage, w, h),
+        preview: d.preview,
+      },
+      [vertices.buffer],
+    );
     await persist();
   }
   send("done", {

@@ -50,3 +50,13 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 19. Rivers now draws the 655,362-node receiver grid with discharge, standing water and evaporative sinks. Sending it only to step 2 avoids quadrupling every tectonic frame. The animated sea level changes the shore. Drainage describes present conditions.
 20. Increased terrain display samples along the long axis from 512/512/512/768 to 512/640/768/896. The original model already refined the physical lattice from roughly 1.2 km to 1.2 m. Capped display sampling preserves interactivity and leaves export independent.
 21. Reduced strip previews report the model spacing at their chosen quadtree level and tile size. Added actual pixel dimensions after rounding to the export frame, plus revision and biome order. Both WASM builds, TypeScript and the six-stage visual run passed. The atlas test reached step 6 with 658 MB of WASM memory.
+
+## 05 · First decisions
+
+22. Moved star, orbit, rotation and eccentricity to step 1 with shortcuts to orbit, planet and plates. Step 2 owns atmosphere, rain and ice. The reset scope follows the controls. The regression drag now scrolls to the mass control before using its screen coordinates.
+23. Replaced the unlabeled color bar with an orbital ellipse, reference energy, extremes, equilibrium and mean temperature, lifetime and mantle activity. The sticky temperature readout remains available while adjusting inputs. Apsides reflect eccentricity. Body sizes are schematic.
+24. Added explicit warnings for stellar intersection, stellar lifetime, excessive plate age, inverted latitude heating, dry worlds, temperature extrapolation and manual overrides.
+25. Added a concise goal to each step, current-step semantics, status announcements and a display mesh tooltip.
+26. Fixed adjacent latitude/longitude edits overwriting each other by reading the current selection on each edit.
+27. Validate rounded output dimensions, per-side limits and spacing before changing the recipe. Show grid size and the 35-byte-per-pixel raster cost. Bake describes solver spacing separately from export resampling.
+28. Kept the single and threaded code paths. The small native fixture matched Chromium, WebKit and Firefox with each engine in both modes. The production build and type check passed.

@@ -19,8 +19,10 @@ const fields: Record<string, string> = {
     "Share of the erosion period with sea level at its glacial minimum.",
   "meso.hydraulics": "How much sediment moving water can carry.",
   "meso.wind": "Adjust sand transport in dry areas.",
-  "detail.colonization": "Availability of terrestrial plants. Zero simulates bare ground with mineral weathering and no new litter.",
-  "detail.flood_tolerance_m": "Standing water depth that stops terrestrial growth. Shallower water limits root aeration.",
+  "detail.colonization":
+    "Availability of terrestrial plants. Zero simulates bare ground with mineral weathering and no new litter.",
+  "detail.flood_tolerance_m":
+    "Standing water depth that stops terrestrial growth. Shallower water limits root aeration.",
   "detail.recharge": "Amount of rainfall that replenishes groundwater.",
   "override.transition_km": "Depth below the surface where subduction ends.",
   "override.wind_cells": "Set atmospheric circulation bands per hemisphere.",
@@ -30,18 +32,19 @@ const fields: Record<string, string> = {
   "override.year_days": "Length of one orbit in Earth days.",
   "override.density":
     "Air density at the surface, affecting seasonal heating and wind transport.",
-  "override.flux": "Stellar energy received per square metre at the planet.",
+  "override.flux":
+    "Set annual mean irradiance. The orbital extremes still depend on eccentricity.",
   "override.luminosity": "Total stellar power relative to the Sun.",
   "override.star_radius":
     "Stellar radius in solar radii. Influences the star’s color temperature.",
   "planet.age_gyr":
-    "Age in billions of years. Controls core cooling. Plate history sets the simulation span independently.",
+    "Age in billions of years. Controls core cooling and mantle activity. Plate history sets the simulation span independently.",
   "planet.mass_earth":
     "Planet mass in Earth masses. Changes gravity, radius and terrain spacing.",
   "planet.ocean_frac":
     "Sets water supply from the starting basins before freezing. Actual coverage evolves with the terrain, ice and snow.",
   "orbit.distance_au":
-    "Distance from the star in multiples of Earth’s orbital radius.",
+    "Semi-major axis in astronomical units. Increasing distance reduces energy as the inverse square.",
   "orbit.axial_tilt_deg":
     "Tilt of the rotation axis. Changes seasonal extremes, ice and sunlight.",
   "tectonics.vigor": "Scales plate motion, collisions and subduction.",
@@ -58,7 +61,7 @@ const fields: Record<string, string> = {
   "orbit.rotation_period_hr":
     "Length of a planetary day in hours. Faster rotation produces more wind bands.",
   "orbit.eccentricity":
-    "Departure from a circular orbit. Higher values strengthen glacial forcing.",
+    "Departure from a circular orbit. Higher values raise annual mean flux and widen the range between nearest and farthest approach.",
   "atmo.surface_pressure_bar":
     "Surface pressure in bars. Changes atmospheric density.",
   "atmo.greenhouse_warming_c":
@@ -80,7 +83,8 @@ const fields: Record<string, string> = {
     "Fraction of eroded organic material transported downstream.",
   "detail.root_armor_strength":
     "Strength of protection against erosion by plant roots.",
-  "detail.wildfire_freq": "Chance of fire per 4,000 years in dry vegetated patches.",
+  "detail.wildfire_freq":
+    "Chance of fire per 4,000 years in dry vegetated patches.",
   "override.radius_km":
     "Set planet radius directly. Changes gravity and surface cell sizes.",
   "override.gravity_g": "Surface gravity in multiples of Earth gravity.",

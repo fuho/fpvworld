@@ -1,3 +1,4 @@
+import { origins } from "./origins";
 import {
   createIcons,
   Fingerprint,
@@ -571,12 +572,22 @@ function stats() {
       Math.min(1.1, tint),
     );
   const r = view.terrain.range;
-  const sphereCell = (count:number) => c.radius_km * 1000 * Math.sqrt(4*Math.PI/count);
+  const sphereCell = (count: number) =>
+    c.radius_km * 1000 * Math.sqrt((4 * Math.PI) / count);
   const cells = [sphereCell(163842), sphereCell(655362), ...c.spacing];
-  document.querySelectorAll<HTMLElement>(".resolution").forEach((tag,i) => {
+  document.querySelectorAll<HTMLElement>(".resolution").forEach((tag, i) => {
     const m = cells[i];
-    tag.textContent = "≈ " + (m >= 1000 ? round(m/1000,1)+" km" : round(m,1)+" m");
-    tag.title = ["Plate history", "Drainage", "Watershed", "Landforms", "Basin", "Full local solve"][i] + " · nominal cell spacing";
+    tag.textContent =
+      "≈ " + (m >= 1000 ? round(m / 1000, 1) + " km" : round(m, 1) + " m");
+    tag.title =
+      [
+        "Plate history",
+        "Drainage",
+        "Watershed",
+        "Landforms",
+        "Basin",
+        "Full local solve",
+      ][i] + " · nominal cell spacing";
   });
   const metrics =
     step === 1
@@ -591,7 +602,10 @@ function stats() {
           ]
         : [
             ["Elevation", Math.round(r[0]) + "–" + Math.round(r[1]) + " m"],
-            [view.terrain.reduced ? "Preview cell" : "Model cell", round(view.terrain.spacing || c.spacing[step - 3], 2) + " m"],
+            [
+              view.terrain.reduced ? "Preview cell" : "Model cell",
+              round(view.terrain.spacing || c.spacing[step - 3], 2) + " m",
+            ],
           ];
   $("stats").innerHTML = metrics
     .map(
@@ -599,20 +613,25 @@ function stats() {
         '<div class="metric">' + label + "<strong>" + v + "</strong></div>",
     )
     .join("");
+  if (step >= 3 && view.terrain.spacing) {
+    const map = view.terrain;
+    $("stats").title =
+      "Display mesh " +
+      map.w +
+      " × " +
+      map.h +
+      " · nominal solver spacing " +
+      round(map.spacing, 2) +
+      " m";
+  } else $("stats").title = "";
   if (step < 3)
     text(
       "scale",
       Math.round(c.radius_km * 2).toLocaleString("en-US") + " km diameter",
     );
-  if ($("zone")) {
-    $("zone").title =
-      "Mean surface temperature " + round(c.mean_temp_c, 1) + " °C";
-    $("zone").firstElementChild!.setAttribute(
-      "style",
-      "left:" +
-        Math.max(0, Math.min(99, 50 - (c.mean_temp_c - 15) * 0.55)) +
-        "%",
-    );
+  if (step === 1) {
+    $("origins").innerHTML = origins(c, value, world.overrides);
+    if ($("jumpEnergy")) text("jumpEnergy", round(c.mean_temp_c, 1) + " °C");
   }
 }
 function fill(el: HTMLInputElement) {
@@ -731,11 +750,7 @@ function slider(p: Param, root: HTMLElement) {
 }
 function scope(p: Param) {
   if (p.stage >= 2) return p.stage + 1;
-  return /^(orbit|atmo|climate|star)\.|^override\.(mean|star|wind|year|flux|density|luminosity)/.test(
-    p.key,
-  )
-    ? 2
-    : 1;
+  return /^(atmo|climate)\.|^override\.(mean|wind|density)/.test(p.key) ? 2 : 1;
 }
 const groups: Record<string, string[]> = {
   planet: ["Planet", "earth"],
@@ -750,6 +765,28 @@ const groups: Record<string, string[]> = {
 function group(k: string) {
   const [label, i] = groups[k] ?? [k, "map-pin"];
   return '<div class="group">' + icon(i) + label + "</div>";
+}
+function grid(e: Area) {
+  return [e.width_m, e.height_m].map((size) =>
+    Math.round(size / e.output_resolution_m),
+  );
+}
+function outputInfo() {
+  if (!$("outputInfo")) return;
+  const [cols, rows] = grid(world.extract);
+  const px = cols * rows;
+  $("outputInfo").textContent =
+    cols.toLocaleString("en-US") +
+    " × " +
+    rows.toLocaleString("en-US") +
+    " px · " +
+    round((px * 35) / 1e6, 3) +
+    " MB of rasters";
+  $("outputInfo").title =
+    "Before vectors and working memory. Export samples the full local model.";
+  if ($("bake"))
+    $("bake").textContent =
+      "Bake full model · " + round(info.constants.spacing[3], 2) + " m cells";
 }
 function focusFields() {
   const target = step === 6 ? world.extract : view.target();
@@ -790,6 +827,9 @@ function focusFields() {
             (step === 2 ? "625" : step === 3 ? "80" : "10") +
             " km",
     ) + html;
+  if (step >= 5)
+    $("controls").insertAdjacentHTML("beforeend", '<p id="outputInfo"></p>');
+  outputInfo();
   for (const field of $("controls").querySelectorAll("input")) {
     field.onchange = () => {
       const k = field.id as keyof Area;
@@ -798,31 +838,56 @@ function focusFields() {
         return;
       }
       const updated = { ...world.extract, [k]: +field.value };
+      const [cols, rows] = grid(updated);
       if (
         Math.abs(updated.center_lat) > 90 ||
         Math.abs(updated.center_lon) > 180 ||
         Math.min(updated.width_m, updated.height_m) <= 0 ||
         updated.output_resolution_m < 0.25 ||
         updated.output_resolution_m > 5000 ||
-        (updated.width_m * updated.height_m) /
-          updated.output_resolution_m ** 2 >
-          32e6
+        Math.max(updated.width_m, updated.height_m) > 2e6 ||
+        Math.min(cols, rows) < 1 ||
+        Math.max(cols, rows) > 65536 ||
+        cols * rows > 32e6
       ) {
-        notice("Check coordinates, spacing and the 32 million pixel limit");
-        render();
+        notice(
+          "Use valid coordinates, ≤2,000 km per side, 0.25–5,000 m spacing and 1–65,536 px per side (32 MP total).",
+        );
+        field.value = String(
+          k.startsWith("center")
+            ? (step === 6 ? world.extract : view.target())[k as keyof Place]
+            : world.extract[k],
+        );
         return;
       }
       if (k === "center_lat" || k === "center_lon")
-        place({ ...target, [k]: +field.value });
+        place({
+          ...(step === 6 ? world.extract : view.target()),
+          [k]: +field.value,
+        });
       else {
         world.extract[k] = +field.value;
         invalidate(6);
       }
+      outputInfo();
       if (step === 6) change();
     };
   }
 }
 function render() {
+  $("origins").hidden = step !== 1;
+  text(
+    "guide",
+    [
+      "",
+      "Set the star and orbit, then shape the crust. Scrub time to see the plates move.",
+      "Trace rain to rivers. Click the globe to choose a 625 km watershed.",
+      "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
+      "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
+      "Follow the channel, then drag the dot to rotate your local extract.",
+      "Test plant growth against flooding and soil loss. Export always uses the whole footprint.",
+    ][step],
+  );
   text("counter", "Step 0" + step + " / 06");
   document.querySelector("h1")!.textContent = titles[step];
   $("steps").innerHTML = steps
@@ -843,14 +908,37 @@ function render() {
   $("steps")
     .querySelectorAll("button")
     .forEach((b, i) => {
-        b.onclick = () => navigate(i + 1);
-        if (i + 1 === step) b.setAttribute("aria-current","step");
-        const tag = document.createElement("span");
-        tag.className = "resolution";
-        b.append(tag);
+      b.onclick = () => navigate(i + 1);
+      if (i + 1 === step) b.setAttribute("aria-current", "step");
+      const tag = document.createElement("span");
+      tag.className = "resolution";
+      b.append(tag);
     });
   $("controls").replaceChildren();
   if (step > 1) focusFields();
+  else {
+    $("controls").innerHTML = '<div id="jump"></div>';
+    for (const [k, label] of [
+      ["star", "Orbit"],
+      ["planet", "Planet"],
+      ["tectonics", "Plates"],
+    ]) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.title = "Jump to " + groups[k][0];
+      b.onclick = () => {
+        const section = $("section-" + k);
+        if (!section) return;
+        section.scrollIntoView({ block: "start" });
+        section.focus({ preventScroll: true });
+      };
+      $("jump").append(b);
+    }
+    $("jump").insertAdjacentHTML(
+      "beforeend",
+      '<span id="jumpEnergy" title="Estimated mean surface temperature"></span>',
+    );
+  }
   const list = params.filter((p) => scope(p) === step);
   for (const tier of [0, 1, 2]) {
     let root = $("controls");
@@ -873,8 +961,8 @@ function render() {
     }
     const sections = [
       [],
-      ["planet", "tectonics"],
-      ["star", "atmo"],
+      ["star", "planet", "tectonics"],
+      ["atmo"],
       ["watershed"],
       ["regional"],
       ["meso"],
@@ -888,14 +976,20 @@ function render() {
           (k === "star" && p.key.startsWith("orbit.")) ||
           (k === "atmo" && p.key.startsWith("climate.")),
       );
-      if (!tier && items.length) root.insertAdjacentHTML("beforeend", group(k));
+      if (!tier && items.length) {
+        root.insertAdjacentHTML("beforeend", group(k));
+        const heading = root.lastElementChild as HTMLElement;
+        heading.id = "section-" + k;
+        heading.tabIndex = -1;
+      }
+      if (k === "star")
+        items.sort(
+          (a, b) =>
+            Number(b.key === "star.mass_solar") -
+            Number(a.key === "star.mass_solar"),
+        );
       for (const p of items) {
         slider(p, root);
-        if (p.key === "orbit.distance_au")
-          root.insertAdjacentHTML(
-            "beforeend",
-            '<div id="zone" aria-label="Habitable temperature band"><i></i></div>',
-          );
       }
     }
     for (const p of subset.filter((p) =>
@@ -936,7 +1030,8 @@ function render() {
       baked = true;
       run();
     };
-    $("controls").prepend(b);
+    $("outputInfo").after(b);
+    outputInfo();
   }
   $("timeline").hidden = step === 3;
   $("lock").hidden = step !== 1;
@@ -1101,7 +1196,8 @@ function layers() {
             "Elevation & bathymetry",
             "Precipitation",
             "Temperature",
-            "Glacial ice", "Drainage & salt basins",
+            "Glacial ice",
+            "Drainage & salt basins",
           ]
         : [
             "Surface",
@@ -1126,7 +1222,11 @@ function layers() {
   input("layer").onchange = () => {
     layer = +input("layer").value;
     (step < 3 ? full : view.terrain).u.layer.value = layer;
-    if(step === 2) { mode = layer === 7 ? 1 : 0; views(); icons(); }
+    if (step === 2) {
+      mode = layer === 7 ? 1 : 0;
+      views();
+      icons();
+    }
   };
   function toggle(
     id: string,

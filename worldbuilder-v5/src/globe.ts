@@ -310,17 +310,22 @@ export class Globe {
       // mesh would discard narrow channels and confuse neighbouring sinks.
       const grid = new T.BufferGeometry();
       const data = new T.InterleavedBuffer(this.nodes, 7);
-      grid.setAttribute("position", new T.InterleavedBufferAttribute(data,3,0));
-      grid.setAttribute("hydro", new T.InterleavedBufferAttribute(data,4,3));
-      grid.setIndex(new T.BufferAttribute(d.indices,1));
-      const map = new T.Mesh(grid, new T.ShaderMaterial({
-        uniforms: this.u,
-        vertexShader: `attribute vec4 hydro; varying vec4 h;
+      grid.setAttribute(
+        "position",
+        new T.InterleavedBufferAttribute(data, 3, 0),
+      );
+      grid.setAttribute("hydro", new T.InterleavedBufferAttribute(data, 4, 3));
+      grid.setIndex(new T.BufferAttribute(d.indices, 1));
+      const map = new T.Mesh(
+        grid,
+        new T.ShaderMaterial({
+          uniforms: this.u,
+          vertexShader: `attribute vec4 hydro; varying vec4 h;
         void main(){
           h=vec4(hydro.x, log(1.+hydro.y),hydro.zw);
           gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
         }`,
-        fragmentShader: `varying vec4 h; uniform bool water,dryWorld; uniform float lowstand;
+          fragmentShader: `varying vec4 h; uniform bool water,dryWorld; uniform float lowstand;
         void main(){
           float relief = clamp((dFdx(h.x)-dFdy(h.x))*.001,-.28,.25);
           vec3 col=mix(vec3(.13,.25,.24),vec3(.85,.73,.52),smoothstep(0.,3200.,h.x));
@@ -331,8 +336,9 @@ export class Globe {
             if(h.x<lowstand)col=mix(vec3(.07,.34,.49),vec3(.025,.085,.17),smoothstep(0.,4200.,lowstand-h.x));
           }
           gl_FragColor=vec4(col,1.);
-        }`
-      }));
+        }`,
+        }),
+      );
       this.drainage.add(map);
     }
     release(this.rivers);
@@ -762,7 +768,8 @@ export class Globe {
     this.walls.visible = this.mode === 2;
     this.slabs.visible = inside;
     this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
-    this.drainage.visible = weather && x.layer.value === 7 && this.nodes.length > 0;
+    this.drainage.visible =
+      weather && x.layer.value === 7 && this.nodes.length > 0;
     this.air.visible = weather && !this.drainage.visible;
     this.air.children.forEach(
       (v, i) =>

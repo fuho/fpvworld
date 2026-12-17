@@ -52,6 +52,7 @@ try {
   await hints();
   await p.click("#views button:first-child");
   const slider = p.locator('[id="planet.mass_earth"]');
+  await slider.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const box = await slider.boundingBox();
   const y = box.y + box.height / 2;
   await p.mouse.move(box.x + 22, y);
