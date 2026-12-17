@@ -1,0 +1,10 @@
+[package]
+name = "planet-solvers"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+libm.workspace = true
+planet-math.workspace = true
+planet-topology.workspace = true
+planet-core.workspace = true
+half = {version="2",default-features=false}

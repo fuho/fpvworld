@@ -1,0 +1,7 @@
+[package]
+name = "planet-math"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+libm.workspace = true
+blake3.workspace = true

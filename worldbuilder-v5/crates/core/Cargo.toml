@@ -1,0 +1,14 @@
+[package]
+name = "planet-core"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+libm.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+planet-math.workspace = true
+planet-topology.workspace = true
+rayon={version="1.12",optional=true}
+[features]
+parallel=["dep:rayon"]

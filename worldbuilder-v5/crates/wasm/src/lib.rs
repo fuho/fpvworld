@@ -1,0 +1,205 @@
+mod progress;
+use planet_core::*;
+use planet_export::*;
+use serde_json::json;
+use wasm_bindgen::prelude::*;
+#[cfg(feature = "parallel")]
+pub use wasm_bindgen_rayon::init_thread_pool;
+#[wasm_bindgen]
+pub struct Studio {
+    engine: Engine,
+    stats: Stats,
+    planes: Vec<Vec<u8>>,
+    digest: blake3::Hasher,
+    hashes: Vec<String>,
+}
+#[wasm_bindgen]
+impl Studio {
+    #[wasm_bindgen(constructor)]
+    pub fn new(desc: &str, preview: bool) -> Result<Studio, String> {
+        let mut engine = Engine::new(World::parse(desc)?, preview);
+        engine.cache.persist = true;
+        Ok(Self {
+            engine,
+            stats: Stats::default(),
+            planes: vec![],
+            digest: blake3::Hasher::new(),
+            hashes: vec![],
+        })
+    }
+    pub fn update(&mut self, desc: &str, preview: bool) -> Result<usize, String> {
+        self.engine.configure(World::parse(desc)?, preview);
+        Ok(self.engine.completed)
+    }
+    pub fn watch_globe(&mut self, on: bool) {
+        self.engine.planet.observer = if on { Some(progress::tectonic) } else { None }
+    }
+    pub fn advance(&mut self) {
+        self.engine.advance()
+    }
+    pub fn info(&self) -> String {
+        let e = &self.engine;
+        json!({"key":e.world.key(1,e.planet.preview,None),"world":e.world,"params":PARAMS,"ids":IDS,"alternates":ALTERNATES,"names":NAMES,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
+    }
+    pub fn weather(&self) -> Vec<f32> {
+        let t = &self.engine.planet;
+        let mut data = vec![];
+        for i in 0..t.z.len().min(163842) {
+            let v = t.wind[i];
+            data.extend([
+                t.temp[i],
+                t.rain[i],
+                t.ice[i],
+                if t.z[i] > 0. { t.lake[i] } else { 0. },
+                t.cloud[i],
+                t.lgm_cloud[i],
+                t.lgm_rain[i],
+                t.vapor[i],
+                v.0 as f32,
+                v.2 as f32,
+                -v.1 as f32,
+                t.q[i],
+                t.summer[i],
+                t.winter[i],
+                t.basin[i] as f32,
+                t.salt[i] as u8 as f32,
+            ]);
+        }
+        data
+    }
+    pub fn winds(&self) -> Vec<f32> {
+        let t = &self.engine.planet;
+        let mut data = vec![];
+        for i in (0..t.z.len().min(163842)).step_by(if t.preview { 7 } else { 59 }) {
+            for v in [t.wind[i], t.mid[i], t.jet[i]] {
+                data.extend([v.0 as f32, v.2 as f32, -v.1 as f32]);
+            }
+        }
+        data
+    }
+    pub fn ice_cycle(&self) -> Vec<u16> {
+        let t = &self.engine.planet;
+        let n = t.z.len().min(163842);
+        let mut history = Vec::with_capacity(n * 12);
+        // Accumulation begins when the local seasonal cold margin crosses
+        // freezing. The LGM endpoint comes directly from the SIA pass.
+        for k in 0..12 {
+            let phase = k as f32 / 11.;
+            for i in 0..n {
+                let onset = (t.temp[i] / (1. + (-t.lowstand as f32) * 0.05)).clamp(0., 0.92);
+                let x = ((phase - onset) / (1. - onset)).clamp(0., 1.);
+                history.push((t.ice[i] * x * x * (3. - 2. * x)) as u16);
+            }
+        }
+        history
+    }
+    pub fn lowstand(&self) -> f64 {
+        self.engine.planet.lowstand
+    }
+    pub fn rivers(&self) -> Vec<f32> {
+        let t = &self.engine.planet;
+        let mut data = vec![];
+        for (i, &j) in t.receiver.iter().enumerate() {
+            if i == j || t.q[i] < 1100. || t.z[i] <= 0. {
+                continue;
+            }
+            // A quadratic span runs between the midpoints of successive
+            // receiver edges. Tributaries therefore meet at the same vertex.
+            let (a, b, c) = (t.mesh.p[i], t.mesh.p[j], t.mesh.p[t.receiver[j]]);
+            let start = (a + b) * 0.5;
+            let end = (b + c) * 0.5;
+            for k in 0..3 {
+                for u in [k as f64 / 3., (k + 1) as f64 / 3.] {
+                    let p =
+                        (start * ((1. - u) * (1. - u)) + b * (2. * u * (1. - u)) + end * (u * u))
+                            .unit();
+                    data.extend([p.0 as f32, p.2 as f32, -p.1 as f32, t.q[i]]);
+                }
+            }
+        }
+        data
+    }
+    pub fn view(&mut self, stage: u8, width: usize, height: usize) -> Result<Vec<f32>, String> {
+        if !(2..=5).contains(&stage) || width.max(height) > 2048 {
+            return Err("Invalid preview".into());
+        }
+        if stage == 5
+            && self.engine.cache.interactive
+            && self.engine.preview_level(width, height).is_none()
+        {
+            return Err(
+                "The preview exceeds the strip budget. Reduce its span or use full bake.".into(),
+            );
+        }
+        if !self.engine.planet.preview {
+            progress::begin(&mut self.engine, width, height, stage)
+        }
+        let data = self.engine.view(stage, width, height);
+        progress::end(&mut self.engine);
+        Ok(data)
+    }
+    pub fn artifact_key(&self, stage: u8) -> String {
+        self.engine
+            .world
+            .key(stage, self.engine.planet.preview, None)
+    }
+    pub fn interactive(&mut self, on: bool) {
+        self.engine.cache.interactive = on;
+    }
+    pub fn reset_export(&mut self) {
+        self.engine.cache.interactive = false;
+        self.stats = Stats::default();
+        self.hashes.clear();
+        self.digest.reset();
+    }
+    pub fn export_rows(&mut self, start: usize, count: usize) {
+        self.planes = self.engine.export(start, count, &mut self.stats)
+    }
+    pub fn plane(&mut self, i: usize) -> Vec<u8> {
+        std::mem::take(&mut self.planes[i])
+    }
+    pub fn hash(&mut self, data: &[u8]) {
+        self.digest.update(data);
+    }
+    pub fn finish_file(&mut self) {
+        self.hashes
+            .push(self.digest.finalize().to_hex().to_string());
+        self.digest.reset();
+    }
+    pub fn manifest(&self) -> String {
+        self.engine.manifest(&self.stats, &self.hashes).to_string()
+    }
+    pub fn vectors(&self) -> String {
+        self.stats
+            .vectors
+            .geojson(&self.engine.frame(), &self.engine.planet)
+            .to_string()
+    }
+    pub fn evicted(&self) -> String {
+        self.engine
+            .cache
+            .evicted
+            .last()
+            .map(|x| x.0.clone())
+            .unwrap_or_default()
+    }
+    pub fn take_tile(&mut self) -> Vec<u8> {
+        self.engine.cache.evicted.pop().unwrap().1.as_ref().clone()
+    }
+    pub fn required(
+        &self,
+        stage: u8,
+        width: usize,
+        height: usize,
+        start: usize,
+        count: usize,
+    ) -> String {
+        serde_json::to_string(&self.engine.required(stage, width, height, start, count)).unwrap()
+    }
+    pub fn restore(&mut self, key: String, data: Vec<u8>) {
+        let n = if self.engine.planet.preview { 128 } else { 512 };
+        if data.len() == 30 * n * n {
+            self.engine.cache.insert(key, std::sync::Arc::new(data))
+        }
+    }
+}

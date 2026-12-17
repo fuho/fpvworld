@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WorldBuilder V5</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          width="35"
+          height="35"
+          viewBox="0 0 36 36"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+        >
+          <circle cx="18" cy="18" r="13" />
+          <path
+            d="M5 18q3-6 10-7t10-4M7 25q3-8 12-9t11-4M11 29q3-6 11-7t9-4M18 31q2-4 9-5"
+          /></svg
+        >WorldBuilder <span>V5</span>
+      </div>
+      <div class="seed">
+        <i data-lucide="fingerprint"></i><label for="seed">Seed</label
+        ><input
+          id="seed"
+          maxlength="128"
+          value="atlas"
+          spellcheck="false"
+        /><button id="random" title="New seed">
+          <i data-lucide="dices"></i>
+        </button>
+      </div>
+      <div class="files">
+        <button id="open" title="Open descriptor">
+          <i data-lucide="folder-open"></i><span>Open</span></button
+        ><button id="save" title="Save descriptor">
+          <i data-lucide="save"></i><span>Save</span></button
+        ><button id="export" title="Export bundle">
+          <i data-lucide="download"></i><span>Export</span>
+        </button>
+      </div>
+      <input type="file" id="file" accept=".json" hidden />
+    </header>
+    <nav id="steps"></nav>
+    <main>
+      <aside>
+        <div id="scroll">
+          <div class="intro">
+            <small id="counter"></small
+            ><button id="reset" title="Reset step parameters">
+              <i data-lucide="rotate-ccw"></i>
+            </button>
+          </div>
+          <h1></h1>
+          <div id="stats"></div>
+          <div id="controls"></div>
+        </div>
+        <footer>
+          <button id="back" title="Previous step">
+            <i data-lucide="arrow-left"></i></button
+          ><button id="next" class="primary"></button>
+        </footer>
+      </aside>
+      <section id="space">
+        <div id="viewport">
+          <canvas id="canvas"></canvas>
+          <svg id="overlay" xmlns="http://www.w3.org/2000/svg">
+            <polygon id="box" />
+            <path id="arm" />
+            <circle id="handle" r="6" />
+            <path id="sectionLine" />
+            <circle id="sectionGrip" r="7" />
+          </svg>
+          <div id="tools">
+            <button id="panel" title="Parameters">
+              <i data-lucide="panel-left"></i>
+            </button>
+            <div class="switch" id="views"></div>
+            <button id="whole" hidden>Full strip</button>
+            <div class="flex"></div>
+            <button
+              id="water"
+              aria-pressed="true"
+              class="on"
+              title="Water surface (W)"
+            >
+              <i data-lucide="waves"></i><span>Water</span></button
+            ><button id="layers" title="Map layers">
+              <i data-lucide="layers"></i><span>Layers</span
+              ><i data-lucide="chevron-down"></i>
+            </button>
+          </div>
+          <div id="popover" hidden></div>
+          <div id="orient">
+            <button id="north" title="Orient north">
+              <b>N</b
+              ><svg viewBox="-12 -12 24 24">
+                <path d="M0 -10 L5 3 L0 0 L-5 3Z" fill="#6ce2c6" />
+                <path d="M0 10 L5 3 L0 5 L-5 3Z" fill="#80929d" />
+              </svg>
+            </button>
+            <div class="vertical">
+              <button id="plus" title="Zoom in">
+                <i data-lucide="plus"></i></button
+              ><button id="minus" title="Zoom out">
+                <i data-lucide="minus"></i></button
+              ><button id="home" title="Fit view">
+                <i data-lucide="scan"></i>
+              </button>
+            </div>
+          </div>
+          <div id="inspect" hidden></div>
+          <div id="progress">
+            <div class="spinner"></div>
+            <span>Preparing the planet</span
+            ><button id="cancel" title="Cancel"><i data-lucide="x"></i></button>
+          </div>
+          <div id="bottom">
+            <div id="location"></div>
+            <div id="help"></div>
+            <div id="scale"></div>
+          </div>
+        </div>
+        <div id="timeline">
+          <div id="transport">
+            <button id="play" aria-label="Play">
+              <i data-lucide="play"></i></button
+            ><select id="speed" aria-label="Playback speed">
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+              <option value="8">8×</option>
+            </select>
+          </div>
+          <div id="rail">
+            <div id="ticks"></div>
+            <input
+              id="time"
+              aria-label="Time"
+              type="range"
+              min="0"
+              max="1"
+              step="0.0001"
+              value="1"
+            />
+            <div id="labels"></div>
+          </div>
+          <div id="now"></div>
+          <button id="lock">
+            <i data-lucide="lock-keyhole"></i>Lock era as present
+          </button>
+        </div>
+      </section>
+    </main>
+    <div id="toast" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

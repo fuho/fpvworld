@@ -1,0 +1,282 @@
+import { Zip, ZipPassThrough, strToU8 } from "fflate";
+import type { Studio } from "../public/single/planet_wasm";
+let studio: Studio,
+  moduleReady: Promise<any>,
+  threads = 1,
+  instance: WebAssembly.Memory;
+let job = 0,
+  busy = false,
+  latest: any;
+let lastFrame = 0;
+Object.assign(globalThis, {
+  frameDue: () => performance.now() - lastFrame > 140,
+  tileFrame: (
+    stage: number,
+    step: number,
+    w: number,
+    h: number,
+    vertices: Float32Array,
+  ) => {
+    lastFrame = performance.now();
+    send("snapshot", { vertices, stage, step, w, h }, [vertices.buffer]);
+  },
+  orbitFrame: (
+    year: number,
+    data: Uint8Array,
+    points: Float32Array,
+    indices: Uint32Array,
+    plumes: Float32Array,
+  ) => {
+    send("era", { year, data, points, indices, plumes }, [
+      data.buffer,
+      points.buffer,
+      indices.buffer,
+      plumes.buffer,
+    ]);
+  },
+});
+function send(
+  type: string,
+  payload: Record<string, unknown> = {},
+  transfer: Transferable[] = [],
+) {
+  postMessage({ type, job, threads, ...payload }, { transfer });
+}
+async function boot(parallel: boolean) {
+  const load = (variant: string) =>
+    import(/* @vite-ignore */ "/" + variant + "/planet_wasm.js");
+  if (parallel && self.crossOriginIsolated) {
+    try {
+      const wasm = await load("threaded");
+      instance = (await wasm.default()).memory;
+      const size = Math.max(
+        2,
+        Math.min(6, (navigator.hardwareConcurrency || 4) - 1),
+      );
+      await Promise.race([
+        wasm.initThreadPool(size),
+        new Promise((_, reject) => setTimeout(reject, 5000)),
+      ]);
+      threads = size;
+      return wasm;
+    } catch (error) {
+      console.warn("Thread pool unavailable", error);
+    }
+  }
+  const wasm = await load("single");
+  instance = (await wasm.default()).memory;
+  return wasm;
+}
+const disk = async () => {
+  try {
+    return await (
+      await navigator.storage.getDirectory()
+    ).getDirectoryHandle("worldbuilder-v5", { create: true });
+  } catch {
+    return null;
+  }
+};
+async function restore(
+  stage: number,
+  w: number,
+  h: number,
+  y: number,
+  count: number,
+) {
+  const root = await disk();
+  if (!root) return;
+  const keys: string[] = JSON.parse(studio.required(stage, w, h, y, count));
+  for (const key of keys.slice(0, 40)) {
+    try {
+      const handle = await root.getFileHandle(key);
+      const file = await handle.getFile();
+      studio.restore(key, new Uint8Array(await file.arrayBuffer()));
+    } catch {
+      /* Miss or interrupted write. Rust computes the canonical tile. */
+    }
+  }
+}
+async function persist() {
+  if (!studio.evicted()) return;
+  const root = await disk();
+  while (studio.evicted()) {
+    const key = studio.evicted(),
+      bytes = studio.take_tile();
+    try {
+      const file = await root?.getFileHandle(key, { create: true });
+      const writer = await file?.createWritable();
+      await writer?.write(bytes.slice().buffer);
+      await writer?.close();
+    } catch {
+      /* A full or disabled OPFS leaves the deterministic in-memory path intact. */
+    }
+  }
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function run(d: any) {
+  job = d.job;
+  const wasm = await (moduleReady ??= boot(!d.preview && !d.single));
+  const model = structuredClone(d.world);
+  if (d.domain) model.extract = d.domain;
+  const e = model.extract;
+  const strip = !!(
+    !d.preview &&
+    d.stage === 5 &&
+    !d.bake &&
+    !d.exporting &&
+    e &&
+    e.width_m * e.height_m > 2e6
+  );
+  if (strip)
+    model.overrides = {
+      ...model.overrides,
+      "detail.epoch_count": Math.min(
+        8,
+        model.overrides?.["detail.epoch_count"] ?? 25,
+      ),
+    };
+  const json = JSON.stringify(model);
+  if (!studio) studio = new wasm.Studio(json, d.preview);
+  const done = studio.update(json, d.preview);
+  studio.interactive(strip);
+  const info = JSON.parse(studio.info());
+  info.stageKey = studio.artifact_key(d.stage ?? 1) + (strip ? "-strip" : "");
+  send("info", { info });
+  if (d.validate) return;
+  studio.watch_globe(!d.exporting && (d.stage === 1 || !d.preview));
+  for (let i = done; i < 4; i++) {
+    send("progress", {
+      message: [
+        "Moving plates",
+        "Folding strata",
+        "Solving climate",
+        "Routing rivers",
+      ][i],
+    });
+    studio.advance();
+    await tick();
+    if (latest) return;
+  }
+  if (d.exporting) await bundle(e);
+  else if (d.stage === 1) {
+    const climate = studio.weather(),
+      rivers = studio.rivers();
+    const cycle = studio.ice_cycle(),
+      winds = studio.winds(),
+      lowstand = studio.lowstand();
+    send("climate", { climate, rivers, cycle, winds, lowstand }, [
+      climate.buffer,
+      rivers.buffer,
+      cycle.buffer,
+      winds.buffer,
+    ]);
+  } else {
+    const stage = d.stage;
+    const scale =
+      (d.preview ? 128 : stage === 5 ? 768 : 512) /
+      Math.max(e.width_m, e.height_m);
+    const w = Math.max(4, Math.round(scale * e.width_m)),
+      h = Math.max(4, Math.round(scale * e.height_m));
+    send("progress", {
+      message: [
+        "",
+        "",
+        "Tracing watersheds",
+        "Carving valleys",
+        "Simulating runoff",
+        d.bake ? "Baking full resolution" : "Growing soil and biomass",
+      ][stage],
+    });
+    if (!d.preview && !strip) await restore(stage, w, h, 0, h);
+    const vertices = studio.view(stage, w, h);
+    send("terrain", { vertices, w, h, stage, strip, preview: d.preview }, [
+      vertices.buffer,
+    ]);
+    await persist();
+  }
+  send("done", {
+    info: { ...JSON.parse(studio.info()), stageKey: info.stageKey },
+    memory: instance.buffer.byteLength,
+    preview: d.preview,
+  });
+}
+async function bundle(e: any) {
+  const height = Math.round(e.height_m / e.output_resolution_m);
+  const width = Math.round(e.width_m / e.output_resolution_m);
+  const step = Math.max(1, Math.min(128, Math.floor(500000 / width)));
+  const chunks: Blob[][] = Array.from({ length: 15 }, () => []);
+  studio.reset_export();
+  for (let y = 0; y < height; y += step) {
+    send("progress", {
+      message: "Exporting rows · " + Math.round((100 * y) / height) + "%",
+    });
+    const first = Math.max(0, y - 1);
+    await restore(
+      5,
+      width,
+      height,
+      first,
+      Math.min(height, y + step + 1) - first,
+    );
+    studio.export_rows(y, Math.min(step, height - y));
+    send("memory", {
+      bytes: instance.buffer.byteLength,
+      rows: y + Math.min(step, height - y),
+    });
+    for (let i = 0; i < 15; i++)
+      chunks[i].push(new Blob([studio.plane(i).slice().buffer]));
+    await persist();
+    await tick();
+    if (latest) return;
+  }
+  send("progress", { message: "Verifying binary files" });
+  const result: Blob[] = [];
+  const zip = new Zip((err, bytes) => {
+    if (err) throw err;
+    result.push(new Blob([bytes.slice().buffer]));
+  });
+  for (const [name, start, end] of [
+    ["elevation.bin", 0, 2],
+    ["soil_hydro.bin", 2, 11],
+    ["masks.bin", 11, 15],
+  ] as const) {
+    const file = new ZipPassThrough(name);
+    zip.add(file);
+    for (let i = start; i < end; i++) {
+      for (const blob of chunks[i]) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        studio.hash(bytes);
+        file.push(bytes);
+      }
+      chunks[i] = [];
+    }
+    file.push(new Uint8Array(), true);
+    studio.finish_file();
+  }
+  for (const [name, text] of [
+    ["manifest.json", studio.manifest()],
+    ["hydrology_vectors.geojson", studio.vectors()],
+    ["sparse_3d_volumes.json", '{"version":1,"volumes":[]}'],
+  ]) {
+    const f = new ZipPassThrough(name);
+    zip.add(f);
+    f.push(strToU8(text), true);
+  }
+  zip.end();
+  send("download", { blob: new Blob(result, { type: "application/zip" }) });
+}
+self.onmessage = async ({ data }) => {
+  latest = data;
+  if (busy) return;
+  busy = true;
+  while (latest) {
+    const task = latest;
+    latest = null;
+    try {
+      await run(task);
+    } catch (err) {
+      send("error", { message: String(err) });
+    }
+  }
+  busy = false;
+};

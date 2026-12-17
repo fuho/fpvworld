@@ -1,0 +1,910 @@
+use crate::{flood::priority, Pass};
+use libm::{asin, cos, exp, sin, sqrt};
+use planet_core::*;
+use planet_math::*;
+use planet_topology::ico::Globe;
+use std::collections::VecDeque;
+pub const GLOBAL: [Pass<Planet>; 4] = [
+    Pass {
+        index: 1,
+        input: &["physics"],
+        output: &["crust", "height"],
+        solve: tectonics,
+    },
+    Pass {
+        index: 2,
+        input: &["crust"],
+        output: &["geology"],
+        solve: geology,
+    },
+    Pass {
+        index: 3,
+        input: &["height"],
+        output: &["climate", "ice"],
+        solve: climate,
+    },
+    Pass {
+        index: 4,
+        input: &["height", "climate"],
+        output: &["drainage"],
+        solve: drainage,
+    },
+];
+
+#[derive(Default, Clone, Copy)]
+pub struct Plate {
+    pub omega: V,
+    pub continental: bool,
+    pub age: f64,
+}
+#[derive(Default, Clone, Copy)]
+pub struct Fold {
+    pub axis: V,
+    pub dip: V,
+    pub amplitude: f64,
+    pub fault: f64,
+    pub province: u8,
+    pub eras: [u8; 8],
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Rock {
+    pub id: u8,
+    pub k: f64,
+    pub permeability: f64,
+    pub angle: f64,
+    pub fertility: f64,
+}
+pub fn rock(id: u8) -> Rock {
+    let [k, permeability, angle, fertility] = [
+        [0.24, 0.12, 38., 0.3],
+        [0.38, 0.45, 39., 0.88],
+        [0.8, 0.9, 34., 0.69],
+        [0.68, 0.72, 33., 0.4],
+        [1.3, 0.05, 30., 0.82],
+        [0.26, 0.18, 41., 0.55],
+    ][id as usize];
+    Rock {
+        id,
+        k,
+        permeability,
+        angle,
+        fertility,
+    }
+}
+pub fn strata(depth: f64, province: u8) -> Rock {
+    let i = (libm::floor(depth / 32.) as i64).rem_euclid(8) as usize;
+    rock(STACKS[province as usize][i])
+}
+const STACKS: [[u8; 8]; 5] = [
+    [0, 0, 5, 0, 5, 0, 0, 3],
+    [5, 4, 3, 2, 5, 3, 4, 0],
+    [4, 3, 4, 2, 3, 2, 4, 3],
+    [1, 1, 3, 1, 0, 1, 4, 1],
+    [1; 8],
+];
+pub struct Planet {
+    pub observer: Option<fn(&Planet, f64, &[u8])>,
+    pub hotspots: Vec<V>,
+    pub cloud: Vec<f32>,
+    pub vapor: Vec<f32>,
+    pub jet: Vec<V>,
+    pub mid: Vec<V>,
+    pub lgm_rain: Vec<f32>,
+    pub lgm_cloud: Vec<f32>,
+    pub mesh: Globe,
+    pub phys: Physics,
+    pub preview: bool,
+    pub seed: u64,
+    pub plates: Vec<Plate>,
+    pub plate: Vec<u8>,
+    pub z: Vec<f32>,
+    pub thickness: Vec<f32>,
+    pub stress: Vec<V>,
+    pub slab: Vec<f32>,
+    pub fold: Vec<Fold>,
+    pub temp: Vec<f32>,
+    pub summer: Vec<f32>,
+    pub winter: Vec<f32>,
+    pub wind: Vec<V>,
+    pub rain: Vec<f32>,
+    pub ice: Vec<f32>,
+    pub velocity: Vec<f32>,
+    pub q: Vec<f32>,
+    pub lake: Vec<f32>,
+    pub salt: Vec<bool>,
+    pub basin: Vec<u32>,
+    pub receiver: Vec<usize>,
+    pub drainage_rank: Vec<u32>,
+    pub lowstand: f64,
+}
+impl Planet {
+    pub fn new(w: &World, preview: bool) -> Self {
+        let mesh = Globe::new(if preview { 5 } else { 7 });
+        let n = mesh.p.len();
+        Self {
+            mesh,
+            phys: Physics::new(w),
+            preview,
+            observer: None,
+            hotspots: vec![],
+            cloud: vec![0.; n],
+            vapor: vec![0.; n],
+            mid: vec![V::default(); n],
+            jet: vec![V::default(); n],
+            lgm_rain: vec![0.; n],
+            lgm_cloud: vec![0.; n],
+            seed: w.rng(1, &[]),
+            plates: vec![],
+            plate: vec![0; n],
+            z: vec![0.; n],
+            thickness: vec![0.; n],
+            stress: vec![V::default(); n],
+            slab: vec![0.; n],
+            fold: vec![],
+            temp: vec![0.; n],
+            summer: vec![0.; n],
+            winter: vec![0.; n],
+            wind: vec![V::default(); n],
+            rain: vec![0.; n],
+            ice: vec![0.; n],
+            velocity: vec![0.; n],
+            q: vec![0.; n],
+            lake: vec![0.; n],
+            salt: vec![false; n],
+            basin: vec![0; n],
+            receiver: vec![],
+            drainage_rank: vec![],
+            lowstand: 0.,
+        }
+    }
+    pub fn build(w: &World, preview: bool) -> Self {
+        let mut p = Self::new(w, preview);
+        for s in &GLOBAL {
+            s.run(w, &mut p)
+        }
+        p
+    }
+    pub fn local_fold(&self, p: V) -> (f64, u8) {
+        let (idx, w) = self.mesh.locate(p);
+        self.fold_at(p, idx, w)
+    }
+    pub fn fold_at(&self, p: V, idx: [usize; 3], w: [f64; 3]) -> (f64, u8) {
+        let mut axis = V::default();
+        let mut dip = V::default();
+        let mut amp = 0.;
+        let mut fault = 0.;
+        let mut province = 0.;
+        for (i, t) in idx.into_iter().zip(w) {
+            let f = self.fold[i];
+            axis = axis + f.axis * t;
+            dip = dip + f.dip * t;
+            amp += f.amplitude * t;
+            fault += f.fault * t;
+            province += t * f.province as f64;
+        }
+        let r = self.phys.radius_km;
+        (
+            r * p.dot(dip)
+                + amp * sin(r * p.dot(axis) + noise(self.seed, p * 130.) * 3.)
+                + fault * libm::tanh(noise(self.seed ^ 5, p * 440.) * 16.),
+            libm::round(province).clamp(0., 4.) as u8,
+        )
+    }
+}
+fn tectonics(w: &World, t: &mut Planet) {
+    let g = &t.mesh;
+    let s = t.seed;
+    let count = w.get("tectonics.plate_count") as usize;
+    let heat = w.get("planet.mantle_heat_mult");
+    let vigor = w.get("tectonics.vigor") * heat;
+    let ocean = w.get("planet.ocean_frac");
+    let duration = w.get("tectonics.age_myr");
+    let steps = libm::ceil(duration / 5.) as usize;
+    let n = g.p.len();
+    let mut seen = vec![false; n];
+    let mut queue = VecDeque::new();
+    for i in 0..count {
+        let mut j = (rand(s, i) * n as f64) as usize;
+        while seen[j] {
+            j = (j + 1) % n
+        }
+        queue.push_back(j);
+        t.plate[j] = i as u8;
+        seen[j] = true;
+        t.plates.push(Plate {
+            omega: V::geo(rand(s, i + 100) * 180. - 90., rand(s, i + 200) * 360.)
+                * (0.2 + rand(s, i + 300)),
+            age: 10. + rand(s, i + 400) * 165.,
+            continental: rand(s, i + 500) > ocean,
+        })
+    }
+    while let Some(i) = queue.pop_front() {
+        for j in g.near(i) {
+            if !seen[j] {
+                seen[j] = true;
+                t.plate[j] = t.plate[i];
+                if rand(s ^ 3, j) < 0.14 {
+                    queue.push_front(j)
+                } else {
+                    queue.push_back(j)
+                }
+            }
+        }
+    }
+
+    let start = t.plate.clone();
+    let mut uplift = vec![0f64; n];
+    let mut age = vec![0f64; n];
+    let warp = |p: V| V(noise(s, p * 5.), noise(s ^ 1, p * 5.), noise(s ^ 2, p * 5.)) * 0.16;
+    let warped: Vec<_> = g.p.iter().map(|&p| (p + warp(p)).unit()).collect();
+    // Smooth the transport field across contacts. Labels remain discrete.
+    let mut drift: Vec<_> = warped
+        .iter()
+        .map(|&p| {
+            let (ix, wt) = g.locate(p);
+            let k = if wt[0] > wt[1] && wt[0] > wt[2] {
+                0
+            } else if wt[1] > wt[2] {
+                1
+            } else {
+                2
+            };
+            t.plates[start[ix[k]] as usize].omega.cross(p) * (-0.00023 * vigor)
+        })
+        .collect();
+    for _ in 0..if t.preview { 2 } else { 12 } {
+        drift = (0..n)
+            .map(|i| {
+                g.near(i).fold(drift[i], |v, j| v + drift[j])
+                    * (1. / (1 + g.near(i).count()) as f64)
+            })
+            .collect();
+    }
+    let mut base = vec![0.; n];
+    let mut detail = vec![0.; n];
+    let mut volcanic = vec![0.; n];
+    for h in 0..w.get("tectonics.hotspot_count") as usize {
+        let center = g.p[(rand(s ^ 888, h) * n as f64) as usize];
+        t.hotspots.push(center);
+        for (i, p) in g.p.iter().enumerate() {
+            let d = 1. - center.dot(*p);
+            if d < 0.003 {
+                volcanic[i] += exp(-d * 5200.)
+            }
+        }
+    }
+    let mut donor = vec![0; n];
+    for (i, &p) in g.p.iter().enumerate() {
+        base[i] = fbm(s ^ 99, warped[i] * 2.7, 6);
+        detail[i] = fbm(s ^ 77, p * 19., 4);
+        donor[i] = g.locate(warped[i]).0[0];
+    }
+    let mut next = vec![0; n];
+    let mut boundary = vec![0u8; n];
+    let mut edge = vec![0.; n];
+    let mut tmp = vec![0.; n];
+    let mut changed = vec![0; n];
+    let mut tick = 0;
+    let stride = if t.preview { 20 } else { 1 };
+    let mut frame = 0;
+    let frames = steps.min(99);
+    loop {
+        let myr = (tick as f64 * 5.).min(duration);
+        // Sphere Voronoi walk. Between bisector crossings the same donor
+        // remains nearest, so skip directly to its next possible crossing.
+        for i in 0..n {
+            if tick >= changed[i] {
+                let target = warped[i] + drift[i] * (myr / 5.);
+                let mut j = donor[i];
+                loop {
+                    let mut best = j;
+                    let mut score = target.dot(g.p[j]);
+                    for k in g.near(j) {
+                        let h = target.dot(g.p[k]);
+                        if h > score {
+                            best = k;
+                            score = h;
+                        }
+                    }
+                    if best == j {
+                        break;
+                    }
+                    j = best;
+                }
+                donor[i] = j;
+                let mut wait = 500;
+                for k in g.near(j) {
+                    let delta = g.p[k] - g.p[j];
+                    let speed = drift[i].dot(delta);
+                    if speed > 0. {
+                        wait = wait.min((-target.dot(delta) / speed) as usize);
+                    }
+                }
+                changed[i] = tick + wait.max(1);
+            }
+            next[i] = start[donor[i]];
+        }
+        clean(g, &mut next, &mut t.plate);
+        edge.fill(0.);
+        boundary.fill(0);
+        let dt = (myr - (tick.saturating_sub(stride) as f64) * 5.).max(0.);
+        for (i, &p) in g.p.iter().enumerate() {
+            let a = t.plates[t.plate[i] as usize];
+            if tick == 0 {
+                age[i] = a.age;
+            }
+            age[i] += dt;
+            let mut slab = 0.;
+            for j in g.near(i) {
+                if t.plate[i] == t.plate[j] {
+                    continue;
+                }
+                let b = t.plates[t.plate[j] as usize];
+                let dir = (g.p[j] - p).unit();
+                let rel = (a.omega - b.omega).cross(p);
+                let c = rel.dot(dir) * vigor;
+                let shear = rel.cross(dir).len() * vigor;
+                let sub = !a.continental && (b.continental || a.age > b.age);
+                let kind = if c > 0. && sub {
+                    2
+                } else if c.abs() < shear * 0.4 {
+                    3
+                } else if c > 0. {
+                    1
+                } else {
+                    0
+                };
+                let intensity = ((c.abs() + shear * 0.3) * 32.).clamp(1., 63.) as u8;
+                if intensity > boundary[i] & 63 {
+                    boundary[i] = (kind << 6) | intensity;
+                }
+                if c > 0. {
+                    t.stress[i] = t.stress[i] + dir * (c * dt * 0.012);
+                    if sub {
+                        edge[i] -= c * 1.6;
+                        slab += c * dt * 3.;
+                        // A volcanic arc on the overriding side of the trench.
+                        let arc = g
+                            .near(j)
+                            .filter(|&k| t.plate[k] == t.plate[j])
+                            .max_by(|&u, &v| dir.dot(g.p[u]).total_cmp(&dir.dot(g.p[v])))
+                            .unwrap_or(j);
+                        edge[arc] += c * 0.78;
+                    } else {
+                        edge[i] += c * if b.continental { 2.1 } else { 1.4 };
+                    }
+                } else {
+                    edge[i] += c * if a.continental { 0.76 } else { -0.81 };
+                    if !a.continental {
+                        age[i] = 0.;
+                    }
+                }
+                edge[i] += shear * 0.13;
+            }
+            t.slab[i] = if slab > 0. {
+                (t.slab[i] + slab as f32).min(t.phys.transition_km as f32)
+            } else {
+                0.
+            };
+        }
+        for i in 0..n {
+            let k = dt * 0.0024;
+            let mean = g.near(i).map(|j| uplift[j]).sum::<f64>() / g.near(i).count() as f64;
+            tmp[i] = uplift[i] * (1. - 0.5 * k)
+                + (mean - uplift[i]) * k * 7.
+                + k * (edge[i] + volcanic[i] * heat);
+        }
+        std::mem::swap(&mut tmp, &mut uplift);
+        let capture = t.observer.is_some() && tick * frames >= frame * steps;
+        if capture || tick == steps {
+            let grav = sqrt(t.phys.gravity_g);
+            for i in 0..n {
+                let a = t.plates[t.plate[i] as usize];
+                let crust = if a.continental { 35. } else { 7. };
+                let root = (crust + uplift[i] * 7. + base[i] * 6.).clamp(4., 85.);
+                t.thickness[i] = root as f32;
+                let airy = (root - crust) * 185.
+                    + if a.continental {
+                        1650.
+                    } else {
+                        -400. - 32. * sqrt(age[i])
+                    };
+                t.z[i] = ((airy
+                    + base[i] * 4100.
+                    + detail[i] * (420. + uplift[i].abs() * 950.)
+                    + uplift[i] * 1350.
+                    - t.slab[i] as f64 * 2.5)
+                    / grav)
+                    .clamp(-30000., 30000.) as f32;
+            }
+            let mut sorted = t.z.clone();
+            let level = *sorted
+                .select_nth_unstable_by((ocean * n as f64) as usize, f32::total_cmp)
+                .1;
+            for h in &mut t.z {
+                let z = *h - level;
+                *h = if z > 0. {
+                    z * (0.32 + 0.000055 * z).min(1.)
+                } else {
+                    z * 1.28
+                };
+            }
+            if let Some(send) = t.observer {
+                let mut data = Vec::with_capacity(n * 6);
+                for i in 0..n {
+                    data.extend((libm::roundf(t.z[i]) as i16).to_le_bytes());
+                    let stress = if t.slab[i] > 0. {
+                        128 + ((t.slab[i] / t.phys.transition_km as f32 * 63.) as u8).max(1)
+                    } else {
+                        boundary[i]
+                    };
+                    data.extend([
+                        t.thickness[i] as u8,
+                        t.plate[i],
+                        stress,
+                        (age[i] / 5.) as u8,
+                    ]);
+                }
+                send(t, myr, &data);
+                frame += 1;
+            }
+        }
+        if tick == steps {
+            break;
+        }
+        tick = (tick + stride).min(steps);
+    }
+}
+// One synchronous majority pass followed by deterministic island pruning.
+fn clean(g: &Globe, src: &mut [u8], dst: &mut [u8]) {
+    for (i, out) in dst.iter_mut().enumerate() {
+        let id = src[i];
+        *out = id;
+        let mut candidate = id;
+        let mut votes = 0;
+        for j in g.near(i) {
+            if votes == 0 {
+                candidate = src[j];
+            }
+            if candidate == src[j] {
+                votes += 1
+            } else {
+                votes -= 1
+            }
+        }
+        if candidate != id
+            && votes > 0
+            && g.near(i).filter(|&j| src[j] == candidate).count() > g.near(i).count() / 2
+        {
+            *out = candidate;
+        }
+    }
+    src.copy_from_slice(dst);
+    for (i, out) in dst.iter_mut().enumerate() {
+        if g.near(i).any(|j| src[j] == src[i]) {
+            continue;
+        }
+        *out = g
+            .near(i)
+            .map(|j| src[j])
+            .max_by_key(|&a| g.near(i).filter(|&j| src[j] == a).count())
+            .unwrap();
+    }
+}
+fn geology(w: &World, t: &mut Planet) {
+    for (i, &p) in t.mesh.p.iter().enumerate() {
+        let stress = t.stress[i];
+        let f = sat(stress.len() * 0.1);
+        let province = if t.z[i] < -1500. {
+            4
+        } else if t.slab[i] > 0. {
+            3
+        } else if f > 0.15 {
+            1
+        } else if t.z[i] < 600. {
+            2
+        } else {
+            0
+        };
+        let dir = (stress + p.cross(Z) * 0.4).unit();
+        t.fold.push(Fold {
+            axis: dir.cross(p) * 0.8 + X * 0.2,
+            dip: dir * 5. + Y * 9.,
+            amplitude: (15. + f * 180.) * w.get("geology.folding"),
+            fault: f * 60.,
+            province,
+            eras: STACKS[province as usize],
+        })
+    }
+}
+fn climate(w: &World, t: &mut Planet) {
+    let g = &t.mesh;
+    let n = g.p.len();
+    let c = &t.phys;
+    let tilt = w.get("orbit.axial_tilt_deg") / 23.4;
+    let glacial =
+        w.get("climate.glacial_intensity") * (0.7 + tilt * 0.25 + w.get("orbit.eccentricity") * 3.);
+    t.lowstand = -120. * glacial;
+    let mut up = vec![[0f32; 6]; n];
+    let mut mid = vec![0; n];
+    let mut jet = vec![0; n];
+    let mut lift = vec![0.; n];
+    let mut descent = vec![0.; n];
+
+    let mut conv = vec![0.; n];
+    let recycling = w.get("climate.evapotranspiration_recycle") as f32;
+    let basins = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
+    for (i, &p) in g.p.iter().enumerate() {
+        let lat = asin(p.2);
+        let band = lat.abs() * 2. * c.wind_cells;
+        let east = Z.cross(p).unit();
+        let north = p.cross(east);
+        let mut wind = east * (-sin(band)) + north * (0.32 * cos(band) * lat.signum());
+        let mut total = 0.;
+        for j in g.near(i) {
+            let delta = (g.p[j] - p).unit();
+            let slope = (t.z[j] - t.z[i]) as f64 / 5000.;
+            let froude = wind.len() / (0.05 + 4. * slope.max(0.));
+            wind = wind
+                - delta
+                    * (wind.dot(delta).max(0.) * (1. - froude).max(0.) * 0.9
+                        + slope * 0.18
+                        + if t.z[j] < 0. { 0.035 } else { 0. });
+        }
+        t.wind[i] = wind.unit();
+        t.mid[i] = (wind + east * 0.18).unit();
+        t.jet[i] = east * (1. + sin(band) * sin(band) * 2.) - north * wind.dot(north);
+        let upstream = |v: V| {
+            g.near(i)
+                .min_by(|&a, &b| v.dot(g.p[a]).total_cmp(&v.dot(g.p[b])))
+                .unwrap()
+        };
+        mid[i] = upstream(t.mid[i]);
+        jet[i] = upstream(t.jet[i]);
+        conv[i] = (0.045 + 0.07 * exp(-lat * lat * 22.)) as f32;
+        for (k, j) in g.near(i).enumerate() {
+            let weight = t.wind[i].dot((p - g.p[j]).unit()).max(0.);
+            up[i][k] = (weight * weight) as f32;
+            total += up[i][k]
+        }
+        for a in &mut up[i] {
+            *a /= total.max(0.0001)
+        }
+    }
+    for i in 0..n {
+        for (k, j) in g.near(i).enumerate() {
+            let dz = t.z[i] - t.z[j];
+            lift[i] += up[i][k] * dz.max(0.);
+            descent[i] += up[i][k] * (-dz).max(0.);
+        }
+    }
+    #[derive(Copy, Clone, Default)]
+    struct Air {
+        vapor: f32,
+        cloud: f32,
+        thermal: f32,
+        rain: f32,
+    }
+    let mut air = vec![Air::default(); n];
+    let mut future = air.clone();
+    let mut cap = vec![0f32; n];
+    let mut next = cap.clone();
+    // Geometry is immutable during both climate solves.
+    for i in 0..n {
+        conv[i] = (conv[i] + lift[i] * 0.00024).min(0.92);
+        lift[i] = 1. + 0.00065 * lift[i] * c.gravity_g as f32;
+        descent[i] = 1. + descent[i] * 0.004;
+    }
+    for lgm in [true, false] {
+        let sea = if lgm { t.lowstand as f32 } else { 0. };
+        for (i, &p) in g.p.iter().enumerate() {
+            let land = t.z[i] > sea;
+            let season = tilt * p.2.abs() * if land { 26. } else { 7. } / sqrt(c.density.max(0.1));
+            let temp = c.mean_temp_c + (0.30 - p.2 * p.2) * (60. - 9. * tilt)
+                - (t.z[i] - sea).max(0.) as f64 * 0.0065 * c.gravity_g
+                - if lgm { 6. * glacial } else { 0. };
+            t.temp[i] = temp as f32;
+            t.summer[i] = (temp + season) as f32;
+            t.winter[i] = (temp - season) as f32;
+            cap[i] = exp((temp * 0.045).clamp(-5., 2.)) as f32;
+            air[i] = Air {
+                thermal: t.temp[i],
+                vapor: if land { 0. } else { cap[i] },
+                ..Air::default()
+            };
+        }
+        for _ in 0..if t.preview {
+            12
+        } else if w.solver(3) == ALTERNATES[3] {
+            40
+        } else {
+            26
+        } {
+            // Jacobi update. Each chunk writes disjoint cells, keeping the
+            // neighbour summation order identical in both WASM builds.
+            const CHUNK: usize = 2048;
+            rows(&mut future, CHUNK, |chunk, out| {
+                for (offset, cell) in out.iter_mut().enumerate() {
+                    let i = chunk * CHUNK + offset;
+                    let mut vapor = 0.;
+                    for (k, j) in g.near(i).enumerate() {
+                        vapor += up[i][k] * air[j].vapor;
+                    }
+                    cell.thermal = 0.82 * air[jet[i]].thermal + 0.18 * t.temp[i];
+                    let lifted = vapor * conv[i];
+                    let saturation = cap[i] / lift[i];
+                    let condensed = (vapor - saturation).max(lifted * 0.91);
+                    let total = air[mid[i]].cloud / descent[i] + condensed;
+                    let rain = (total - 0.002).max(0.) * 0.72;
+                    cell.cloud = (total - rain).min(1.);
+                    let wet = ((basins.line[i] - t.z[i]) / 25.).clamp(0., 1.);
+                    cell.vapor = if t.z[i] <= sea {
+                        cap[i]
+                    } else {
+                        (vapor - condensed + rain * recycling + cap[i] * (0.004 + wet * 0.15))
+                            .clamp(0., cap[i])
+                    };
+                    cell.rain = (rain * 10300. + 40. * cap[i]).min(9000.);
+                }
+            });
+            std::mem::swap(&mut air, &mut future);
+        }
+        for (i, cell) in air.iter().enumerate() {
+            t.temp[i] = t.temp[i] * 0.9 + cell.thermal * 0.1;
+            t.cloud[i] = (cell.cloud * 6.).min(1.);
+            t.vapor[i] = cell.vapor;
+            t.rain[i] = cell.rain;
+        }
+        if lgm {
+            t.lgm_rain.clone_from(&t.rain);
+            t.lgm_cloud.clone_from(&t.cloud);
+            for i in 0..n {
+                if t.temp[i] < 0. && t.z[i] > sea {
+                    t.ice[i] = (-t.temp[i] * 75. + t.rain[i] * 1.4).min(3600.) * glacial as f32
+                }
+            }
+            for _ in 0..10 {
+                next.copy_from_slice(&t.ice);
+                for i in 0..n {
+                    if t.ice[i] == 0. {
+                        continue;
+                    }
+                    for j in g.near(i) {
+                        let dz = (t.z[i] + t.ice[i] - t.z[j] - t.ice[j]).max(0.);
+                        let flux =
+                            (dz * 0.018 * libm::powf(t.ice[i] / 1500., 5.)).min(t.ice[i] * 0.1);
+                        next[i] -= flux;
+                        next[j] += flux;
+                        t.velocity[i] += flux * 0.1;
+                    }
+                }
+                std::mem::swap(&mut next, &mut t.ice)
+            }
+        }
+    }
+}
+fn drainage(_: &World, t: &mut Planet) {
+    let g = &mut t.mesh;
+    if !t.preview {
+        let start = g.p.len();
+        g.refine();
+        for &[a, b] in &g.parents[start..] {
+            let (a, b) = (a as usize, b as usize);
+            macro_rules! interp{($($f:ident),*)=>{$(t.$f.push((t.$f[a]+t.$f[b])*0.5);)*}}
+            interp!(
+                z, rain, temp, summer, winter, ice, velocity, wind, stress, slab, thickness, cloud,
+                lgm_rain, lgm_cloud, mid, jet, vapor
+            );
+            t.plate.push(t.plate[a]);
+            let mut f = t.fold[a];
+            let h = t.fold[b];
+            f.axis = (f.axis + h.axis) * 0.5;
+            f.dip = (f.dip + h.dip) * 0.5;
+            f.amplitude = (f.amplitude + h.amplitude) * 0.5;
+            f.fault = (f.fault + h.fault) * 0.5;
+            t.fold.push(f);
+        }
+    }
+    let n = g.p.len();
+    let r = t.phys.radius_km * 1000.;
+    let mut flow = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
+    t.q.resize(n, 0.);
+    t.lake.resize(n, 0.);
+    t.basin.resize(n, 0);
+    t.salt.resize(n, false);
+    let mut evap = vec![0.; n];
+    let mut root = vec![0; n];
+    for &i in &flow.order {
+        let a = g.area[i] as f64 * r * r / 31557600.;
+        let j = flow.receiver[i];
+        if t.z[i] > 0. {
+            t.q[i] = (a * t.rain[i] as f64 * 0.00045) as f32
+        }
+        root[i] = i;
+        if flow.line[i] > t.z[i] {
+            if flow.line[j] > t.z[j] {
+                root[i] = root[j]
+            }
+            evap[root[i]] += (a * (0.15 + 0.07 * t.temp[i].max(0.) as f64)) as f32;
+        }
+    }
+    for &i in flow.order.iter().rev() {
+        let j = flow.receiver[i];
+        if evap[i] > 0. && t.q[i] <= evap[i] {
+            t.salt[i] = true;
+            flow.receiver[i] = i;
+        } else if i != j {
+            t.q[j] += (t.q[i] - evap[i]).max(0.);
+        }
+    }
+    for &i in &flow.order {
+        let j = flow.receiver[i];
+        t.basin[i] = if i == j { i as u32 } else { t.basin[j] };
+        let k = root[i];
+        t.salt[i] = t.salt[k];
+        t.lake[i] = if t.z[i] <= 0. {
+            -t.z[i]
+        } else {
+            (flow.line[i] - t.z[i])
+                * if t.salt[i] {
+                    t.q[k] / evap[k].max(1e-8)
+                } else {
+                    1.
+                }
+        };
+    }
+    // After evaporative sinks have been resolved, every nonterminal edge
+    // descends exactly one rank. This total order is independent of request order.
+    t.drainage_rank.resize(n, 0);
+    for &i in &flow.order {
+        let j = flow.receiver[i];
+        if i != j {
+            t.drainage_rank[i] = t.drainage_rank[j] + 1;
+        }
+    }
+    t.receiver = flow.receiver;
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn planet() {
+        let w = World::parse(r#"{"schema_version":1,"master_seed":"atlas"}"#).unwrap();
+        for preview in [true, false] {
+            let start = std::time::Instant::now();
+            let mut t = Planet::new(&w, preview);
+
+            thread_local! {static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+            if !preview {
+                t.observer = Some(|_, _, bytes| {
+                    COUNT.with(|n| n.set(n.get() + bytes.len()));
+                });
+            }
+            for s in &GLOBAL {
+                let now = std::time::Instant::now();
+                s.run(&w, &mut t);
+                println!("{} {:?}", s.id(), now.elapsed());
+            }
+            if !preview {
+                let captured = COUNT.with(|n| n.get());
+                assert_eq!(captured, 163842 * 6 * 100);
+                assert!(captured < 100_000_000);
+            }
+            println!("total {:?}", start.elapsed());
+            assert_eq!(t.z.len(), if preview { 10242 } else { 655362 });
+            assert!(t.q.iter().all(|v| v.is_finite() && *v >= 0.));
+            assert!(t.q.iter().any(|&v| v > 100.));
+            for (i, &j) in t.receiver.iter().enumerate() {
+                assert!(i == j || t.drainage_rank[i] > t.drainage_rank[j]);
+            }
+            assert!(t.ice.iter().any(|&v| v > 5.));
+            assert!(
+                (t.z.iter().filter(|&&v| v <= 0.).count() as f64 / t.z.len() as f64 - 0.68).abs()
+                    < 0.02
+            );
+        }
+    }
+}
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+    fn setup() -> (World, Planet) {
+        let w = World::parse(r#"{"schema_version":1,"master_seed":"fixture"}"#).unwrap();
+        let p = Planet::new(&w, true);
+        (w, p)
+    }
+    #[test]
+    fn recycling() {
+        let (mut w, mut dry) = setup();
+        tectonics(&w, &mut dry);
+        let mut wet = Planet::new(&w, true);
+        wet.z.clone_from(&dry.z);
+        climate(&w, &mut wet);
+        w.overrides
+            .insert("climate.evapotranspiration_recycle".into(), 0.);
+        climate(&w, &mut dry);
+        drainage(&w, &mut wet);
+        drainage(&w, &mut dry);
+        let discharge = |p: &Planet| {
+            p.q.iter()
+                .enumerate()
+                .filter(|(i, _)| p.z[*i] > 0.)
+                .map(|(_, q)| q)
+                .sum::<f32>()
+        };
+        assert!(discharge(&wet) > discharge(&dry));
+        assert!(wet.cloud.iter().any(|&v| v > 0.3));
+    }
+    #[test]
+    fn history_and_cleanup() {
+        let (w, mut t) = setup();
+        t.observer = Some(|p, _, data| {
+            assert_eq!(data.len(), p.mesh.p.len() * 6);
+            assert!(data.len() * 100 < 100_000_000);
+        });
+        tectonics(&w, &mut t);
+        assert!(t.slab.iter().any(|&l| l > 0.));
+        assert!((0..t.z.len()).all(|i| t.mesh.near(i).any(|j| t.plate[j] == t.plate[i])));
+    }
+    #[test]
+    fn rain_shadow() {
+        let (w, mut t) = setup();
+        for (i, &p) in t.mesh.p.iter().enumerate() {
+            let [_, lon] = p.ll();
+            t.z[i] = if lon.abs() < 2.5 {
+                2600.
+            } else if lon.abs() < 18. {
+                40.
+            } else {
+                -50.
+            };
+        }
+        climate(&w, &mut t);
+        let mean = |side: f64| {
+            let mut rain = 0.;
+            let mut count = 0.;
+            for (i, &p) in t.mesh.p.iter().enumerate() {
+                let [lat, lon] = p.ll();
+                if (8. ..22.).contains(&lat.abs()) && (3. ..10.).contains(&(lon * side)) {
+                    rain += t.rain[i];
+                    count += 1.;
+                }
+            }
+            rain / count
+        };
+        assert!(mean(1.) > mean(-1.) * 1.25, "{} vs {}", mean(1.), mean(-1.));
+    }
+    #[test]
+    fn lake_balance() {
+        for humid in [true, false] {
+            let (w, mut t) = setup();
+            t.z.fill(-10.);
+            t.z[0] = 10.;
+            for i in t.mesh.near(0) {
+                t.z[i] = 30.;
+            }
+            t.temp.fill(20.);
+            t.rain.fill(if humid { 6200. } else { 40. });
+            drainage(&w, &mut t);
+            assert_eq!(t.salt[0], !humid);
+            assert_eq!(t.lake[0] == 20., humid);
+            assert_eq!(t.receiver[0] == 0, !humid);
+        }
+    }
+    #[test]
+    fn continuous_folds() {
+        let (w, mut t) = setup();
+        tectonics(&w, &mut t);
+        geology(&w, &mut t);
+        for &[i, j, k] in t.mesh.tris().iter().step_by(113) {
+            let a = t.mesh.p[i as usize];
+            let b = t.mesh.p[j as usize];
+            let c = t.mesh.p[k as usize];
+            let p = (a + b).unit();
+            let offset = c.tangent(p) * 1e-10;
+            let x = t.local_fold((p + offset).unit()).0;
+            let y = t.local_fold((p - offset).unit()).0;
+            assert!((x - y).abs() < 0.01, "{x} vs {y}");
+        }
+    }
+}

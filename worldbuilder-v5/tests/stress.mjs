@@ -1,0 +1,82 @@
+import { chromium } from "playwright";
+import { preview } from "vite";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
+const server = await preview({
+  preview: { host: "127.0.0.1", port: 4516, strictPort: true },
+});
+const browser = await chromium.launch({
+  args:
+    process.platform === "darwin"
+      ? ["--use-angle=metal", "--enable-gpu"]
+      : ["--enable-unsafe-swiftshader"],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1100, height: 768 },
+  });
+  page.setDefaultTimeout(480000);
+  page.on("pageerror", (e) => console.error(e));
+  page.on("console", (m) => {
+    if (m.type() === "error") console.error(m.text());
+  });
+  await page.goto("http://127.0.0.1:4516/");
+  await page.waitForSelector('[data-ready="1"]');
+  await page.click('[data-step="5"]');
+  await page.waitForSelector('[data-ready="5"]');
+  for (const [k, v] of Object.entries({
+    width_m: 3000,
+    height_m: 10000,
+    heading_deg: 37.5,
+  })) {
+    await page.fill("#" + k, "" + v);
+    await page.locator("#" + k).blur();
+  }
+  let start = performance.now();
+  await page.click('[data-step="6"]');
+  await page.waitForSelector('[data-ready="6"]');
+  console.log(
+    "Preview",
+    performance.now() - start,
+    await page.innerText("#scale"),
+  );
+  start = performance.now();
+  const ticker = setInterval(
+    async () => console.log(await page.innerText("#message")),
+    10000,
+  );
+  try {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click("#next"),
+    ]);
+    const path = await download.path();
+    await page.waitForSelector('[data-ready="6"]');
+    const state = await page
+      .locator("#viewport")
+      .evaluate((el) => ({ ...el.dataset }));
+    console.log(
+      "Export ms",
+      performance.now() - start,
+      statSync(path).size,
+      state,
+    );
+    const json = JSON.parse(
+      execFileSync("unzip", ["-p", path, "manifest.json"], {
+        encoding: "utf8",
+      }),
+    );
+    console.log(json.blake3);
+    assert.equal(json.frame.grid_w, 3000);
+    assert.equal(json.frame.grid_h, 10000);
+    assert.equal(json.frame.heading_deg, 37.5);
+    assert.ok(statSync(path).size >= 1050000000);
+    assert.ok(+state.memory < 1.2e9);
+  } finally {
+    clearInterval(ticker);
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}

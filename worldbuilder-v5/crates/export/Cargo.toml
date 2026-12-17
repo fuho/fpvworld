@@ -1,0 +1,12 @@
+[package]
+name = "planet-export"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+libm.workspace = true
+serde_json.workspace = true
+planet-math.workspace = true
+planet-topology.workspace = true
+planet-core.workspace = true
+planet-solvers.workspace = true
+half = {version="2",default-features=false}

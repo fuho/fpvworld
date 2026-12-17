@@ -1,0 +1,962 @@
+use libm::{log2, pow, round, sqrt};
+use planet_math::seed;
+use planet_topology::TileId;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Serialize)]
+pub struct ParamDef {
+    pub stage: u8,
+    pub tier: u8,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub unit: &'static str,
+}
+macro_rules! params{($(($s:expr,$t:expr,$k:expr,$l:expr,$d:expr,$a:expr,$b:expr,$i:expr,$u:expr)),*)=>{pub const PARAMS:&[ParamDef]=&[$(ParamDef{stage:$s,tier:$t,key:$k,label:$l,default:$d,min:$a,max:$b,step:$i,unit:$u}),*];}}
+params!(
+    (
+        1,
+        1,
+        "tectonics.hotspot_count",
+        "Mantle plumes",
+        22.,
+        0.,
+        80.,
+        1.,
+        ""
+    ),
+    (
+        1,
+        0,
+        "geology.folding",
+        "Strata folding",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        1,
+        0,
+        "climate.evapotranspiration_recycle",
+        "Rainfall recycling",
+        0.45,
+        0.,
+        0.95,
+        0.01,
+        "%"
+    ),
+    (
+        2,
+        0,
+        "watershed.bias",
+        "Upstream inflow",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        2,
+        0,
+        "watershed.evaporation",
+        "Basin evaporation",
+        1.,
+        0.,
+        4.,
+        0.01,
+        "×"
+    ),
+    (
+        2,
+        0,
+        "watershed.refinement",
+        "Ridge relief",
+        1.,
+        0.,
+        2.,
+        0.01,
+        "×"
+    ),
+    (3, 0, "regional.uplift", "Uplift", 1., 0., 4., 0.01, "×"),
+    (
+        3,
+        0,
+        "regional.wave_energy",
+        "Wave energy",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        3,
+        1,
+        "regional.lowstand",
+        "Lowstand duration",
+        0.6,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        4,
+        0,
+        "meso.hydraulics",
+        "Hydraulic transport",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (4, 0, "meso.wind", "Dune transport", 1., 0., 3., 0.01, "×"),
+    (
+        5,
+        0,
+        "detail.recharge",
+        "Groundwater recharge",
+        1.,
+        0.,
+        4.,
+        0.01,
+        "×"
+    ),
+    (
+        0,
+        2,
+        "override.transition_km",
+        "Mantle transition",
+        660.,
+        20.,
+        2500.,
+        10.,
+        " km"
+    ),
+    (
+        0,
+        2,
+        "override.wind_cells",
+        "Wind cells",
+        3.,
+        1.,
+        18.,
+        1.,
+        ""
+    ),
+    (
+        0,
+        2,
+        "override.outer_core",
+        "Outer core radius",
+        0.54,
+        0.05,
+        0.95,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        2,
+        "override.inner_core",
+        "Inner core radius",
+        0.19,
+        0.01,
+        0.95,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        2,
+        "override.year_days",
+        "Year",
+        365.,
+        1.,
+        10000.,
+        1.,
+        " d"
+    ),
+    (
+        0,
+        2,
+        "override.density",
+        "Air density",
+        1.23,
+        0.01,
+        15.,
+        0.01,
+        " kg/m³"
+    ),
+    (
+        0,
+        2,
+        "override.flux",
+        "Stellar flux",
+        1361.,
+        1.,
+        8000.,
+        1.,
+        " W/m²"
+    ),
+    (
+        0,
+        2,
+        "override.luminosity",
+        "Luminosity",
+        1.,
+        0.01,
+        15.,
+        0.01,
+        " L☉"
+    ),
+    (
+        0,
+        2,
+        "override.star_radius",
+        "Star radius",
+        1.,
+        0.1,
+        3.,
+        0.01,
+        " R☉"
+    ),
+    (
+        0,
+        1,
+        "planet.age_gyr",
+        "Planet age",
+        4.54,
+        0.5,
+        10.,
+        0.01,
+        " Gyr"
+    ),
+    (
+        0,
+        0,
+        "planet.mass_earth",
+        "Planet mass",
+        1.,
+        0.1,
+        5.,
+        0.01,
+        " M⊕"
+    ),
+    (
+        0,
+        0,
+        "planet.ocean_frac",
+        "Ocean coverage",
+        0.68,
+        0.,
+        0.95,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        0,
+        "orbit.distance_au",
+        "Orbital distance",
+        1.,
+        0.1,
+        6.,
+        0.01,
+        " AU"
+    ),
+    (
+        0,
+        0,
+        "orbit.axial_tilt_deg",
+        "Axial tilt",
+        23.4,
+        0.,
+        60.,
+        0.1,
+        "°"
+    ),
+    (
+        1,
+        0,
+        "tectonics.vigor",
+        "Tectonic activity",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        3,
+        0,
+        "regional.glacial_strength",
+        "Glacial carving",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        5,
+        0,
+        "detail.ecology_sim_years",
+        "Ecology duration",
+        100000.,
+        0.,
+        500000.,
+        1000.,
+        " yr"
+    ),
+    (
+        5,
+        0,
+        "detail.erosion_ecology_ratio",
+        "Erosion balance",
+        0.45,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        0,
+        "planet.core_iron_fraction",
+        "Iron fraction",
+        0.32,
+        0.05,
+        0.7,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        0,
+        "planet.mantle_heat_mult",
+        "Mantle heat",
+        1.,
+        0.2,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        0,
+        0,
+        "star.mass_solar",
+        "Star mass",
+        1.,
+        0.2,
+        2.,
+        0.01,
+        " M☉"
+    ),
+    (
+        0,
+        0,
+        "orbit.rotation_period_hr",
+        "Rotation",
+        24.,
+        4.,
+        240.,
+        1.,
+        " h"
+    ),
+    (
+        0,
+        1,
+        "orbit.eccentricity",
+        "Eccentricity",
+        0.017,
+        0.,
+        0.35,
+        0.001,
+        ""
+    ),
+    (
+        0,
+        0,
+        "atmo.surface_pressure_bar",
+        "Pressure",
+        1.,
+        0.05,
+        5.,
+        0.01,
+        " bar"
+    ),
+    (
+        0,
+        0,
+        "atmo.greenhouse_warming_c",
+        "Greenhouse",
+        33.,
+        0.,
+        150.,
+        1.,
+        " °C"
+    ),
+    (
+        0,
+        1,
+        "atmo.base_albedo",
+        "Albedo",
+        0.30,
+        0.,
+        0.95,
+        0.01,
+        "%"
+    ),
+    (
+        1,
+        0,
+        "tectonics.plate_count",
+        "Plates",
+        19.,
+        3.,
+        64.,
+        1.,
+        ""
+    ),
+    (
+        1,
+        1,
+        "tectonics.age_myr",
+        "Plate history",
+        1200.,
+        0.,
+        2000.,
+        1.,
+        " Myr"
+    ),
+    (
+        1,
+        0,
+        "climate.glacial_intensity",
+        "Ice maximum",
+        1.,
+        0.,
+        3.,
+        0.01,
+        "×"
+    ),
+    (
+        3,
+        0,
+        "regional.erosion_k",
+        "Incision",
+        1.,
+        0.,
+        4.,
+        0.01,
+        "×"
+    ),
+    (
+        4,
+        0,
+        "meso.strata_contrast",
+        "Strata contrast",
+        1.,
+        0.,
+        4.,
+        0.01,
+        "×"
+    ),
+    (
+        4,
+        0,
+        "meso.talus_angle_deg",
+        "Talus angle",
+        33.,
+        10.,
+        60.,
+        1.,
+        "°"
+    ),
+    (
+        4,
+        1,
+        "meso.catastrophe_freq",
+        "Disturbances",
+        0.1,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        5,
+        0,
+        "detail.fertility_wash_rate",
+        "Fertility wash",
+        0.35,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        5,
+        0,
+        "detail.root_armor_strength",
+        "Root armor",
+        3.,
+        0.,
+        12.,
+        0.1,
+        "×"
+    ),
+    (
+        5,
+        1,
+        "detail.wildfire_freq",
+        "Wildfire",
+        0.04,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        0,
+        2,
+        "override.radius_km",
+        "Radius",
+        6371.,
+        1000.,
+        20000.,
+        1.,
+        " km"
+    ),
+    (
+        0,
+        2,
+        "override.gravity_g",
+        "Gravity",
+        1.,
+        0.1,
+        5.,
+        0.01,
+        " g"
+    ),
+    (
+        0,
+        2,
+        "override.mean_temp_c",
+        "Mean temperature",
+        15.,
+        -150.,
+        200.,
+        1.,
+        " °C"
+    ),
+    (
+        0,
+        2,
+        "override.star_temp_k",
+        "Star temperature",
+        5778.,
+        2000.,
+        15000.,
+        1.,
+        " K"
+    ),
+    (
+        3,
+        2,
+        "fluvial.stream_m",
+        "Area exponent",
+        0.45,
+        0.1,
+        1.,
+        0.01,
+        ""
+    ),
+    (
+        3,
+        2,
+        "fluvial.stream_n",
+        "Slope exponent",
+        1.,
+        0.5,
+        2.,
+        0.01,
+        ""
+    ),
+    (
+        4,
+        2,
+        "meso.river_noise_floor",
+        "River roughness",
+        0.18,
+        0.15,
+        0.2,
+        0.01,
+        "%"
+    ),
+    (5, 2, "detail.epoch_count", "Epochs", 25., 1., 100., 1., ""),
+    (
+        5,
+        2,
+        "detail.humus_decay_halflife_yr",
+        "Humus half-life",
+        6000.,
+        100.,
+        30000.,
+        100.,
+        " yr"
+    ),
+    (
+        2,
+        2,
+        "topology.apron_radius_px",
+        "Apron",
+        64.,
+        32.,
+        64.,
+        1.,
+        " px"
+    )
+);
+pub const IDS: [&str; 9] = [
+    "astro.rocky.v1",
+    "tectonics.euler_kinematic.v2",
+    "geology.folded.v1",
+    "climate.three_layer_atmo.v1",
+    "drainage.priority_flood.v1",
+    "watershed.mfd.v1",
+    "fluvial.braun_willett.v1",
+    "meso.shallow_water_pipe.v1",
+    "detail.coupled_ecology.v1",
+];
+// A version is selectable only when a matching pass is registered.
+pub const ALTERNATES: [&str; 9] = [
+    "",
+    "",
+    "",
+    "climate.three_layer_long.v1",
+    "",
+    "watershed.d8.v1",
+    "",
+    "meso.shallow_water_long.v1",
+    "detail.coupled_ecology_daily_sun.v1",
+];
+pub const NAMES: [&str; 9] = [
+    "stage0",
+    "stage1_tectonics",
+    "stage1_geology",
+    "stage1_climate",
+    "stage1_drainage",
+    "stage2_watershed",
+    "stage3_fluvial",
+    "stage4_meso",
+    "stage5_coupled",
+];
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Extract {
+    pub center_lat: f64,
+    pub center_lon: f64,
+    pub width_m: f64,
+    pub height_m: f64,
+    pub heading_deg: f64,
+    pub output_resolution_m: f64,
+}
+impl Default for Extract {
+    fn default() -> Self {
+        Self {
+            center_lat: 24.,
+            center_lon: 18.,
+            width_m: 1000.,
+            height_m: 1000.,
+            heading_deg: 0.,
+            output_resolution_m: 1.,
+        }
+    }
+}
+impl Extract {
+    pub fn grid(&self) -> [usize; 2] {
+        [self.width_m, self.height_m].map(|m| round(m / self.output_resolution_m) as usize)
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct World {
+    pub schema_version: u8,
+    pub master_seed: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub solvers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seed_override: BTreeMap<u8, String>,
+    #[serde(default)]
+    pub extract: Extract,
+}
+impl World {
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let mut w: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if w.master_seed.is_empty()
+            || w.master_seed.len() > 128
+            || !(1..=2).contains(&w.schema_version)
+        {
+            return Err("Invalid world seed or schema".into());
+        }
+        w.schema_version = 2;
+        for (k, v) in &w.overrides {
+            let p = PARAMS
+                .iter()
+                .find(|p| p.key == k)
+                .ok_or(format!("Unknown parameter {k}"))?;
+            if *v < p.min || *v > p.max {
+                return Err(format!("Out of bounds: {k}"));
+            }
+        }
+        for (k, v) in &w.solvers {
+            if !NAMES
+                .iter()
+                .enumerate()
+                .any(|(i, &n)| n == k && !v.is_empty() && (IDS[i] == v || ALTERNATES[i] == v))
+            {
+                return Err(format!("Unsupported solver {v}"));
+            }
+        }
+        w.solvers.retain(|k, v| {
+            NAMES
+                .iter()
+                .enumerate()
+                .any(|(i, &n)| n == k && v != IDS[i])
+        });
+        if w.seed_override
+            .iter()
+            .any(|(&k, v)| !(1..=5).contains(&k) || v.is_empty() || v.len() > 128)
+        {
+            return Err("Invalid stage seed".into());
+        }
+        w.overrides.retain(|k, v| {
+            k.starts_with("override.") || PARAMS.iter().any(|p| p.key == k && p.default != *v)
+        });
+        let e = &w.extract;
+        let [a, b] = e.grid();
+        if e.center_lat.abs() > 90.
+            || e.center_lon.abs() > 180.
+            || !(0.25..=5000.).contains(&e.output_resolution_m)
+            || a == 0
+            || b == 0
+            || a.saturating_mul(b) > 32000000
+            || a.max(b) > 65536
+            || e.width_m.max(e.height_m) > 2000000.
+        {
+            return Err(
+                "Use a valid position and at most 32 million pixels (65,536 per side)".into(),
+            );
+        }
+        Ok(w)
+    }
+    pub fn solver(&self, index: usize) -> &str {
+        self.solvers
+            .get(NAMES[index])
+            .map(String::as_str)
+            .unwrap_or(IDS[index])
+    }
+    pub fn get(&self, k: &str) -> f64 {
+        self.overrides
+            .get(k)
+            .copied()
+            .unwrap_or_else(|| PARAMS.iter().find(|p| p.key == k).unwrap().default)
+    }
+    pub fn rng(&self, s: u8, key: &[u32]) -> u64 {
+        seed(
+            self.seed_override.get(&s).unwrap_or(&self.master_seed),
+            &s.to_string(),
+            key,
+        )
+    }
+    pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
+        let mut h = blake3::Hasher::new();
+        h.update(b"worldbuilder-5.0")
+            .update(&[preview as u8])
+            .update(self.master_seed.as_bytes());
+        for s in 0..=stage {
+            h.update(&self.rng(s, &[]).to_le_bytes());
+            for i in 0..IDS.len() {
+                if stage_of(i) == s {
+                    h.update(self.solver(i).as_bytes());
+                }
+            }
+            for p in PARAMS.iter().filter(|p| p.stage == s) {
+                if let Some(v) = self.overrides.get(p.key) {
+                    h.update(p.key.as_bytes()).update(&v.to_le_bytes());
+                }
+            }
+        }
+        if let Some(t) = tile {
+            for c in t.key() {
+                h.update(&c.to_le_bytes());
+            }
+        }
+        h.finalize().to_hex().to_string()
+    }
+}
+pub fn stage_of(i: usize) -> u8 {
+    [0, 1, 1, 1, 1, 2, 3, 4, 5][i]
+}
+pub trait StageSolver<T>: Send + Sync {
+    fn index(&self) -> usize;
+    fn id(&self) -> &'static str {
+        IDS[self.index()]
+    }
+    fn schema(&self) -> Vec<ParamDef> {
+        PARAMS
+            .iter()
+            .copied()
+            .filter(|p| p.stage == stage_of(self.index()))
+            .collect()
+    }
+    fn reads(&self) -> &'static [&'static str];
+    fn writes(&self) -> &'static [&'static str];
+    fn run(&self, w: &World, t: &mut T);
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Physics {
+    pub radius_km: f64,
+    pub gravity_g: f64,
+    pub transition_km: f64,
+    pub outer_core: f64,
+    pub inner_core: f64,
+    pub star_temp_k: f64,
+    pub luminosity: f64,
+    pub star_radius: f64,
+    pub flux: f64,
+    pub mean_temp_c: f64,
+    pub year_days: f64,
+    pub wind_cells: f64,
+    pub density: f64,
+    pub levels: [u8; 4],
+    pub spacing: [f64; 4],
+}
+impl Physics {
+    pub fn new(w: &World) -> Self {
+        let g = |k| w.get(k);
+        let dec = |k: &str, v: f64| w.overrides.get(k).copied().unwrap_or(v);
+        let (m, c, s, d) = (
+            g("planet.mass_earth"),
+            g("planet.core_iron_fraction"),
+            g("star.mass_solar"),
+            g("orbit.distance_au"),
+        );
+        let radius_km = dec(
+            "override.radius_km",
+            6371. * (1.07 - 0.21 * c) * pow(m, 0.27),
+        );
+        let r = radius_km / 6371.;
+        let gravity_g = dec("override.gravity_g", m / (r * r));
+        let outer_core = dec(
+            "override.outer_core",
+            pow(c * 5514. * m / (r * r * r * 11500.), 1. / 3.).min(0.94),
+        );
+        let inner_core = dec(
+            "override.inner_core",
+            outer_core
+                * (0.34 * sqrt(g("planet.age_gyr") / 4.54) / sqrt(g("planet.mantle_heat_mult"))
+                    * pow(m, -0.1))
+                .min(0.95),
+        )
+        .min(outer_core);
+        let luminosity = dec(
+            "override.luminosity",
+            if s < 0.43 {
+                pow(0.43, 1.2) * pow(s, 2.3)
+            } else {
+                pow(s, 3.5)
+            },
+        );
+        let star_radius = dec("override.star_radius", pow(s, 0.8));
+        let star_temp_k = dec(
+            "override.star_temp_k",
+            5778. * pow(luminosity / (star_radius * star_radius), 0.25),
+        );
+        let flux = dec("override.flux", 1361. * luminosity / (d * d));
+        let mean_temp_c = dec(
+            "override.mean_temp_c",
+            pow(
+                flux * (1. - g("atmo.base_albedo")) / (4. * 5.670374419e-8),
+                0.25,
+            ) - 273.15
+                + g("atmo.greenhouse_warming_c"),
+        );
+        let year_days = dec("override.year_days", 365.25 * sqrt(d * d * d / s));
+        let wind_cells = dec(
+            "override.wind_cells",
+            round(3. * sqrt(r * 24. / g("orbit.rotation_period_hr"))).max(1.),
+        );
+        let density = dec(
+            "override.density",
+            1e5 * g("atmo.surface_pressure_bar") / (287.05 * (mean_temp_c + 273.15)),
+        );
+        let base = radius_km * 1000. * std::f64::consts::FRAC_PI_2 / 512.;
+        let levels = [1200., 150., 18., 1.].map(|dx| round(log2(base / dx)).max(0.) as u8);
+        let spacing = levels.map(|l| base / (1u32 << l) as f64);
+        Self {
+            radius_km,
+            gravity_g,
+            transition_km: dec("override.transition_km", 660. / gravity_g),
+            outer_core,
+            inner_core,
+            star_temp_k,
+            luminosity,
+            star_radius,
+            flux,
+            mean_temp_c,
+            year_days,
+            wind_cells,
+            density,
+            levels,
+            spacing,
+        }
+    }
+}
+pub fn rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Send + Sync) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        out.par_chunks_mut(n).enumerate().for_each(|(i, r)| f(i, r));
+    }
+    #[cfg(not(feature = "parallel"))]
+    for (i, r) in out.chunks_mut(n).enumerate() {
+        f(i, r)
+    }
+}
+#[test]
+fn earth() {
+    let mut w = World::parse(r#"{"schema_version":1,"master_seed":"Earth"}"#).unwrap();
+    let p = Physics::new(&w);
+    assert!(
+        (p.gravity_g - 1.).abs() < 0.01
+            && (p.mean_temp_c - 15.).abs() < 1.
+            && p.wind_cells == 3.
+            && (p.radius_km - 6371.).abs() < 20.
+    );
+    let old = w.clone();
+    w.overrides.insert("detail.epoch_count".into(), 10.);
+    for i in 0..5 {
+        assert_eq!(w.key(i, false, None), old.key(i, false, None))
+    }
+    assert_ne!(w.key(5, false, None), old.key(5, false, None));
+    let j = serde_json::to_string(&w).unwrap();
+    assert_eq!(
+        j,
+        serde_json::to_string(&World::parse(&j).unwrap()).unwrap()
+    );
+    for m in [0.11, 1., 3., 5.] {
+        w.overrides.insert("planet.mass_earth".into(), m);
+        assert!((0.7..=1.4143).contains(&Physics::new(&w).spacing[3]))
+    }
+}

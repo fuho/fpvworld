@@ -1,0 +1,55 @@
+# WorldBuilder V5 verification
+
+Measured on one Apple Silicon Mac using the atlas seed. The timings are examples from local runs and depend on processor load, GPU acceleration and cache state.
+
+## Reproduce
+
+From this directory, install the tools in the [README](README.md) and run the following.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+npm test
+npm run build
+npx playwright install chromium firefox webkit
+npm run dev
+```
+
+With the development server running on 4515, run these separately from a second terminal. The stress check opens its own temporary production preview on 4516 and needs space for a 1.05 GB download.
+
+```sh
+npm run test:browser
+npm run test:engines
+npm run test:strip
+npm run test:playback
+npm run test:visual
+npm run test:stress
+```
+
+Screenshots and native test exports go under the ignored `artifacts/` directory. The Playwright download is temporary. For a permanent archive, use Export bundle in the workbook. The production build reports warnings about experimental WASM atomics and a roughly 600 kB minified main chunk.
+
+## Observed results
+
+| Check | Result |
+| --- | --- |
+| Rust workspace | 26 tests passed, including topology, parameter serialization, solver contracts, climate, drainage, ecology and export. Formatting and strict Clippy passed. |
+| Earth inputs | 6,389 km radius, 0.994 g, 14.43 °C mean temperature and three wind cells |
+| Tectonic history | 100 frames × 163,842 cells × 6 bytes = 98,305,200 bytes of packed cell data, excluding rendering buffers |
+| Release CLI | Three-layer climate took 85 ms and drainage took 70 ms in the ARM64 fixture run. The warm-parent deep-ocean tile check measured 1.21 ms in a separate run. |
+| Full-resolution terrain | Identical center sample after clearing tile cache and changing a 1 km square to a 3 × 10 km strip at 37.5°. Reversing a 9 × 9 m sample across a tile border agreed within 0.00001 on continuous channels. |
+| Browser workflow | All six steps, moving the focus, locking 600 Myr, saving and opening JSON, terrain slice, water toggle, local zoom and return, full bake, ZIP and mobile panel passed in Chromium. |
+| Interactive 10 × 1 km strip | 0.82–0.90 s after the upstream solve. 60 tiles × 160² including default aprons = 1,536,000 cells. Eight epochs, ten timeline samples, multiple live updates. Editing fertility added zero upstream tile misses. The cold parent computation alone took about 6.4–6.7 s. |
+| Playback | About 60 animation callbacks per second in steps 1, 2, 4, 5 and 6 at 1280 × 840 in Chromium with Metal. Returned to 100 frames after revisiting step 1. |
+| Production 3 × 10 km strip | At 37.5° and 1 m spacing, six threads, 0.82 s preview with upstream terrain available, 80.63 s export, 1,050,077,160-byte ZIP. WASM linear memory reached 1,033,633,792 bytes. This excludes browser heap, GPU memory, disk caches and the download. |
+
+For `examples/check.json`, the ARM64 and Rosetta x86-64 native output directories compared byte for byte. Playwright Chromium 149, WebKit 26.5 and Firefox 151 each matched the native binary files and BLAKE3 hashes in both single-threaded and six-threaded WASM. The Chromium workbook check also compared all three JSON files by value. These tests cover a 64 × 64 rotated land fixture. WebKit was tested through Playwright, and x86-64 through translation on this Mac. Real Intel hardware and the Safari application remain untested.
+
+The large export check validates the manifest dimensions, heading, archive size and WASM allocation. The three binary digests in that manifest matched the earlier run before weather parallelization. Cross-engine comparisons use the small fixture.
+
+## Remaining limits against the specification
+
+- The water toggle changes render state without regenerating the world. The handler measured under 0.2 ms, but the next animation callback took up to 17.75 ms. A displayed change within 16 ms is unconfirmed. Animation callback counts do not measure actual GPU presentation. The 16–80 ms drag target and continuous two updates per second during every cold stage are also unverified.
+- Terrain and climate are reduced numerical models. The climate timeline derives intermediate states from the glacial and present solutions. Tectonic ribbons and the cutaway reconstruct shapes from sampled crust and stress. These approximations do not provide an independent physical solve of every displayed intermediate state.
+- Hydraulic transport, coastal change, subsurface flow and hazards use local approximations. The tests cover selected channels, rainfall, soil and mass budgets, and repeatability across one border. They do not prove that every independently generated edge agrees to 0.00001 or that every river is wet and downhill across all tile and cube-face boundaries. Vector extraction groups wet cells into reaches and can split complex networks.
+- Stages execute in dependency order. Independent cells and rows use parallel work where enabled. Graph traversal and ordered reductions remain serial. Some staging buffers are copied between WASM, the worker and Three.js. Origin-private disk caching is opportunistic and depends on storage availability.
+- Full output uses canonical tiles. The strip preview uses coarser cells and fewer epochs. The viewer samples the terrain for display, so the ZIP is the source for pixel-level comparisons. The 2-million-cell estimate applies to the tested default apron and strip configuration.

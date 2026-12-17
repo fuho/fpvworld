@@ -1,0 +1,29 @@
+{
+  "name": "worldbuilder-v5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
+    "wasm": "bash build-wasm.sh",
+    "test": "cargo test --workspace",
+    "predev": "test -f public/single/planet_wasm_bg.wasm || npm run wasm",
+    "test:browser": "cargo build --release -p planet-cli && node tests/browser.mjs",
+    "test:engines": "cargo build --release -p planet-cli && node tests/engines.mjs",
+    "test:strip": "node tests/strip.mjs",
+    "test:playback": "node tests/playback.mjs",
+    "test:stress": "node tests/stress.mjs",
+    "test:visual": "node tests/visual.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "lucide": "0.544.0",
+    "three": "0.183.2"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "playwright": "1.61.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.3"
+  }
+}

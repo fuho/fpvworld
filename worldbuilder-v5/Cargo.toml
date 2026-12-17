@@ -1,0 +1,18 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+[workspace.dependencies]
+libm = "0.2"
+blake3 = { version = "1", features = ["pure"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+planet-math = { path = "crates/math" }
+planet-topology = { path = "crates/topology" }
+planet-core = { path = "crates/core" }
+planet-solvers = { path = "crates/solvers" }
+planet-export = { path = "crates/export" }
+[profile.release]
+opt-level = 3
+lto = "thin"
+[profile.test]
+opt-level = 2
