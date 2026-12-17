@@ -34,3 +34,12 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 9. Glacier melt follows the full ice transport pass to avoid a dependence on loop direction.
 10. Removed the minimum river discharge used in regional incision. Mesoscale hydraulic input now follows rainfall, with explicit dry-cell division guards. Previously a dry planet could erode under invented rainfall before water was cleared at output.
 11. Arid talus now responds to the angle control. Retained rock-specific offsets for wetter hills. All 24 solver tests passed. Retained the existing slope conversion in watershed rain because slope() returns horizontal differences in metres in its first two entries.
+
+## 03 · From weather to living soil
+
+12. Corrected temperature by the elevation difference between globe and refined terrain. This avoids applying the entire lapse rate twice. The site readout uses final elevation while growth uses the tile input surface.
+13. Seasonal temperature samples now penalize heat and frost. Tilt, slope shading and incident flux regulate plant light. The four samples approximate a growing season.
+14. Added plant establishment and flood tolerance controls. Moisture helps growth but standing water limits root aeration. Final channel cuts also remove drowned cover. [Waterlogging](https://www.soilquality.org.au/factsheets/waterlogging).
+15. Zero establishment allows a mineral-only local run. Zero water now suppresses local growth during simulation, in addition to the pre-existing final dry mask. Upstream vegetation remains a climatic potential.
+16. Converted fire probability to a 4,000-year reference interval, matching the prior default epoch. Subdivision preserves cumulative risk for a continuously eligible patch. Different time steps can still change individual fires.
+17. Integrated litter input and first-order humus decay analytically within each epoch. Kept the three-metre storage cap. All 25 solver tests passed, including dry, sterile, submerged, frost, seasonality and fire checks.

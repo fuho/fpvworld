@@ -19,6 +19,8 @@ const fields: Record<string, string> = {
     "Share of the erosion period with sea level at its glacial minimum.",
   "meso.hydraulics": "How much sediment moving water can carry.",
   "meso.wind": "Adjust sand transport in dry areas.",
+  "detail.colonization": "Availability of terrestrial plants. Zero simulates bare ground with mineral weathering and no new litter.",
+  "detail.flood_tolerance_m": "Standing water depth that stops terrestrial growth. Shallower water limits root aeration.",
   "detail.recharge": "Amount of rainfall that replenishes groundwater.",
   "override.transition_km": "Depth below the surface where subduction ends.",
   "override.wind_cells": "Set atmospheric circulation bands per hemisphere.",
@@ -78,7 +80,7 @@ const fields: Record<string, string> = {
     "Fraction of eroded organic material transported downstream.",
   "detail.root_armor_strength":
     "Strength of protection against erosion by plant roots.",
-  "detail.wildfire_freq": "Chance of fire per epoch in dry vegetated patches.",
+  "detail.wildfire_freq": "Chance of fire per 4,000 years in dry vegetated patches.",
   "override.radius_km":
     "Set planet radius directly. Changes gravity and surface cell sizes.",
   "override.gravity_g": "Surface gravity in multiples of Earth gravity.",

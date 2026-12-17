@@ -19,6 +19,28 @@ pub struct ParamDef {
 macro_rules! params{($(($s:expr,$t:expr,$k:expr,$l:expr,$d:expr,$a:expr,$b:expr,$i:expr,$u:expr)),*)=>{pub const PARAMS:&[ParamDef]=&[$(ParamDef{stage:$s,tier:$t,key:$k,label:$l,default:$d,min:$a,max:$b,step:$i,unit:$u}),*];}}
 params!(
     (
+        5,
+        0,
+        "detail.colonization",
+        "Plant establishment",
+        1.,
+        0.,
+        1.,
+        0.01,
+        "%"
+    ),
+    (
+        5,
+        1,
+        "detail.flood_tolerance_m",
+        "Flood tolerance",
+        0.35,
+        0.05,
+        2.,
+        0.05,
+        " m"
+    ),
+    (
         1,
         1,
         "tectonics.hotspot_count",

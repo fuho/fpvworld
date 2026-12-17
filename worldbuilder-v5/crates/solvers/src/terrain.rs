@@ -445,6 +445,17 @@ fn column_budget(t: &TileData, steps: &[Step]) -> (f64, f64, f64) {
     }
     (stored, exchange, transport)
 }
+// Four seasonal samples of a bounded terrestrial productivity response.
+fn growing_season(mean: f32, range: f32) -> f32 {
+    let thermal = |t: f32| clamp((t + 4.) / 20.) * clamp((49. - t) / 18.);
+    (thermal(mean - range * 0.5) + 2. * thermal(mean) + thermal(mean + range * 0.5)) * 0.25
+}
+fn fire_risk(reference: f64, years: f32) -> f64 {
+    if years == 0. {
+        return 0.;
+    }
+    1. - libm::pow(1. - reference, years as f64 / 4000.)
+}
 fn detail(w: &World, t: &mut TileData) {
     let n = t.side;
     let layers = n * n;
@@ -454,7 +465,11 @@ fn detail(w: &World, t: &mut TileData) {
     let armor = w.get("detail.root_armor_strength") as f32;
     let wash = w.get("detail.fertility_wash_rate") as f32;
     let recharge_rate = w.get("detail.recharge") as f32;
-    let fire = w.get("detail.wildfire_freq");
+    let fire = fire_risk(w.get("detail.wildfire_freq"), dt);
+    let colonization = w.get("detail.colonization") as f32;
+    let tolerance = w.get("detail.flood_tolerance_m") as f32;
+    let flux = (planet_core::Physics::new(w).flux / 1361.) as f32;
+    let dry = w.get("planet.ocean_frac") == 0.;
     let decay = w.get("detail.humus_decay_halflife_yr") as f32;
     let tilt = w.obliquity() as f32;
     let daily = w.solver(8) == ALTERNATES[8];
@@ -465,6 +480,11 @@ fn detail(w: &World, t: &mut TileData) {
     for i in 0..layers {
         let c = t.climate[i];
         let wet = clamp(c.rain / 1400.);
+        t.values[BIO][i] *= if dry {
+            0.
+        } else {
+            colonization * growing_season(c.temp, c.seasonal_range)
+        };
         wt[i] = t.z(i) - 8. * (1. - wet) - 0.25;
         t.values[F][i] = t.material(i).fertility as f32 * 0.4;
     }
@@ -517,7 +537,7 @@ fn detail(w: &World, t: &mut TileData) {
                 let c = t.climate[i];
                 let rock = t.material(i);
                 let north = gx * met.north[0] as f32 + gy * met.north[1] as f32;
-                let sun = if daily {
+                let exposure = if daily {
                     let east = sqrtf((slope * slope - north * north).max(0.));
                     let mut sum = 0.;
                     for d in [-tilt, 0., tilt] {
@@ -534,6 +554,7 @@ fn detail(w: &World, t: &mut TileData) {
                 } else {
                     light(c.lat, tilt, north, slope, shade[i])
                 };
+                let sun = clamp(exposure * flux);
                 let neighbors = [i - 1, i + 1, i - n, i + n];
                 let avg = (wt[i - 1] + wt[i + 1] + wt[i - n] + wt[i + n]) * 0.25;
                 let rain = clamp(c.rain / 1300.);
@@ -552,20 +573,29 @@ fn detail(w: &World, t: &mut TileData) {
                 let h = t.values[H][i];
                 let soil = t.values[S][i];
                 let biomass = t.values[BIO][i];
-                let moist = clamp(
-                    0.12 + rain * 0.74 + 0.58 * expf(-(z - table).max(0.) / 1.6) + h * 0.22
-                        - sun * clamp((c.temp + 8.) / 55.),
-                );
+                let moist = if dry {
+                    0.
+                } else {
+                    clamp(
+                        0.12 + rain * 0.74 + 0.58 * expf(-(z - table).max(0.) / 1.6) + h * 0.22
+                            - sun * clamp((c.temp + 8.) / 55.),
+                    )
+                };
                 let weather = alpha * dt * 0.000024 * rock.k as f32 * moist * expf(-soil / 1.5);
-                let capacity = clamp((c.temp + 9.) / 20.)
-                    * clamp((55. - c.temp) / 24.)
-                    * clamp(moist * 1.7)
+                let aeration = clamp(1. - t.values[WATER][i] / tolerance);
+                let capacity = colonization
+                    * growing_season(c.temp, c.seasonal_range)
+                    * aeration
+                    * clamp((moist - 0.06) * 1.9)
                     * (0.35 + 0.65 * t.values[F][i])
-                    * (0.5 + 0.5 * sun)
+                    * clamp(sun * 2.5)
                     * clamp(1.3 - slope)
                     * clamp(0.35 + soil + weather + h);
                 let mut growth =
                     biomass + (capacity - biomass) * (1. - expf(-dt * 0.00032 * (0.18 + biomass)));
+                if aeration == 0. || dry {
+                    growth = 0.;
+                }
                 let mut ash = 0.;
                 if dt > 0. && growth > 0.24 && moist < 0.55 && rand(s, (y / 12) * n + x / 12) < fire
                 {
@@ -575,7 +605,14 @@ fn detail(w: &World, t: &mut TileData) {
                 let loss = std::f32::consts::LN_2 * dt / decay
                     * clamp((c.temp + 19.) / 35.)
                     * (1.1 - moist * 0.83);
-                let humus = ((h + 0.000038 * growth * dt) / (1. + loss)).min(3.);
+                // Integrate first-order decay with continuous litter input.
+                let kept = expf(-loss);
+                let litter = if loss < 1e-4 {
+                    1. - loss * 0.5
+                } else {
+                    (1. - kept) / loss
+                };
+                let humus = (h * kept + 0.000038 * growth * dt * litter).min(3.);
                 let mut j = i;
                 for k in neighbors {
                     if surface[k] + t.values[WATER][k] < surface[j] + t.values[WATER][j] {
@@ -780,6 +817,27 @@ mod fixtures {
         tile.values[B].fill(32.);
         tile.values[S].fill(0.2);
         tile
+    }
+    #[test]
+    fn ecology_limits() {
+        assert!(growing_season(19., 4.) > growing_season(19., 80.));
+        assert_eq!(growing_season(-40., 15.), 0.);
+        assert!(((1. - fire_risk(0.3, 2000.)).powi(2) - 0.7).abs() < 1e-10);
+        assert_eq!(fire_risk(1., 0.), 0.);
+        for key in ["detail.colonization", "planet.ocean_frac"] {
+            let mut t = field();
+            t.values[BIO].fill(0.8);
+            let mut w = world();
+            w.overrides.insert(key.into(), 0.);
+            detail(&w, &mut t);
+            assert!(t
+                .inside()
+                .all(|i| t.values[BIO][i] == 0. && t.values[H][i] == 0.));
+        }
+        let mut t = field();
+        t.values[WATER].fill(1.);
+        detail(&world(), &mut t);
+        assert_eq!(t.values[BIO][48 * t.side + 48], 0.);
     }
     #[test]
     fn floodplains() {

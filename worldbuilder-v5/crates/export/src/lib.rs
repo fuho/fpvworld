@@ -271,6 +271,9 @@ impl Engine {
             for k in 0..3 {
                 temp += self.planet.temp[tri[k]] * wt[k] as f32;
             }
+            let base: f32 = (0..3).map(|k| self.planet.z[tri[k]] * wt[k] as f32).sum();
+            temp -=
+                (s.height().max(0.) - base.max(0.)) * 0.0065 * self.planet.phys.gravity_g as f32;
             out.extend(s.v);
             out.extend([
                 s.rock as f32,

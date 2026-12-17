@@ -62,6 +62,7 @@ impl Sample {
 #[derive(Clone, Copy, Default)]
 pub struct Climate {
     pub temp: f32,
+    pub seasonal_range: f32,
     pub rain: f32,
     pub ice: f32,
     pub wind: [f32; 2],
@@ -475,8 +476,9 @@ impl Cache {
                     + p.wind[idx[1]] * weights[1]
                     + p.wind[idx[2]] * weights[2];
                 let (fold, province) = p.fold_at(pt, idx, weights);
-                let climate = Climate {
+                let mut climate = Climate {
                     temp: at(&p.temp),
+                    seasonal_range: at(&p.summer) - at(&p.winter),
                     rain: at(&p.rain),
                     ice: at(&p.ice),
                     velocity: at(&p.velocity),
@@ -544,6 +546,10 @@ impl Cache {
                         .max(0.)
                         .min(value.v[WATER] * 1.3)
                 };
+                // Parent temperatures already include the globe's lapse rate.
+                // Apply only relief gained or lost during refinement.
+                climate.temp -=
+                    (value.height().max(0.) - at(&p.z).max(0.)) * 0.0065 * p.phys.gravity_g as f32;
                 if stage <= 3 && value.height() > 0. {
                     value.v[M] = (climate.rain / 1800.).clamp(0., 1.);
                     value.v[BIO] = value.v[M] * ((climate.temp + 5.) / 20.).clamp(0., 1.);
@@ -575,6 +581,7 @@ impl Cache {
             tile.climate[i] = Climate {
                 wind: [blend(u.wind[0], v.wind[0]), blend(u.wind[1], v.wind[1])],
                 temp: blend(u.temp, v.temp),
+                seasonal_range: blend(u.seasonal_range, v.seasonal_range),
                 rain: blend(u.rain, v.rain),
                 ice: blend(u.ice, v.ice),
                 velocity: blend(u.velocity, v.velocity),
@@ -590,6 +597,15 @@ impl Cache {
         LOCAL[stage as usize - 2].run(w, &mut tile);
         if stage != 5 || w.get("detail.erosion_ecology_ratio") > 0. {
             crate::terrain::channels(&mut tile, stage);
+        }
+        if stage == 5 {
+            let tolerance = w.get("detail.flood_tolerance_m") as f32;
+            // Channel incision can inundate previously dry ground after the last epoch.
+            for i in tile.inside() {
+                if tile.z(i) < 0. || tile.values[WATER][i] >= tolerance {
+                    tile.values[BIO][i] = 0.;
+                }
+            }
         }
         if p.water.total_m3 == 0. {
             // No liquid sources or standing water on an air-dry planet.
