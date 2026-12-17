@@ -46,6 +46,13 @@ try {
       await enter("center_lat", 24);
       await enter("center_lon", -48);
       assert.equal(Number(await p.inputValue("#center_lat")), 24);
+      await p.click("#undo");
+      await ready(2);
+      assert.equal(Number(await p.inputValue("#center_lat")), 24);
+      assert.notEqual(Number(await p.inputValue("#center_lon")), -48);
+      await p.keyboard.press("Control+Shift+z");
+      await ready(2);
+      assert.equal(Number(await p.inputValue("#center_lon")), -48);
       await p.click("#findRiver");
       await p.waitForSelector("#legend");
       await screenshot("drainage");

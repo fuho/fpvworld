@@ -51,10 +51,18 @@
       <aside>
         <div id="scroll">
           <div class="intro">
-            <small id="counter"></small
-            ><button id="reset" title="Reset step parameters">
-              <i data-lucide="rotate-ccw"></i>
-            </button>
+            <small id="counter"></small>
+            <div class="edits">
+              <button id="undo" title="Undo last edit (Ctrl or ⌘ Z)" disabled>
+                Undo
+              </button>
+              <button id="redo" title="Redo edit (Ctrl or ⌘ Shift Z)" disabled>
+                Redo
+              </button>
+              <button id="reset" title="Reset step parameters">
+                <i data-lucide="rotate-ccw"></i>
+              </button>
+            </div>
           </div>
           <h1></h1>
           <p id="guide"></p>
@@ -84,7 +92,7 @@
       </aside>
       <section id="space">
         <div id="viewport">
-          <canvas id="canvas"></canvas>
+          <canvas id="canvas" aria-label="Interactive world map"></canvas>
           <svg id="overlay" xmlns="http://www.w3.org/2000/svg">
             <polygon id="box" />
             <path id="arm" />
@@ -106,7 +114,12 @@
               title="Water surface (W)"
             >
               <i data-lucide="waves"></i><span>Water</span></button
-            ><button id="layers" title="Map layers">
+            ><button
+              id="layers"
+              aria-controls="popover"
+              aria-expanded="false"
+              title="Map layers"
+            >
               <i data-lucide="layers"></i><span>Layers</span
               ><i data-lucide="chevron-down"></i>
             </button>
@@ -131,6 +144,9 @@
             </div>
           </div>
           <div id="inspect" hidden></div>
+          <button id="retry" hidden title="Recalculate the current parameters">
+            Recalculate map
+          </button>
           <div id="progress" role="status">
             <div class="spinner"></div>
             <span>Preparing the planet</span

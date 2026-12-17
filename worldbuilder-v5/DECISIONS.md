@@ -68,3 +68,9 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 31. Added biomass, moisture, material erodibility and sediment maps. Only the local step offers layers requiring the ecology solver. Added persistent color keys. The terrain slope layer now removes display exaggeration.
 32. Bare terrain no longer turns green from soil fertility alone. Preserved climatic potential on the coarser maps. Removed visited styling from the active step to keep its number visible.
 33. Added npm run test:creation. It covers both adjacent coordinates, river search, display progression, material and biomass layers, and a rejected zero-pixel extract. It passed, as did the revision checks including 10 Gyr history and mobile header.
+
+## 07 · Safe experimentation
+
+34. Undo and redo retain up to 50 input snapshots, including focus positions for intermediate stages. Pointer gestures form a single edit. History is session-local and excludes output buffers. Keeping camera movement outside history makes it possible to orbit without losing a redo branch.
+35. Added keyboard shortcuts while preserving native text undo and Space activation of buttons and checkboxes. Layer controls report expanded and selected states. Escape restores keyboard focus.
+36. Marked the viewport busy during solves. Invalidated old site data on parameter edits. Cancel now exposes a recalculation action. Explicit jobs supersede pending slider timers to avoid interrupting an export. The creation test exercised undo and keyboard redo. The workbook test passed including imports, zoomed strip previews, baking, a six-file ZIP, native equality and mobile panel access.

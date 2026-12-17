@@ -239,6 +239,48 @@ function setFocus() {
 }
 setFocus();
 view.home();
+
+// Store inputs and intermediate focus positions only. Meshes, camera,
+// playback and the worker cache are deliberately outside edit history.
+const snapshot = () => JSON.stringify([world, view.focus]);
+let currentEdit = snapshot();
+const past: string[] = [],
+  future: string[] = [];
+function editButtons() {
+  $<HTMLButtonElement>("undo").disabled = !past.length;
+  $<HTMLButtonElement>("redo").disabled = !future.length;
+}
+function checkpoint() {
+  if (drag || view.drag) return;
+  const next = snapshot();
+  if (next === currentEdit) return;
+  past.push(currentEdit);
+  if (past.length > 50) past.shift();
+  currentEdit = next;
+  future.length = 0;
+  editButtons();
+}
+function restoreEdit(from: string[], to: string[]) {
+  if (!from.length || drag || view.drag) return;
+  const scroll = $("scroll").scrollTop;
+  const panel = document.querySelector("aside")!.classList.contains("show");
+  to.push(currentEdit);
+  currentEdit = from.pop()!;
+  [world, view.focus] = JSON.parse(currentEdit);
+  view.extract = world.extract;
+  input("seed").value = world.master_seed;
+  full.previewSea = 0;
+  waitingImport = false;
+  invalidate(1);
+  go(step);
+  if (panel) document.querySelector("aside")!.classList.add("show");
+  $("scroll").scrollTop = scroll;
+  editButtons();
+}
+$("undo").onclick = () => restoreEdit(past, future);
+$("redo").onclick = () => restoreEdit(future, past);
+window.addEventListener("pointerup", checkpoint);
+window.addEventListener("pointercancel", checkpoint);
 function value(key: string) {
   return (
     world.overrides[key] ?? params.find((d) => d.key === key)?.default ?? 0
@@ -304,6 +346,7 @@ view.onSlice = (v) => {
   }
 };
 function invalidate(from: number) {
+  checkpoint();
   if (zoomArea) leaveZoom(false);
   dirty = Math.min(dirty, from);
   baked = false;
@@ -316,6 +359,7 @@ function invalidate(from: number) {
 }
 function progress(s: string) {
   $("progress").hidden = !s;
+  $("viewport").setAttribute("aria-busy", String(!!s));
   text("message", s);
 }
 $("progress").querySelector("span")!.id = "message";
@@ -403,6 +447,7 @@ function connect(coarse: boolean) {
     type: "module",
   });
   w.onerror = (e) => {
+    if (!coarse) $("retry").hidden = false;
     notice(e.message || "Worker failed to load");
     progress("");
   };
@@ -412,6 +457,7 @@ function connect(coarse: boolean) {
       view.interrupt();
       incoming = [];
       full.previewSea = 0;
+      if (!coarse && !waitingImport) $("retry").hidden = false;
       notice(d.message);
       progress("");
       waitingImport = false;
@@ -558,6 +604,9 @@ function run(coarse = false, exporting = false) {
   const modelStage = Math.max(1, step - 1);
   const id = coarse ? ++previewJob : ++job;
   if (!coarse) {
+    clearTimeout(pending);
+    waitingImport = false;
+    $("retry").hidden = true;
     redraw = true;
     if (!exporting) frames = [];
     progress(
@@ -582,6 +631,8 @@ function run(coarse = false, exporting = false) {
   });
 }
 function change() {
+  delete $("viewport").dataset.ready;
+  refreshSite();
   invalidate(step);
   stop();
   clearTimeout(pending);
@@ -593,6 +644,7 @@ function change() {
 function releaseDrag() {
   if (!drag) return;
   drag = false;
+  checkpoint();
   if (wasPreview) {
     wasPreview = false;
     redraw = true;
@@ -1165,6 +1217,9 @@ function views() {
           icons();
         }),
     );
+  $("views")
+    .querySelectorAll("button")
+    .forEach((b, i) => b.setAttribute("aria-pressed", String(i === mode)));
   const pane = $("inspect");
   pane.hidden = mode === 0 || step === 2;
   pane.innerHTML = "";
@@ -1424,7 +1479,10 @@ function layers() {
   });
 }
 async function navigate(next: number) {
-  if (step === next) return;
+  if (step === next) {
+    if (!$("retry").hidden) run();
+    return;
+  }
   stop();
   clearTimeout(zoomTimer);
   const from = step;
@@ -1449,7 +1507,7 @@ function go(next: number, aligned = false) {
   full.clouds = true;
   full.wind = true;
   full.u.season.value = 0;
-  $("popover").hidden = true;
+  setLayersOpen(false);
   document.querySelector("aside")!.classList.remove("show");
   if (step > 2) {
     view.terrain.clear();
@@ -1512,9 +1570,13 @@ $("lock").onclick = () => {
   invalidate(1);
   go(1);
 };
-$("layers").onclick = () => ($("popover").hidden = !$("popover").hidden);
+function setLayersOpen(open: boolean) {
+  $("popover").hidden = !open;
+  $("layers").setAttribute("aria-expanded", String(open));
+}
+$("layers").onclick = () => setLayersOpen($("popover").hidden);
 view.canvas.addEventListener("pointerdown", () => {
-  $("popover").hidden = true;
+  setLayersOpen(false);
   document.querySelector("aside")!.classList.remove("show");
 });
 $("water").onclick = () => {
@@ -1522,6 +1584,22 @@ $("water").onclick = () => {
   $("water").setAttribute("aria-pressed", String(view.water));
 };
 document.onkeydown = (e) => {
+  const target = e.target as Element;
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    !e.altKey &&
+    e.key.toLowerCase() === "z" &&
+    !target.matches("input:not([type=range]), textarea, [contenteditable]")
+  ) {
+    e.preventDefault();
+    $(e.shiftKey ? "redo" : "undo").click();
+    return;
+  }
+  if (e.key === "Escape" && !$("popover").hidden) {
+    setLayersOpen(false);
+    $("layers").focus();
+    return;
+  }
   if (
     (e.target as Element).matches(
       "input:not([type=range]):not([type=checkbox]),select,textarea",
@@ -1531,12 +1609,16 @@ document.onkeydown = (e) => {
     e.altKey
   )
     return;
-  if (e.key.toLowerCase() === "w") $("water").click();
+  if (e.key.toLowerCase() === "w" && !e.repeat) $("water").click();
   if (e.key === "Escape") {
-    $("popover").hidden = true;
+    setLayersOpen(false);
     document.querySelector("aside")!.classList.remove("show");
   }
-  if (e.code === "Space" && step !== 3) {
+  if (
+    e.code === "Space" &&
+    step !== 3 &&
+    !target.matches("button,summary,input[type=checkbox]")
+  ) {
     e.preventDefault();
     $("play").click();
   }
@@ -1563,8 +1645,11 @@ $("cancel").onclick = () => {
   worker = connect(false);
   progress("");
   waitingImport = false;
-  notice("Computation cancelled");
+  clearTimeout(pending);
+  $("retry").hidden = false;
+  notice("Calculation stopped. The map may be incomplete.");
 };
+$("retry").onclick = () => run();
 function applySeed() {
   const seed = input("seed").value.trim();
   if (new TextEncoder().encode(seed).length > 128) {
@@ -1616,6 +1701,7 @@ input("file").onchange = async () => {
   if (!file) return;
   try {
     const json = JSON.parse(await file.text());
+    clearTimeout(pending);
     waitingImport = true;
     worker.postMessage({
       job: ++job,
