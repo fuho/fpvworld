@@ -26,3 +26,11 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 4. Applied the atmospheric heat transport correction to both seasonal endpoints. Previously the annual temperature could lie outside its own range.
 5. Planet age now modulates plume and plate activity through a bounded inverse square-root cooling proxy, normalized at 4.54 Gyr. This is a design choice for rocky worlds. It does not reconstruct mantle convection or date the start of plate tectonics.
 6. Changed the terrain cache namespace to 5.2. Old inputs remain readable. Results may change. Workspace tests passed including new eccentric, retrograde, high-tilt and age checks.
+
+## 02 · Moving rock and water
+
+7. Inactive margins now have no boundary flag. Only divergent margins reset oceanic crust age. Transform margins retain shear relief without manufacturing ridges or trenches. Added stationary, oblique and convergent tests. [USGS plate boundaries](https://pubs.usgs.gov/gip/dynamic/understanding.html).
+8. The last partial preview step now integrates only its remaining time. Previously an 8-tick stride could count several ticks twice.
+9. Glacier melt follows the full ice transport pass to avoid a dependence on loop direction.
+10. Removed the minimum river discharge used in regional incision. Mesoscale hydraulic input now follows rainfall, with explicit dry-cell division guards. Previously a dry planet could erode under invented rainfall before water was cleared at output.
+11. Arid talus now responds to the angle control. Retained rock-specific offsets for wetter hills. All 24 solver tests passed. Retained the existing slope conversion in watershed rain because slope() returns horizontal differences in metres in its first two entries.

@@ -201,6 +201,32 @@ impl Planet {
         )
     }
 }
+// Positive normal speed means closure. A shearing margin only creates
+// ocean floor if it has a substantial spreading component.
+fn boundary_kind(normal: f64, shear: f64, subducts: bool) -> Option<u8> {
+    if normal == 0. && shear == 0. {
+        None
+    } else if normal.abs() < shear * 0.4 {
+        Some(3)
+    } else if normal < 0. {
+        Some(0)
+    } else if subducts {
+        Some(2)
+    } else {
+        Some(1)
+    }
+}
+
+#[test]
+fn spreading_requires_divergence() {
+    assert_eq!(boundary_kind(0., 0., false), None);
+    assert_eq!(boundary_kind(-0.02, 1., false), Some(3));
+    assert_eq!(boundary_kind(0.02, 1., true), Some(3));
+    assert_eq!(boundary_kind(-1., 0.1, false), Some(0));
+    assert_eq!(boundary_kind(1., 0.1, true), Some(2));
+    assert_eq!(boundary_kind(1., 0.1, false), Some(1));
+}
+
 fn tectonics(w: &World, t: &mut Planet) {
     let s = t.seed;
     let count = w.get("tectonics.plate_count") as usize;
@@ -295,6 +321,7 @@ fn tectonics(w: &World, t: &mut Planet) {
     let mut tmp = vec![0.; n];
     let mut changed = vec![0; n];
     let mut tick = 0;
+    let mut previous_myr = 0.;
     let stride = if t.preview { 8 } else { 1 };
     let mut datum = 0.;
     let mut frame = 0;
@@ -339,7 +366,8 @@ fn tectonics(w: &World, t: &mut Planet) {
         clean(g, &mut next, &mut t.plate);
         edge.fill(0.);
         boundary.fill(0);
-        let dt = (myr - (tick.saturating_sub(stride) as f64) * 5.).max(0.);
+        let dt = myr - previous_myr;
+        previous_myr = myr;
         for (i, &p) in g.p.iter().enumerate() {
             let a = t.plates[t.plate[i] as usize];
             if tick == 0 {
@@ -357,20 +385,14 @@ fn tectonics(w: &World, t: &mut Planet) {
                 let c = rel.dot(dir) * vigor;
                 let shear = rel.cross(dir).len() * vigor;
                 let sub = !a.continental && (b.continental || a.age > b.age);
-                let kind = if c > 0. && sub {
-                    2
-                } else if c.abs() < shear * 0.4 {
-                    3
-                } else if c > 0. {
-                    1
-                } else {
-                    0
+                let Some(kind) = boundary_kind(c, shear, sub) else {
+                    continue;
                 };
                 let intensity = ((c.abs() + shear * 0.3) * 32.).clamp(1., 63.) as u8;
                 if intensity > boundary[i] & 63 {
                     boundary[i] = (kind << 6) | intensity;
                 }
-                if c > 0. {
+                if kind == 1 || kind == 2 {
                     t.stress[i] = t.stress[i] + dir * (c * dt * 0.012);
                     if sub {
                         edge[i] -= c * 1.6;
@@ -385,7 +407,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                     } else {
                         edge[i] += c * if b.continental { 2.1 } else { 1.4 };
                     }
-                } else {
+                } else if kind == 0 {
                     edge[i] += c * if a.continental { 0.76 } else { -0.81 };
                     if !a.continental {
                         age[i] = 0.;

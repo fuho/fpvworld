@@ -147,7 +147,13 @@ fn regional(w: &World, t: &mut TileData) {
                 next[j] += flux;
                 slide[i] += flux;
             }
-            next[i] = (next[i] - t.climate[i].temp * 0.25).max(0.);
+        }
+        // Apply surface mass balance only after all neighbours sent ice.
+        // Mixing these operations made melt depend on traversal order.
+        for i in t.inside() {
+            if next[i] > 0. {
+                next[i] = (next[i] - t.climate[i].temp * 0.25).max(0.);
+            }
         }
         ice = next;
         for i in t.inside() {
@@ -181,7 +187,7 @@ fn regional(w: &World, t: &mut TileData) {
                 let diff = (t.z(i) - down).max(0.);
                 let rate = k
                     * t.material(i).k as f32
-                    * powf(t.values[FLOW][i].max(0.0001), m)
+                    * powf(t.values[FLOW][i].max(0.), m)
                     * 0.0325
                     * duration
                     * powf((diff / t.dx).max(0.01), p - 1.);
@@ -277,7 +283,8 @@ fn meso(w: &World, t: &mut TileData) {
                 continue;
             }
             let input = if pass == 1 { flood } else { 1. };
-            let h = t.values[WATER][i] + 0.002 + (t.guide[i] * input * 0.0004).min(0.5);
+            let rainfall = 0.002 * (t.climate[i].rain / 1000.).clamp(0., 4.);
+            let h = t.values[WATER][i] + rainfall + (t.guide[i] * input * 0.0004).min(0.5);
             let mut sum = 0.;
             let neighbors = [i - 1, i + 1, i - n, i + n];
             for (k, j) in neighbors.into_iter().enumerate() {
@@ -287,7 +294,7 @@ fn meso(w: &World, t: &mut TileData) {
                 sum += f
             }
             let scale = (h / sum.max(1e-8)).min(1.);
-            let speed = sum * scale / h;
+            let speed = sum * scale / h.max(1e-8);
             let slope = t.slope(i).2;
             let rock = t.material(i);
             let cap = hydraulics * t.gravity * slope / sqrtf(1. + slope * slope) * speed * h * 0.48;
@@ -303,13 +310,13 @@ fn meso(w: &World, t: &mut TileData) {
                 pipes[i][k] = flux;
                 water[i] -= flux;
                 water[j] += flux;
-                let mass = (load[i] + loose + hard).max(0.) * flux / h;
+                let mass = (load[i] + loose + hard).max(0.) * flux / h.max(1e-8);
                 sediment[i] -= mass;
                 sediment[j] += mass;
             }
             let arid = t.values[BIO][i] < 0.15 && t.climate[i].rain < 500.;
             let critical = if arid {
-                33.
+                angle
             } else {
                 rock.angle as f32 + angle - 33.
             };
