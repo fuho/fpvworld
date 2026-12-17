@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "master_seed": "atlas",
+  "overrides": {
+    "tectonics.age_myr": 4540,
+    "star.early_fraction": 0.7
+  },
+  "extract": {
+    "center_lat": 21.9900915,
+    "center_lon": -49.1389802,
+    "width_m": 1000,
+    "height_m": 1000,
+    "heading_deg": 0,
+    "output_resolution_m": 4
+  }
+}

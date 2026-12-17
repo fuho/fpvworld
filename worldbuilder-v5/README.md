@@ -20,11 +20,26 @@ Open [WorldBuilder V5](http://127.0.0.1:4515/). Vite binds to loopback and fails
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
 - Serve the production files at the origin root over HTTPS or loopback. Vite sets Cross-Origin-Opener-Policy to same-origin and Cross-Origin-Embedder-Policy to require-corp. The worker uses up to six threads under cross-origin isolation. If unavailable, it loads the single-threaded module. Use [the single-threaded URL](http://127.0.0.1:4515/?single) to force that path.
 
+## Try a controlled experiment
+
+Use **Open** to load one of the files below. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
+
+| Recipe | What to inspect |
+| --- | --- |
+| [River](examples/river.json) | Go to Local extract. Open Layers and compare soil moisture with biomass. A wet channel can support less terrestrial cover than its banks. |
+| [Bare river](examples/bare-river.json) | Same starting conditions with plant establishment at zero. Compare humus, sediment and the cutaway after the same 100,000 years. |
+| [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
+| [Long history](examples/long-history.json) | Scrub back 4,540 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
+
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 5.2 reads previous world descriptors. Expect regenerated terrain and new hashes. The examples describe hypothetical worlds and simplified processes.
+
 ## Seed, duration and water
 
 Enter a **World seed** and press **Enter** or **Apply** to rebuild with the current parameters. **Random** generates and applies a seed. Applying a different master seed clears any stage seeds from imported JSON. Save a descriptor before changing seeds if you want to keep those overrides.
 
-**Planet age** controls the thermal model and accepts 0–30 billion years. **Plate history** sets the independent tectonic simulation span. The slider covers 0–20,000 Myr. For a longer run, type a value in the number field. The input guard is 1,000,000 Myr. A full history takes one step per 5 Myr and retains up to 100 keyframes. Long durations increase calculation time and reduce the temporal resolution of playback. These are exploratory simulations, especially for ages beyond those of real planets.
+**Early luminosity** controls a linear change from the star's assumed initial output to its present output. The cursor readout in step 1 shows the annual mean irradiance and reference temperature at a past age. Time earlier than formation holds the initial value. Set 100% to hold luminosity constant. A flux override fixes every era. The temperature override bypasses radiative warming. Equilibrium assumes a uniform albedo. Greenhouse warming stays fixed through time. The stellar lifetime estimate assumes a coeval main-sequence star.
+
+**Planet age** accepts 0–30 billion years. It controls core cooling, mantle activity and the luminosity ramp. **Plate history** sets the independent tectonic simulation span. The slider covers 0–20,000 Myr. For a longer run, type a value in the number field. The input guard is 1,000,000 Myr. A full history takes one step per 5 Myr and retains up to 100 keyframes. Long durations increase calculation time and reduce the temporal resolution of playback. These are exploratory simulations, especially for ages beyond those of real planets.
 
 **Initial ocean coverage** sets the starting supply before freezing. Basin shape, surface temperature and elevation determine how much liquid remains. Hover over the ocean, sea level and frozen readouts to inspect volumes. Scrub step 1 for geological change and step 2 for glacial retreat. The UI shows sea level relative to the present. The manifest includes the present water budget and 12 glacial states with level_m measured from the initial ice-free datum.
 
@@ -34,12 +49,18 @@ The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/
 
 The default seed `atlas` opens with a 1 km square over a simulated river near 21.990° N, 49.139° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
-1. **Planet & tectonics** lets you change planetary properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. Save a copy first to keep both histories.
-2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent.
+1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. This keeps the configured present stellar output and planet age, so the regenerated climate can differ from the historical frame.
+2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Rivers** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.
 3. **Continental** shows the watershed. This is the static step. Place the next focus on the terrain.
 4. **Regional** shows the evolution of valleys, ice and coasts. Choose a smaller region for the next stage.
 5. **Mesoscale** shows channel carving and erosion. Position the extract and rotate it with the handle or enter a heading.
-6. **Local extract** shows soil, water and biomass. Edit the dimensions and spacing in metres. Large areas start with a reduced preview. Zoom into a small area and pause to solve it at local detail. **Full strip** returns to the complete footprint. **Bake full resolution** computes the detailed terrain. **Export bundle** always uses the entire requested extent and output spacing, including while zoomed in.
+6. **Local extract** shows soil, water and biomass. Edit the dimensions and spacing in metres. Large areas start with a reduced preview. Zoom into a small area and pause to solve it at local detail. **Full strip** returns to the complete footprint. **Bake full model** computes the detailed terrain. **Export bundle** always uses the entire requested extent and output spacing, including while zoomed in.
+
+**Find river** in steps 2–5 searches the current map and moves the next focus to a wet inland reach when available. Run it again at each scale. A channel can shift as finer relief changes its course. Site readings sample the present selection or the final local map centre. Playback leaves these reference readings in place.
+
+Desktop tabs show nominal model spacing. For atlas, the plate and atmospheric mesh averages about 56 km per cell. Drainage refines to 28 km. Terrain steps then target about 1.2 km, 153 m, 19 m and 1.2 m. Actual tile spacing varies with planet radius and location. The map uses a bounded display mesh. Large strip previews can use a coarser model and fewer epochs. Bake runs the full local solver. Export samples that solver at the requested spacing. Finer output pixels interpolate between solver cells.
+
+Local **Plant establishment** controls terrestrial growth, **Flood tolerance** sets the standing depth that excludes it and **Wildfire** sets risk per 4,000 years of dry, eligible conditions. Biomass is a relative index. Root protection affects erosion and litter feeds humus. Earlier maps use climate-based vegetation potential. Water, nutrients and vegetation are simplified. The model omits species, aquatic ecosystems and atmospheric evolution.
 
 Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses a timeline. **W** toggles water without changing the model. **Layers** exposes diagnostic views. In a block cutaway, drag the section handle or move the section slider. Globe sliders retain the detailed mesh while you drag. Derived values and an approximate ocean shoreline preview update immediately. The full model refreshes after release. Terrain sliders can request a reduced preview. The default vertical scale is 1×. Use **Layers** to increase it without changing exports. Camera transitions follow the selected focus and respect the system’s reduced motion preference. Hover over a control for help. Double-click a parameter slider to restore its default.
 
@@ -63,6 +84,8 @@ The browser produces a ZIP. The CLI writes the six files directly. The default f
 | masks.bin | Rock ID, slope in degrees, four interleaved biome weights and hazard flags |
 | hydrology_vectors.geojson | River lines, lake rings and spring heads with longitude/latitude coordinates and local metres in properties.uv_m |
 | sparse_3d_volumes.json | Reserved version 1 extension with an empty volumes array |
+
+The frame includes actual pixel_width_m and pixel_height_m after rounding. The four biome weights are dry, warm, cool and wetland affinity. The values express habitat conditions and can remain nonzero where biomass is zero. Hazard bits 1, 2, 4 and 8 mark flood exposure, springs, steep terrain and unstable debris respectively.
 
 Use little-endian reads at `offset + (row * grid_w + column) * stride`. Local U points right and V points up in the rotated extract. The origin is at the center. For planetary positions, apply the manifest's tangent vectors at pixel centers and normalize the resulting vector. North vectors follow the corners clockwise from the top left. The canonical terrain cell size is derived from planet radius and quadtree level. Output spacing controls resampling. The display mesh samples a bounded number of points even after baking.
 

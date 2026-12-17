@@ -85,3 +85,8 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 
 40. Exposed the active step's nominal spacing in the mobile parameters panel. Verified the panel fits a 390 px viewport without horizontal scrolling.
 41. Suppressed stale elevation ranges during transitions and handled jumping to the export panel before constants arrive. A failed worker is recreated lazily on the next action to avoid a retry loop. Added a cancellation and undo regression to the six-step creation test. The test, production frontend build and TypeScript check passed.
+
+## 10 · Reproducible experiments
+
+42. Added four openable recipes for a shared site and verified each with the native CLI. Each uses 4 m output spacing to keep comparative exports small. The reference and bare-site pair isolates plant establishment. The tilted case changes the entire upstream climate. The long history deliberately allows the site to become ocean. A collection of hand-picked scenic seeds would have obscured these dependencies.
+43. Documented observed timings and memory separately from physical model limitations. A 30-million-pixel stress export passed. Retained the 32-million-pixel ceiling because a browser uses additional memory beyond the measured WASM heap. No change to the user's other worktrees or default simulator.

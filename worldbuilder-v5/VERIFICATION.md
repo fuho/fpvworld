@@ -18,6 +18,7 @@ npm run dev
 With the development server running on 4515, run these separately from a second terminal. The stress check opens its own temporary production preview on 4516 and needs space for a 1.05 GB download.
 
 ```sh
+npm run test:creation
 npm run test:revision
 npm run test:browser
 npm run test:engines
@@ -29,7 +30,16 @@ npm run test:stress
 
 Screenshots and native test exports go under the ignored `artifacts/` directory. The Playwright download is temporary. For a permanent archive, use Export bundle in the workbook. The production build reports warnings about experimental WASM atomics and a roughly 600 kB minified main chunk.
 
-## Revision checks
+## Revision 5.2 checks
+
+- Rust formatting, clippy with warnings denied, all 37 workspace tests, TypeScript, single and threaded WASM, and the Vite production build passed. Known build warnings concern experimental atomics and the 629 kB minified main chunk.
+- The creation walkthrough checks cancellation recovery, ancient and present flux, decreasing nominal spacing, successive coordinate edits, undo and keyboard redo, inland river search, increasing display grids, layer availability and invalid grid recovery. The workbook suite verifies strip zoom and return, baking, import, native equality of the six-file fixture, and mobile access.
+- Chromium 149, WebKit 26.5 and Firefox 151 each matched the native CLI for all three binary files on the 64 × 64 rotated fixture. Each engine passed in single-thread and automatic six-thread modes. The playback probe recorded approximately 60 animation callbacks per second on this machine through the local step and back to the globe.
+- The 10 Gyr history took 10.86 s in one run. Its 100 geological frames retained 851,054,435 km³ of liquid equivalent at both endpoints. With early luminosity at 70%, ocean storage was about 807 million km³ at the oldest frame and 843 million km³ today. The independent glacial maximum held about 801 million km³ in the ocean.
+- The 10 × 1 km strip took 1.01 s after its parent solve. A local fertility edit took 0.98 s and reused the upstream tiles. The production 3 × 10 km stress test generated a 1,050,065,087-byte ZIP in 85.2 s. The worker reported 1,025,245,184 bytes of WASM memory. Browser and GPU allocations are additional.
+- All four [experiment descriptors](examples/) ran through the native CLI. The reference river had a mean biomass index of 0.0696 and mean humus depth of 0.0242 m over 62,500 pixels. The bare river had exactly zero in both fields. The 75° tilt case yielded 0.1983 and 0.1108 m at these coordinates. High tilt changes the hydrology as well as local temperature. These deterministic examples demonstrate model sensitivity. They do not establish accuracy against observed ecosystems.
+
+## Earlier 5.1 checks
 
 - The workspace passed 33 tests, including finite values at expanded parameter limits, conservation during freezing and thawing, bounded interpolation across a cliff, wet pre-existing troughs parameter endpoints, avoiding a false diagonal at river bends and thinning wide flows into one centerline.
 - Chromium completed a 10,000 Myr run with seed `ten-billion` in 9.3 s in one run and kept 100 frames. The test read 851,005,406 km³ of liquid equivalent at both geological endpoints and at the glacial maximum. Ocean storage fell from about 843 million km³ today to 801 million km³ at the glacial maximum.
