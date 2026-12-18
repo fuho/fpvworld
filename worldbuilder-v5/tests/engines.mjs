@@ -93,7 +93,12 @@ for (const engine of [chromium, webkit, firefox]) {
       assert.equal(result.threads, single ? 1 : 6);
       assert.deepEqual(manifest, native);
       assert.deepEqual(manifest.blake3, native.blake3);
-      for (const name of [...Object.keys(native.blake3),"manifest.json","sparse_3d_volumes.json","hydrology_vectors.geojson"])
+      for (const name of [
+        ...Object.keys(native.blake3),
+        "manifest.json",
+        "sparse_3d_volumes.json",
+        "hydrology_vectors.geojson",
+      ])
         assert.ok(readFileSync(dir + "/native/" + name).equals(files[name]));
       console.log(
         engine.name(),

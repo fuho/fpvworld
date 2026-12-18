@@ -83,6 +83,12 @@ pub const STACKS: [[u8; 8]; 5] = [
     [1; 8],
 ];
 pub struct Planet {
+    pub formation: crate::preplanet::Formation,
+    pub ice_frames: Vec<u16>,
+    pub splits: u32,
+    pub sutures: u32,
+    pub basin_age_myr: f64,
+    pub upwind: Vec<usize>,
     pub cube: planet_topology::Rotation,
     pub observer: Option<fn(&Planet, f64, &[u8])>,
     pub hotspots: Vec<V>,
@@ -129,6 +135,12 @@ impl Planet {
         let mesh = Globe::new(if preview { 5 } else { 7 });
         let n = mesh.p.len();
         Self {
+            formation: crate::preplanet::accrete(w, &mesh.p),
+            ice_frames: vec![],
+            splits: 0,
+            sutures: 0,
+            basin_age_myr: 0.,
+            upwind: vec![],
             mesh,
             cube: Default::default(),
             phys: Physics::new(w),
@@ -272,7 +284,7 @@ fn tectonics(w: &World, t: &mut Planet) {
         }
     }
 
-    let start = t.plate.clone();
+    let mut start = t.plate.clone();
     let mut uplift = vec![0f64; n];
     let mut age = vec![0f64; n];
     let warp = |p: V| V(noise(s, p * 5.), noise(s ^ 1, p * 5.), noise(s ^ 2, p * 5.)) * 0.16;
@@ -329,7 +341,23 @@ fn tectonics(w: &World, t: &mut Planet) {
     let stride = if t.preview { 8 } else { 1 };
     let mut datum = 0.;
     let mut frame = 0;
-    let frames = steps.min(99);
+    let frames = if steps >= 249 {
+        steps.min(255)
+    } else {
+        steps.min(99)
+    };
+    let mut origin = warped.clone();
+    let mut epoch = 0.;
+    let mut cycle = 0;
+    let mut contact = vec![0f64; 256];
+    let mut insulation = vec![0f64; 256];
+    let mut partner = [0u8; 256];
+    let mut next_change = 300.;
+    let basins = &t.formation.relief[n * (crate::preplanet::STEPS - 1)..];
+    for i in 0..n {
+        base[i] += basins[i] as f64 / 5000.;
+    }
+
     loop {
         let g = &t.mesh;
         let myr = (tick as f64 * 5.).min(duration);
@@ -337,7 +365,7 @@ fn tectonics(w: &World, t: &mut Planet) {
         // remains nearest, so skip directly to its next possible crossing.
         for i in 0..n {
             if tick >= changed[i] {
-                let target = warped[i] + drift[i] * (myr / 5.);
+                let target = origin[i] + drift[i] * ((myr - epoch) / 5.);
                 let mut j = donor[i];
                 loop {
                     let mut best = j;
@@ -392,6 +420,11 @@ fn tectonics(w: &World, t: &mut Planet) {
                 let Some(kind) = boundary_kind(c, shear, sub) else {
                     continue;
                 };
+                if kind == 1 && a.continental && b.continental {
+                    let k = t.plate[i] as usize;
+                    contact[k] += dt * c;
+                    partner[k] = t.plate[j];
+                }
                 let intensity = ((c.abs() + shear * 0.3) * 32.).clamp(1., 63.) as u8;
                 if intensity > boundary[i] & 63 {
                     boundary[i] = (kind << 6) | intensity;
@@ -433,19 +466,115 @@ fn tectonics(w: &World, t: &mut Planet) {
                 + k * (edge[i] * (6. / g.near(i).count() as f64) + volcanic[i] * heat);
         }
         std::mem::swap(&mut tmp, &mut uplift);
+        // Rebase donor trajectories at each change so changing velocity
+        // never retroactively moves a plate over its preceding history.
+        if myr >= next_change && vigor > 0. {
+            cycle += 1;
+            next_change += 300.;
+            let mut area = [0usize; 256];
+            for &label in &t.plate {
+                area[label as usize] += 1;
+            }
+            let mut joined = [false; 256];
+            let old = t.plates.clone();
+            for (i, plate) in t.plates.iter_mut().enumerate() {
+                if area[i] == 0 {
+                    continue;
+                }
+                let load = contact[i] / area[i] as f64;
+                if plate.continental {
+                    insulation[i] += heat * area[i] as f64 / n as f64;
+                    if load > 0. {
+                        let other = partner[i] as usize;
+                        let brake = (load * 0.007).min(0.65);
+                        plate.omega = plate.omega * (1. - brake) + old[other].omega * (brake * 0.6);
+                        if cycle % 5 == 0
+                            && load > 0.25
+                            && area[other] >= area[i]
+                            && !joined[other]
+                            && !joined[i]
+                        {
+                            joined[i] = true;
+                            joined[other] = true;
+                            for id in &mut t.plate {
+                                if *id as usize == i {
+                                    *id = other as u8;
+                                }
+                            }
+                            t.sutures += 1;
+                        }
+                    }
+                }
+            }
+            if let Some(i) = (0..old.len())
+                .filter(|&j| area[j] > n / 35 && insulation[j] > 0.31 && !joined[j])
+                .max_by(|&a, &b| insulation[a].total_cmp(&insulation[b]))
+            {
+                let mut center = V::default();
+                for (k, &id) in t.plate.iter().enumerate() {
+                    if id as usize == i {
+                        center = center + g.p[k]
+                    }
+                }
+                let normal = V::geo(rand(s ^ 48, cycle) * 140. - 70., rand(s ^ 49, cycle) * 360.)
+                    .tangent(center.unit())
+                    .unit();
+                let slot = (0..old.len()).find(|&j| area[j] == 0).unwrap_or(old.len());
+                if slot < 255 {
+                    let mut child = t.plates[i];
+                    let pole = center.unit().cross(normal);
+                    child.omega = child.omega + pole * 0.42;
+                    t.plates[i].omega = t.plates[i].omega - pole * 0.42;
+                    if slot == old.len() {
+                        t.plates.push(child)
+                    } else {
+                        t.plates[slot] = child
+                    }
+                    for (k, id) in t.plate.iter_mut().enumerate() {
+                        if *id as usize == i
+                            && g.p[k].dot(normal) + 0.03 * t.formation.weakness[k] as f64 > 0.
+                        {
+                            *id = slot as u8;
+                        }
+                    }
+                    insulation[i] = 0.;
+                    insulation[slot] = 0.;
+                    t.splits += 1;
+                }
+            }
+            contact.fill(0.);
+            epoch = myr;
+            start.clone_from(&t.plate);
+            for i in 0..n {
+                origin[i] = g.p[i];
+                donor[i] = i;
+                changed[i] = tick;
+                drift[i] = t.plates[start[i] as usize].omega.cross(g.p[i]) * (-0.00023 * vigor);
+            }
+        }
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
+            let (mut sum, mut area) = (0., 0.);
+            for (i, &id) in t.plate.iter().enumerate() {
+                if !t.plates[id as usize].continental {
+                    sum += age[i].min(200.) * g.area[i] as f64;
+                    area += g.area[i] as f64;
+                }
+            }
+            t.basin_age_myr = sum / area.max(1e-12);
             for i in 0..n {
                 let a = t.plates[t.plate[i] as usize];
                 let crust = if a.continental { 35. } else { 7. };
-                let root = (crust + uplift[i] * 7. + base[i] * 6.).clamp(4., 85.);
+                let root = (crust + uplift[i] * 7. + base[i] * 6.
+                    - t.formation.weakness[i] as f64 * 1.5)
+                    .clamp(4., 85.);
                 t.thickness[i] = root as f32;
                 let airy = (root - crust) * 185.
                     + if a.continental {
                         1650.
                     } else {
-                        -400. - 32. * sqrt(age[i].min(200.))
+                        -400. - 32. * sqrt(age[i].min(200.)) - 1.8 * (t.basin_age_myr - 100.)
                     };
                 t.z[i] = ((airy
                     + base[i] * 4100.
@@ -756,6 +885,15 @@ fn drainage(_: &World, t: &mut Planet) {
                 z, rain, temp, summer, winter, ice, velocity, wind, stress, slab, thickness, cloud,
                 lgm_rain, lgm_cloud, mid, jet, vapor
             );
+            let mid = t.z.len() - 1;
+            let stress = (t.stress[a].len() + t.stress[b].len()).min(4.);
+            let scarp = if t.plate[a] != t.plate[b] {
+                (t.z[a] - t.z[b]).abs().min(1600.) * 0.14
+            } else {
+                0.
+            };
+            let relief = (t.z[a] - t.z[b]).abs().min(1400.) * 0.034 * stress as f32;
+            t.z[mid] += scarp + relief;
             t.plate.push(t.plate[a]);
             let mut f = t.fold[a];
             let h = t.fold[b];
@@ -1081,4 +1219,25 @@ mod fixtures {
             assert!((x - y).abs() < 0.01, "{x} vs {y}");
         }
     }
+}
+
+#[test]
+fn evolving_continents() {
+    let mut w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","overrides":{"tectonics.age_myr":4800,"planet.ocean_frac":0.32}}"#).unwrap();
+    let mut t = Planet::new(&w, true);
+    t.observer = Some(|p, _, _| {
+        let b = p.water;
+        assert!(((b.ocean_m3 + b.land_ice_m3 + b.snow_m3) / b.total_m3 - 1.).abs() < 1e-9);
+    });
+    tectonics(&w, &mut t);
+    assert!(t.splits > 0 && t.sutures > 0);
+    w.overrides.insert("tectonics.age_myr".into(), 0.);
+    let mut initial = Planet::new(&w, true);
+    tectonics(&w, &mut initial);
+    assert!(initial
+        .plates
+        .iter()
+        .zip(&t.plates)
+        .any(|(a, b)| a.omega != b.omega));
+    assert_ne!(initial.basin_age_myr, t.basin_age_myr);
 }

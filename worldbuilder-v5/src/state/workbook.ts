@@ -46,8 +46,5 @@ class WorkbookState {
   waitingImport = false;
   wasPreview = false;
   stageKey = "";
-  orbitKey = "";
-  parked: File | undefined;
-  loadingHistory = false;
 }
 export const app = new WorkbookState();

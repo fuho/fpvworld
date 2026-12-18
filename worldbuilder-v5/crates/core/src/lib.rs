@@ -20,6 +20,107 @@ macro_rules! params{($(($s:expr,$t:expr,$k:expr,$l:expr,$d:expr,$a:expr,$b:expr,
 params!(
     (
         0,
+        1,
+        "origins.metallicity",
+        "Stellar metallicity",
+        1.,
+        0.1,
+        3.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        1,
+        "origins.snow_line_au",
+        "Snow line",
+        2.7,
+        0.2,
+        12.,
+        0.1,
+        " AU"
+    ),
+    (
+        0,
+        1,
+        "origins.volatiles",
+        "Volatile delivery",
+        1.,
+        0.,
+        3.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        1,
+        "origins.impactor",
+        "Giant impactor mass",
+        0.1,
+        0.,
+        0.5,
+        0.01,
+        "%"
+    ),
+    (0, 1, "origins.angle", "Impact angle", 45., 0., 90., 1., "°"),
+    (
+        0,
+        1,
+        "origins.energy",
+        "Impact energy",
+        1.,
+        0.,
+        5.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        1,
+        "origins.tides",
+        "Moon tidal braking",
+        1.,
+        0.,
+        4.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        1,
+        "origins.bombardment",
+        "Late bombardment",
+        1.,
+        0.,
+        5.,
+        0.1,
+        "×"
+    ),
+    (0, 1, "origins.al26", "Aluminium-26", 1., 0., 4., 0.05, "×"),
+    (
+        0,
+        1,
+        "origins.uthk",
+        "Uranium, thorium and potassium",
+        1.,
+        0.,
+        4.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        1,
+        "atmo.thermostat",
+        "CO₂ weathering feedback",
+        1.,
+        0.,
+        1.,
+        0.05,
+        "%"
+    ),
+    (
+        0,
         0,
         "star.early_fraction",
         "Early luminosity",
@@ -670,7 +771,7 @@ params!(
         " px"
     )
 );
-pub const IDS: [&str; 9] = [
+pub const IDS: [&str; 10] = [
     "astro.rocky.v1",
     "tectonics.euler_kinematic.v2",
     "geology.folded.v1",
@@ -680,9 +781,10 @@ pub const IDS: [&str; 9] = [
     "fluvial.braun_willett.v1",
     "meso.shallow_water_pipe.v1",
     "detail.coupled_ecology.v1",
+    "origins.accretion.v1",
 ];
 // A version is selectable only when a matching pass is registered.
-pub const ALTERNATES: [&str; 9] = [
+pub const ALTERNATES: [&str; 10] = [
     "",
     "",
     "",
@@ -692,8 +794,9 @@ pub const ALTERNATES: [&str; 9] = [
     "",
     "meso.shallow_water_long.v1",
     "detail.coupled_ecology_daily_sun.v1",
+    "",
 ];
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 10] = [
     "stage0",
     "stage1_tectonics",
     "stage1_geology",
@@ -703,6 +806,7 @@ pub const NAMES: [&str; 9] = [
     "stage3_fluvial",
     "stage4_meso",
     "stage5_coupled",
+    "stage_minus1",
 ];
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Extract {
@@ -743,7 +847,38 @@ pub struct World {
     #[serde(default)]
     pub extract: Extract,
 }
+pub const DERIVED: [&str; 5] = [
+    "planet.core_iron_fraction",
+    "planet.ocean_frac",
+    "orbit.axial_tilt_deg",
+    "orbit.rotation_period_hr",
+    "planet.mantle_heat_mult",
+];
 impl World {
+    // Earth-normalized mass balance and angular momentum proxies. No derived
+    // value reads another, so even a nominal-valued pin stays independent.
+    pub fn formation(&self) -> [f64; 5] {
+        let g = |k: &str| {
+            self.overrides
+                .get(k)
+                .copied()
+                .unwrap_or_else(|| PARAMS.iter().find(|p| p.key == k).unwrap().default)
+        };
+        let energy = g("origins.energy") * g("origins.impactor") * 10.;
+        let spin = sqrt(energy) * libm::sin(g("origins.angle").to_radians())
+            / libm::sin(std::f64::consts::FRAC_PI_4);
+        let vol = g("origins.volatiles")
+            * sqrt(2.7 / g("origins.snow_line_au"))
+            * (0.9 + 0.1 * g("origins.bombardment"));
+        [
+            (0.32 * sqrt(g("origins.metallicity")) + 0.027 * (energy - 1.)).clamp(0., 0.98),
+            (0.68 * vol / (1. + 0.08 * (energy - 1.))).clamp(0., 1.),
+            (23.4 * spin).min(180.),
+            (24. * (0.65 + 0.35 * g("origins.tides")) / (0.45 + 0.55 * spin)).clamp(1., 720.),
+            (0.22 * g("origins.al26") + 0.72 * g("origins.uthk") + 0.06 * energy).clamp(0.05, 6.),
+        ]
+    }
+
     pub fn parse(json: &str) -> Result<Self, String> {
         let mut w: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
         if w.master_seed.is_empty()
@@ -791,7 +926,9 @@ impl World {
             return Err("Invalid stage seed".into());
         }
         w.overrides.retain(|k, v| {
-            k.starts_with("override.") || PARAMS.iter().any(|p| p.key == k && p.default != *v)
+            DERIVED.contains(&k.as_str())
+                || k.starts_with("override.")
+                || PARAMS.iter().any(|p| p.key == k && p.default != *v)
         });
         let e = &w.extract;
         let [a, b] = e.grid();
@@ -817,6 +954,13 @@ impl World {
             .unwrap_or(IDS[index])
     }
     pub fn get(&self, k: &str) -> f64 {
+        if let Some(i) = DERIVED.iter().position(|&key| k == key) {
+            return self
+                .overrides
+                .get(k)
+                .copied()
+                .unwrap_or_else(|| self.formation()[i]);
+        }
         self.overrides
             .get(k)
             .copied()
@@ -860,7 +1004,7 @@ impl World {
     }
 }
 pub fn stage_of(i: usize) -> u8 {
-    [0, 1, 1, 1, 1, 2, 3, 4, 5][i]
+    [0, 1, 1, 1, 1, 2, 3, 4, 5, 0][i]
 }
 pub trait StageSolver<T>: Send + Sync {
     fn index(&self) -> usize;
@@ -919,7 +1063,10 @@ impl Physics {
         } else {
             (self.equilibrium_c + 273.15) * (pow(ratio, 0.25) - 1.)
         };
-        [self.flux * ratio, self.mean_temp_c + warming]
+        // Equilibrium of a log-CO2 source and temperature-sensitive
+        // silicate sink. Finite carbon supply limits greenhouse gain.
+        let feedback = (-warming * 0.79).clamp(-12., 24.) * w.get("atmo.thermostat");
+        [self.flux * ratio, self.mean_temp_c + warming + feedback]
     }
     pub fn new(w: &World) -> Self {
         let g = |k| w.get(k);
@@ -1093,4 +1240,28 @@ fn orbit_energy_and_seasons() {
     assert!(Physics::new(&w).thermal_gradient < 0.);
     w.overrides.insert("planet.age_gyr".into(), 1.);
     assert!(Physics::new(&w).mantle_activity > p.mantle_activity);
+}
+
+#[test]
+fn formation_pins_and_weathering() {
+    for version in 1..=3 {
+        let mut w=World::parse(&format!(r#"{{"schema_version":{version},"master_seed":"atlas","overrides":{{"origins.energy":2.0}}}}"#)).unwrap();
+        assert_eq!(w.schema_version, 3);
+        let original = w.formation();
+        for (i, key) in DERIVED.iter().enumerate() {
+            let v = PARAMS.iter().find(|p| p.key == *key).unwrap().default;
+            w.overrides.insert(key.to_string(), v);
+            let parsed = World::parse(&serde_json::to_string(&w).unwrap()).unwrap();
+            let mut expected = original;
+            expected[i] = v;
+            assert_eq!(DERIVED.map(|k| parsed.get(k)), expected);
+            w.overrides.remove(*key);
+        }
+        let c = Physics::new(&w);
+        assert!(c.epoch(&w, 4540.)[1] > 0.);
+        w.overrides.insert("atmo.thermostat".into(), 0.);
+        assert!(c.epoch(&w, 4540.)[1] < 0.);
+        w.overrides.insert("override.mean_temp_c".into(), 7.);
+        assert_eq!(Physics::new(&w).epoch(&w, 4540.)[1], 7.);
+    }
 }

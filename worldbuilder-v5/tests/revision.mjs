@@ -76,7 +76,24 @@ try {
   const start = Date.now();
   await ready(1);
   console.log("10 Gyr in", Date.now() - start, "ms");
-  assert.equal(await p.getAttribute("#viewport", "data-history"), "100");
+  assert.equal(await p.getAttribute("#viewport", "data-history"), "256");
+  await p.waitForFunction(
+    () => +document.getElementById("viewport").dataset.archive > 0,
+  );
+  const bytes = await p
+    .locator("#viewport")
+    .evaluate((el) => [+el.dataset.archive, +el.dataset.resident]);
+  console.log("OPFS, resident geological bytes", bytes);
+  assert.ok(bytes[1] > 0 && bytes[1] < 120000000);
+  for (const pos of [0.15, 0.86, 0.32, 1]) {
+    await p.locator("#time").fill(String(pos));
+    await p.waitForFunction(
+      (x) =>
+        Math.abs(+document.getElementById("viewport").dataset.decoded - x) <
+        0.001,
+      pos,
+    );
+  }
   assert.equal((await save()).overrides["tectonics.age_myr"], 10000);
   await screenshot("ten-gyr");
   const water = async () => p.getAttribute("#budget", "title");

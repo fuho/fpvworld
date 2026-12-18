@@ -104,7 +104,7 @@ export function render() {
     }
     const sections = [
       [],
-      ["star", "planet", "tectonics"],
+      ["star", "planet", "tectonics", "origins"],
       ["atmo"],
       ["watershed"],
       ["regional"],
@@ -119,7 +119,7 @@ export function render() {
           (k === "star" && p.key.startsWith("orbit.")) ||
           (k === "atmo" && p.key.startsWith("climate.")),
       );
-      if (!tier && items.length) {
+      if ((!tier || k === "origins") && items.length) {
         root.insertAdjacentHTML("beforeend", group(k));
         const heading = root.lastElementChild as HTMLElement;
         heading.id = "section-" + k;
@@ -140,7 +140,9 @@ export function render() {
     ))
       slider(p, root);
     if (tier === 2 && app.info) {
-      for (const i of [[], [0, 1, 2], [3, 4], [5], [6], [7], [8]][app.step]) {
+      for (const i of [[], [9, 0, 1, 2], [3, 4], [5], [6], [7], [8]][
+        app.step
+      ]) {
         const sel = document.createElement("select"),
           k = app.info.names[i];
         sel.setAttribute("aria-label", k);

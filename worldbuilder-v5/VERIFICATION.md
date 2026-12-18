@@ -14,6 +14,10 @@ Commands and baseline observations follow the V6 results. Timing varies with mac
 
 38 Rust tests, formatting, Clippy with warnings denied, both WASM builds, TypeScript, Vite, creation, revision, browser, engines, strip, playback, visual and production stress passed. The first revision run caught a missing Deflate tooltip. The rerun passed. Chromium 149, WebKit 26.5 and Firefox 151 each matched the native CLI for all six unzipped files, both single and six-threaded. The automatic path uses Deflate in this check. On the 37.5° stress fixture the stored ZIP took 88.95 s and 1,050,128,608 bytes. With `DEFLATE=1 npm run test:stress` it took 97.46 s and 423,513,932 bytes. Both used 946,995,200 bytes of WASM memory, passed ZIP integrity checks and produced identical binary hashes. Window loads were 133 vs at least 666 cold. Some other tests ran concurrently.
 
+## Phase 2 gate
+
+All 42 Rust tests, formatting, strict Clippy, both WASM builds, TypeScript, Vite and all eight browser suites passed including native equivalence in the six browser modes. Concurrent runs measured 15.35 s for ten-billion, 256 frames, 846,359,742 km³ total, 55,832,613 archived bytes, 2,949,156 decoded geological bytes at the endpoint. This measures the history payload, not total browser or WASM memory. The strip took 1.009 s, local edit 0.973 s. The rotated 30M export took 94.68 s, 1,050,513,196 ZIP bytes, 959,774,720 WASM bytes and 133 window loads vs 666 cold.
+
 # WorldBuilder V5 verification
 
 Measured on one Apple Silicon Mac using the atlas seed. The timings are examples from local runs and depend on processor load, GPU acceleration and cache state.

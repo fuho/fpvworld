@@ -156,7 +156,8 @@ export function slider(p: Param, root: HTMLElement) {
         heights![Math.round(v * (heights!.length - 1))];
       full.previewSea = sea(x) - sea(startOcean);
     }
-    if (!special && x === p.default) delete app.world.overrides[p.key];
+    if (!special && !(p.key in (app.info?.derived ?? {})) && x === p.default)
+      delete app.world.overrides[p.key];
     else app.world.overrides[p.key] = x;
     refresh();
     change();
@@ -184,6 +185,13 @@ export function slider(p: Param, root: HTMLElement) {
     edit();
   };
   range.ondblclick = () => {
+    if (p.key in (app.info?.derived ?? {})) {
+      delete app.world.overrides[p.key];
+      range.value = String(app.info.derived[p.key]);
+      refresh();
+      change();
+      return;
+    }
     range.value = String(p.default);
     edit();
   };
@@ -210,6 +218,7 @@ export function scope(p: Param) {
   return /^(atmo|climate)\.|^override\.(mean|wind|density)/.test(p.key) ? 2 : 1;
 }
 export const groups: Record<string, string[]> = {
+  origins: ["Accretion · Stage −1", "earth"],
   planet: ["Planet", "earth"],
   tectonics: ["Tectonics", "mountain"],
   star: ["Star & orbit", "sun"],

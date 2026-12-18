@@ -81,7 +81,7 @@ export function draw(ms: number) {
   app.stamp = ms;
   if (app.redraw || app.playing || app.step !== 1 || view.drag) {
     app.redraw = false;
-    view.draw(app.parked ? 1 : app.t, ms / 1000);
+    view.draw(app.t, ms / 1000);
   }
   requestAnimationFrame(draw);
 }

@@ -15,63 +15,15 @@ import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
 import { time } from "./timeline";
 
-export async function parkTimeline() {
-  if (full.frames.length < 3 || app.parked || !app.orbitKey) return;
-  const key = app.orbitKey,
-    frames = full.frames;
-  try {
-    const root = await (
-      await navigator.storage.getDirectory()
-    ).getDirectoryHandle("worldbuilder-v6", { create: true });
-    const file = await root.getFileHandle(key + "-history", { create: true });
-    const writer = await file.createWritable();
-    for (const frame of frames)
-      await writer.write(frame.data as Uint8Array<ArrayBuffer>);
-    await writer.close();
-    const saved = await file.getFile();
-    if (
-      app.step >= 4 &&
-      frames === full.frames &&
-      key === app.orbitKey &&
-      saved.size === frames.length * frames[0].data.length
-    ) {
-      app.parked = saved;
-      for (const f of frames.slice(1, -2)) f.data = new Uint8Array();
-    }
-  } catch {
-    /* Keep the complete history in memory when OPFS is unavailable. */
-  }
-}
-export async function restoreTimeline() {
-  if (!app.parked || app.loadingHistory) return;
-  const frames = full.frames,
-    file = app.parked;
-  app.loadingHistory = true;
-  try {
-    const data = await file.arrayBuffer(),
-      stride = frames[0].data.byteLength;
-    frames.forEach(
-      (f, i) => (f.data = new Uint8Array(data, i * stride, stride)),
-    );
-    if (full.frames === frames) {
-      app.parked = undefined;
-      full.last = "";
-      app.redraw = true;
-    }
-  } catch {
-    if (full.frames === frames) {
-      app.parked = undefined;
-      app.worker?.terminate();
-      app.worker = undefined;
-      run();
-    }
-  } finally {
-    app.loadingHistory = false;
-  }
-}
+import { EpochStore } from "./archive";
+let archive: EpochStore | undefined;
 export function flushHistory() {
+  if (archive) {
+    full.archive = archive;
+    archive.finish();
+  }
   if (!app.incoming.length) return;
-  app.parked = undefined;
+
   for (const frame of app.incoming) full.addFrame(frame, app.info.constants);
   app.incoming = [];
   app.redraw = true;
@@ -140,6 +92,25 @@ export function connect(coarse: boolean) {
       app.params = app.info.params;
       view.radius = app.info.constants.radius_km * 1000;
       if (cold) render();
+      else if (!app.drag && app.step === 1)
+        for (const [key, val] of Object.entries(d.info.derived)) {
+          const range = input(key);
+          if (!range || key in app.world.overrides) continue;
+          range.value = String(val);
+          const num = range
+            .closest(".slider")!
+            .querySelector("input[type=number]") as HTMLInputElement;
+          num.value = String(
+            round(
+              Number(val) *
+                (key === "planet.ocean_frac" ||
+                key === "planet.core_iron_fraction"
+                  ? 100
+                  : 1),
+              4,
+            ),
+          );
+        }
       stats();
       return;
     }
@@ -152,8 +123,13 @@ export function connect(coarse: boolean) {
       if (coarse) return;
       if (d.year === 0) {
         app.incoming = [];
-        app.orbitKey = app.info.key;
+        delete $("viewport").dataset.archive;
+        archive = new EpochStore(app.info.key, () => {
+          app.redraw = true;
+        });
+        if (!full.climateReady) full.archive = archive;
       }
+      archive?.append(d);
       // Never replay intermediate histories over an already visible world.
       if (full.climateReady || app.incoming.length) app.incoming.push(d);
       else full.addFrame(d, app.info.constants);

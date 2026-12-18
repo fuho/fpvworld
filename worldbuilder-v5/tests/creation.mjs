@@ -28,6 +28,7 @@ const enter = async (id, v) => {
 try {
   await p.goto("http://127.0.0.1:4525/");
   await ready(1);
+  assert.equal(await p.getAttribute("#viewport", "data-globe"), "655362");
   await screenshot("origins");
   await p.fill("#seed", "cancel-check");
   await p.click("#applySeed");

@@ -61,12 +61,52 @@ impl Planet {
             .reservoir
             .get_or_insert_with(|| basin(&self.z, a, 0.).0 * r2);
         let (open, _) = fill(&self.z, a, initial / r2, 0.);
+        // Short zonal transport pass. Windward condensation depletes
+        // downwind vapour. Snow albedo strengthens local cooling.
+        if self.upwind.is_empty() {
+            self.upwind = self
+                .mesh
+                .p
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let east = planet_math::Z.cross(p)
+                        * if p.2.abs() < 0.45 || p.2.abs() > 0.86 {
+                            1.
+                        } else {
+                            -1.
+                        };
+                    self.mesh
+                        .near(i)
+                        .max_by(|&a, &b| {
+                            east.dot(self.mesh.p[a])
+                                .total_cmp(&east.dot(self.mesh.p[b]))
+                        })
+                        .unwrap()
+                })
+                .collect();
+        }
+        let mut vapor = vec![0.4f32; self.z.len()];
+        let mut next = vapor.clone();
+        for _ in 0..5 {
+            for (i, out) in next.iter_mut().enumerate() {
+                let j = self.upwind[i];
+                *out = if self.z[i] as f64 <= open {
+                    1.
+                } else {
+                    vapor[j] * 0.91 / (1. + (self.z[i] - self.z[j]).max(0.) * 0.0006)
+                };
+            }
+            std::mem::swap(&mut vapor, &mut next);
+        }
         let (mut ice, mut snow) = (0., 0.);
         for (i, p) in self.mesh.p.iter().enumerate() {
             let land = self.z[i] as f64 - open;
             let temp = mean_temp_c + (0.30 - p.2 * p.2) * self.phys.thermal_gradient
                 - land.max(0.) * 0.0065 * self.phys.gravity_g;
-            let cold = (-temp).max(0.);
+            let moist = vapor[self.upwind[i]] as f64;
+            let cold =
+                (-temp + (-temp * 0.15).clamp(0., 3.) * moist).max(0.) * (0.62 + 0.6 * moist);
             let extent = (land / 60.).clamp(0., 1.);
             let thickness = extent * (cold * 35.).min(2800.);
             let pack = extent * ((3. - temp) * 0.22).clamp(0., 4.);
@@ -116,10 +156,58 @@ impl Planet {
             *h = self.present_ice[i] + (*h - self.present_ice[i]) * scale as f32;
         }
         self.cycle.clear();
+        self.ice_frames.clear();
+        let mut state = vec![0.; self.z.len()];
+        let mut moved = state.clone();
         for k in 0..12 {
             let f = phase(k);
             let mut b = self.water;
-            let frozen = extra * scale * f;
+            // Solve each intermediate mass balance using local freezing
+            // threshold, snow supply, ice-albedo response and basal transport.
+            for (i, h) in state.iter_mut().enumerate() {
+                let available = (self.ice[i] - self.present_ice[i]).max(0.) as f64;
+                let mut ice = 0.;
+                for _ in 0..4 {
+                    let freeze =
+                        ((-self.temp[i] as f64 + 6. * f + ice * 0.001 + 2.) / 12.).clamp(0., 1.);
+                    let supply = (self.lgm_rain[i] as f64 / 1500.).min(1.);
+                    let rate = 0.1 + freeze * 0.7 + supply * 0.2;
+                    ice = available * rate * f / (1. - f + rate * f);
+                }
+                *h = ice;
+            }
+            moved.copy_from_slice(&state);
+            if k > 0 && k < 11 {
+                for (i, &h) in state.iter().enumerate() {
+                    if h <= 0. {
+                        continue;
+                    }
+                    for j in self.mesh.near(i) {
+                        if self.z[j] <= 0. {
+                            continue;
+                        }
+                        let head = (self.z[i] - self.z[j]) as f64 + h - state[j];
+                        let transfer = (0.012 * head.max(0.)).min(0.08 * h) * a[i] as f64;
+                        moved[i] -= transfer / a[i] as f64;
+                        moved[j] += transfer / a[j] as f64;
+                    }
+                }
+            }
+            let frozen = (moved
+                .iter()
+                .zip(a)
+                .map(|(&h, &area)| h * area as f64)
+                .sum::<f64>()
+                * r2
+                * ICE
+                / WATER)
+                .min(b.ocean_m3);
+            self.ice_frames.extend(
+                moved
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &h)| (h + self.present_ice[i] as f64 + self.snow[i] as f64) as u16),
+            );
             b.land_ice_m3 += frozen;
             b.ocean_m3 = (b.ocean_m3 - frozen).max(0.);
             // Height samples are f32 relative to today's zero datum.
@@ -144,6 +232,21 @@ pub fn phase(k: usize) -> f64 {
 mod tests {
     use super::*;
     use planet_core::World;
+    #[test]
+    fn intermediate_sheets_are_solved() {
+        let w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+        let p = Planet::build(&w, true);
+        let n = p.z.len();
+        assert_eq!(p.ice_frames.len(), 12 * n);
+        assert!((0..n).any(|i| (p.ice_frames[5 * n + i] as f64
+            - (p.ice_frames[i] as f64 * (1. - phase(5))
+                + p.ice_frames[11 * n + i] as f64 * phase(5)))
+        .abs()
+            > 1.));
+        for b in &p.cycle {
+            assert!(((b.land_ice_m3 + b.snow_m3 + b.ocean_m3) / b.total_m3 - 1.).abs() < 1e-9);
+        }
+    }
     #[test]
     fn faint_star_changes_ice_at_fixed_water_mass() {
         let mut w = World::parse(r#"{"schema_version":2,"master_seed":"faint"}"#).unwrap();

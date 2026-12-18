@@ -1,14 +1,24 @@
 import * as T from "three";
 import { noise, uniforms, release } from "./shared";
 
-const vs = `
-attribute vec4 eraA,eraB,climate,humidity,weather;attribute vec2 advances;
+import { RefinedGlobe, vertexFetch } from "./refined";
+import type { EpochStore } from "./archive";
+const vs =
+  vertexFetch +
+  `
 uniform float timeMix,ice,transition,lowstand,iceMix;
 uniform int pass;
 varying vec3 p;
 varying vec4 rock,c,h,w;
 void main(){
+  #ifdef REFINED
+  vec4 eraA=lookupPair(eraAMap),eraB=lookupPair(eraBMap),climate=lookupPair(climateMap),humidity=lookupPair(humidityMap),weather=lookupPair(weatherMap);
+  vec2 advances=lookupPair(advancesMap).xy;
+  #endif
   rock=mix(eraA,eraB,timeMix);
+  #ifdef REFINED
+  if(geologic==0.){rock.x=hydro.x;climate.w=hydro.x>0.?hydro.z:0.;}
+  #endif
   c=climate;c.z=mix(advances.x,advances.y,iceMix);h=humidity;w=weather;
   p=position;
   float r=1.;
@@ -24,7 +34,7 @@ varying vec3 p;
 varying vec4 rock,c,h,w;
 uniform int pass,layer;
 uniform bool grid,cut,ghost,water,dryWorld;
-uniform float ice,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
+uniform float molten,ice,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
 uniform mat3 wedge;
 void main(){
@@ -49,11 +59,15 @@ void main(){
     float alphaCloud=smoothstep(.56,.99,cells*.55+bands*.42+vapor*.31);
     gl_FragColor=vec4(mix(vec3(.65,.75,.81),vec3(1.),cells)*light,alphaCloud*clouds*.82);return;
  }
- vec3 domain=n*32.;float large=fb(domain);
- float rough=fb(n*98.+large*2.);
- float fine=fb(n*540.+rough*2.);
- float detail=rough-.49+(fine-.5)*.35;
- float z=rock.x+detail*480.+(large-.5)*400.;
+ float z=rock.x;
+ float rough=clamp(fwidth(z)*.001,0.,1.);
+ float large=smoothstep(-2500.,2200.,z);
+ float detail=rough-.35;
+ if(molten>=0.){
+    float crust=smoothstep(-.2,.25,1.-molten+z*.00018-.45);
+    vec3 lava=mix(vec3(.86,.06,.008),vec3(1.,.80,.24),molten);
+    gl_FragColor=vec4(mix(lava,vec3(.16,.095,.07)*light,crust),1.);return;
+ }
  float sea=lowstand;
  float depth=max(sea-z,0.);
  float temp=c.x+mix(w.x-c.x,c.x-w.y,step(season,0.))*season*sign(n.y)-ice*6.;
@@ -63,7 +77,7 @@ void main(){
  float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+c.z*.002*(1.-geologic));
  if(dryWorld)frost=0.;
  if(pass==1){
-    float lake=(1.-geologic)*c.w-105.-detail*560.-large*115.;
+    float lake=(1.-geologic)*c.w-5.;
     if(depth<=0. && lake<=0.)discard;
     if(depth<=0.)depth=lake*3.+350.;
     vec3 shelf=mix(vec3(.12,.58,.61),vec3(.055,.32,.49),smoothstep(.0,320.,depth));
@@ -93,7 +107,7 @@ void main(){
     if(layer==5)col=mix(vec3(.04,.15,.39),vec3(.99,.4,.16),smoothstep(-24.,38.,temp));
     if(layer==6)col=mix(col,vec3(.47,.92,1.),smoothstep(0.,1200.,c.z));
     if(ghost && !water)col=mix(col,vec3(.78,1.,.95),1.-smoothstep(.2,1.3,abs(z-sea)/max(fwidth(z),1.)));
-    float hgt=rock.x*.00081+rough*.25+large*.43;
+    float hgt=rock.x*.00095;
     float rel=clamp((dFdx(hgt)*-.93+dFdy(hgt)*.82),-.31,.34);
     col*=1.+rel;
  }
@@ -120,6 +134,11 @@ type Budget = {
 };
 export class Globe {
   group = new T.Group();
+  archive?: EpochStore;
+  refined?: RefinedGlobe;
+  formation = new Int16Array();
+  cooling = new Float32Array();
+  genesis = -1;
   surface = new T.BufferGeometry();
   u = uniforms({
     timeMix: 0,
@@ -127,6 +146,13 @@ export class Globe {
     iceMix: 0,
     lowstand: 0,
     dryWorld: false,
+    molten: -1,
+    eraAMap: null,
+    eraBMap: null,
+    climateMap: null,
+    humidityMap: null,
+    weatherMap: null,
+    advancesMap: null,
     geologic: 0,
     meanTemp: 15,
     lapse: 0.0065,
@@ -250,6 +276,12 @@ export class Globe {
       this.plumes = d.plumes;
       this.weather = undefined;
       this.climateReady = false;
+      this.refined?.dispose();
+      this.refined = undefined;
+      this.shells.forEach((shell) => {
+        shell.material.defines = {};
+        shell.material.needsUpdate = true;
+      });
       this.surface.dispose();
       this.surface = new T.BufferGeometry();
       this.shells.forEach((m) => (m.geometry = this.surface));
@@ -320,6 +352,21 @@ export class Globe {
       );
       grid.setAttribute("hydro", new T.InterleavedBufferAttribute(data, 4, 3));
       grid.setIndex(new T.BufferAttribute(d.indices, 1));
+      this.refined?.dispose();
+      this.formation = d.formation;
+      this.cooling = d.cooling;
+      const refined = (this.refined = new RefinedGlobe(
+        this.surface,
+        grid,
+        d.parents,
+        this.u,
+      ));
+      this.shells.forEach((shell, i) => {
+        if (i > 1) return;
+        shell.geometry = refined.geometry;
+        shell.material.defines = { REFINED: 1 };
+        shell.material.needsUpdate = true;
+      });
       const map = new T.Mesh(
         grid,
         new T.ShaderMaterial({
@@ -432,6 +479,8 @@ export class Globe {
   setTime(t: number) {
     const len = this.frames.length;
     if (!len) return;
+    const pre = this.genesis >= 0 && this.cooling.length > 0;
+    if (pre) t = 0;
     const age = t * this.frames[len - 1].year;
     const high = Math.max(
         0,
@@ -440,8 +489,20 @@ export class Globe {
       low = Math.max(0, high - 1);
     const a = this.frames[low],
       b = this.frames[high];
+    if (!a.data.length || !b.data.length) {
+      this.archive?.seek(low);
+      this.archive?.seek(high);
+      return;
+    }
+    const root = document.getElementById("viewport")!;
+    root.dataset.decoded = String(t);
+    if (this.archive) {
+      root.dataset.resident = String(this.archive.bytes);
+      if (t < 1 && this.climateReady)
+        this.archive.seek(Math.min(len - 1, high + 2));
+    }
     this.u.timeMix.value = (age - a.year) / Math.max(0.00001, b.year - a.year);
-    const key = low + "-" + high + "-" + this.mode;
+    const key = low + "-" + high + "-" + this.mode + "-" + this.genesis;
     if (key === this.last) return;
     this.last = key;
     for (const [name, frame] of [
@@ -460,7 +521,21 @@ export class Globe {
           slab,
         );
       }
+      if (pre) {
+        const u = this.genesis * (this.cooling.length - 1),
+          k = Math.min(this.cooling.length - 2, Math.floor(u)),
+          f = u - k;
+        this.u.molten.value =
+          this.cooling[k] * (1 - f) + this.cooling[k + 1] * f;
+        for (let i = 0; i < attr.count; i++) {
+          const j = k * attr.count + i;
+          const dz =
+            this.formation[j] * (1 - f) + this.formation[j + attr.count] * f;
+          attr.setX(i, dz * (1 - this.genesis) + attr.getX(i) * this.genesis);
+        }
+      }
       attr.needsUpdate = true;
+      this.refined?.refresh(name);
     }
     if (this.mode) {
       this.curtains(a.data, b.data);
@@ -756,7 +831,8 @@ export class Globe {
       inside = this.mode === 1,
       weather = step === 2;
     x.clock.value = time;
-    x.geologic.value = step === 1 && t < 1 ? 1 : 0;
+    if (this.genesis < 0) x.molten.value = -1;
+    x.geologic.value = step === 1 && (t < 1 || this.genesis >= 0) ? 1 : 0;
     x.ice.value = weather ? 1 - t : 0;
     x.lowstand.value =
       this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
@@ -794,6 +870,7 @@ export class Globe {
             this.cycle[(start + 1) * n + i],
           );
         attr.needsUpdate = true;
+        this.refined?.refresh("advances");
       }
     }
     this.shells.forEach((m, i) => {
@@ -809,7 +886,8 @@ export class Globe {
           this.mode !== 2 &&
           this.climateReady &&
           x.layer.value === 0);
-      if (this.drainage.visible) m.visible = false;
+      if (this.drainage.visible || (this.genesis >= 0 && i !== 0))
+        m.visible = false;
       m.material.uniforms.opacity.value = inside ? this.opacity[1] : 1;
     });
     if (this.interior.children.length) {

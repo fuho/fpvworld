@@ -1,4 +1,4 @@
-import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from "fflate";
+import { deflateSync, Zip, ZipDeflate, ZipPassThrough, strToU8 } from "fflate";
 import type { Studio } from "../public/single/planet_wasm";
 let studio: Studio,
   moduleReady: Promise<any>,
@@ -7,7 +7,9 @@ let studio: Studio,
 let job = 0,
   busy = false,
   latest: any;
-let lastFrame = 0;
+let lastFrame = 0,
+  index = 0;
+let previous: Uint8Array | undefined;
 Object.assign(globalThis, {
   frameDue: () => performance.now() - lastFrame > 140,
   tileFrame: (
@@ -28,9 +30,25 @@ Object.assign(globalThis, {
     indices: Uint32Array,
     plumes: Float32Array,
   ) => {
+    if (year === 0) index = 0;
+    const delta = data.slice();
+    if (index++ % 8 && previous)
+      for (let i = 0; i < delta.length; i++) delta[i] ^= previous[i];
+    previous = data.slice();
+    const packed = new Blob([
+      deflateSync(delta, { level: 1 }) as Uint8Array<ArrayBuffer>,
+    ]);
     send(
       "era",
-      { year, budget: JSON.parse(budget), data, points, indices, plumes },
+      {
+        packed,
+        year,
+        budget: JSON.parse(budget),
+        data,
+        points,
+        indices,
+        plumes,
+      },
       [data.buffer, points.buffer, indices.buffer, plumes.buffer],
     );
   },
@@ -157,6 +175,7 @@ async function run(d: any) {
       ][i],
     });
     studio.advance();
+    previous = undefined;
     await tick();
     if (latest) return;
   }
@@ -164,8 +183,11 @@ async function run(d: any) {
   else if (d.stage === 1) {
     const climate = studio.weather(),
       rivers = studio.rivers();
-    const nodes = d.drainage ? studio.drainage_nodes() : new Float32Array(),
-      indices = d.drainage ? studio.drainage_indices() : new Uint32Array();
+    const nodes = studio.drainage_nodes(),
+      indices = studio.drainage_indices();
+    const parents = studio.parents(),
+      formation = studio.formation(),
+      cooling = studio.cooling();
     const cycle = studio.ice_cycle(),
       winds = studio.winds(),
       lowstand = studio.lowstand();
@@ -173,6 +195,9 @@ async function run(d: any) {
       "climate",
       {
         climate,
+        parents,
+        formation,
+        cooling,
         nodes,
         indices,
         rivers,
@@ -183,6 +208,9 @@ async function run(d: any) {
       },
       [
         climate.buffer,
+        parents.buffer,
+        formation.buffer,
+        cooling.buffer,
         rivers.buffer,
         cycle.buffer,
         winds.buffer,

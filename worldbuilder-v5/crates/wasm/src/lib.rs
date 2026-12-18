@@ -48,7 +48,7 @@ impl Studio {
     }
     pub fn info(&self) -> String {
         let e = &self.engine;
-        json!({"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
+        json!({"derived":DERIVED.into_iter().zip(e.world.formation()).collect::<std::collections::BTreeMap<_,_>>(),"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
     }
     pub fn weather(&self) -> Vec<f32> {
         let t = &self.engine.planet;
@@ -87,18 +87,25 @@ impl Studio {
         data
     }
     pub fn ice_cycle(&self) -> Vec<u16> {
-        let t = &self.engine.planet;
-        let n = t.z.len().min(163842);
-        let mut history = Vec::with_capacity(n * 12);
-        for k in 0..12 {
-            let phase = planet_solvers::water::phase(k) as f32;
-            for i in 0..n {
-                history.push(
-                    (t.present_ice[i] + t.snow[i] + (t.ice[i] - t.present_ice[i]) * phase) as u16,
-                );
-            }
-        }
-        history
+        self.engine.planet.ice_frames.clone()
+    }
+    pub fn parents(&self) -> Vec<u32> {
+        let g = &self.engine.planet.mesh;
+        (0..g.p.len())
+            .flat_map(|i| {
+                if i < 163842 {
+                    [i as u32; 2]
+                } else {
+                    g.parents[i]
+                }
+            })
+            .collect()
+    }
+    pub fn formation(&self) -> Vec<i16> {
+        self.engine.planet.formation.relief.clone()
+    }
+    pub fn cooling(&self) -> Vec<f32> {
+        self.engine.planet.formation.melt.clone()
     }
     pub fn lowstand(&self) -> f64 {
         self.engine.planet.lowstand

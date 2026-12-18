@@ -4,13 +4,7 @@ import { $, Place, format, pointInArea } from "./view";
 import { site, riverSite } from "./site";
 import { fill, scope } from "./ui/panels";
 import { checkpoint, bindHistory } from "./state/history";
-import {
-  run,
-  parkTimeline,
-  restoreTimeline,
-  connect,
-  bindWorkerClient,
-} from "./worker-client";
+import { run, connect, bindWorkerClient } from "./worker-client";
 import { stop, draw, bindTimeline } from "./timeline";
 import { render } from "./ui/workbook";
 import { hints } from "./hints";
@@ -37,6 +31,7 @@ bindHistory();
 export function value(key: string) {
   return (
     app.world.overrides[key] ??
+    app.info?.derived?.[key] ??
     app.params.find((d) => d.key === key)?.default ??
     0
   );
@@ -198,8 +193,7 @@ export async function navigate(next: number) {
   stop();
   clearTimeout(app.zoomTimer);
   const from = app.step;
-  if ((await view.align(next, app.parked ? 1 : app.t)) && app.step === from)
-    go(next, true);
+  if ((await view.align(next, app.t)) && app.step === from) go(next, true);
 }
 export function go(next: number, aligned = false) {
   if (!aligned) view.interrupt();
@@ -226,8 +220,7 @@ export function go(next: number, aligned = false) {
     view.terrain.clear();
     view.terrain.domain = null;
   }
-  if (app.step >= 4) void parkTimeline();
-  else if (app.step < 3) void restoreTimeline();
+
   view.home();
   render();
   $("scroll").scrollTop = 0;

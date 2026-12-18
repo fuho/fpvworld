@@ -57,7 +57,9 @@ export function origins(
     " to " +
     fmt(a * (1 + e)) +
     " AU. Body sizes are schematic.";
-  return `<div class="orbit-readout">
+  return `<details class="formation"><summary>Accretion · initial conditions</summary>
+  <p>Iron ${fmt(100 * value("planet.core_iron_fraction"))}% · ocean ${fmt(100 * value("planet.ocean_frac"))}% · tilt ${fmt(value("orbit.axial_tilt_deg"))}° · day ${fmt(value("orbit.rotation_period_hr"))} h · heat ${fmt(value("planet.mantle_heat_mult"))}×</p>
+  <p>Adjust accretion under Minor parameters. Editing a result pins it. Double-click its slider to derive it again.</p></details><div class="orbit-readout">
     <svg viewBox="0 0 80 74" width="80" height="74" role="img" aria-label="${desc}">
       <title>${desc}</title>
       <ellipse cx="40" cy="37" rx="30" ry="${radius * Math.sqrt(1 - e * e)}" fill="none" stroke="#648199" stroke-width="1.2"/>
