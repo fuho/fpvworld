@@ -1,0 +1,2521 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper" data-depth="deep">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>WorldBuilder V5 — Architecture, Physics &amp; Systems Monograph</title>
+<style>
+  :root {
+    --bg: #faf8f4;
+    --surface: #ffffff;
+    --surface-2: #f1ede4;
+    --ink: #1d1d1b;
+    --muted: #5e5b53;
+    --border: #dfd8ca;
+    --accent: #245785;
+    --accent-soft: rgba(36, 87, 133, 0.10);
+    --amber: #a84d08;
+    --amber-soft: rgba(168, 77, 8, 0.09);
+    --green: #1d684f;
+    --green-soft: rgba(29, 104, 79, 0.09);
+    --deep: #4e3b82;
+    --deep-soft: rgba(78, 59, 130, 0.07);
+    --code-bg: #f3efe6;
+    --shadow: 0 2px 10px rgba(25, 22, 16, 0.06);
+    --prose-size: 18px;
+    --measure: 66ch;
+    --serif: "Iowan Old Style", "Palatino Linotype", Charter, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  html[data-theme="sepia"] {
+    --bg: #f2e8d5;
+    --surface: #faf3e4;
+    --surface-2: #e7dac0;
+    --ink: #2b2218;
+    --muted: #665846;
+    --border: #d7c7aa;
+    --accent: #20527d;
+    --accent-soft: rgba(32, 82, 125, 0.11);
+    --amber: #9c4405;
+    --amber-soft: rgba(156, 68, 5, 0.10);
+    --green: #195e47;
+    --green-soft: rgba(25, 94, 71, 0.10);
+    --deep: #4b387a;
+    --deep-soft: rgba(75, 56, 122, 0.09);
+    --code-bg: #eadec6;
+  }
+  html[data-theme="night"] {
+    --bg: #12151a;
+    --surface: #191e25;
+    --surface-2: #212730;
+    --ink: #e2e6ed;
+    --muted: #98a2b3;
+    --border: #2c3440;
+    --accent: #6aa9e9;
+    --accent-soft: rgba(106, 169, 233, 0.14);
+    --amber: #e69d53;
+    --amber-soft: rgba(230, 157, 83, 0.12);
+    --green: #58c096;
+    --green-soft: rgba(88, 192, 150, 0.12);
+    --deep: #b39df5;
+    --deep-soft: rgba(179, 157, 245, 0.10);
+    --code-bg: #151920;
+    --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  }
+
+  /* Depth Visibility */
+  html[data-depth="concise"] .deep-only { display: none !important; }
+  html[data-depth="deep"] .concise-only { display: none !important; }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  body {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: var(--prose-size);
+    line-height: 1.66;
+    padding-bottom: max(4rem, env(safe-area-inset-bottom));
+  }
+
+  /* Progress & Top Bar */
+  #scroll-progress {
+    position: fixed;
+    top: 0; left: 0;
+    height: 3px;
+    width: 0%;
+    background: var(--accent);
+    z-index: 60;
+    transition: width 60ms linear;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    padding: 0.42rem max(0.85rem, env(safe-area-inset-left)) 0.42rem max(0.85rem, env(safe-area-inset-right));
+    min-height: 48px;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--sans);
+    font-size: 13px;
+  }
+  .topbar-group { display: flex; align-items: center; gap: 0.32rem; flex-wrap: nowrap; }
+  .topbar-title {
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 24vw;
+  }
+  button.ctrl, .pill-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1;
+    padding: 0.44rem 0.62rem;
+    border-radius: 8px;
+    cursor: pointer;
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    touch-action: manipulation;
+  }
+  button.ctrl:hover, .pill-btn:hover { border-color: var(--accent); }
+  button.ctrl.active, .pill-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  html[data-theme="night"] button.ctrl.active,
+  html[data-theme="night"] .pill-btn.active { color: #0c1016; }
+
+  /* Segmented Depth Switch */
+  .depth-switch {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .depth-switch button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0.34rem 0.56rem;
+    border-radius: 6px;
+    cursor: pointer;
+    min-height: 28px;
+    touch-action: manipulation;
+  }
+  .depth-switch button.active {
+    background: var(--deep);
+    color: #fff;
+  }
+  html[data-theme="night"] .depth-switch button.active { color: #0f1018; }
+
+  .studied-pill {
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0.28rem 0.5rem;
+    border-radius: 999px;
+    background: var(--green-soft);
+    color: var(--green);
+    border: 1px solid color-mix(in srgb, var(--green) 30%, transparent);
+    white-space: nowrap;
+  }
+  @media (max-width: 680px) {
+    .topbar-title { display: none; }
+  }
+
+  /* Layout */
+  main {
+    width: min(var(--measure), calc(100% - 2rem));
+    margin: 0 auto;
+    padding-top: 1.4rem;
+  }
+
+  /* Cover */
+  .cover {
+    padding: 1.2rem 0 1.65rem;
+    border-bottom: 2px solid var(--border);
+    margin-bottom: 2rem;
+  }
+  .kicker {
+    font-family: var(--sans);
+    font-size: 12px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 0 0 0.45rem;
+  }
+  h1.title {
+    font-family: var(--serif);
+    font-size: clamp(1.9rem, 4.4vw, 2.65rem);
+    line-height: 1.15;
+    margin: 0 0 0.65rem;
+    letter-spacing: -0.015em;
+  }
+  .subtitle {
+    font-size: 1.05em;
+    color: var(--muted);
+    margin: 0 0 1.05rem;
+    line-height: 1.5;
+  }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1.05rem;
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--muted);
+    padding: 0.72rem 0.9rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .meta-strip b { color: var(--ink); font-weight: 600; }
+
+  .edition-banner {
+    margin-top: 0.7rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 10px;
+    background: var(--deep-soft);
+    border: 1px solid color-mix(in srgb, var(--deep) 30%, transparent);
+    font-family: var(--sans);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .edition-banner strong { color: var(--deep); }
+
+  /* Chapter Structure */
+  section.chapter {
+    padding: 1.8rem 0 2.35rem;
+    border-bottom: 1px solid var(--border);
+    scroll-margin-top: 64px;
+  }
+  .chapter-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .chapter-num {
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: block;
+    margin-bottom: 0.25rem;
+  }
+  h2 {
+    font-family: var(--serif);
+    font-size: clamp(1.45rem, 3.2vw, 1.85rem);
+    line-height: 1.22;
+    margin: 0;
+  }
+  h3 {
+    font-family: var(--sans);
+    font-size: 1.02rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    margin: 1.6rem 0 0.5rem;
+    color: var(--ink);
+  }
+  h4 {
+    font-family: var(--sans);
+    font-size: 0.92rem;
+    font-weight: 700;
+    margin: 1.05rem 0 0.35rem;
+    color: var(--deep);
+  }
+  p { margin: 0 0 0.95rem; }
+  ul, ol { margin: 0 0 1rem; padding-left: 1.35rem; }
+  li { margin-bottom: 0.35rem; }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.84em;
+    background: var(--code-bg);
+    padding: 0.1em 0.34em;
+    border-radius: 5px;
+    word-break: break-word;
+  }
+  pre {
+    margin: 0;
+    padding: 0.82rem 0.95rem;
+    background: var(--code-bg);
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12.2px;
+    line-height: 1.48;
+    border: 1px solid var(--border);
+  }
+  pre code { background: none; padding: 0; font-size: inherit; word-break: normal; }
+
+  .mark-btn {
+    flex-shrink: 0;
+    margin-top: 0.2rem;
+  }
+  .mark-btn.done {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: color-mix(in srgb, var(--green) 40%, transparent);
+  }
+
+  /* Cards & Callouts */
+  .mental-model {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+    margin: 0.9rem 0 1.25rem;
+    box-shadow: var(--shadow);
+  }
+  .callout-label {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    margin: 0 0 0.3rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .mental-model .callout-label { color: var(--accent); }
+  .mental-model p:last-child { margin-bottom: 0; }
+
+  .deep-block {
+    background: var(--deep-soft);
+    border: 1px solid color-mix(in srgb, var(--deep) 24%, transparent);
+    border-left: 4px solid var(--deep);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+    margin: 1.15rem 0 1.25rem;
+  }
+  .deep-block .callout-label { color: var(--deep); }
+  .deep-block > *:last-child { margin-bottom: 0; }
+
+  .critique {
+    background: var(--amber-soft);
+    border: 1px solid color-mix(in srgb, var(--amber) 32%, transparent);
+    border-left: 4px solid var(--amber);
+    border-radius: 10px;
+    padding: 0.78rem 0.95rem;
+    margin: 1rem 0 1.15rem;
+    font-size: 0.93em;
+    break-inside: avoid;
+  }
+  .critique .callout-label { color: var(--amber); }
+  .critique p:last-child { margin-bottom: 0; }
+
+  .invariants {
+    background: var(--green-soft);
+    border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+    margin: 1.35rem 0 0.9rem;
+    font-size: 0.93em;
+    break-inside: avoid;
+  }
+  .invariants .callout-label { color: var(--green); }
+  .invariants ul { margin-bottom: 0; }
+
+  details.receipt, details.notes {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.55rem 0.85rem;
+    margin: 0.95rem 0;
+    font-family: var(--sans);
+    font-size: 14px;
+    break-inside: avoid;
+  }
+  details.receipt summary, details.notes summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--accent);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 28px;
+  }
+  details.receipt.deep-receipt summary { color: var(--deep); }
+  details.receipt summary::after, details.notes summary::after {
+    content: "Tap to expand";
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  details[open] summary::after { content: "Hide"; }
+  details.receipt .receipt-body { margin-top: 0.65rem; }
+  details.receipt .receipt-caption {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0 0 0.4rem;
+    font-family: var(--mono);
+  }
+
+  details.notes summary { color: var(--muted); }
+  details.notes textarea {
+    width: 100%;
+    min-height: 84px;
+    margin-top: 0.55rem;
+    padding: 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  /* Tables & Equations */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 0.95rem 0 1.15rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    break-inside: avoid;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  th, td {
+    padding: 0.48rem 0.62rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    font-weight: 600;
+    font-size: 11.5px;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12px; }
+
+  .eq {
+    font-family: var(--mono);
+    font-size: 13px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.62rem 0.85rem;
+    margin: 0.8rem 0 0.95rem;
+    overflow-x: auto;
+    line-height: 1.55;
+  }
+
+  /* Figures & Interactive Widgets */
+  figure.diagram, .widget {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.9rem;
+    margin: 1.15rem 0 1.35rem;
+    box-shadow: var(--shadow);
+    break-inside: avoid;
+  }
+  .widget-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+    font-family: var(--sans);
+  }
+  .widget-title { font-weight: 700; font-size: 14px; color: var(--ink); }
+  .widget-sub { font-size: 12px; color: var(--muted); font-family: var(--sans); }
+  figcaption {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 0.55rem;
+    line-height: 1.45;
+  }
+  svg.fig {
+    width: 100%;
+    height: auto;
+    display: block;
+    font-family: var(--sans);
+  }
+
+  .tab-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.65rem;
+    font-family: var(--sans);
+  }
+  .slider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 0.65rem 0.9rem;
+    margin: 0.65rem 0;
+    font-family: var(--sans);
+    font-size: 13px;
+  }
+  .slider-item label {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 600;
+    margin-bottom: 0.2rem;
+  }
+  .slider-item input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    height: 24px;
+  }
+  .readout-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 0.45rem;
+    margin-top: 0.65rem;
+    font-family: var(--sans);
+  }
+  .stat-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.45rem 0.6rem;
+  }
+  .stat-box span { display: block; font-size: 11px; color: var(--muted); }
+  .stat-box b { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+
+  .detail-panel {
+    margin-top: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: var(--sans);
+    font-size: 13.5px;
+    line-height: 1.48;
+  }
+
+  /* Byte bar widget */
+  .byte-bar {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    margin: 0.5rem 0;
+  }
+  .byte-seg {
+    border: none;
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0.25rem 0.1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-right: 1px solid rgba(255,255,255,0.28);
+    min-width: 12px;
+  }
+  .byte-seg:last-child { border-right: none; }
+  .byte-seg.selected { outline: 2px solid var(--ink); outline-offset: -2px; filter: brightness(1.12); }
+
+  .chap-nav {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 1.4rem;
+    font-family: var(--sans);
+    font-size: 13px;
+  }
+  .chap-nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+    padding: 0.4rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  /* TOC Dialog */
+  dialog#toc-dialog {
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-right: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
+    width: min(360px, 88vw);
+    height: 100dvh;
+    max-height: 100dvh;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.22);
+    font-family: var(--sans);
+  }
+  dialog#toc-dialog::backdrop {
+    background: rgba(12, 15, 20, 0.45);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
+  .toc-inner {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 1rem;
+    gap: 0.75rem;
+  }
+  .toc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.6rem;
+  }
+  .toc-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+    flex: 1;
+  }
+  .toc-item a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.6rem;
+    border-radius: 8px;
+    text-decoration: none;
+    color: var(--ink);
+    font-size: 14px;
+  }
+  .toc-item a:hover, .toc-item a.current {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .toc-meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .toc-foot {
+    border-top: 1px solid var(--border);
+    padding-top: 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  #notes-export-box {
+    width: 100%;
+    min-height: 90px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 0.5rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  /* Print */
+  @media print {
+    html, body { background: #fff !important; color: #111 !important; font-size: 10.5pt; }
+    .topbar, #scroll-progress, dialog, .chap-nav, .mark-btn, .tab-row, .slider-grid, .edition-banner, .no-print { display: none !important; }
+    main { width: 100%; padding-top: 0; }
+    section.chapter { border-bottom: 1px solid #ccc; padding: 1rem 0; }
+    details.receipt { border: 1px solid #ccc; }
+    details.notes { display: none !important; }
+    .mental-model, .deep-block, .critique, .invariants, figure.diagram, .widget, .table-wrap { break-inside: avoid; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div id="scroll-progress" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-group">
+    <button type="button" class="ctrl" id="btn-toc" aria-label="Open table of contents">Contents</button>
+    <span class="topbar-title" id="active-chap-label">1. Mental Model &amp; Scale Ladder</span>
+  </div>
+  <div class="topbar-group">
+    <div class="depth-switch" role="group" aria-label="Reading depth">
+      <button type="button" data-set-depth="concise">Concise</button>
+      <button type="button" class="active" data-set-depth="deep">Deep</button>
+    </div>
+    <span class="studied-pill" id="studied-pill">0 / 8</span>
+    <button type="button" class="ctrl" id="btn-theme" title="Cycle reading theme">Paper</button>
+    <button type="button" class="ctrl" id="btn-font-down" aria-label="Decrease font size">A−</button>
+    <button type="button" class="ctrl" id="btn-font-up" aria-label="Increase font size">A+</button>
+    <button type="button" class="ctrl" id="btn-print">PDF</button>
+  </div>
+</header>
+
+<dialog id="toc-dialog" aria-label="Table of contents">
+  <div class="toc-inner">
+    <div class="toc-head">
+      <strong>WorldBuilder V5 · Study Guide</strong>
+      <button type="button" class="ctrl" id="btn-toc-close">Close</button>
+    </div>
+    <ul class="toc-list" id="toc-list"></ul>
+    <div class="toc-foot">
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+        <button type="button" class="ctrl" id="btn-copy-notes">Copy Notes (MD)</button>
+        <button type="button" class="ctrl" id="btn-reset-progress">Reset Progress</button>
+      </div>
+      <textarea id="notes-export-box" hidden readonly aria-label="Exported study notes"></textarea>
+    </div>
+  </div>
+</dialog>
+
+<main>
+  <header class="cover">
+    <p class="kicker">Architecture &amp; Implementation Monograph · Revision 5.2</p>
+    <h1 class="title">Inside WorldBuilder V5</h1>
+    <p class="subtitle">From stellar irradiance and 10-billion-year plate kinematics to 1.2-metre soil ecology and byte-identical gigabyte exports — how the engine fits together, why its invariants hold, and where it can be pushed further.</p>
+    <div class="meta-strip">
+      <span>Source: <b>codex/worldbuilder-v5</b> (<code>a94ca4f</code>)</span>
+      <span>Codebase: <b>~14.7k lines</b> (7 Rust crates + TypeScript/WebGL 2)</span>
+      <span id="meta-read-time">Study budget: <b>8 chapters</b> · ~75–90 min (Deep)</span>
+    </div>
+    <div class="edition-banner">
+      <span class="deep-only"><strong>Deep Edition active</strong> — full derivations, solver constants, shader layouts, and implementation walkthroughs. Switch to <b>Concise</b> in the top bar anytime for the quick overview.</span>
+      <span class="concise-only"><strong>Concise Edition active</strong> — high-signal architectural spine. Switch to <b>Deep</b> in the top bar for full equations, shader passes, and code walkthroughs.</span>
+    </div>
+  </header>
+
+  <!-- ==================== CHAPTER 1 ==================== -->
+  <section class="chapter" id="ch1" data-title="1. Mental Model &amp; Scale Ladder" data-time-concise="4 min" data-time-deep="8 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 1 · ~8 min</span>
+        <h2>The Mental Model &amp; Scale Ladder</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch1">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>WorldBuilder V5 is a <strong>progressive multi-scale planetary workbook</strong>. Instead of meshing an entire planet at metre resolution (hundreds of trillions of cells), it solves four global spherical passes once on an icosahedral globe, then lazily materializes only the cubed-sphere tiles touched by a user's rotated local window—carrying conserved mass, parent drainage flux, and deterministic BLAKE3 seeds all the way down to 1.2 m humus, groundwater, and biomass.</p>
+    </div>
+
+    <p>Most procedural terrain tools pick one scale and fake the rest: either a whole-planet globe whose mountains dissolve into noise when you zoom in, or a local heightfield disconnected from latitude, rain shadows, and tectonic history. WorldBuilder V5—a standalone Rust workspace and Three.js workbook in <code>worldbuilder-v5/</code>—bridges all <strong>eleven orders of magnitude</strong> inside a single deterministic pipeline. A seed plus a sparse map of parameter overrides defines an entire planet, an interactive 100-frame tectonic/glacial timeline, and a 35-byte-per-pixel geo-referenced GIS/engine export.</p>
+
+    <figure class="diagram">
+      <svg class="fig" viewBox="0 0 720 265" role="img" aria-label="Scale ladder from star to 1.2m local soil">
+        <defs>
+          <marker id="arr1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+          </marker>
+        </defs>
+        <rect x="6" y="10" width="708" height="245" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <text x="20" y="34" font-size="11" font-weight="700" fill="var(--muted)">GLOBAL SPHERICAL SOLVERS (EAGER, RUNS ONCE PER WORLD)</text>
+        <g transform="translate(20,46)">
+          <rect width="150" height="68" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--accent)">Stage 0 · Origins</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">Star, orbit, bulk radius</text>
+          <text x="10" y="53" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Physics::new(&amp;w)</text>
+        </g>
+        <line x1="172" y1="80" x2="196" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <g transform="translate(200,46)">
+          <rect width="235" height="68" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--accent)">Stage 1 · Tectonics, Geology, Climate</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">Icosahedron k=7 · 163,842 cells (~56 km)</text>
+          <text x="10" y="53" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">100 keyframes (6 B/cell = 98.3 MB)</text>
+        </g>
+        <line x1="437" y1="80" x2="461" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <g transform="translate(465,46)">
+          <rect width="235" height="68" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--accent)">Stage 1d · Global Drainage</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">Refined k=8 · 655,362 cells (~28 km)</text>
+          <text x="10" y="53" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Priority-flood + salt sinks</text>
+        </g>
+        <path d="M 580 116 L 580 132 L 95 132 L 95 148" fill="none" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <text x="20" y="144" font-size="11" font-weight="700" fill="var(--muted)">CUBED-SPHERE QUADTREE TILES (LAZY, RANK-ORDERED DAG, 512×512 + APRONS)</text>
+        <g transform="translate(20,154)">
+          <rect width="155" height="82" rx="8" fill="var(--surface)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--green)">Stage 2 · Watershed</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">~1.22 km spacing (L4)</text>
+          <text x="10" y="53" font-size="10.5" fill="var(--muted)">MFD/D8 routing, infill</text>
+          <text x="10" y="69" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Apron 32 px (576²)</text>
+        </g>
+        <line x1="177" y1="195" x2="195" y2="195" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <g transform="translate(198,154)">
+          <rect width="155" height="82" rx="8" fill="var(--surface)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--green)">Stage 3 · Regional</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">~153 m spacing (L7)</text>
+          <text x="10" y="53" font-size="10.5" fill="var(--muted)">Glaciers, lowstand, waves</text>
+          <text x="10" y="69" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Apron 48 px (608²)</text>
+        </g>
+        <line x1="355" y1="195" x2="373" y2="195" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <g transform="translate(376,154)">
+          <rect width="155" height="82" rx="8" fill="var(--surface)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--green)">Stage 4 · Mesoscale</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">~19.1 m spacing (L10)</text>
+          <text x="10" y="53" font-size="10.5" fill="var(--muted)">Pipe hydraulics, talus</text>
+          <text x="10" y="69" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Apron 64 px (640²)</text>
+        </g>
+        <line x1="533" y1="195" x2="551" y2="195" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <g transform="translate(554,154)">
+          <rect width="146" height="82" rx="8" fill="var(--surface)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="10" y="20" font-size="12" font-weight="700" fill="var(--green)">Stage 5 · Ecology</text>
+          <text x="10" y="37" font-size="11" fill="var(--ink)">~1.19 m spacing (L14)</text>
+          <text x="10" y="53" font-size="10.5" fill="var(--muted)">Soil, water table, fire</text>
+          <text x="10" y="69" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Export 0.25–5000 m</text>
+        </g>
+      </svg>
+      <figcaption><strong>Figure 1.1:</strong> The Earth-default scale hierarchy (6,371 km radius). Note that the UI numbers tabs 1–6 while the Rust pipeline indexes solver stages 0–5 (with Stage 1 internally running four global passes and Stage 5 optionally resampling to arbitrary rotated raster spacing).</figcaption>
+    </figure>
+
+    <h3>Three Engineering Commitments</h3>
+    <ol>
+      <li><strong>Reduced numerical models over textbook completeness.</strong> V5 refuses to run N-body dynamics, mantle convection, or species-level ecology. Every stage uses a bounded proxy—Euler-pole plate drift, three-layer Jacobi moisture advection, implicit stream-power incision, virtual-pipe shallow water—explicitly documented in <code>DECISIONS.md</code> and <code>VERIFICATION.md</code>.</li>
+      <li><strong>Cross-engine bit-level determinism.</strong> The native CLI and both browser WASM builds (1-thread and 6-thread atomics) must emit byte-identical rasters and matching BLAKE3 hashes across ARM64, x86-64, Chromium, WebKit, and Firefox.</li>
+      <li><strong>Local invariance of the final extract.</strong> Changing the user's export window from a 1 km square to a 3 × 10 km rotated strip at 37.5° must leave the center terrain sample unchanged (<code>export::invariant</code> test), and river GeoJSON vectors must be invariant to output raster spacing.</li>
+    </ol>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · The Six-Tab Footprint Mapping &amp; Tracing One Coordinate</p>
+      <p>Notice an important indexing translation between the TypeScript workbook and the Rust solver: <code>src/view.ts</code> defines six user-facing tabs whose square footprints shrink geometrically (`sizes = [0, 0, 0, 625000, 80000, 10000]`), while Rust stages count `0..=5`. At the same time, display resolution intentionally steps <em>up</em> as the physical window narrows so visual detail sharpens along with physical model fidelity:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>UI Tab</th><th>Rust Stage</th><th>Footprint Width</th><th>Canonical Solver Spacing</th><th>Workbook Display Mesh</th><th>Preview (Drag)</th></tr></thead>
+          <tbody>
+            <tr><td>1 · Planet &amp; tectonics</td><td>0 + 1a/b</td><td>Full sphere</td><td>~56 km (<code>k=7</code>)</td><td>163,842 vertices</td><td>10,242 (<code>k=5</code>)</td></tr>
+            <tr><td>2 · Weather &amp; rivers</td><td>1c + 1d</td><td>Full sphere</td><td>~56 km atmo / ~28 km drain</td><td>655,362 nodes (<code>k=8</code>)</td><td>10,242 (<code>k=5</code>)</td></tr>
+            <tr><td>3 · Continental</td><td>2 · Watershed</td><td>625 × 625 km</td><td>~1.22 km (L4 tile)</td><td>512 × 512 px</td><td>128 × 128 px</td></tr>
+            <tr><td>4 · Regional</td><td>3 · Regional</td><td>80 × 80 km</td><td>~153 m (L7 tile)</td><td>640 × 640 px</td><td>128 × 128 px</td></tr>
+            <tr><td>5 · Mesoscale</td><td>4 · Mesoscale</td><td>10 × 10 km</td><td>~19.1 m (L10 tile)</td><td>768 × 768 px</td><td>128 × 128 px</td></tr>
+            <tr><td>6 · Local extract</td><td>5 · Ecology</td><td>User extract (≤ 2,000 km)</td><td>~1.19 m (L14; coarser in strip)</td><td>896 px max side</td><td>128 px max side</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h4>Tracing One Coordinate Across All 11 Orders of Magnitude</h4>
+      <p>Follow the default site <code>(21.9900915° N, −49.1389802° E)</code> on the <code>atlas</code> seed from start to finish:</p>
+      <ol>
+        <li><strong>Stage 0 (<code>Physics::new</code>):</strong> With default Earth parameters (`1 M⊕`, `0.3` core iron fraction, `1 M☉`, `1 AU`), V5 computes `6,389 km` radius, `0.994 g`, `1,361 W/m²` flux, `14.43 °C` mean temp, and quadtree levels `[4, 7, 10, 14]` (because `base = 6389e3 * π/2 / 512 ≈ 19,602 m`, so `round(log2(19602 / 1200)) = 4`, etc.).</li>
+        <li><strong>Stage 1 (<code>k=7 → k=8</code>):</strong> <code>Globe::locate(p)</code> finds the enclosing triangle on the 163,842-cell plate mesh, interpolates uplift, stress, slab, folded strata `fold_at()`, 3-layer rain/temperature, and `k=8` priority-flood discharge `q` + `drainage_rank`.</li>
+        <li><strong>Stage 2 → 4 (<code>TileId::at(p, level)</code>):</strong> The site lands inside one `512 × 512` L4 watershed tile, which seeds L7 regional (glacier + lowstand stream-power), which seeds L10 mesoscale (12-pass virtual-pipe hydraulics + talus). Every octave of noise uses `freq = R / wavelength` evaluated directly on the 3D unit vector `pt`, guaranteeing no tile seams.</li>
+        <li><strong>Stage 5 &amp; Export:</strong> An L14 canonical tile (`~1.19 m` cells + `64 px` apron = `640 × 640` solve) runs 25 ecological epochs of 4,000 years each, packs a 30-byte `Sample`, and `Engine::export()` resamples pixel centers onto the requested rotated grid (e.g., `250 × 250` at `4 m`) into <code>elevation.bin</code>, <code>soil_hydro.bin</code>, and <code>masks.bin</code>.</li>
+      </ol>
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Pure-Rust deterministic 3D gradient noise &amp; FBM</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">crates/math/src/lib.rs · mix(), noise(), fbm()</p>
+<pre><code>pub fn mix(mut x: u64) -&gt; u64 {
+    x = x.wrapping_add(0x9e3779b97f4a7c15);
+    x = (x ^ (x &gt;&gt; 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x &gt;&gt; 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x &gt;&gt; 31)
+}
+// Integer lattice coordinates hashed with large primes; quintic fade u^3(10 + u(6u - 15)):
+let h = mix(s
+    ^ (a as i64 + i).wrapping_mul(73856093) as u64
+    ^ (b as i64 + j).wrapping_mul(19349663) as u64
+    ^ (c as i64 + k).wrapping_mul(83492791) as u64) &amp; 15;
+// fbm(): non-integer lacunarity 2.07 and persistence 0.52 avoid axial aliasing:
+for i in 0..n { sum += a * noise(s ^ i as u64, p); a *= 0.52; p = p * 2.07; }</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Coupled Illusion vs. Coupled Physics</p>
+      <p>The workbook makes all six views feel like one continuous physical simulation, but coupling is strictly <strong>top-down</strong> and selective. The 100 geological frames in Stage 1 use an analytical latitude-lapse temperature curve rather than calling the 3-layer atmospheric solver; the climate timeline interpolates between Last Glacial Maximum and Present instead of solving intermediate states; and local soil/erosion in Stage 5 never feeds back up to regional river routing. (Expanded in Chapter 8.)</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 1 · Key Takeaways</p>
+      <ul>
+        <li>Global solvers (Stages 0–1) run eagerly on the icosahedron; terrain solvers (Stages 2–5) run lazily per cubed-sphere tile.</li>
+        <li>A planet descriptor JSON (<code>World</code>) is tiny (~200 bytes) yet deterministically reproduces gigabytes of derived terrain.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch1">
+      <summary>My study notes for Chapter 1</summary>
+      <textarea placeholder="Jot down questions or ideas while studying..."></textarea>
+    </details>
+    <nav class="chap-nav"><span></span><a href="#ch2">Next: 2. System Map →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 2 ==================== -->
+  <section class="chapter" id="ch2" data-title="2. System Map: Crates, Worker &amp; Workbook" data-time-concise="5 min" data-time-deep="9 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 2 · ~9 min</span>
+        <h2>System Map: Crates, Worker &amp; Workbook</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch2">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>The Rust engine is cleanly split into <strong>pure math/topology</strong>, a <strong>parameter/hash contract</strong> (<code>planet-core</code>), <strong>pluggable stage solvers</strong> (<code>planet-solvers</code>), and a <strong>streaming raster/vector materializer</strong> (<code>planet-export</code>). Both <code>planet-cli</code> and <code>planet-wasm</code> wrap the exact same <code>Engine</code>. On the browser side, <code>worker.ts</code> owns WASM and OPFS caching, while <code>main.ts</code> drives Three.js views and reversible JSON edit history.</p>
+    </div>
+
+    <p>Understanding how data crosses boundaries is half of understanding WorldBuilder V5. Notice the strict layering inside <code>Cargo.toml</code>: lower crates never depend on upper crates, and neither <code>planet-core</code> nor <code>planet-solvers</code> knows anything about Three.js, ZIP archives, or Web Workers.</p>
+
+    <div class="widget" id="w-sysmap">
+      <div class="widget-head">
+        <div>
+          <div class="widget-title">Interactive 1 · Crate &amp; Stage Architecture Explorer</div>
+          <div class="widget-sub">Tap any crate, solver stage, or frontend module to inspect its contract, cache key, and files.</div>
+        </div>
+      </div>
+      <div class="tab-row" id="sysmap-tabs">
+        <button type="button" class="pill-btn active" data-node="core">planet-core</button>
+        <button type="button" class="pill-btn" data-node="math_topo">math + topology</button>
+        <button type="button" class="pill-btn" data-node="solvers_g">solvers (Global 1)</button>
+        <button type="button" class="pill-btn" data-node="solvers_t">solvers (Tiles 2–5)</button>
+        <button type="button" class="pill-btn" data-node="export">planet-export</button>
+        <button type="button" class="pill-btn" data-node="wasm_cli">wasm + cli</button>
+        <button type="button" class="pill-btn" data-node="frontend">TS Workbook &amp; Worker</button>
+      </div>
+      <div class="detail-panel" id="sysmap-detail"></div>
+    </div>
+
+    <h3>The DAG Contract &amp; Cascade Hashing</h3>
+    <p>Every solver pass registers a <code>Pass&lt;T&gt;</code> implementing <code>StageSolver&lt;T&gt;</code> with explicit <code>reads()</code> and <code>writes()</code> string slices. At startup, <code>Engine::new()</code> calls <code>validate_registry()</code> to prove that every stage's inputs were produced by an earlier stage and no layer name is written twice.</p>
+    <p>Cache invalidation works through <code>World::key(stage, preview, tile)</code>. Rather than hashing the entire <code>World</code> JSON blindly, it initializes a BLAKE3 hasher with <code>"worldbuilder-5.2"</code>, <code>preview</code>, and <code>master_seed</code>, then folds in parameters, solver IDs, and stage seeds <strong>only for stages <code>0..=stage</code></strong>. Editing a Stage 5 ecology parameter like <code>detail.epoch_count</code> or <code>detail.colonization</code> leaves Stages 0–4 cache keys completely untouched—which is why <code>VERIFICATION.md</code> records a local fertility edit completing in <code>0.98 s</code> with zero upstream tile misses.</p>
+
+    <details class="receipt">
+      <summary>Code Receipt · Registry validation &amp; partial geology reuse</summary>
+      <div class="receipt-body">
+        <p class="receipt-caption">crates/solvers/src/lib.rs · validate_registry() &amp; crates/export/src/lib.rs · Engine::configure()</p>
+<pre><code>// Only stages 0..=stage enter the BLAKE3 cache key (crates/core/src/lib.rs)
+for s in 0..=stage {
+    h.update(&amp;self.rng(s, &amp;[]).to_le_bytes());
+    for i in 0..IDS.len() {
+        if stage_of(i) == s { h.update(self.solver(i).as_bytes()); }
+    }
+    for p in PARAMS.iter().filter(|p| p.stage == s) {
+        if let Some(v) = self.overrides.get(p.key) {
+            h.update(p.key.as_bytes()).update(&amp;v.to_le_bytes());
+        }
+    }
+}
+
+// Engine::configure() can even skip Stage 1 tectonics+geology on climate-only edits:
+if self.completed &gt;= 2
+    &amp;&amp; updated.epoch(&amp;w, 1_000_000.) == self.planet.phys.epoch(&amp;self.world, 1_000_000.)
+    &amp;&amp; self.world.get("orbit.axial_tilt_deg") == w.get("orbit.axial_tilt_deg")
+    &amp;&amp; self.planet.phys.mean_temp_c == updated.mean_temp_c
+    &amp;&amp; geology.key(1, preview, None) == self.world.key(1, preview, None)
+{
+    /* truncate k=8 back to k=7 if needed, clear ice/drainage, set completed = 2 */
+}</code></pre>
+      </div>
+    </details>
+
+    <p>Notice that subtle guard inside <code>Engine::configure()</code>: checking <code>mean_temp_c</code> alone isn't safe anymore in Revision 5.2, because two worlds with identical present temperatures can have different <code>star.early_fraction</code> or <code>orbit.axial_tilt_deg</code> values—which alter the ice equilibration during tectonic keyframes. Checking <code>updated.epoch(&amp;w, 1_000_000.)</code> ensures geology is only reused when early forcing truly matches.</p>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Complete 9-Pass Registry, Parameter Tiers &amp; Validation Guards</p>
+      <p>The entire simulation graph is declared as two static arrays—<code>GLOBAL[4]</code> and <code>LOCAL[4]</code>—plus Stage 0 (<code>astro.rocky.v1</code>). <code>World::parse()</code> validates every solver string against <code>IDS</code> and <code>ALTERNATES</code>, strips default entries from <code>overrides</code> and <code>solvers</code> so canonical JSON remains minimal, upgrades <code>schema_version: 1</code> to <code>2</code>, and enforces strict safety caps (<code>tectonics.age_myr ≤ 1,000,000</code>, extract ≤ <code>32,000,000</code> px, side ≤ <code>65,536</code>, span ≤ <code>2,000 km</code>, spacing <code>0.25..=5000 m</code>).</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Index / Name</th><th>Stage</th><th>Default Solver ID</th><th>Alternate Solver ID</th><th>Reads → Writes</th></tr></thead>
+          <tbody>
+            <tr><td>0 · <code>stage0</code></td><td>0</td><td><code>astro.rocky.v1</code></td><td>—</td><td><code>∅ → physics</code></td></tr>
+            <tr><td>1 · <code>stage1_tectonics</code></td><td>1</td><td><code>tectonics.euler_kinematic.v2</code></td><td>—</td><td><code>physics → crust, height</code></td></tr>
+            <tr><td>2 · <code>stage1_geology</code></td><td>1</td><td><code>geology.folded.v1</code></td><td>—</td><td><code>crust → geology</code></td></tr>
+            <tr><td>3 · <code>stage1_climate</code></td><td>1</td><td><code>climate.three_layer_atmo.v1</code></td><td><code>climate.three_layer_long.v1</code> (40 Jacobi passes)</td><td><code>height → climate, ice</code></td></tr>
+            <tr><td>4 · <code>stage1_drainage</code></td><td>1</td><td><code>drainage.priority_flood.v1</code></td><td>—</td><td><code>height, climate → drainage</code></td></tr>
+            <tr><td>5 · <code>stage2_watershed</code></td><td>2</td><td><code>watershed.mfd.v1</code></td><td><code>watershed.d8.v1</code> (steepest single-flow)</td><td><code>drainage, ice → watershed</code></td></tr>
+            <tr><td>6 · <code>stage3_fluvial</code></td><td>3</td><td><code>fluvial.braun_willett.v1</code></td><td>—</td><td><code>watershed, geology → regional</code></td></tr>
+            <tr><td>7 · <code>stage4_meso</code></td><td>4</td><td><code>meso.shallow_water_pipe.v1</code></td><td><code>meso.shallow_water_long.v1</code> (18 passes)</td><td><code>regional, climate → meso</code></td></tr>
+            <tr><td>8 · <code>stage5_coupled</code></td><td>5</td><td><code>detail.coupled_ecology.v1</code></td><td><code>detail.coupled_ecology_daily_sun.v1</code> (hourly sun)</td><td><code>meso, climate → ecology</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>Three Parameter Tiers (<code>61</code> parameters in <code>PARAMS</code>):</strong> Tier 0 holds primary planetary &amp; local controls (early luminosity, colonization, age, mass, rainfall recycling, uplift); Tier 1 holds tuning parameters (flood tolerance, mantle plumes, lowstand duration); Tier 2 exposes physical <code>override.*</code> constants (flux, mean temp, wind cells, air density, star radius/luminosity, transition depth) plus numerical exponents (<code>fluvial.stream_m</code>, <code>fluvial.stream_n</code>, <code>topology.apron_radius_px</code>). Notice in <code>World::key()</code> that <code>override.*</code> keys are tagged by stage (most are Stage 0, while <code>topology.apron_radius_px</code> belongs to Stage 2), and <code>World::parse()</code> explicitly preserves <code>override.*</code> even if equal to the nominal Earth default, so a user pinning <code>override.flux = 1361</code> locks flux across star/distance edits!</p>
+      <p><strong>Why <code>Engine::configure()</code> truncates 17 arrays:</strong> When you edit a climate or orbital knob without changing tectonics, <code>self.completed</code> may already be <code>4</code> (meaning <code>t.mesh</code> was refined from <code>163,842</code> vertices to <code>655,362</code>). Rather than discarding the expensive 10-second plate history, <code>configure()</code> rebuilds <code>Globe::new(7)</code>, truncates 17 fields (`z`, `thickness`, `stress`, `slab`, `plate`, `fold`, `temp`, `summer`, `winter`, `wind`, `mid`, `jet`, `rain`, `cloud`, `vapor`, `lgm_rain`, `lgm_cloud`) back to <code>n = 163,842</code> (discarding only the linear edge midpoints created by <code>drainage()</code>), zeroes ice/drainage state, and sets <code>completed = 2</code>.</p>
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · The 8 sanity &amp; extrapolation guards in Stage 0 UI</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">src/origins.ts · origins() warnings</p>
+<pre><code>if (a * (1 - e) &lt;= c.star_radius * 0.00465047)
+  warnings.push("Periapsis crosses the star. Increase distance or reduce eccentricity.");
+if (value("planet.age_gyr") &gt; c.main_sequence_gyr)
+  warnings.push("Planet age exceeds the estimated main sequence. Try a lower stellar mass.");
+if (value("tectonics.age_myr") &gt; 1000 * value("planet.age_gyr"))
+  warnings.push("Plate history begins before formation.");
+if (c.mean_temp_c &lt; -40 || c.mean_temp_c &gt; 65)
+  warnings.push("Extreme temperature. The water and vegetation models assume Earth-like conditions.");
+if (value("planet.ocean_frac") === 0)
+  warnings.push("No water inventory. Rivers and terrestrial growth are disabled.");
+if (c.thermal_gradient &lt; 0)
+  warnings.push("High tilt gives the poles more annual sunlight than the equator.");</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Monolithic UI Controller &amp; Repeated Schema Churn</p>
+      <p>While the Rust crates are razor-clean, <code>src/main.ts</code> has grown to <strong>1,776 lines</strong> holding UI rendering, undo snapshots, OPFS parking, worker orchestration, and camera state in one file. Worse, <code>studio.info()</code> serializes the entire <code>PARAMS</code> metadata table on every worker handshake even though slider definitions never change at runtime, and <code>studio.view()</code> / <code>progress.rs</code> allocate and copy 16-float vertex payloads across the WASM ↔ Worker boundary.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 2 · Key Takeaways</p>
+      <ul>
+        <li><code>planet-cli</code> and <code>planet-wasm</code> share 100% of simulation and export logic via <code>Engine</code>.</li>
+        <li>Cascade hashing (<code>0..=stage</code>) gives automatic incremental invalidation across all 6 pipeline tiers.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch2">
+      <summary>My study notes for Chapter 2</summary>
+      <textarea placeholder="Notes on crate boundaries or worker protocol..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch1">← 1. Mental Model</a><a href="#ch3">Next: 3. Geometry Across Scales →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 3 ==================== -->
+  <section class="chapter" id="ch3" data-title="3. Geometry Across Scales" data-time-concise="5 min" data-time-deep="10 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 3 · ~10 min</span>
+        <h2>Geometry Across Scales</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch3">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>No single spherical grid works well from 6,371 km down to 1 m. WorldBuilder V5 uses <strong>three coordinate geometries</strong> in sequence: a nearly isotropic <strong>icosahedron</strong> for global plates and winds, an <strong>equiangular cubed-sphere quadtree</strong> with overlap aprons for local terrain tiles, and a <strong>rotated gnomonic-tangent frame (U, V)</strong> for the user's rectangular extract.</p>
+    </div>
+
+    <p>Plate tectonics and atmospheric winds hate grid anisotropy and polar singularities, so Stage 1 uses a subdivided icosahedron (<code>crates/topology/src/ico.rs</code>). Every subdivision quadruples the triangles and puts 12 pentagons alongside otherwise hexagonal vertex neighborhoods. Conversely, GPU textures, 2D stencil filters, and quadtree LODs want rectangular arrays—so Stages 2–5 switch to an equiangular cubed sphere (<code>crates/topology/src/lib.rs</code>), and final display/export projects onto a flat rotated rectangle.</p>
+
+    <div class="widget" id="w-geom">
+      <div class="widget-head">
+        <div>
+          <div class="widget-title">Interactive 2 · Three-Geometry Bridge &amp; Apron Explorer</div>
+          <div class="widget-sub">Switch views to inspect icosahedral walks, cubed-sphere shear, 3-face corner aprons, and rotated extracts.</div>
+        </div>
+      </div>
+      <div class="tab-row" id="geom-tabs">
+        <button type="button" class="pill-btn active" data-geom="ico">1. Icosahedron</button>
+        <button type="button" class="pill-btn" data-geom="cube">2. Cubed-Sphere Metric</button>
+        <button type="button" class="pill-btn" data-geom="apron">3. Aprons &amp; 3-Face Corners</button>
+        <button type="button" class="pill-btn" data-geom="frame">4. Rotated (U, V) Frame</button>
+      </div>
+      <div id="geom-controls" class="slider-grid" style="display:none;"></div>
+      <svg class="fig" id="geom-svg" viewBox="0 0 680 235" role="img" aria-label="Geometry visualization"></svg>
+      <div class="detail-panel" id="geom-caption"></div>
+    </div>
+
+    <h3>1. Icosahedral Subdivision &amp; Hierarchical Lookup</h3>
+    <p><code>Globe::new(k)</code> builds 12 icosahedral vertices and 20 faces, then calls <code>split()</code> <em>k</em> times: <code>k=5</code> yields <strong>10,242</strong> vertices (fast preview), <code>k=7</code> yields <strong>163,842</strong> vertices (~56 km on Earth), and <code>k=8</code> yields <strong>655,362</strong> vertices (~28 km drainage). Because <code>levels: Vec&lt;Vec&lt;Tri&gt;&gt;</code> stores every refinement tier in parent-to-4-children order, <code>Globe::locate(p)</code> finds the enclosing triangle and barycentric weights for any 3D unit vector in <code>O(log N)</code> time—checking 20 root faces, then only 4 child triangles per level—using exact spherical cross-product signs <code>p · (b × c)</code>.</p>
+
+    <h3>2. Equiangular Cubed-Sphere &amp; Riemannian Metric</h3>
+    <p>Each of the 6 cube faces has basis <code>[normal, a, b]</code> and maps local coordinates <code>u, v ∈ [-1, 1]</code> onto the unit sphere via <code>tan((π/4)u)</code> and <code>tan((π/4)v)</code>. Using <code>tan(π/4 · u)</code> (equiangular) rather than linear <code>u</code> dramatically reduces cell-size disparity across a cube face, though basis vectors <code>e</code> and <code>f</code> are still non-orthogonal near face edges. <code>TileId::metric()</code> computes the exact 2×2 first fundamental form:</p>
+    <div class="eq">l = e·e, m = f·f, k = e·f  ⇒  shear = k / √(l·m)  (reaches ±0.5 at cube corners!)<br>inv = [m, -k, l] / (l·m - k²)  ⇒  true physical slope = √(gx²·a + 2·gx·gy·b + gy²·c)</div>
+    <p>Because terrain depth levels adapt to planet radius (<code>levels = round(log2(base / [1200, 150, 18, 1]))</code>, giving <code>[4, 7, 10, 14]</code> on Earth), every planet—from a 0.11 M⊕ moonlet to a 5 M⊕ super-Earth—lands between <code>0.7 m</code> and <code>1.41 m</code> canonical cell spacing at Stage 5.</p>
+
+    <h3>3. Ghost Aprons &amp; Three-Face Missing Corners</h3>
+    <p>Each terrain tile computes an <code>n × n</code> core (<code>512 × 512</code>) padded by an <code>a</code>-pixel ghost apron on all four sides (<code>32 px</code> at Stage 2, <code>48 px</code> at Stage 3, <code>64 px</code> at Stages 4–5). Because each pixel in the extended <code>(n + 2a)²</code> grid calls <code>id.point(pos(x), pos(y))</code> and looks up its parent sample globally via <code>TileId::at()</code>, edge aprons naturally cross into adjacent cube faces—<em>except</em> at the 8 corner quadrants of the 8 corner tiles of a face, where both <code>u</code> and <code>v</code> leave the cube face simultaneously. <code>TileId::missing_corners()</code> fills those <code>a × a</code> corner squares by blending the adjacent X-apron and Y-apron values with symmetric corner weight <code>b² / (a² + b²)</code>.</p>
+
+    <details class="receipt">
+      <summary>Code Receipt · Cubed-sphere projection, metric &amp; 3-face corner blending</summary>
+      <div class="receipt-body">
+        <p class="receipt-caption">crates/topology/src/lib.rs · sphere(), metric(), missing_corners()</p>
+<pre><code>pub fn sphere(f: u8, u: f64, v: f64) -&gt; V {
+    let [n, a, b] = basis(f);
+    (n + a * tan(Q * u) + b * tan(Q * v)).unit() // Q = FRAC_PI_4
+}
+
+pub fn corner(a: f64, b: f64, pu: f64, pv: f64) -&gt; f64 {
+    if a == 0. &amp;&amp; b == 0. { (pu + pv) * 0.5 }
+    else { lerp(pu, pv, b * b / (a * a + b * b)) }
+}
+
+// Frame::point in crates/export/src/lib.rs projects local tangent metres (u, v) to the sphere:
+pub fn point(&amp;self, u: f64, v: f64) -&gt; V {
+    (self.origin * self.r + self.u * u + self.v * v).unit()
+}</code></pre>
+      </div>
+    </details>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Exact Jacobian Derivation, Edge Deduplication &amp; Cross-Face Rotation</p>
+      <h4>1. Why Cubed-Sphere Shear Hits Exactly ±0.5 at Cube Corners</h4>
+      <p>Consider differentiating the unnormalized ray <code>w(u, v) = n + a·tan(Qu) + b·tan(Qv)</code> with respect to grid cell steps <code>Δu = Δv = 2 / (2^level · n)</code>. Using <code>d/du tan(Qu) = Q·(1 + tan²(Qu))</code> and projecting orthogonal to the unit sphere normal <code>p = w / |w|</code> gives the exact physical tangent basis vectors in metres per grid cell:</p>
+      <div class="eq">scale = Q · r · 2 / (2^level · n · |w|)<br>e = (a − p·(a·p)) · scale · (1 + t²),    f = (b − p·(b·p)) · scale · (1 + s²)<br>area = √(l·m − k²),    north_2d = inv(G) · [e·north_3d, f·north_3d]</div>
+      <p>At a cube corner <code>u = ±1, v = ±1</code>, we have <code>t = ±1, s = ±1</code>, so <code>w = n ± a ± b</code> and <code>|w| = √3</code>. Projecting orthogonal unit axes <code>a, b</code> onto the plane normal to <code>(1, 1, 1)/√3</code> shrinks their angle from 90° to 60°, yielding <code>cos(60°) = 0.5</code>! The <code>topology::seams</code> test asserts <code>|shear| == 0.5</code> and <code>metric.slope(du, shear·dv) == 1.0</code> to <code>1e-12</code>. By computing physical distance with <code>dist(dx, dy) = √((dx·du)² + (dy·dv)² + 2·shear·(dx·du)(dy·dv))</code> and slope with <code>inv</code>, watershed routing and hydraulic slopes stay isotropic even at the cube's 8 corners.</p>
+
+      <h4>2. Deterministic Icosahedral <code>split()</code> Without HashMaps</h4>
+      <p>Notice how <code>ico.rs</code> avoids Rust's randomized <code>HashMap</code> when subdividing edges: each vertex has degree 5 or 6, so <code>edges = vec![[(NONE, 0); 6]; self.p.len()]</code> stores every midpoint index in a fixed-width 6-slot array keyed by <code>a.min(b)</code>. Every triangle <code>[a, b, c]</code> deterministically appends 4 children <code>[a,x,z], [x,b,y], [z,y,c], [x,y,z]</code> into <code>levels[l+1]</code> in exact parent-stride order (<code>start = id * 4</code>), making <code>Globe::locate()</code> both allocation-free and strictly deterministic.</p>
+
+      <h4>3. Cross-Face Tangent Basis Rotation &amp; Gnomonic North</h4>
+      <p>When a parent sample or vector crosses onto an adjacent cube face, <code>rotate(from, to, [x, y])</code> lifts the 2D tangent vector back into 3D (<code>v = a·x + b·y</code>), folds it across the dihedral angle between face normals <code>n</code> and <code>m</code> via <code>w = v − (n + m)·(v·m)</code>, and projects onto the destination face's <code>[c, d]</code> axes. Similarly, in export manifests, <code>Frame::north(x, y)</code> projects the planet's spin axis <code>Z</code> onto the sphere at pixel <code>(x, y)</code> and removes the component along the extract plane's center ray (<code>n − p·(n·origin)/(p·origin)</code>) so the four corner <code>north_vecs</code> match exact gnomonic map distortion.</p>
+
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Exact metric tensor &amp; O(log N) spherical triangle walk</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">crates/topology/src/lib.rs · TileId::metric() &amp; crates/topology/src/ico.rs · Globe::locate()</p>
+<pre><code>let (t, s) = (tan(Q * u), tan(Q * v));
+let w = norm + a * t + b * s;
+let p = w.unit();
+let scale = Q * r * 2. / ((1 &lt;&lt; self.level) as f64 * n as f64 * w.len());
+let e = a.tangent(p) * (scale * (1. + t * t));
+let f = b.tangent(p) * (scale * (1. + s * s));
+let (l, m, k) = (e.dot(e), f.dot(f), e.dot(f));
+let det = l * m - k * k;
+
+// Globe::locate() walks 20 faces at level 0, then 4 children per level:
+let w = [p.dot(b.cross(c)), p.dot(c.cross(a)), p.dot(a.cross(b))];
+let min = w[0].min(w[1]).min(w[2]); // &gt;= 0 means p lies inside spherical triangle (a,b,c)</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Single-Metric Approximation &amp; Cube-Corner Singularity</p>
+      <p>Stage 2 computes a full per-cell <code>Vec&lt;Metric&gt;</code> because tiles span hundreds of kilometres, whereas Stages 3–5 store a single tile-center metric (<code>vec![center]</code>) to save memory. Also, <code>missing_corners()</code> is purely a scalar blend of already-solved edge strips; if a steep river enters a 3-face corner inside an apron, hydraulic routing treats that corner conservatively rather than stepping across the topological 3-valence seam.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 3 · Key Takeaways</p>
+      <ul>
+        <li><code>Globe::locate</code> gives deterministic <code>O(log N)</code> spherical interpolation; <code>TileId::metric</code> corrects cubed-sphere shear up to <code>±0.5</code>.</li>
+        <li>Export extracts are tangent-plane projections <code>normalize(origin·R + u·x + v·y)</code>, decoupled from cubed-sphere tile axes.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch3">
+      <summary>My study notes for Chapter 3</summary>
+      <textarea placeholder="Notes on projections, aprons, or metrics..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch2">← 2. System Map</a><a href="#ch4">Next: 4. Planetary Physics &amp; Deep Time →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 4 ==================== -->
+  <section class="chapter" id="ch4" data-title="4. Planetary Physics &amp; Deep Time" data-time-concise="6 min" data-time-deep="12 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 4 · ~12 min</span>
+        <h2>Planetary Physics &amp; Deep Time (Global Solvers)</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch4">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>Stage 0 derives stellar irradiance, orbital extremes, obliquity gradient, core cooling, and atmospheric density analytically. Stage 1 then runs four global passes: <strong>kinematic plate drift</strong> over up to 100 packed keyframes with conserved water/ice equilibration, <strong>orogenic folding &amp; lithology</strong>, a <strong>3-layer Jacobi atmosphere</strong> (solving both LGM and Present), and a <strong>refined <code>k=8</code> priority-flood drainage graph</strong>.</p>
+    </div>
+
+    <h3>Stage 0 · Analytical Astrophysics &amp; High-Tilt Harmonics</h3>
+    <p>Revision 5.2 moved stellar and orbital forcing up front (<code>crates/core/src/lib.rs · Physics::new</code>) and fixed three classic planetary modeling bugs:</p>
+    <ul>
+      <li><strong>Keplerian time-averaged flux:</strong> Averaging <code>1/r²</code> over an elliptical orbit of eccentricity <em>e</em> boosts annual mean insolation by <code>1 / √(1 − e²)</code> (so <code>e = 0.6</code> increases mean flux by <code>1.25×</code> and gives a <code>16:1</code> perihelion-to-aphelion ratio).</li>
+      <li><strong>High-obliquity pole-to-equator inversion:</strong> Retrograde tilts fold via <code>min(ε, 180° − ε)</code>, and the annual equator-to-pole gradient uses the leading even spherical harmonic <code>(1 − 1.5·sin²ε)</code> normalized to Earth's <code>23.4°</code>. Near <code>arcsin(√(2/3)) ≈ 54.74°</code>, the gradient crosses zero—above it (like the <code>75°</code> controlled experiment), poles receive more annual mean insolation than the equator!</li>
+      <li><strong>Faint-young-Sun forcing:</strong> <code>Physics::epoch(w, lookback_myr)</code> linearly ramps stellar flux from <code>star.early_fraction</code> (default <code>70%</code>) at formation to <code>100%</code> today, scaling radiative equilibrium temperature by <code>ratio^(1/4)</code> while holding albedo and greenhouse warming fixed.</li>
+    </ul>
+
+    <div class="widget" id="w-orbit">
+      <div class="widget-head">
+        <div>
+          <div class="widget-title">Interactive 3 · Orbital, Obliquity &amp; Faint-Young-Sun Lab</div>
+          <div class="widget-sub">Wired directly to V5's <code>Physics::new()</code> &amp; <code>Physics::epoch()</code> equations (1 M⊕, 1 AU, 1 L☉ baseline).</div>
+        </div>
+      </div>
+      <div class="tab-row" id="orbit-presets">
+        <button type="button" class="pill-btn active" data-preset="earth">Earth (23.4°, e=0.017, 70%)</button>
+        <button type="button" class="pill-btn" data-preset="tilt75">High Tilt (75°)</button>
+        <button type="button" class="pill-btn" data-preset="ecc">Eccentric (e=0.60)</button>
+        <button type="button" class="pill-btn" data-preset="faint">Early Star (4540 Myr ago)</button>
+      </div>
+      <div class="slider-grid">
+        <div class="slider-item">
+          <label><span>Eccentricity (e)</span><span id="lbl-ecc">0.017</span></label>
+          <input type="range" id="sl-ecc" min="0" max="0.7" step="0.005" value="0.017">
+        </div>
+        <div class="slider-item">
+          <label><span>Axial tilt (°)</span><span id="lbl-tilt">23.4°</span></label>
+          <input type="range" id="sl-tilt" min="0" max="180" step="0.2" value="23.4">
+        </div>
+        <div class="slider-item">
+          <label><span>Early luminosity (%)</span><span id="lbl-early">70%</span></label>
+          <input type="range" id="sl-early" min="20" max="130" step="1" value="70">
+        </div>
+        <div class="slider-item">
+          <label><span>Lookback age (Myr)</span><span id="lbl-lookback">0 Myr</span></label>
+          <input type="range" id="sl-lookback" min="0" max="4540" step="20" value="0">
+        </div>
+      </div>
+      <svg class="fig" id="orbit-svg" viewBox="0 0 680 185" role="img" aria-label="Latitude temperature curve"></svg>
+      <div class="readout-grid" id="orbit-readouts"></div>
+    </div>
+
+    <h3>Stage 1a · Tectonics: Sphere Voronoi Walk &amp; Boundary Classification</h3>
+    <p>Plates begin as jagged BFS seeds (14% chance of <code>push_front</code> for realistic irregular borders) assigned random Euler poles <code>ω</code> and oceanic/continental flags. Rather than advecting vertices, V5 computes a smoothed Euler drift field once (<code>12</code> neighbor-averaging passes) and tracks which initial donor cell owns each vertex at each 5 Myr tick. Crucially, the <strong>Sphere Voronoi jump-ahead</strong> computes <code>wait = (-target·Δp) / (drift·Δp)</code> to skip vertices across ticks until a bisector crossing is geometrically possible, followed by a Boyer-Moore majority cleanup (<code>clean()</code>) that deletes isolated 1-cell islands.</p>
+    <p>Each plate boundary pair computes normal closure <code>c</code> and tangential <code>shear</code>. In <code>boundary_kind()</code>, margins with <code>|normal| &lt; 0.4 × shear</code> are classified as <strong>transform/shear (3)</strong>—retaining shear relief without falsely resetting oceanic crust age or manufacturing ridges/trenches. Convergent oceanic plates subduct, accumulating <code>slab</code> depth up to <code>transition_km</code> and raising a volcanic arc one cell behind the trench on the overriding plate. Uplift diffuses across neighbors and feeds Airy isostasy plus oceanic thermal subsidence (<code>-32√age</code>).</p>
+
+    <h3>Stage 1b · Mass-Conserving Water &amp; Glacial Inventory</h3>
+    <p>At every tectonic keyframe (up to 100 frames, each packed at <code>6 bytes/cell</code>: <code>i16 z</code>, <code>u8 thickness</code>, <code>u8 plate</code>, <code>u8 stress/slab</code>, <code>u8 age</code> = <strong>98.3 MB</strong> at <code>k=7</code>), <code>Planet::equilibrate()</code> conserves a fixed total water mass (liquid <code>1000</code>, glacier ice <code>917</code>, snow <code>300 kg/m³</code>). Because basin volume <code>V(h)</code> is convex and <code>dV/dh = A_wet</code>, Newton-Raphson <code>fill()</code> converges to <code>10⁻¹⁰</code> relative tolerance in a handful of iterations. Floating ice displaces its own mass and is excluded; only grounded land ice lowers sea level. After the climate pass solves LGM ice, <code>glacial_budget()</code> sweeps 12 smoothstep frames (<code>t²(3 - 2t)</code>) to compute the glacial <code>lowstand</code>.</p>
+
+    <h3>Stage 1c–d · Three-Layer Atmosphere &amp; Refined Drainage</h3>
+    <p>Surface wind follows zonal bands deflected by a mountain-blocking Froude check; mid-level winds carry clouds, and upper jets advect thermal anomalies. The climate loop runs <code>26</code> Jacobi iterations (both LGM and Present) over disjoint <code>2048</code>-cell <code>rows()</code> chunks so neighbor summation order is immune to thread scheduling. Finally, <code>drainage()</code> refines <code>k=7 → k=8</code> (655,362 cells) and runs a Barnes-style priority-flood (<code>crates/solvers/src/flood.rs</code>) using bit-flipped IEEE-754 <code>u32</code> heap keys plus a zero-slope <code>flats</code> FIFO queue. Closed depressions compute catchment inflow vs. temperature-scaled lake evaporation: if <code>q ≤ evap</code>, the basin is flagged <code>salt = true</code> (endorheic playa/salt lake) and cut off from downstream routing. Every nonterminal edge strictly descends one <code>drainage_rank</code>.</p>
+
+    <details class="receipt">
+      <summary>Code Receipt · Boundary classification, Newton sea-level solver &amp; priority flood</summary>
+      <div class="receipt-body">
+        <p class="receipt-caption">crates/solvers/src/global.rs · boundary_kind, water.rs · fill, flood.rs · priority</p>
+<pre><code>fn boundary_kind(normal: f64, shear: f64, subducts: bool) -&gt; Option&lt;u8&gt; {
+    if normal == 0. &amp;&amp; shear == 0. { None }
+    else if normal.abs() &lt; shear * 0.4 { Some(3) } // transform: no new crust/trench
+    else if normal &lt; 0. { Some(0) }                // divergent spreading
+    else if subducts { Some(2) }                   // subduction trench + arc
+    else { Some(1) }                               // continental collision
+}
+
+// Newton step on convex hypsometric curve: dV/dh = wetted_area
+fn fill(z: &amp;[f32], area: &amp;[f32], target: f64, guess: f64) -&gt; (f64, f64) {
+    let mut level = guess;
+    for _ in 0..64 {
+        let (actual, wet) = basin(z, area, level);
+        if (actual - target).abs() &lt;= 1e-10 * target.max(1.) { return (level, wet); }
+        level = if wet == 0. { max_z + target } else { level + (target - actual) / wet };
+    }
+    (level, basin(z, area, level).1)
+}</code></pre>
+      </div>
+    </details>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Full Stage 0 Equations, Tectonic Hypsometry, Lithology &amp; Climate Kernels</p>
+      <h4>1. Stage 0 Bulk Planet &amp; Star Equations (<code>Physics::new</code>)</h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Quantity</th><th>Exact Formula in <code>crates/core/src/lib.rs</code></th><th>Notes / Bounds</th></tr></thead>
+          <tbody>
+            <tr><td>Radius (km)</td><td><code>6371 · (1.07 − 0.21·c) · M^0.27</code></td><td><code>c</code> = core iron fraction (0.3 default)</td></tr>
+            <tr><td>Outer / Inner Core</td><td><code>(c·5514·M / (r³·11500))^(1/3)</code> (≤ 0.94); inner ∝ <code>√(age/4.54)·M^-0.1</code></td><td>Clamped <code>≤ outer_core</code></td></tr>
+            <tr><td>Luminosity (L☉)</td><td><code>0.43^1.2 · s^2.3</code> (if <code>s &lt; 0.43</code>) else <code>s^3.5</code></td><td>Broken main-sequence mass-luminosity</td></tr>
+            <tr><td>Main Sequence (Gyr)</td><td><code>10 · s / L</code></td><td>Used by Origins age warning</td></tr>
+            <tr><td>Mantle Activity</td><td><code>heat_mult · clamp(√(5.54 / (1 + age_gyr)), 0.45, 2.0)</code></td><td>Normalized to 1.0 at 4.54 Gyr</td></tr>
+            <tr><td>Wind Cells &amp; Air Density</td><td><code>max(1, round(3·√(r·24 / rot_hr)))</code>; <code>1e5·P / (287.05·T_K)</code></td><td>Ideal gas dry-air constant 287.05</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>2. Tectonic Uplift, Hypsometry &amp; 6-Byte Keyframe Packing</h4>
+      <p>Notice the subtle asymmetry inside <code>tectonics()</code>: before computing uplift, a domain-warped initial field <code>warped[i] = unit(p + warp(p))</code> is sampled for continental/oceanic plates, smoothed <code>12</code> passes for drift, and superposed with Gaussian mantle plumes (<code>exp(-d·5200)</code> for <code>1 - center·p &lt; 0.003</code>). Each 5 Myr step solves a damped diffusion-advection equation on uplift (<code>k = dt·0.0024</code>), computes Airy crustal roots <code>root = clamp(crust + 7·uplift + 6·base, 4, 85)</code>, subtracts <code>-32√age</code> oceanic thermal subsidence and <code>2.5·slab</code> trench pull, finds the initial sea-level datum via O(N) <code>select_nth_unstable_by</code>, and shapes relief asymmetrically: <code>z·(0.32 + 0.000055·z)</code> above sea level (taming extreme Airy peaks while preserving high plateaus) vs <code>1.28·z</code> below sea level (deepening ocean basins).</p>
+      <p>Every recorded keyframe packs <strong>6 bytes/cell</strong>: <code>[i16 elevation_m, u8 thickness_km, u8 plate_id, u8 stress_or_slab, u8 age_div_5]</code>. When a cell has an active subducting slab, the <code>stress</code> byte stores <code>128 + clamp(slab/transition_km * 63, 1, 63)</code>; otherwise it stores <code>(kind &lt;&lt; 6) | intensity</code>—packing both boundary type (2 bits) and intensity (6 bits) into one byte.</p>
+
+      <h4>3. The 6 Rock Types &amp; 5 Folded Provinces (<code>STACKS</code>)</h4>
+      <p>Stage 1b (<code>geology()</code>) assigns one of 5 stratigraphic provinces from elevation, slab depth, and accumulated stress: <code>0</code> Craton Shield (≥ 600 m), <code>1</code> Orogenic Fold Belt (stress <code>f &gt; 0.15</code>), <code>2</code> Sedimentary Basin (&lt; 600 m), <code>3</code> Volcanic Arc (<code>slab &gt; 0</code>), and <code>4</code> Abyssal Seafloor (&lt; −1,500 m). Each province cycles through 8 × 32 m rock beds indexed by <code>floor((bedrock_z + fold_at()) / 32) mod 8</code>:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Rock ID</th><th>Name (Role)</th><th class="num">Erodibility k</th><th class="num">Permeability</th><th class="num">Repose Angle</th><th class="num">Fertility</th></tr></thead>
+          <tbody>
+            <tr><td class="num">0</td><td>Crystalline Basement / Granite</td><td class="num">0.24</td><td class="num">0.12</td><td class="num">38°</td><td class="num">0.30</td></tr>
+            <tr><td class="num">1</td><td>Basalt / Mafic Volcanic</td><td class="num">0.38</td><td class="num">0.45</td><td class="num">39°</td><td class="num">0.88</td></tr>
+            <tr><td class="num">2</td><td>Sandstone / Coarse Clastic</td><td class="num">0.80</td><td class="num">0.90</td><td class="num">34°</td><td class="num">0.69</td></tr>
+            <tr><td class="num">3</td><td>Limestone / Carbonate</td><td class="num">0.68</td><td class="num">0.72</td><td class="num">33°</td><td class="num">0.40</td></tr>
+            <tr><td class="num">4</td><td>Shale / Weak Mudstone</td><td class="num">1.30</td><td class="num">0.05</td><td class="num">30°</td><td class="num">0.82</td></tr>
+            <tr><td class="num">5</td><td>Metamorphic / Quartzite</td><td class="num">0.26</td><td class="num">0.18</td><td class="num">41°</td><td class="num">0.55</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>4. Three-Layer Atmosphere, Glen Ice Creep &amp; IEEE-754 Priority Flood</h4>
+      <p>In <code>climate()</code>, surface winds start as zonal cells (<code>-sin(band) east + 0.32·cos(band)·sign(lat) north</code>) and are blocked by mountains whenever the local Froude number <code>wind.len() / (0.05 + 4·slope) &lt; 1</code>. Saturation capacity scales via Clausius-Clapeyron proxy <code>exp(0.045·T)</code>, lifting moisture over terrain (`conv`) and drying downwind (`descent`). After solving LGM (`-6·glacial °C`), ice accumulates on cold land (`-75·T + 1.4·rain`, capped at `3,600 m`) and creeps 10 passes under nonlinear Glen-law flow <code>0.018·(ice/1500)^5</code>. Finally, <code>flood::priority()</code> encodes <code>f32</code> heights into order-preserving <code>u32</code> bits (<code>!b</code> if negative, <code>b ^ 0x80000000</code> otherwise) so Rust's integer <code>BinaryHeap</code> never trips on <code>NaN</code> or total ordering.</p>
+
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Sphere Voronoi jump-ahead &amp; 26-pass parallel Jacobi climate</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">crates/solvers/src/global.rs · tectonics() Voronoi jump &amp; climate() Jacobi chunk</p>
+<pre><code>// Skip bisector checks until nearest neighbor can geometrically switch:
+let mut wait = 500;
+for k in g.near(j) {
+    let delta = g.p[k] - g.p[j];
+    let speed = drift[i].dot(delta);
+    if speed &gt; 0. { wait = wait.min((-target.dot(delta) / speed) as usize); }
+}
+changed[i] = tick + wait.max(1);
+
+// Jacobi update: disjoint 2048-cell chunks keep neighbor summation order invariant:
+rows(&amp;mut future, 2048, |chunk, out| {
+    for (offset, cell) in out.iter_mut().enumerate() {
+        let i = chunk * 2048 + offset;
+        let mut vapor = 0.;
+        for (k, j) in g.near(i).enumerate() { vapor += up[i][k] * air[j].vapor; }
+        cell.thermal = 0.82 * air[jet[i]].thermal + 0.18 * t.temp[i];
+        let condensed = (vapor - cap[i] / lift[i]).max(vapor * conv[i] * 0.91);
+        let total = air[mid[i]].cloud / descent[i] + condensed;
+        let rain = (total - 0.002).max(0.) * 0.72;
+        cell.cloud = (total - rain).min(1.);
+        /* ... */
+    }
+});</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Static Euler Drift &amp; Uncoupled Greenhouse</p>
+      <p>Because <code>drift</code> is precomputed at <code>tick=0</code>, plates slide along fixed velocity streamlines—they cannot split, suture, or jam upon continental collision even over a 10 Gyr run. Meanwhile, <code>Physics::epoch()</code> freezes greenhouse warming across billions of years (no carbonate-silicate thermostat buffering a 70% Sun), and <code>k=7 → k=8</code> midpoint interpolation doubles vertex count without adding sub-56 km ridge structure until Stage 2.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 4 · Key Takeaways</p>
+      <ul>
+        <li><code>total_m3 = ocean_m3 + land_ice_m3 + snow_m3</code> is conserved to <code>&lt; 10⁻⁹</code> across 10 Gyr and glacial cycles.</li>
+        <li>Bit-flipped <code>f32 → u32</code> keys and Jacobi chunking guarantee identical drainage and climate graphs across CPUs.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch4">
+      <summary>My study notes for Chapter 4</summary>
+      <textarea placeholder="Notes on orbital math, Voronoi plates, or priority flood..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch3">← 3. Geometry Across Scales</a><a href="#ch5">Next: 5. From Watersheds to Dirt →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 5 ==================== -->
+  <section class="chapter" id="ch5" data-title="5. From Watersheds to Dirt (Tiled Solvers)" data-time-concise="6 min" data-time-deep="12 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 5 · ~12 min</span>
+        <h2>From Watersheds to Dirt (Tiled Terrain, Water &amp; Ecology)</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch5">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>Stages 2–5 materialize cubed-sphere tiles recursively in <strong>upstream-first topological order</strong>, passing 30-byte/cell packed buffers down the quadtree. Revision 5.1/5.2 solved the hardest multi-scale artifact: instead of blurring broad parent rivers into mushy plains, V5 <strong>skeletonizes parent channels to 1-pixel centerlines</strong>, warps distance queries, skips false diagonal shortcuts at bends, and re-carves parabolic river profiles in physical metres.</p>
+    </div>
+
+    <h3>How Tiles Inherit Without Ringing or Broken Rivers</h3>
+    <p>When Stage 5 needs a tile, <code>Cache::solve()</code> gathers the parent tiles covering its footprint plus cubic support and sorts them via <code>upstream_order()</code>. Notice a clever graph-theory guard in <code>tile.rs</code>: a coarse parent tile might hold both banks of a meandering river, so contracting edges blindly could create a cycle; therefore <code>upstream_order()</code> only adds dependency edges that <strong>strictly decrease <code>drainage_rank</code></strong>. Deep ocean tiles (all parent samples below <code>lowstand − 80 m</code>) take a separable cubic height fast-path (~1.21 ms) and skip erosion and ecology completely.</p>
+    <p>For land tiles, V5 uses four mechanisms to keep borders and river networks clean:</p>
+    <ul>
+      <li><strong>Monotonicity-clamped Catmull-Rom <code>cubic()</code>:</strong> Each 1D pass clamps the interpolated value to <code>[min(b, c), max(b, c)]</code>, killing Gibbs overshoot beside cliffs and narrow channels.</li>
+      <li><strong>Global phase-invariant noise:</strong> Relief frequency uses <code>r / wavelength</code> rather than a tile-center metric, preventing subtle phase seams between neighboring tiles.</li>
+      <li><strong>Zhang-Suen centerline thinning + warp projection:</strong> Before a child tile reads parent rivers, <code>centerlines()</code> runs 4 thinning half-passes on a private parent window, reducing multi-cell wide rivers to a single 8-connected skeleton. <code>channel_at()</code> then projects domain-warped child queries onto segment links while explicitly blocking diagonal shortcuts at right-angle bends (which previously spawned artificial triangular river islands).</li>
+      <li><strong>Physical-unit parabolic incision (<code>channels()</code>):</strong> Downstream of each stage, channels above a discharge threshold (<code>55, 5, 0.45, 0.05 m³/s</code>) carve a parabolic cross-section of width <code>3.7√q</code> and depth <code>min(16, 0.32 · q^0.4 · g^-0.2)</code>, filling pre-existing troughs to the channel water surface without excavating deeper than needed.</li>
+    </ul>
+
+    <figure class="diagram">
+      <svg class="fig" viewBox="0 0 700 180" role="img" aria-label="Zhang-Suen centerline thinning and diagonal bend guard">
+        <rect x="6" y="8" width="688" height="164" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(22,24)">
+          <text x="0" y="12" font-size="11.5" font-weight="700" fill="var(--ink)">1. Broad parent wet band</text>
+          <g transform="translate(0,22)">
+            <rect width="128" height="96" fill="var(--surface)" stroke="var(--border)" rx="6"/>
+            <rect x="16" y="16" width="48" height="16" fill="var(--accent)" opacity="0.55"/>
+            <rect x="16" y="32" width="48" height="16" fill="var(--accent)" opacity="0.55"/>
+            <rect x="32" y="48" width="64" height="16" fill="var(--accent)" opacity="0.55"/>
+            <rect x="48" y="64" width="64" height="16" fill="var(--accent)" opacity="0.55"/>
+          </g>
+          <text x="0" y="134" font-size="10.5" fill="var(--muted)">Interpolating mask widens mush</text>
+        </g>
+        <g transform="translate(192,24)">
+          <text x="0" y="12" font-size="11.5" font-weight="700" fill="var(--accent)">2. Zhang-Suen skeleton</text>
+          <g transform="translate(0,22)">
+            <rect width="128" height="96" fill="var(--surface)" stroke="var(--border)" rx="6"/>
+            <path d="M 32 24 L 32 56 L 88 56 L 104 72" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="24" r="3" fill="var(--ink)"/><circle cx="32" cy="56" r="3" fill="var(--ink)"/><circle cx="88" cy="56" r="3" fill="var(--ink)"/>
+          </g>
+          <text x="0" y="134" font-size="10.5" fill="var(--muted)">4 half-passes → 1 px polyline</text>
+        </g>
+        <g transform="translate(362,24)">
+          <text x="0" y="12" font-size="11.5" font-weight="700" fill="var(--amber)">3. Bend diagonal guard</text>
+          <g transform="translate(0,22)">
+            <rect width="128" height="96" fill="var(--surface)" stroke="var(--border)" rx="6"/>
+            <line x1="28" y1="24" x2="88" y2="24" stroke="var(--accent)" stroke-width="5"/>
+            <line x1="88" y1="24" x2="88" y2="76" stroke="var(--accent)" stroke-width="5"/>
+            <line x1="28" y1="24" x2="88" y2="76" stroke="var(--amber)" stroke-width="2.5" stroke-dasharray="4 4"/>
+            <text x="36" y="64" font-size="10" fill="var(--amber)" font-weight="700">skip diag!</text>
+          </g>
+          <text x="0" y="134" font-size="10.5" fill="var(--muted)">Prevents triangular islands</text>
+        </g>
+        <g transform="translate(532,24)">
+          <text x="0" y="12" font-size="11.5" font-weight="700" fill="var(--green)">4. Warped + carved (m)</text>
+          <g transform="translate(0,22)">
+            <rect width="144" height="96" fill="var(--surface)" stroke="var(--border)" rx="6"/>
+            <path d="M 18 18 Q 52 38, 42 54 T 118 76" fill="none" stroke="var(--green)" stroke-width="11" opacity="0.28" stroke-linecap="round"/>
+            <path d="M 18 18 Q 52 38, 42 54 T 118 76" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>
+          </g>
+          <text x="0" y="134" font-size="10.5" fill="var(--muted)">w = 3.7√q · Roughness ÷16</text>
+        </g>
+      </svg>
+      <figcaption><strong>Figure 5.1:</strong> How Revision 5.1/5.2 fixed multi-scale rivers: median cell-scale roughness at the atlas test site dropped from <code>0.00725</code> to <code>0.00044</code> at the Local tier while preserving continuous channels across tile borders (<code>border_is_independent_of_materialization_order</code> agrees within <code>10⁻⁵</code>).</figcaption>
+    </figure>
+
+    <h3>The Four Local Stages (<code>crates/solvers/src/terrain.rs</code>)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Stage</th><th>Spacing (Earth)</th><th>Primary Physics &amp; Guards</th><th>Key Outputs</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>2 · Watershed</strong></td><td>~1.22 km</td><td>Windward orographic rain boost (<code>0.35–2×</code>), MFD or optional D8 routing, shallow depression infill (<code>0.095·dx</code>), temperature-based lake evaporation.</td><td>Valley network, lakes, inflow <code>guide</code></td></tr>
+          <tr><td><strong>3 · Regional</strong></td><td>~153 m</td><td>4-pass <code>H⁵ S³</code> glacial creep (melt runs <em>after</em> full transport to avoid scan-order bias), 2-phase (lowstand + present) implicit Braun-Willett incision <code>diff·rate/(1+rate)</code>, 16-cell wind-fetch coastal waves &amp; beaches.</td><td>Glacial U-valleys, sea cliffs, coastal sediment</td></tr>
+          <tr><td><strong>4 · Mesoscale</strong></td><td>~19.1 m</td><td>Seeded catastrophic flood/quake, 12-pass virtual-pipe hydraulics (<code>exp(-3·bio)</code> root armor; zero artificial dry-planet baseflow!), repose talus slumping (flag <code>8</code>), arid wind dunes, <code>0.003</code> anchor pull.</td><td>Alluvial fans, scree slopes, dunes, braided channels</td></tr>
+          <tr><td><strong>5 · Detail / Ecology</strong></td><td>~1.19 m</td><td>25 epochs (<code>4 kyr/epoch</code> default), 5-epoch horizon shade, 3-declination aspect light, diffusive groundwater + springs (flag <code>2</code>), 4-sample <code>growing_season()</code>, flood-tolerance aeration cutoff, step-invariant wildfire, exact exponential humus decay, bounded creep.</td><td><code>B, S, H</code> strata, water table, moisture, fertility, biomass, 4 biomes, hazards</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <details class="receipt">
+      <summary>Code Receipt · Step-invariant wildfire, humus ODE &amp; mass-conserving creep</summary>
+      <div class="receipt-body">
+        <p class="receipt-caption">crates/solvers/src/terrain.rs · fire_risk(), detail() humus &amp; column_budget()</p>
+<pre><code>// Subdividing epochs (detail.epoch_count) keeps total burn probability constant:
+fn fire_risk(reference: f64, years: f32) -&gt; f64 {
+    if years == 0. { 0. } else { 1. - libm::pow(1. - reference, years as f64 / 4000.) }
+}
+
+// Analytical first-order humus decay with continuous litter input (humus &lt;= 3 m):
+let loss = LN_2 * dt / decay * clamp((c.temp + 19.) / 35.) * (1.1 - moist * 0.83);
+let kept = expf(-loss);
+let litter = if loss &lt; 1e-4 { 1. - loss * 0.5 } else { (1. - kept) / loss };
+let humus = (h * kept + 0.000038 * growth * dt * litter).min(3.);
+
+// Verified in tests: column_budget() enforces mineral+organic conservation within 2e-7!</code></pre>
+      </div>
+    </details>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · The 9-Step Tile Materialization Pipeline &amp; Stage 2–5 Solver Equations</p>
+      <h4>1. Inside <code>Cache::solve()</code> (<code>crates/solvers/src/tile.rs</code>)</h4>
+      <ol>
+        <li><strong>Parent Window &amp; Padding:</strong> For <code>stage &gt; 2</code>, computes scale ratio <code>2^(id.level - parent_level) * n / parent_n</code> (`8×` between stages), pads by <code>a/scale + (8 if stage &gt;= 4 else 4)</code> cells for cubic support + Zhang-Suen margins, and collects touching parent tiles.</li>
+        <li><strong>Rank-Contracted Dependency Sort:</strong> <code>upstream_order()</code> runs Kahn's topological sort over touched parent tiles, keeping only receiver edges where <code>rank_dest &lt; rank_src</code> (preventing cycles if two meanders touch opposite borders of the same pair of tiles).</li>
+        <li><strong>Ocean Fast-Path:</strong> If <code>stage &gt;= 4</code> and every parent sample is below <code>lowstand − 80 m</code>, runs separable 2-pass cubic filtering on elevation alone, fills <code>2 m</code> seafloor sediment, and returns in ~1.2 ms.</li>
+        <li><strong>Centerlines &amp; Warped Network:</strong> Runs 4 half-passes of <code>centerlines()</code> (8-neighbor count <code>2..=6</code>, transition count <code>== 1</code>), then queries <code>channel_at()</code> with domain warp <code>noise(..., freq / (scale * 2.7)) * 0.63</code> and diagonal bend suppression.</li>
+        <li><strong>Nyquist-Safe Relief &amp; Lapse Correction:</strong> Adds <code>wavelength * (amp * (rough + ridge*(1.3 - k)) * mask_damping - burn)</code>, then adjusts temperature <em>only</em> for elevation gained or lost relative to the Stage 1 globe (`-(z - globe_z) * 0.0065 * g`) so lapse rate isn't double-counted.</li>
+        <li><strong>Corner Fill &amp; Solve:</strong> Runs <code>id.missing_corners()</code>, executes <code>LOCAL[stage - 2]</code>, invokes <code>channels()</code>, zeroes wet/organic fields if <code>water.total_m3 == 0</code>, and packs <code>n × n × 30</code> bytes (stripping aprons).</li>
+      </ol>
+
+      <h4>2. Exact Stage 2–5 Numerical Mechanics (<code>terrain.rs</code>)</h4>
+      <ul>
+        <li><strong>Stage 2 (<code>watershed</code>):</strong> Uses Multiple Flow Direction (MFD) weighted by <code>(line[i] - line[l]) / dist</code> for runoff below <code>4 m³/s</code>, switching to the single priority receiver above <code>4 m³/s</code> so major rivers stay concentrated. Edge inflow uses <code>max(q, guide * 0.22)</code> to inject parent boundary discharge without inventing extra rainfall.</li>
+        <li><strong>Stage 3 (<code>regional</code>):</strong> Glacial abrasion cuts bedrock by <code>strength · min(dx·0.5, 0.15·slide + 0.0625·velocity)</code> across 4 passes. Fluvial incision runs twice—<code>lowstand</code> duration then <code>1 - lowstand</code> rise to sea level <code>0</code>—with implicit Braun-Willett damping <code>diff·rate / (1 + rate)</code> where <code>rate = k · rock.k · Q^m · 0.0325 · duration · S^(p-1)</code>. Coastal cells within <code>1.4·dx</code> of sea level trace 16 upwind steps to measure wave <code>fetch</code>, eroding headlands (`-waves·fetch·beach·rock.k·0.24·dx`) and depositing sheltered beaches (`(1 - fetch)·0.06·dx`).</li>
+        <li><strong>Stage 4 (<code>meso</code>):</strong> Virtual pipes update 4-neighbor flux via <code>pipes[k] = max(0, 0.7·pipes[k] + 0.18·g·dh)</code>, normalized by <code>scale = min(1, h / sum)</code> so columns never go negative. Erosion capacity is <code>hydraulics · g · (S/√(1+S²)) · speed · h · 0.48</code>; bedrock detachment is damped by roots (<code>exp(-3·bio)</code>). Dry cells (<code>bio &lt; 0.15 &amp;&amp; rain &lt; 500</code>) also transport sand downwind (`dune · density · 0.04`), while a gentle <code>0.003</code> anchor force prevents runaway tile drift away from Stage 3 macro-relief.</li>
+        <li><strong>Stage 5 (<code>detail</code>):</strong> Every 5 epochs, 8-ray horizon angles at radii <code>[1, 2, 4]</code> cells compute topographic <code>shade</code>. Groundwater table updates toward the 4-neighbor mean plus <code>0.08·recharge - 0.032</code> (clamped to permeability floor), exfiltrating <code>spring</code> water (`flags |= 2`) wherever the table surfaces. Moisture balances rain, water-table capillary rise (`0.58·exp(-(z - wt)/1.6)`), humus retention (`+0.22·h`), and evaporative sunlight loss. Finally, soil + humus creep is capped at <code>drop * 0.16</code> so even 4 donors converging into 1 pit cannot invert slopes.</li>
+      </ul>
+
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Topological parent sort &amp; virtual-pipe hydraulics</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">crates/solvers/src/tile.rs · upstream_order() &amp; crates/solvers/src/terrain.rs · meso()</p>
+<pre><code>// Only contract strictly rank-descending parent edges so meanders cannot cycle:
+for (&amp;id, &amp;(rank, to)) in deps {
+    if deps.get(&amp;to).is_some_and(|&amp;(other, _)| other &lt; rank) {
+        receiver.insert(id, to);
+        *donors.get_mut(&amp;to).unwrap() += 1;
+    }
+}
+
+// Stage 4 shallow-water pipe update + root-armored bedrock detachment:
+let f = (pipes[i][k] * 0.7 + dh * t.gravity * 0.18).max(0.);
+let scale = (h / sum.max(1e-8)).min(1.);
+let cap = hydraulics * t.gravity * slope / sqrtf(1. + slope * slope) * (sum * scale / h.max(1e-8)) * h * 0.48;
+let change = (cap - load[i]) * 0.36;
+let loose = change.min(t.values[S][i]);
+let hard = (change - loose) * rock.k as f32 * expf(-3. * t.values[BIO][i]) * 0.32;</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Post-Ecology Channel Incision &amp; Shallow Groundwater</p>
+      <p>Two subtle ordering limitations live at Stage 5: first, <code>channels()</code> carves fine streams <em>after</em> <code>detail()</code> finishes its 25 ecological epochs, and only then zeroes <code>BIO</code> where water exceeds <code>flood_tolerance_m</code>—so riparian soil moisture and root armoring never co-evolve with the freshly carved Stage 5 channel. Second, the water table updates with one local 4-neighbor average per epoch (25 iterations total), meaning groundwater awareness cannot propagate further than ~25 cells (~30 m) from a river.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 5 · Key Takeaways</p>
+      <ul>
+        <li>Monotonicity-clamped cubic + Zhang-Suen centerlines prevent both cliff ringing and river widening across tiers.</li>
+        <li><code>detail()</code> conserves bedrock + sediment + humus across the active tile core to <code>2×10⁻⁷</code> relative error.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch5">
+      <summary>My study notes for Chapter 5</summary>
+      <textarea placeholder="Notes on river continuity, erosion, or humus math..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch4">← 4. Planetary Physics</a><a href="#ch6">Next: 6. Determinism &amp; 1 GB Exports →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 6 ==================== -->
+  <section class="chapter" id="ch6" data-title="6. Determinism, WASM &amp; The 1 GB Export" data-time-concise="5 min" data-time-deep="10 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 6 · ~10 min</span>
+        <h2>Determinism, Parallel WASM &amp; The 1 GB Export Pipeline</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch6">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>WorldBuilder V5 achieves <strong>bit-exact parity</strong> across native ARM64, Rosetta x86-64, Chromium, WebKit, and Firefox (1-thread and 6-thread WASM) by forbidding platform math libraries, pinning reduction order in Jacobi chunks, and streaming exports row-striped into 15 separate plane buffers—fitting a 30-million-pixel, 1.05 GB ZIP inside a ~1.025 GB WASM heap.</p>
+    </div>
+
+    <h3>The Five Pillars of Bit-Parity</h3>
+    <ol>
+      <li><strong><code>libm</code> everywhere:</strong> Every transcendental (<code>sin</code>, <code>cos</code>, <code>tan</code>, <code>atan2</code>, <code>exp</code>, <code>pow</code>) calls pure-Rust <code>libm</code> rather than OS <code>libm</code> or browser JS <code>Math</code>, preventing ULP drift across macOS, Linux, and browsers.</li>
+      <li><strong>BLAKE3 + SplitMix64 RNG:</strong> <code>seed(master, stage, key)</code> hashes inputs with pure-Rust <code>blake3</code> and feeds a deterministic SplitMix64 <code>mix()</code>.</li>
+      <li><strong>Roundtrip JSON parsing:</strong> <code>serde_json</code> uses <code>float_roundtrip</code> so saved descriptors reload the exact IEEE-754 bits.</li>
+      <li><strong>Order-invariant parallelism:</strong> <code>planet_core::rows()</code> splits arrays into fixed chunks under <code>rayon::par_chunks_mut</code> for Jacobi updates (climate, shading, ecology step evaluation), never across order-dependent flood queues.</li>
+      <li><strong>Two WASM artifacts with automatic fallback:</strong> <code>build-wasm.sh</code> compiles <code>public/single</code> and (using <code>RUSTC_BOOTSTRAP=1</code> + <code>+atomics,+bulk-memory,+mutable-globals</code> + <code>--max-memory=1932525568</code>) <code>public/threaded</code> via <code>wasm-bindgen-rayon</code>. Under Vite's <code>COOP: same-origin</code> and <code>COEP: require-corp</code> headers, <code>worker.ts</code> boots up to 6 worker threads; without isolation (or with <code>?single</code>), it falls back cleanly to <code>single</code>.</li>
+    </ol>
+
+    <h3>Export Binary Layout &amp; Heap Budget Calculator</h3>
+    <p>Internally, the tile cache stores <strong>30 bytes per cell</strong> (<code>Sample</code>). On export, <code>Engine::export()</code> resamples rotated pixel centers and writes <strong>15 planar channels</strong> across three little-endian binary files (<strong>35 bytes per pixel</strong>), streaming rows in stripes of <code>step = clamp(1, 128, floor(500,000 / width))</code> so WASM memory never holds the full output raster at once.</p>
+
+    <div class="widget" id="w-export">
+      <div class="widget-head">
+        <div>
+          <div class="widget-title">Interactive 4 · Export Byte-Layout &amp; Memory Calculator</div>
+          <div class="widget-sub">Tap any of the 15 planes (35 bytes/pixel total) or adjust strip dimensions to inspect memory &amp; ZIP sizing.</div>
+        </div>
+      </div>
+      <div class="byte-bar" id="byte-bar" role="listbox" aria-label="35-byte per pixel export planes"></div>
+      <div class="detail-panel" id="plane-detail"></div>
+      <div class="tab-row" style="margin-top:0.75rem;" id="export-presets">
+        <button type="button" class="pill-btn active" data-exp="river">River Example (1×1 km @ 4 m)</button>
+        <button type="button" class="pill-btn" data-exp="check">CI Fixture (64×64 @ 1 m)</button>
+        <button type="button" class="pill-btn" data-exp="stress">Stress Test (3×10 km @ 1 m)</button>
+      </div>
+      <div class="slider-grid">
+        <div class="slider-item">
+          <label><span>Width (m)</span><span id="lbl-ew">1,000 m</span></label>
+          <input type="range" id="sl-ew" min="64" max="20000" step="64" value="1000">
+        </div>
+        <div class="slider-item">
+          <label><span>Height (m)</span><span id="lbl-eh">1,000 m</span></label>
+          <input type="range" id="sl-eh" min="64" max="20000" step="64" value="1000">
+        </div>
+        <div class="slider-item">
+          <label><span>Output spacing (m)</span><span id="lbl-eres">4.0 m</span></label>
+          <input type="range" id="sl-eres" min="0.25" max="16" step="0.25" value="4">
+        </div>
+      </div>
+      <div class="readout-grid" id="export-readouts"></div>
+    </div>
+
+    <p>Alongside the three rasters and <code>manifest.json</code> (which records corner <code>north_vecs</code>, <code>uv_to_latlon</code> tangent vectors, and BLAKE3 digests), <code>vectors.rs</code> captures wet cells (<code>water &gt;= 0.08 m</code>) and springs (<code>flags &amp; 2</code>) <strong>directly from the immutable Stage 5 tiles</strong> as sparse row spans—proven by unit test to yield identical <code>hydrology_vectors.geojson</code> whether exported at 1 m or 4 m raster spacing.</p>
+
+    <details class="receipt">
+      <summary>Code Receipt · Striped export &amp; streaming BLAKE3 ZIP assembly</summary>
+      <div class="receipt-body">
+        <p class="receipt-caption">src/worker.ts · bundle() &amp; crates/export/src/lib.rs · PLANES</p>
+<pre><code>// worker.ts streams stripes, moves plane blobs out of WASM, then hashes &amp; zips:
+const step = Math.max(1, Math.min(128, Math.floor(500000 / width)));
+for (let y = 0; y &lt; height; y += step) {
+  await restore(5, width, height, Math.max(0, y - 1), Math.min(height, y + step + 1) - first);
+  studio.export_rows(y, Math.min(step, height - y));
+  for (let i = 0; i &lt; 15; i++) chunks[i].push(new Blob([studio.plane(i).slice().buffer]));
+  await persist(); // flush evicted tiles to OPFS
+}
+// ZipPassThrough avoids zlib RAM overhead and matches Rust's streaming BLAKE3 digest.</code></pre>
+      </div>
+    </details>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Threaded WASM Atomics, 30 B vs 35 B Formats &amp; Sparse Vector Extraction</p>
+      <h4>1. Shared-Memory WASM Build &amp; Thread Pool Fallback</h4>
+      <p>Browser WebAssembly threads require <code>SharedArrayBuffer</code> (only unlocked under <code>Cross-Origin-Opener-Policy: same-origin</code> and <code>Cross-Origin-Embedder-Policy: require-corp</code>) plus Rust's unstable <code>-Z build-std=std,panic_abort</code> so the standard library compiles with TLS and atomics. Notice the linker flags in <code>build-wasm.sh</code>: <code>--max-memory=1932525568</code> (~1.80 GiB) pre-declares the shared <code>WebAssembly.Memory</code> ceiling because shared WASM memory cannot grow past its declared max across worker threads. <code>build-wasm.sh</code> also runs a one-line Node patch on <code>wasm-bindgen-rayon</code>'s generated <code>workerHelpers.js</code> replacing <code>import('../../..')</code> with <code>import('../../../planet_wasm.js')</code> so Vite resolves worker sub-imports cleanly in production builds. At runtime, <code>worker.ts</code> computes <code>clamp(2, 6, (hardwareConcurrency || 4) - 1)</code> and races <code>initThreadPool(size)</code> against a 5 s timeout, falling back transparently to <code>/single/planet_wasm.js</code>.</p>
+
+      <h4>2. Internal 30 B/cell Cache vs. 35 B/px Export</h4>
+      <p>Why are cached tiles 30 bytes/cell while exported pixels are 35 bytes/pixel? Because two export channels are cheap derivatives: <code>total_height_m</code> (4 B <code>f32</code>) is simply <code>bedrock + sediment + humus</code>, and <code>slope_deg</code> (1 B <code>u8</code>) is computed on export by central finite differences across the 1-row stripe overlap (<code>first = start.saturating_sub(1)</code>, <code>last = min(h, start + count + 1)</code>). That keeps the 512 MiB in-memory <code>Cache</code> ~16% denser (~65 full 512×512 tiles in RAM before evicting to OPFS).</p>
+
+      <h4>3. How <code>vectors.rs</code> Extracts Spacing-Independent GeoJSON</h4>
+      <p>Before resampling a pixel to output spacing, <code>window()</code> hands each newly touched Stage 5 tile buffer (`512 × 512`, `30 B/cell`) to <code>Vectors::capture()</code> once per <code>TileId</code>. For every row, it tracks horizontal runs (<code>Span { start, end, depth, discharge }</code>) where <code>water_depth_m &gt;= 0.08</code> and bins spring heads (`flags &amp; 2`) into <code>16 × 16</code> tile sub-blocks (keeping the peak discharge spring per bin). In <code>geojson()</code>, spans are merged across touching Y rows into <code>Reach</code> objects: if <code>depth &gt; 3 m</code> and mean width <code>&gt; 25 m</code>, left/right banks close into a Polygon <code>lake</code> (checking <code>planet.salt</code> for <code>endorheic_saline</code> vs <code>freshwater</code>); otherwise center points emit a <code>river</code> <code>LineString</code>.</p>
+
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Threaded linker flags &amp; cross-engine parity test</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">build-wasm.sh &amp; tests/engines.mjs</p>
+<pre><code>export RUSTC_BOOTSTRAP=1
+export RUSTFLAGS='-C target-feature=+atomics,+bulk-memory,+mutable-globals \
+  -C link-arg=--max-memory=1932525568 -C link-arg=--shared-memory \
+  -C link-arg=--import-memory -C link-arg=--export=__wasm_init_tls \
+  -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align \
+  -C link-arg=--export=__tls_base -C link-arg=--export=__heap_base'
+build threaded -Z build-std=std,panic_abort --features parallel
+
+// tests/engines.mjs verifies Chromium, WebKit &amp; Firefox (single + 6-thread) against native CLI:
+assert.deepEqual(manifest.blake3, native.blake3);
+for (const name of Object.keys(native.blake3))
+  assert.ok(readFileSync(dir + "/native/" + name).equals(files[name]));</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Abrupt Window Clears, Scanline Vectors &amp; 1.05 GB Uncompressed ZIPs</p>
+      <p>In <code>Engine::window()</code>, the local tile map calls <code>tiles.clear()</code> abruptly once <code>tiles.len() &gt; 40</code>; on wide or rotated strips touching more than 40 Stage 5 tiles per stripe, boundary pixels immediately trigger <code>Cache::tile()</code> re-unpacking. Second, <code>ZipPassThrough</code> stores raw uncompressed bytes (making the 30M-pixel export a 1.05 GB download). Third, <code>vectors.rs</code> merges row spans strictly by Y-adjacency, which can split a meandering river running nearly east-west into disconnected <code>LineString</code> fragments.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 6 · Key Takeaways</p>
+      <ul>
+        <li>35 B/px planar export + 15-blob stripe chunking keeps WASM linear memory around ~1.025 GB even on 30M-pixel jobs.</li>
+        <li><code>hydrology_vectors.geojson</code> depends only on Stage 5 canonical tiles, never on output pixel spacing.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch6">
+      <summary>My study notes for Chapter 6</summary>
+      <textarea placeholder="Notes on WASM atomics, BLAKE3 parity, or binary format..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch5">← 5. From Watersheds to Dirt</a><a href="#ch7">Next: 7. Interactive Workbook UX →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 7 ==================== -->
+  <section class="chapter" id="ch7" data-title="7. Workbook UX &amp; Controlled Experiments" data-time-concise="4 min" data-time-deep="9 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 7 · ~9 min</span>
+        <h2>The Interactive Workbook UX &amp; Controlled Experiments</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch7">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>The browser workbook stays responsive under heavy Rust solves by <strong>coalescing worker jobs</strong> (latest-wins), keeping <strong>preview vs. bake</strong> explicitly separated, holding <strong>two delta textures</strong> on the GPU so timeline scrubbing never re-uploads static meshes, storing 50 reversible JSON edits without camera pollution, and using OPFS to park the 98 MB tectonic timeline when exploring local terrain.</p>
+    </div>
+
+    <figure class="diagram">
+      <svg class="fig" viewBox="0 0 700 185" role="img" aria-label="Main thread, Worker, WASM, and OPFS lifecycle">
+        <rect x="6" y="8" width="688" height="169" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(20,24)">
+          <rect width="160" height="134" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="12" y="22" font-size="12" font-weight="700" fill="var(--accent)">main.ts + Three.js</text>
+          <text x="12" y="42" font-size="10.5" fill="var(--ink)">• 50-step JSON undo/redo</text>
+          <text x="12" y="58" font-size="10.5" fill="var(--ink)">• 128² drag vs 896² bake</text>
+          <text x="12" y="74" font-size="10.5" fill="var(--ink)">• 5 DataTextures (deltaA/B)</text>
+          <text x="12" y="90" font-size="10.5" fill="var(--ink)">• Inland riverSite() search</text>
+          <text x="12" y="106" font-size="10.5" fill="var(--ink)">• Park 98 MB timeline &gt; S3</text>
+        </g>
+        <path d="M 182 55 L 250 55" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <text x="187" y="47" font-size="10" font-family="var(--mono)" fill="var(--muted)">postMessage</text>
+        <path d="M 250 112 L 182 112" stroke="var(--green)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <text x="186" y="127" font-size="10" font-family="var(--mono)" fill="var(--green)">140ms frames</text>
+
+        <g transform="translate(254,24)">
+          <rect width="190" height="134" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="12" y="22" font-size="12" font-weight="700" fill="var(--accent)">worker.ts + Studio WASM</text>
+          <text x="12" y="42" font-size="10.5" fill="var(--ink)">• latest = data coalescing</text>
+          <text x="12" y="58" font-size="10.5" fill="var(--ink)">• tick() yield checks</text>
+          <text x="12" y="74" font-size="10.5" fill="var(--ink)">• preview_level() ≤ 2M cells</text>
+          <text x="12" y="90" font-size="10.5" fill="var(--ink)">• 512 MiB LRU tile cache</text>
+          <text x="12" y="106" font-size="10.5" fill="var(--ink)">• Rayon 6-thread pool</text>
+        </g>
+        <path d="M 446 88 L 504 88" stroke="var(--amber)" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <text x="453" y="80" font-size="10" font-family="var(--mono)" fill="var(--amber)">evict/read</text>
+
+        <g transform="translate(508,24)">
+          <rect width="172" height="134" rx="8" fill="var(--surface)" stroke="var(--amber)" stroke-width="1.5"/>
+          <text x="12" y="22" font-size="12" font-weight="700" fill="var(--amber)">OPFS (Origin Storage)</text>
+          <text x="12" y="42" font-size="10.5" fill="var(--ink)">Dir: worldbuilder-v5/</text>
+          <text x="12" y="60" font-size="10.5" fill="var(--ink)">• Evicted 30 B/cell tiles</text>
+          <text x="12" y="76" font-size="10.5" fill="var(--ink)">• &lt;key&gt;-history (98 MB)</text>
+          <text x="12" y="96" font-size="10.5" fill="var(--muted)">Graceful fallback if full</text>
+          <text x="12" y="112" font-size="10.5" fill="var(--muted)">or disabled in private mode</text>
+        </g>
+      </svg>
+      <figcaption><strong>Figure 7.1:</strong> Worker orchestration and memory shedding. When navigating into Stage 4+, <code>parkTimeline()</code> flushes the 100-frame tectonic byte arrays to OPFS and restores them lazily on return to Step 1.</figcaption>
+    </figure>
+
+    <h3>GPU Block Cutaway, Delta Textures &amp; Site Inspection</h3>
+    <p>In <code>src/terrain.ts</code>, local terrain uploads five <code>DataTexture</code> maps (<code>topo</code>, <code>soil</code>, <code>materialMap</code>, plus two timeline snapshots <code>deltaA</code> and <code>deltaB</code>). During epoch playback, the vertex shader blends <code>mix(deltaA, deltaB, timeMix)</code> relative to the final baked state—so full-resolution present detail stays intact while scrubbing back through erosion history. The four block sides (<code>edge &gt; 0</code>) render procedural 32 m rock strata using the exact <code>eras[40]</code> stack table from Rust, plus sediment/humus layers and dashed cyan water-table lines.</p>
+    <p>UX details built directly from V5's creation audit (<code>DECISIONS.md</code>) include: <code>preview_level()</code> stepping down large strip previews (e.g., 10 × 1 km) so interactive display stays under 2 million cells and 8 epochs until the user hits <strong>Bake</strong>; <strong>50-step Undo/Redo</strong> storing only <code>[world, view.focus]</code> so camera orbits never clobber an edit branch; and <code>riverSite()</code> penalizing low-elevation coastal cells (<code>&lt; 180 m</code> on globe, <code>&lt; 40 m</code> on tiles) so "Find river" lands on persistent inland channels rather than outlets that submerge at finer resolution.</p>
+
+    <h3>The Four Controlled Experiments (<code>examples/</code>)</h3>
+    <p>All four recipes share the <code>atlas</code> seed and exact 1 km square at <code>(21.990° N, −49.139° E)</code> exported at 4 m (<code>62,500 px</code>), isolating one variable at a time:</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Recipe</th><th>Isolated Variable</th><th class="num">Mean Biomass</th><th class="num">Mean Humus</th><th>What It Proves</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>river.json</code></td><td>Baseline defaults</td><td class="num">0.0696</td><td class="num">0.0242 m</td><td>Wet channel can hold less terrestrial biomass than banks (flood exclusion).</td></tr>
+          <tr><td><code>bare-river.json</code></td><td><code>colonization = 0</code></td><td class="num">0.0000</td><td class="num">0.0000 m</td><td>Sterile substrate stays visibly bare; sediment &amp; cutaway diverge without root armor.</td></tr>
+          <tr><td><code>tilted-river.json</code></td><td><code>axial_tilt_deg = 75°</code></td><td class="num">0.1983</td><td class="num">0.1108 m</td><td>High tilt flips annual thermal gradient &amp; alters upstream hydrology + local growth.</td></tr>
+          <tr><td><code>long-history.json</code></td><td><code>age_myr = 4540</code>, 70% sun</td><td class="num">— (ocean)</td><td class="num">—</td><td>4.54 Gyr plate motion submerges site; 70% vs 100% sun shifts early ocean (~807M vs ~843M km³).</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Inside the GPU Shaders, Delta Compression &amp; OPFS Parking</p>
+      <h4>1. The 5-Pass Globe Shader (<code>src/globe.ts</code>)</h4>
+      <p>The globe renders up to six layered spherical shells sharing one vertex geometry: <strong>pass 0</strong> (terrain surface with 3-octave procedural noise, screen-space <code>dFdx/dFdy</code> hillshading, optional ghost shoreline contour, and 6 diagnostic layers), <strong>pass 1</strong> (ocean + lake shell with bathymetric shelf color, Fresnel specular, and <code>ice</code>-blended sea frost), <strong>pass 2</strong> (inner mantle/crust cutaway shell offset inward by <code>rock.y * 0.00085</code> and clipped by a 3×3 <code>wedge</code> matrix), and <strong>passes 3–5</strong> (three layered animated cloud shells driven by surface vapor and LGM/Present humidity attributes). When scrubbing geological time (`geologic &gt; 0`), the globe fragment shader evaluates the exact same <code>meanTemp + (0.30 − n.y²)·thermalGradient − max(z, 0)·lapse</code> equation used by Rust's <code>equilibrate()</code> so shorelines and polar ice align dynamically.</p>
+
+      <h4>2. Exact Texture Channel Packing in <code>src/terrain.ts</code></h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>GPU <code>DataTexture</code></th><th>R Channel</th><th>G Channel</th><th>B Channel</th><th>A Channel</th></tr></thead>
+          <tbody>
+            <tr><td><code>topo</code></td><td>Total elevation <code>z</code> (m)</td><td>Water depth (m)</td><td>Humus depth (m)</td><td>Sediment depth (m)</td></tr>
+            <tr><td><code>soil</code></td><td>Moisture (<code>0..1</code>)</td><td>Fertility (<code>0..1</code>)</td><td>Insolation (<code>0..1</code>)</td><td>Biomass cover (<code>0..1</code>)</td></tr>
+            <tr><td><code>materialMap</code></td><td>Discharge <code>q</code> (m³/s)</td><td>Water table depth (m)</td><td>Fold depth offset (m)</td><td>Packed <code>province + 10·flags + 1000·erodibility</code></td></tr>
+            <tr><td><code>deltaA / deltaB</code></td><td><code>Δz</code> vs final baked</td><td><code>Δwater</code> vs final</td><td><code>Δhumus</code> vs final</td><td><code>Δbiomass</code> vs final</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Notice two clever GPU tricks in <code>terrain.ts</code>: (1) <code>packedCell</code> is sampled with nearest-pixel snapping <code>(floor(st/pixel) + 0.5)*pixel</code> so integer province/hazard flags never smear under <code>LinearFilter</code> while continuous fold depth interpolates smoothly; and (2) during progressive streaming (`progress.rs`), `observe()` subtracts the tile's final state from each intermediate epoch snapshot (`step == usize::MAX`) so `deltaA/B` can run at ≤ 128×128 resolution without washing out full-resolution 896×896 baked ridges!</p>
+
+      <h4>3. Job Coalescing &amp; OPFS Timeline Shedding</h4>
+      <p>In <code>worker.ts</code>, incoming messages overwrite <code>latest = data</code>; if the worker is busy, it yields via <code>await tick()</code> after each global pass (`Moving plates`, `Folding strata`, `Solving climate`, `Routing rivers`) and aborts immediately if a newer `latest` job arrived. Meanwhile, when the user steps into Stage 4+, <code>parkTimeline()</code> writes all 100 tectonic frames sequentially to OPFS file <code>&lt;orbitKey&gt;-history</code> and clears `frames.slice(1, -2)` in RAM (keeping only the first and last two endpoints cached for instant display), restoring them lazily via <code>file.arrayBuffer()</code> if the user returns to Step 1.</p>
+
+      <details class="receipt deep-receipt">
+        <summary>Deep Receipt · Progress delta subtraction &amp; OPFS timeline parking</summary>
+        <div class="receipt-body">
+          <p class="receipt-caption">crates/wasm/src/progress.rs · observe() &amp; src/main.ts · parkTimeline()</summary>
+<pre><code>// Subtract final baked state so 128x128 timeline deltas preserve 896x896 detail:
+if step == usize::MAX {
+    for data in &amp;mut s.history {
+        for &amp;(i, j) in &amp;s.indices {
+            data[i] -= t.z(j); data[i+1] -= t.values[3][j];
+            data[i+2] -= t.values[2][j]; data[i+3] -= t.values[9][j];
+        }
+    }
+}
+
+// main.ts parks 98 MB tectonic timeline to OPFS once the user enters Step 4+:
+const saved = await file.getFile();
+if (step &gt;= 4 &amp;&amp; frames === full.frames &amp;&amp; saved.size === frames.length * frames[0].data.length) {
+  parked = saved;
+  for (const f of frames.slice(1, -2)) f.data = new Uint8Array();
+}</code></pre>
+        </div>
+      </details>
+    </div>
+
+    <div class="critique">
+      <p class="callout-label">Critique · Duplicated Lithology Table &amp; Unverified 16 ms GPU Budgets</p>
+      <p>The 40-element lithology matrix <code>STACKS</code> in <code>global.rs</code> is hand-duplicated verbatim as <code>const int eras[40]</code> inside the GLSL fragment shader in <code>terrain.ts</code>—a silent drift trap if rock strata ever evolve. Also, <code>VERIFICATION.md</code> honestly flags that 60 Hz <code>requestAnimationFrame</code> callback counts do not prove actual GPU presentation latency, and the 16 ms water-toggle / 16–80 ms drag targets remain unmeasured at the compositor level.</p>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Chapter 7 · Key Takeaways</p>
+      <ul>
+        <li>Preview mode caps strip cells (≤ 2M) and epochs (≤ 8) for &lt; 1 s iteration; Bake and Export unlock full canonical tiles.</li>
+        <li>Four single-variable JSON fixtures verify ecosystem, tilt, and faint-Sun sensitivity deterministically via CLI.</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch7">
+      <summary>My study notes for Chapter 7</summary>
+      <textarea placeholder="Notes on Three.js shaders, undo history, or controlled experiments..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch6">← 6. Determinism &amp; Exports</a><a href="#ch8">Next: 8. Critique &amp; V6 Roadmap →</a></nav>
+  </section>
+
+  <!-- ==================== CHAPTER 8 ==================== -->
+  <section class="chapter" id="ch8" data-title="8. Critique &amp; Improvement Map" data-time-concise="5 min" data-time-deep="9 min">
+    <div class="chapter-head">
+      <div>
+        <span class="chapter-num">Chapter 8 · ~9 min</span>
+        <h2>Critique &amp; Improvement Map: What's Fragile &amp; Where V6 Could Go</h2>
+      </div>
+      <button type="button" class="ctrl mark-btn" data-chap="ch8">Mark studied</button>
+    </div>
+
+    <div class="mental-model">
+      <p class="callout-label">Mental Model in 60 Seconds</p>
+      <p>WorldBuilder V5 succeeds because it ruthlessly bounds scope, enforces invariants with tests, and separates fast approximations from canonical outputs. Its real ceilings now fall into three buckets: <strong>one-way physical decoupling</strong> (post-ecology river carving, static plate drift, fixed greenhouse), <strong>memory-copy friction</strong> at boundaries (<code>tiles.clear()</code>, WASM↔Worker copies, raw ZIPs), and <strong>maintainability debts</strong> (1,776-line <code>main.ts</code>, duplicated GLSL <code>STACKS</code>, scanline vector splitting).</p>
+    </div>
+
+    <h3>Observed Revision 5.2 Empirical Baseline (<code>VERIFICATION.md</code>)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Measurement (Apple Silicon Mac, <code>atlas</code> seed)</th><th class="num">Observed Result</th><th>Scope / Caveat</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>10 Gyr tectonic history (100 frames, 163,842 cells)</td><td class="num">10.86 s</td><td>851,054,435 km³ liquid equiv. conserved at both ends</td></tr>
+          <tr><td>Interactive 10 × 1 km strip preview (after parent)</td><td class="num">1.01 s</td><td>Capped at ≤ 2M cells &amp; 8 epochs</td></tr>
+          <tr><td>Local fertility edit (Stage 5 only)</td><td class="num">0.98 s</td><td>0 upstream tile misses via BLAKE3 cascade key</td></tr>
+          <tr><td>Production 3 × 10 km export @ 1 m (30M px, 6 threads)</td><td class="num">85.2 s</td><td>1,050,065,087 B ZIP; 1,025,245,184 B WASM linear heap</td></tr>
+          <tr><td>Cross-engine parity (<code>check.json</code>, 64×64 rotated)</td><td class="num">Bit-exact</td><td>ARM64, Rosetta x86-64, Chromium 149, WebKit 26.5, Firefox 151</td></tr>
+          <tr><td>Cell-scale median roughness (V5.0 → V5.1/5.2)</td><td class="num">0.00725 → 0.00044</td><td>At Local tier; 16× smoother channels</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>1. Physical &amp; Modeling Improvements</h3>
+    <ul>
+      <li><strong>Couple channel carving into ecology:</strong> Run a short post-incision ecological relaxation (or incise incrementally inside the Stage 5 epoch loop) so riparian wetlands, root armor, and groundwater adapt to the final carved channel rather than being masked off afterwards.</li>
+      <li><strong>Simple carbonate-silicate thermostat for deep time:</strong> Replacing constant <code>greenhouse_warming_c</code> with a single temperature-buffered CO₂ proxy would let 4.54 Gyr runs explore why early faint-Sun planets avoid permanent snowball freeze-over.</li>
+      <li><strong>Dynamic plate splitting &amp; seafloor volume sea level:</strong> Updating plate velocities periodically (e.g., slowing/halting on continental collision and adjusting ocean basin volume with mean seafloor age) would make multi-Gyr runs behave like real supercontinent cycles instead of rigid streamlines.</li>
+      <li><strong>Multigrid groundwater &amp; cross-tile apron coupling:</strong> Initializing the Stage 5 water table from a coarse Stage 4 solve (instead of 25 local 4-neighbor passes) gives true hillslope-to-valley phreatic gradients over hundreds of metres.</li>
+    </ul>
+
+    <h3>2. Performance &amp; Memory Bottlenecks</h3>
+    <ul>
+      <li><strong>Replace <code>tiles.clear()</code> cliff in <code>export::window()</code>:</strong> Evicting the entire 40-tile scratch map at once hurts wide/rotated strips; swap to a tiny 40-slot ring/LRU so border tiles stay hot across adjacent rows.</li>
+      <li><strong>Fix <code>Cache::insert()</code> linear eviction scan:</strong> Scanning every entry in a <code>BTreeMap</code> on eviction is fine for ~100 tiles but scales poorly if smaller tiles proliferate; a simple doubly-linked or generational index makes eviction <code>O(1)</code>.</li>
+      <li><strong>Eliminate redundant buffer copies &amp; compress exports optionally:</strong> Adding an optional fast Deflate/Zstd level-1 toggle in <code>worker.ts</code> could shrink the 1.05 GB stress export dramatically on compressible masks/depths, while caching <code>studio.info()</code> schema JSON avoids re-parsing 61 parameter definitions on every interaction.</li>
+      <li><strong>True GPU frame-time telemetry:</strong> Replace <code>rAF</code> callback counting with WebGL timer queries / Chromium trace assertions for the 16 ms water toggle and 16–80 ms drag targets.</li>
+    </ul>
+
+    <h3>3. Architecture &amp; Testability</h3>
+    <ul>
+      <li><strong>Decompose <code>src/main.ts</code> (1,776 lines):</strong> Split into <code>state/history.ts</code> (world + undo stack), <code>ui/panels.ts</code> (controls + layers), and <code>worker-client.ts</code> (coalescing + OPFS timeline parking).</li>
+      <li><strong>Single source of truth for lithology stacks:</strong> Export <code>STACKS</code> and color ramps from <code>planet-core</code> via <code>studio.info()</code> (or shader defines) so Rust and <code>terrain.ts</code> never drift.</li>
+      <li><strong>Graph-based river vector extraction:</strong> Upgrade <code>vectors.rs</code> from scanline Y-span merging to 8-connected centerline tracing so east-west meanders become single continuous GeoJSON <code>LineString</code>s, and add fuzz tests checking river downhill continuity across cube-face seams.</li>
+    </ul>
+
+    <div class="deep-block deep-only">
+      <p class="callout-label">Deep Dive · Verification Blind Spots &amp; Concrete V6 Engineering Blueprints</p>
+      <h4>1. What the 8 Browser Suites + 37 Rust Tests Prove vs. Miss</h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Suite</th><th>What It Exercises</th><th>Unverified Blind Spot</th></tr></thead>
+          <tbody>
+            <tr><td><code>cargo test</code> (37 tests)</td><td>Topology seams, parameter endpoints, orbital invariants, water conservation (<code>1e-9</code>), cliff cubic bounds, channel bend guard, Zhang-Suen thinning, column mass budget (<code>2e-7</code>), stripe/heading invariance.</td><td>Only tests one tile border (`21.62° N, -49.24° E`) for cross-seam parity; does not fuzz all 12 cube-face seam edges.</td></tr>
+            <tr><td><code>tests/engines.mjs</code></td><td>Chromium 149, WebKit 26.5, Firefox 151 × `{single, auto}` matching native ARM64 BLAKE3 hashes on <code>check.json</code>.</td><td>Playwright WebKit on macOS is not identical to Safari.app on iPadOS; x86-64 ran under Rosetta 2 rather than native Intel.</td></tr>
+            <tr><td><code>tests/stress.mjs</code></td><td>3 × 10 km @ 1 m, 37.5° heading, 6-thread WASM → ≥ 1.05 GB ZIP &amp; &lt; 1.2 GB WASM heap.</td><td>Leaves browser heap, GPU textures, and ZIP blob copies outside the WASM memory assertion.</td></tr>
+            <tr><td><code>tests/playback.mjs</code></td><td>~60 animation callbacks/s across Steps 1, 2, 4, 5, 6 in Metal-backed Chromium.</td><td>Measures JS <code>rAF</code> cadence, not actual GPU swap latency (`VERIFICATION.md` flags 16 ms toggle as unconfirmed).</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>2. Four Concrete V6 Implementation Sketches</h4>
+      <ol>
+        <li><strong>40-Slot Ring/LRU in <code>export::window()</code>:</strong> Replace <code>if tiles.len() &gt; 40 { tiles.clear() }</code> in <code>crates/export/src/lib.rs</code> with a tiny <code>VecDeque&lt;TileId&gt;</code> queue alongside the <code>BTreeMap</code>: on miss when <code>tiles.len() == 40</code>, pop the oldest front ID instead of nuking all 40 hot tiles. Zero semantic change, ~5 lines of Rust, eliminates border re-unpacking spikes on wide rotated strips.</li>
+        <li><strong>Single Source of Truth for <code>STACKS</code> &amp; <code>rock()</code>:</strong> Include <code>STACKS</code> and <code>erodibility</code> arrays inside <code>Studio::info()</code> (or a build-time constant header) and pass them into <code>terrain.ts</code> shader defines via <code>THREE.ShaderMaterial.defines</code>, removing the hand-copied <code>const int eras[40]</code> and <code>erodibility = [24,38,80,68,130,26]</code> magic arrays.</li>
+        <li><strong>Coupled Post-Incision Stage 5 Relaxation:</strong> Move <code>channels(&amp;mut tile, 5)</code> inside the final 3–5 epochs of <code>detail()</code> (or carve before the last 20% of ecological years) so <code>wt[]</code>, moisture, flood exclusion, and root armor equilibrate naturally with the final meter-scale channel bed instead of zeroing <code>BIO</code> post-hoc.</li>
+        <li><strong>8-Connected Skeleton Vectorizer in <code>vectors.rs</code>:</strong> Instead of matching horizontal <code>Span</code> overlaps across consecutive Y rows (which breaks horizontal reaches into single-row stubs), run <code>centerlines()</code> on the wet mask inside each tile and trace 8-connected degree-2 paths between degree-1 endpoints and degree-≥3 confluences, outputting continuous GeoJSON <code>LineString</code>s tagged with upstream-to-downstream flow direction.</li>
+      </ol>
+    </div>
+
+    <h3>Prioritized V6 Roadmap Matrix</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Tier</th><th>Change</th><th>Payoff</th><th>Risk / Effort</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Quick Win</strong></td><td>40-slot LRU in <code>export::window()</code> + cache static <code>PARAMS</code> JSON once at boot</td><td>Faster wide rotated exports; cleaner worker protocol</td><td>Low · ~1 day</td></tr>
+          <tr><td><strong>Quick Win</strong></td><td>Inject <code>STACKS</code> from Rust into GLSL defines + split <code>main.ts</code> into 3 modules</td><td>Zero Rust/shader drift; much easier UI maintenance</td><td>Low · 1–2 days</td></tr>
+          <tr><td><strong>High-Leverage</strong></td><td>8-connected vector tracing in <code>vectors.rs</code> + cross-face river fuzz tests</td><td>Clean continuous GeoJSON rivers; verifies seam invariants</td><td>Medium · 3–4 days</td></tr>
+          <tr><td><strong>High-Leverage</strong></td><td>Interleave Stage 5 channel incision with ecology + coarse-initialized water table</td><td>True co-evolved riparian banks &amp; realistic valley springs</td><td>Medium · 4–5 days (changes digests)</td></tr>
+          <tr><td><strong>Moonshot</strong></td><td>Dynamic plate collision stalling + carbonate-silicate climate thermostat</td><td>Authentic supercontinent cycles &amp; deep-time habitability</td><td>High · V6 schema bump</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="invariants">
+      <p class="callout-label">Final Study Recap</p>
+      <ul>
+        <li>WorldBuilder V5's superpower is <strong>honest boundedness</strong>: every tier states its spacing, memory ceiling, conservation check, and failure modes.</li>
+        <li>If you study only three files to master the engine, read <code>crates/core/src/lib.rs</code> (physics &amp; cache keys), <code>crates/solvers/src/tile.rs</code> (quadtree inheritance &amp; rivers), and <code>crates/export/src/lib.rs</code> (striped planar export).</li>
+      </ul>
+    </div>
+
+    <details class="notes" data-note="ch8">
+      <summary>My study notes for Chapter 8</summary>
+      <textarea placeholder="Your own ideas for V6 or experiments to run..."></textarea>
+    </details>
+    <nav class="chap-nav"><a href="#ch7">← 7. Workbook UX</a><a href="#ch1">Back to Chapter 1 ↑</a></nav>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "wbv5_study_v1";
+  const THEMES = ["paper", "sepia", "night"];
+  const THEME_LABELS = { paper: "Paper", sepia: "Sepia", night: "Night" };
+
+  const store = {
+    read() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    },
+    write(obj) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+      } catch {
+        /* Sandboxed WebViews (e.g., iOS Files Quick Look) disable localStorage gracefully. */
+      }
+    }
+  };
+
+  let state = Object.assign({ theme: "paper", depth: "deep", fontPx: 18, studied: {}, notes: {} }, store.read());
+  try {
+    const paramDepth = new URLSearchParams(location.search).get("depth");
+    if (paramDepth === "concise" || paramDepth === "deep") state.depth = paramDepth;
+  } catch { /* ignore */ }
+  const saveState = () => store.write(state);
+
+  const chapters = Array.from(document.querySelectorAll("section.chapter"));
+  const tocList = document.getElementById("toc-list");
+  const studiedPill = document.getElementById("studied-pill");
+  const activeChapLabel = document.getElementById("active-chap-label");
+  const metaReadTime = document.getElementById("meta-read-time");
+
+  // Theme & Font Size
+  const applyAppearance = () => {
+    const theme = THEMES.includes(state.theme) ? state.theme : "paper";
+    document.documentElement.setAttribute("data-theme", theme);
+    document.getElementById("btn-theme").textContent = THEME_LABELS[theme];
+    const px = Math.min(22, Math.max(15, Number(state.fontPx) || 18));
+    state.fontPx = px;
+    document.documentElement.style.setProperty("--prose-size", px + "px");
+  };
+
+  // Depth Mode Switch (Concise vs Deep)
+  const applyDepth = (anchorScroll = false) => {
+    const depth = state.depth === "concise" ? "concise" : "deep";
+    let anchorSec = null;
+    if (anchorScroll && window.scrollY > 280) {
+      for (const sec of chapters) {
+        if (sec.getBoundingClientRect().top <= 130) anchorSec = sec;
+      }
+    }
+    document.documentElement.setAttribute("data-depth", depth);
+    document.querySelectorAll("[data-set-depth]").forEach((btn) => {
+      const on = btn.dataset.setDepth === depth;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+    metaReadTime.innerHTML = depth === "deep"
+      ? "Study budget: <b>8 chapters</b> · ~75–90 min (Deep)"
+      : "Study budget: <b>8 chapters</b> · ~35–45 min (Concise)";
+    chapters.forEach((sec, idx) => {
+      const t = depth === "deep" ? sec.dataset.timeDeep : sec.dataset.timeConcise;
+      const lbl = sec.querySelector(".chapter-num");
+      if (lbl) lbl.textContent = "Chapter " + (idx + 1) + " · ~" + t;
+    });
+    renderProgress();
+    if (anchorSec) anchorSec.scrollIntoView({ behavior: "auto", block: "start" });
+    updateScroll();
+  };
+
+  document.querySelectorAll("[data-set-depth]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.depth === btn.dataset.setDepth) return;
+      state.depth = btn.dataset.setDepth;
+      saveState();
+      applyDepth(true);
+    });
+  });
+
+  document.getElementById("btn-theme").addEventListener("click", () => {
+    const idx = (THEMES.indexOf(state.theme) + 1) % THEMES.length;
+    state.theme = THEMES[idx];
+    applyAppearance();
+    saveState();
+  });
+  document.getElementById("btn-font-down").addEventListener("click", () => {
+    state.fontPx = Math.max(15, (state.fontPx || 18) - 1);
+    applyAppearance();
+    saveState();
+  });
+  document.getElementById("btn-font-up").addEventListener("click", () => {
+    state.fontPx = Math.min(22, (state.fontPx || 18) + 1);
+    applyAppearance();
+    saveState();
+  });
+  document.getElementById("btn-print").addEventListener("click", () => window.print());
+
+  // Studied Progress & TOC
+  function renderProgress() {
+    let count = 0;
+    chapters.forEach((sec) => {
+      const id = sec.id;
+      const done = Boolean(state.studied[id]);
+      if (done) count++;
+      const btn = sec.querySelector(".mark-btn");
+      if (btn) {
+        btn.classList.toggle("done", done);
+        btn.textContent = done ? "✓ Studied" : "Mark studied";
+        btn.setAttribute("aria-pressed", String(done));
+      }
+    });
+    studiedPill.textContent = count + " / " + chapters.length;
+
+    const depth = state.depth === "concise" ? "concise" : "deep";
+    tocList.innerHTML = "";
+    chapters.forEach((sec) => {
+      const li = document.createElement("li");
+      li.className = "toc-item";
+      const a = document.createElement("a");
+      a.href = "#" + sec.id;
+      if (location.hash === "#" + sec.id) a.classList.add("current");
+      const mark = state.studied[sec.id] ? "✓ " : "";
+      const spanTitle = document.createElement("span");
+      spanTitle.textContent = mark + sec.dataset.title;
+      const spanTime = document.createElement("span");
+      spanTime.className = "toc-meta";
+      spanTime.textContent = depth === "deep" ? sec.dataset.timeDeep : sec.dataset.timeConcise;
+      a.append(spanTitle, spanTime);
+      a.addEventListener("click", () => tocDialog.close());
+      li.appendChild(a);
+      tocList.appendChild(li);
+    });
+  }
+
+  chapters.forEach((sec) => {
+    const btn = sec.querySelector(".mark-btn");
+    btn.addEventListener("click", () => {
+      state.studied[sec.id] = !state.studied[sec.id];
+      saveState();
+      renderProgress();
+    });
+    const noteBox = sec.querySelector("details.notes textarea");
+    if (noteBox) {
+      noteBox.value = state.notes[sec.id] || "";
+      noteBox.addEventListener("input", () => {
+        state.notes[sec.id] = noteBox.value;
+        saveState();
+      });
+    }
+  });
+
+  // Scroll Progress + Active Chapter Spy
+  const progressBar = document.getElementById("scroll-progress");
+  function updateScroll() {
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const pct = Math.min(100, Math.max(0, (window.scrollY / maxScroll) * 100));
+    progressBar.style.width = pct.toFixed(1) + "%";
+    let current = chapters[0];
+    for (const sec of chapters) {
+      if (sec.getBoundingClientRect().top <= 120) current = sec;
+    }
+    if (current) {
+      activeChapLabel.textContent = current.dataset.title;
+    }
+  }
+  window.addEventListener("scroll", updateScroll, { passive: true });
+
+  applyAppearance();
+  applyDepth(false);
+
+  // TOC Dialog
+  const tocDialog = document.getElementById("toc-dialog");
+  document.getElementById("btn-toc").addEventListener("click", () => {
+    renderProgress();
+    tocDialog.showModal();
+  });
+  document.getElementById("btn-toc-close").addEventListener("click", () => tocDialog.close());
+  tocDialog.addEventListener("click", (e) => {
+    if (e.target === tocDialog) tocDialog.close();
+  });
+  document.getElementById("btn-reset-progress").addEventListener("click", () => {
+    state.studied = {};
+    saveState();
+    renderProgress();
+  });
+  document.getElementById("btn-copy-notes").addEventListener("click", async () => {
+    const lines = chapters
+      .map((sec) => {
+        const text = (state.notes[sec.id] || "").trim();
+        return text ? "## " + sec.dataset.title + "\n\n" + text : "";
+      })
+      .filter(Boolean);
+    const md = lines.length ? lines.join("\n\n") : "No notes recorded yet.";
+    const box = document.getElementById("notes-export-box");
+    try {
+      await navigator.clipboard.writeText(md);
+      box.hidden = false;
+      box.value = "Copied to clipboard:\n\n" + md;
+    } catch {
+      box.hidden = false;
+      box.value = md;
+      box.select();
+    }
+  });
+
+  // ==================== WIDGET 1: SYSTEM MAP ====================
+  const SYS_NODES = {
+    core: {
+      title: "planet-core · Parameter Schema, Physics & Cascade Keys",
+      files: "crates/core/src/lib.rs (1,096 lines)",
+      role: "Defines 61 parameters (PARAMS), solver IDs & alternates (IDS/ALTERNATES), JSON descriptor validation (World::parse), BLAKE3 stage cache keys (World::key), Stage 0 astrophysics (Physics::new/epoch), and rayon chunk runner (rows()).",
+      contract: "No dependency on solvers or export. Enforces parameter bounds, 32M-pixel export ceiling, and 1,000,000 Myr guard."
+    },
+    math_topo: {
+      title: "planet-math & planet-topology · Spherical Geometry & RNG",
+      files: "crates/math/src/lib.rs (126 lines) · crates/topology/src/lib.rs + ico.rs (406 lines)",
+      role: "3D vector math V, pure-Rust blake3 seed() + SplitMix64 mix() + 3D fbm(), icosahedral Globe (k=5, 7, 8) with hierarchical locate(), and cubed-sphere TileId with equiangular tan(π/4·u) mapping, exact Riemannian Metric, and missing_corners() 3-face blending.",
+      contract: "Zero std floating-point trig (uses libm everywhere) for cross-platform bit-exactness."
+    },
+    solvers_g: {
+      title: "planet-solvers (Global Stage 1) · Tectonics, Geology, Climate, Drainage",
+      files: "crates/solvers/src/global.rs, water.rs, flood.rs (1,285 lines)",
+      role: "Runs 4 passes registered in GLOBAL: (1) tectonics.euler_kinematic.v2 (Voronoi jump-ahead + 100 keyframes @ 6 B/cell + equilibrate()), (2) geology.folded.v1 (5 lithology STACKS), (3) climate.three_layer_atmo.v1 (LGM + Present 26-pass Jacobi + H⁵ ice creep + glacial_budget()), (4) drainage.priority_flood.v1 (refines k=7 → k=8, salt basins, drainage_rank).",
+      contract: "validate_registry() proves dependency DAG at Engine::new()."
+    },
+    solvers_t: {
+      title: "planet-solvers (Tiled Stages 2–5) · Watershed to Soil Ecology",
+      files: "crates/solvers/src/tile.rs, terrain.rs (1,742 lines)",
+      role: "Cache (512 MiB LRU) solves 512×512 core + apron tiles in rank-descending upstream_order(). Packs 30 B/cell samples. Runs Stage 2 watershed (MFD/D8), Stage 3 regional (glacier + 2-phase Braun-Willett + fetch waves), Stage 4 meso (12-pass virtual pipes + talus + dunes), Stage 5 detail (25 epochs groundwater, aspect light, growing season, wildfire, humus decay).",
+      contract: "Monotonicity-clamped cubic(), Zhang-Suen centerlines(), and column_budget() mass test (2e-7)."
+    },
+    export: {
+      title: "planet-export · Engine Orchestrator, Striped Rasters & Vectors",
+      files: "crates/export/src/lib.rs, vectors.rs (748 lines)",
+      role: "Owns Engine (World + Planet + Cache), Frame tangent projection normalize(origin·R + u·x + v·y), preview_level() 2M-cell strip estimator, striped window()/export() writing 15 planes (35 B/px), and sparse scanline Vectors emitting GeoJSON independent of raster spacing.",
+      contract: "export::invariant proves strip size/heading does not alter center sample."
+    },
+    wasm_cli: {
+      title: "planet-wasm & planet-cli · Dual Targets",
+      files: "crates/wasm/src/lib.rs + progress.rs (421 lines) · crates/cli/src/main.rs (74 lines)",
+      role: "planet-cli writes binary planes + manifests + GeoJSON directly to disk. planet-wasm exposes Studio to JS, streams 140 ms tileFrame snapshots and tectonic orbit frames, tracks streaming BLAKE3 hashes, and manages OPFS eviction queues.",
+      contract: "Both call the exact same Engine::advance(), export(), and manifest()."
+    },
+    frontend: {
+      title: "TypeScript Workbook & Worker · Interactive Three.js Shell",
+      files: "src/main.ts (1,776 l), worker.ts (309 l), terrain.ts (289 l), globe.ts (823 l), view.ts (562 l), site.ts, origins.ts",
+      role: "worker.ts loads threaded (6-thread Rayon under COOP/COEP) or single WASM, runs latest-wins jobs, streams fflate ZipPassThrough ZIPs, and handles OPFS. main.ts manages 50-step JSON undo, parkTimeline(), and Three.js shaders (5 DataTextures + 4-wall cutaway).",
+      contract: "Camera and playback stay outside undo history; OPFS loss falls back transparently to recompute."
+    }
+  };
+  const sysDetail = document.getElementById("sysmap-detail");
+  const renderSysNode = (key) => {
+    const n = SYS_NODES[key];
+    sysDetail.innerHTML =
+      "<strong>" + n.title + "</strong><br>" +
+      "<span style='font-family:var(--mono);font-size:12px;color:var(--muted);'>" + n.files + "</span>" +
+      "<p style='margin:0.45rem 0;'>" + n.role + "</p>" +
+      "<p style='margin:0;color:var(--green);font-size:12.5px;'><strong>Contract / Invariant:</strong> " + n.contract + "</p>";
+  };
+  document.getElementById("sysmap-tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-node]");
+    if (!btn) return;
+    document.querySelectorAll("#sysmap-tabs button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderSysNode(btn.dataset.node);
+  });
+  renderSysNode("core");
+
+  // ==================== WIDGET 2: GEOMETRY EXPLORER ====================
+  let geomMode = "ico";
+  let apronPx = 64;
+  let headingDeg = 37.5;
+  const geomSvg = document.getElementById("geom-svg");
+  const geomControls = document.getElementById("geom-controls");
+  const geomCaption = document.getElementById("geom-caption");
+
+  const renderGeom = () => {
+    geomControls.style.display = (geomMode === "apron" || geomMode === "frame") ? "grid" : "none";
+    if (geomMode === "ico") {
+      geomSvg.innerHTML = `
+        <rect x="4" y="4" width="672" height="227" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(115,118)">
+          <circle r="86" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+          <polygon points="0,-78 68,-26 42,64 -42,64 -68,-26" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.6"/>
+          <line x1="0" y1="-78" x2="0" y2="64" stroke="var(--accent)" stroke-dasharray="3 3"/>
+          <line x1="-68" y1="-26" x2="68" y2="-26" stroke="var(--accent)" stroke-dasharray="3 3"/>
+          <line x1="-68" y1="-26" x2="42" y2="64" stroke="var(--accent)" stroke-dasharray="3 3"/>
+          <line x1="68" y1="-26" x2="-42" y2="64" stroke="var(--accent)" stroke-dasharray="3 3"/>
+          <circle cx="0" cy="-78" r="4.5" fill="var(--amber)"/>
+          <circle cx="68" cy="-26" r="4.5" fill="var(--amber)"/>
+          <circle cx="-68" cy="-26" r="4.5" fill="var(--amber)"/>
+          <circle cx="42" cy="64" r="4.5" fill="var(--amber)"/>
+          <circle cx="-42" cy="64" r="4.5" fill="var(--amber)"/>
+          <text x="0" y="102" text-anchor="middle" font-size="11" fill="var(--muted)">12 pentagons + hexagons</text>
+        </g>
+        <g transform="translate(245,28)" font-size="12.5" fill="var(--ink)">
+          <text x="0" y="16" font-weight="700" fill="var(--accent)">Subdivision Tiers (ico.rs)</text>
+          <rect x="0" y="28" width="405" height="38" rx="6" fill="var(--surface)" stroke="var(--border)"/>
+          <text x="12" y="51" font-family="var(--mono)" font-size="12">k = 5 → 10,242 cells   (~224 km · interactive preview)</text>
+          <rect x="0" y="74" width="405" height="38" rx="6" fill="var(--surface)" stroke="var(--accent)"/>
+          <text x="12" y="97" font-family="var(--mono)" font-size="12">k = 7 → 163,842 cells  (~56 km · atlas plates &amp; climate)</text>
+          <rect x="0" y="120" width="405" height="38" rx="6" fill="var(--surface)" stroke="var(--green)"/>
+          <text x="12" y="143" font-family="var(--mono)" font-size="12">k = 8 → 655,362 cells  (~28 km · global river drainage)</text>
+          <text x="0" y="182" font-size="11.5" fill="var(--muted)">Globe::locate(p) walks 20 root faces → 4 children/level (O(log N))</text>
+        </g>`;
+      geomCaption.innerHTML = "<strong>Icosahedral Globe:</strong> Almost uniform cell areas and 6-neighbor stencils (except 12 pentagon vertices) eliminate polar pinch during plate drift and wind advection.";
+    } else if (geomMode === "cube") {
+      geomSvg.innerHTML = `
+        <rect x="4" y="4" width="672" height="227" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(36,24)">
+          <rect width="180" height="180" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.8"/>
+          <path d="M 30 0 Q 38 90 30 180 M 60 0 Q 65 90 60 180 M 90 0 L 90 180 M 120 0 Q 115 90 120 180 M 150 0 Q 142 90 150 180" fill="none" stroke="var(--accent)" opacity="0.45"/>
+          <path d="M 0 30 Q 90 38 180 30 M 0 60 Q 90 65 180 60 M 0 90 L 180 90 M 0 120 Q 90 115 180 120 M 0 150 Q 90 142 180 150" fill="none" stroke="var(--accent)" opacity="0.45"/>
+          <circle cx="90" cy="90" r="4" fill="var(--green)"/>
+          <circle cx="176" cy="4" r="5" fill="var(--amber)"/>
+          <text x="170" y="18" text-anchor="end" font-size="10.5" font-weight="700" fill="var(--amber)">shear = ±0.5</text>
+          <text x="90" y="198" text-anchor="middle" font-size="11" fill="var(--muted)">Face 0..5 · u,v ∈ [-1, 1]</text>
+        </g>
+        <g transform="translate(245,28)" font-size="12.5" fill="var(--ink)">
+          <text x="0" y="16" font-weight="700" fill="var(--accent)">Equiangular Mapping &amp; Adaptive Quadtree</text>
+          <text x="0" y="40" font-family="var(--mono)" font-size="11.5">p(u,v) = unit(n + a·tan(πu/4) + b·tan(πv/4))</text>
+          <text x="0" y="64" font-size="12">Adaptive depth on Earth (R = 6,371 km, base = 19,546 m):</text>
+          <text x="0" y="86" font-family="var(--mono)" font-size="11.5" fill="var(--green)">L4  (16×16/face)  → 1,221.7 m  (Stage 2 Watershed)</text>
+          <text x="0" y="106" font-family="var(--mono)" font-size="11.5" fill="var(--green)">L7  (128²/face)   →   152.7 m  (Stage 3 Regional)</text>
+          <text x="0" y="126" font-family="var(--mono)" font-size="11.5" fill="var(--green)">L10 (1024²/face)  →    19.1 m  (Stage 4 Mesoscale)</text>
+          <text x="0" y="146" font-family="var(--mono)" font-size="11.5" fill="var(--green)">L14 (16384²/face) →    1.19 m  (Stage 5 Ecology)</text>
+          <text x="0" y="176" font-size="11.5" fill="var(--amber)">Corner metric shear is exactly 0.5 (60° angle between u &amp; v axes).</text>
+        </g>`;
+      geomCaption.innerHTML = "<strong>Cubed-Sphere Metric:</strong> <code>TileId::metric()</code> computes exact covariant tangents <code>e, f</code> and inverse metric <code>inv</code> so physical slope and distances stay accurate even where cube-corner axes skew to 60°.";
+    } else if (geomMode === "apron") {
+      geomControls.innerHTML = `
+        <div class="slider-item">
+          <label><span>Apron radius (px)</span><span>${apronPx} px (side = ${512 + 2 * apronPx})</span></label>
+          <input type="range" id="sl-apron" min="32" max="112" step="8" value="${apronPx}">
+        </div>`;
+      document.getElementById("sl-apron").addEventListener("input", (e) => {
+        apronPx = Number(e.target.value);
+        renderGeom();
+      });
+      const ratio = ((512 + 2 * apronPx) ** 2 / 512 ** 2).toFixed(2);
+      const pad = Math.round(apronPx * 0.28);
+      const core = 120;
+      const tot = core + 2 * pad;
+      geomSvg.innerHTML = `
+        <rect x="4" y="4" width="672" height="227" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(${135 - tot / 2}, ${116 - tot / 2})">
+          <rect width="${tot}" height="${tot}" fill="var(--accent-soft)" stroke="var(--accent)" stroke-dasharray="4 3"/>
+          <rect x="0" y="0" width="${pad}" height="${pad}" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <rect x="${pad + core}" y="0" width="${pad}" height="${pad}" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <rect x="0" y="${pad + core}" width="${pad}" height="${pad}" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <rect x="${pad + core}" y="${pad + core}" width="${pad}" height="${pad}" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.5"/>
+          <rect x="${pad}" y="${pad}" width="${core}" height="${core}" fill="var(--surface)" stroke="var(--green)" stroke-width="2"/>
+          <text x="${tot / 2}" y="${tot / 2 - 4}" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--green)">Core 512×512</text>
+          <text x="${tot / 2}" y="${tot / 2 + 12}" text-anchor="middle" font-size="10.5" fill="var(--muted)">packed 30 B/cell</text>
+        </g>
+        <g transform="translate(275,32)" font-size="12.5" fill="var(--ink)">
+          <text x="0" y="16" font-weight="700" fill="var(--accent)">Ghost Apron &amp; 3-Face Corner Fill</text>
+          <text x="0" y="42" font-family="var(--mono)" font-size="12">Total solve side: ${512 + 2 * apronPx} × ${512 + 2 * apronPx} (${ratio}× core area)</text>
+          <text x="0" y="66" font-size="12">• Blue margin: sampled globally via TileId::at() (crosses face edges)</text>
+          <text x="0" y="88" font-size="12" fill="var(--amber)">• Amber corners: missing_corners() blends X &amp; Y edge aprons</text>
+          <text x="0" y="110" font-family="var(--mono)" font-size="11.5">  weight = b² / (a² + b²)  (only on 8 cube corners!)</text>
+          <text x="0" y="138" font-size="12">• Packed output strips the apron, storing only 512×512 = 7.86 MB/tile.</text>
+        </g>`;
+      geomCaption.innerHTML = "<strong>Overlap Aprons:</strong> Default aprons are 32 px (Stage 2), 48 px (Stage 3), and 64 px (Stages 4–5). Neighboring tiles recompute identical boundary physics independently inside their aprons, then discard them before caching.";
+    } else {
+      geomControls.innerHTML = `
+        <div class="slider-item">
+          <label><span>Extract heading (°)</span><span>${headingDeg.toFixed(1)}°</span></label>
+          <input type="range" id="sl-head" min="0" max="360" step="0.5" value="${headingDeg}">
+        </div>`;
+      document.getElementById("sl-head").addEventListener("input", (e) => {
+        headingDeg = Number(e.target.value);
+        renderGeom();
+      });
+      const rad = headingDeg * Math.PI / 180;
+      const ux = (Math.cos(rad) * 34).toFixed(1), uy = (Math.sin(rad) * 34).toFixed(1);
+      const vx = (-Math.sin(rad) * 34).toFixed(1), vy = (-Math.cos(rad) * 34).toFixed(1);
+      geomSvg.innerHTML = `
+        <rect x="4" y="4" width="672" height="227" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+        <g transform="translate(135,118)">
+          <line x1="-100" y1="-40" x2="100" y2="-40" stroke="var(--border)" stroke-width="1"/>
+          <line x1="-100" y1="40" x2="100" y2="40" stroke="var(--border)" stroke-width="1"/>
+          <line x1="-45" y1="-95" x2="-45" y2="95" stroke="var(--border)" stroke-width="1"/>
+          <line x1="45" y1="-95" x2="45" y2="95" stroke="var(--border)" stroke-width="1"/>
+          <g transform="rotate(${-headingDeg})">
+            <rect x="-46" y="-76" width="92" height="152" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+          </g>
+          <line x1="0" y1="0" x2="${ux}" y2="${-uy}" stroke="var(--amber)" stroke-width="2.2" marker-end="url(#arr1)"/>
+          <line x1="0" y1="0" x2="${-vx}" y2="${vy}" stroke="var(--green)" stroke-width="2.2" marker-end="url(#arr1)"/>
+          <text x="${Number(ux) * 1.2}" y="${-Number(uy) * 1.2}" font-size="11" font-weight="700" fill="var(--amber)">U</text>
+          <text x="${-Number(vx) * 1.2}" y="${Number(vy) * 1.2}" font-size="11" font-weight="700" fill="var(--green)">V</text>
+        </g>
+        <g transform="translate(275,34)" font-size="12.5" fill="var(--ink)">
+          <text x="0" y="16" font-weight="700" fill="var(--accent)">Rotated Tangent Frame (export/src/lib.rs)</text>
+          <text x="0" y="42" font-family="var(--mono)" font-size="11.5">u = east·cos(h) − north·sin(h)</text>
+          <text x="0" y="62" font-family="var(--mono)" font-size="11.5">v = north·cos(h) + east·sin(h)</text>
+          <text x="0" y="88" font-family="var(--mono)" font-size="11.5">pixel(x,y) = normalize(origin·R + u·x_m + v·y_m)</text>
+          <text x="0" y="116" font-size="12">• Background grid = cubed-sphere Stage 5 canonical tiles.</text>
+          <text x="0" y="138" font-size="12">• Export resamples pixel centers across any tile/face seam.</text>
+          <text x="0" y="160" font-size="12">• Manifest stores 4 corner <code>north_vecs</code> (heading ${headingDeg.toFixed(1)}°).</text>
+        </g>`;
+      geomCaption.innerHTML = "<strong>Local Tangent Frame:</strong> Rotating or widening an extract changes only which canonical tiles are queried and how pixel centers are resampled—never the underlying terrain elevation at a coordinate.";
+    }
+  };
+  document.getElementById("geom-tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-geom]");
+    if (!btn) return;
+    document.querySelectorAll("#geom-tabs button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    geomMode = btn.dataset.geom;
+    renderGeom();
+  });
+  renderGeom();
+
+  // ==================== WIDGET 3: ORBITAL & OBLIQUITY LAB ====================
+  const slEcc = document.getElementById("sl-ecc");
+  const slTilt = document.getElementById("sl-tilt");
+  const slEarly = document.getElementById("sl-early");
+  const slLook = document.getElementById("sl-lookback");
+  const orbitSvg = document.getElementById("orbit-svg");
+  const orbitReadouts = document.getElementById("orbit-readouts");
+
+  const computeOrbit = (e, deg, earlyPct, lookbackMyr) => {
+    const shape = Math.sqrt(1 - e * e);
+    const fluxToday = 1361 / shape;
+    const periFlux = fluxToday * shape / ((1 - e) * (1 - e));
+    const apoFlux = fluxToday * shape / ((1 + e) * (1 + e));
+    const effDeg = Math.min(deg, 180 - deg);
+    const tiltSin = Math.sin(effDeg * Math.PI / 180);
+    const earthSin = Math.sin(23.4 * Math.PI / 180);
+    const seasonFactor = tiltSin / earthSin;
+    const thermalGradient = 51 * (1 - 1.5 * tiltSin * tiltSin) / (1 - 1.5 * earthSin * earthSin);
+    const eqToday = Math.pow(fluxToday * (1 - 0.3) / (4 * 5.670374419e-8), 0.25) - 273.15;
+    const meanToday = eqToday + 33;
+    const ageMyr = 4540;
+    const frac = Math.min(1, Math.max(0, lookbackMyr / ageMyr));
+    const ratio = 1 + frac * (earlyPct / 100 - 1);
+    const fluxEpoch = fluxToday * ratio;
+    const warming = (eqToday + 273.15) * (Math.pow(ratio, 0.25) - 1);
+    const meanEpoch = meanToday + warming;
+    return { fluxToday, periFlux, apoFlux, thermalGradient, seasonFactor, eqToday, meanEpoch, fluxEpoch, effDeg };
+  };
+
+  const renderOrbit = () => {
+    const e = Number(slEcc.value);
+    const deg = Number(slTilt.value);
+    const early = Number(slEarly.value);
+    const look = Number(slLook.value);
+    document.getElementById("lbl-ecc").textContent = e.toFixed(3);
+    document.getElementById("lbl-tilt").textContent = deg.toFixed(1) + "°";
+    document.getElementById("lbl-early").textContent = early + "%";
+    document.getElementById("lbl-lookback").textContent = look + " Myr";
+
+    const r = computeOrbit(e, deg, early, look);
+    const ox = 56, ow = 360, oy = 22, oh = 132;
+    const tMin = -65, tMax = 65;
+    const toY = (t) => oy + oh * (1 - (Math.max(tMin, Math.min(tMax, t)) - tMin) / (tMax - tMin));
+    const zeroY = toY(0);
+    let pts = [];
+    for (let lat = -90; lat <= 90; lat += 5) {
+      const s = Math.sin(lat * Math.PI / 180);
+      const t = r.meanEpoch + (0.30 - s * s) * r.thermalGradient;
+      const x = ox + ((lat + 90) / 180) * ow;
+      pts.push(x.toFixed(1) + "," + toY(t).toFixed(1));
+    }
+    const eqT = (r.meanEpoch + 0.30 * r.thermalGradient).toFixed(1);
+    const poleT = (r.meanEpoch - 0.70 * r.thermalGradient).toFixed(1);
+    const invNote = r.thermalGradient < 0 ? "Inverted poles warmer than equator!" : "Normal equator warmer than poles";
+
+    orbitSvg.innerHTML = `
+      <rect x="4" y="4" width="672" height="177" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+      <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="var(--surface)" stroke="var(--border)"/>
+      <line x1="${ox}" y1="${zeroY.toFixed(1)}" x2="${ox + ow}" y2="${zeroY.toFixed(1)}" stroke="var(--accent)" stroke-dasharray="4 3" opacity="0.6"/>
+      <text x="${ox - 6}" y="${zeroY.toFixed(1) - 2}" text-anchor="end" font-size="10.5" fill="var(--accent)">0°C</text>
+      <text x="${ox - 6}" y="${oy + 10}" text-anchor="end" font-size="10.5" fill="var(--muted)">+65°C</text>
+      <text x="${ox - 6}" y="${oy + oh}" text-anchor="end" font-size="10.5" fill="var(--muted)">−65°C</text>
+      <polyline points="${pts.join(" ")}" fill="none" stroke="var(--amber)" stroke-width="2.6"/>
+      <text x="${ox}" y="${oy + oh + 16}" font-size="10.5" fill="var(--muted)">90°S</text>
+      <text x="${ox + ow / 2}" y="${oy + oh + 16}" text-anchor="middle" font-size="10.5" fill="var(--muted)">Equator (0°)</text>
+      <text x="${ox + ow}" y="${oy + oh + 16}" text-anchor="end" font-size="10.5" fill="var(--muted)">90°N</text>
+      <g transform="translate(435,28)" font-size="12" fill="var(--ink)">
+        <text x="0" y="12" font-weight="700" fill="var(--accent)">Latitude Temperature Profile</text>
+        <text x="0" y="34" font-family="var(--mono)" font-size="11.5">Equator: ${eqT} °C</text>
+        <text x="0" y="52" font-family="var(--mono)" font-size="11.5">Poles:   ${poleT} °C</text>
+        <text x="0" y="76" font-size="11.5" font-weight="600" fill="${r.thermalGradient < 0 ? "var(--amber)" : "var(--green)"}">${invNote}</text>
+        <text x="0" y="100" font-size="11" fill="var(--muted)">Effective tilt: ${r.effDeg.toFixed(1)}°</text>
+        <text x="0" y="118" font-size="11" fill="var(--muted)">Crossover: ~54.7° (1−1.5 sin²ε = 0)</text>
+      </g>`;
+
+    orbitReadouts.innerHTML = [
+      ["Epoch flux", Math.round(r.fluxEpoch) + " W/m²"],
+      ["Mean temp (epoch)", r.meanEpoch.toFixed(2) + " °C"],
+      ["Peri / Apo flux", Math.round(r.periFlux) + " / " + Math.round(r.apoFlux)],
+      ["Thermal gradient", r.thermalGradient.toFixed(2) + " °C"],
+      ["Season factor", r.seasonFactor.toFixed(2) + "×"]
+    ].map(([k, v]) => `<div class="stat-box"><span>${k}</span><b>${v}</b></div>`).join("");
+  };
+
+  [slEcc, slTilt, slEarly, slLook].forEach((el) => el.addEventListener("input", renderOrbit));
+  document.getElementById("orbit-presets").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-preset]");
+    if (!btn) return;
+    document.querySelectorAll("#orbit-presets button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    const p = btn.dataset.preset;
+    if (p === "earth") { slEcc.value = 0.017; slTilt.value = 23.4; slEarly.value = 70; slLook.value = 0; }
+    if (p === "tilt75") { slEcc.value = 0.017; slTilt.value = 75; slEarly.value = 70; slLook.value = 0; }
+    if (p === "ecc") { slEcc.value = 0.6; slTilt.value = 23.4; slEarly.value = 70; slLook.value = 0; }
+    if (p === "faint") { slEcc.value = 0.017; slTilt.value = 23.4; slEarly.value = 70; slLook.value = 4540; }
+    renderOrbit();
+  });
+  renderOrbit();
+
+  // ==================== WIDGET 4: EXPORT BYTE LAYOUT & BUDGET ====================
+  const PLANES = [
+    { name: "total_height_m", type: "f32", stride: 4, file: "elevation.bin", color: "#245785", desc: "Bedrock + sediment + humus elevation relative to present sea level (m)." },
+    { name: "bedrock_height_m", type: "f32", stride: 4, file: "elevation.bin", color: "#326fa6", desc: "Solid bedrock surface height (m) after tectonic uplift and fluvial/glacial incision." },
+    { name: "sediment_depth_m", type: "f16", stride: 2, file: "soil_hydro.bin", color: "#1d684f", desc: "Unconsolidated mineral sediment/alluvium/talus depth (m, IEEE f16, clamped ≤ 65,504)." },
+    { name: "humus_depth_m", type: "f16", stride: 2, file: "soil_hydro.bin", color: "#247d5f", desc: "Organic litter/humus thickness (m, f16, Stage 5 max 3 m)." },
+    { name: "water_depth_m", type: "f16", stride: 2, file: "soil_hydro.bin", color: "#1882a8", desc: "Standing/channel surface water depth (m, f16)." },
+    { name: "water_table_depth_m", type: "f16", stride: 2, file: "soil_hydro.bin", color: "#2999bf", desc: "Depth from ground surface to phreatic water table (m, f16)." },
+    { name: "flow_accum_m3s", type: "f32", stride: 4, file: "soil_hydro.bin", color: "#0d5c7a", desc: "Inherited + local surface discharge & spring contribution (m³/s)." },
+    { name: "soil_moisture", type: "u16", stride: 2, file: "soil_hydro.bin", color: "#3c8d40", desc: "Normalized 0..1 → 0..65535 from rain, water table proximity, humus, minus insolation." },
+    { name: "soil_fertility", type: "u16", stride: 2, file: "soil_hydro.bin", color: "#559e42", desc: "Normalized 0..1 → 0..65535 from parent rock, humus, wash deposition, and wildfire ash." },
+    { name: "insolation", type: "u16", stride: 2, file: "soil_hydro.bin", color: "#c27d14", desc: "Normalized 0..1 → 0..65535 combining aspect, 3 declinations, horizon shade, and flux." },
+    { name: "biomass", type: "u16", stride: 2, file: "soil_hydro.bin", color: "#2c7335", desc: "Relative terrestrial biomass index (0..65535); zeroed where flooded ≥ flood_tolerance_m." },
+    { name: "rock_type_id", type: "u8", stride: 1, file: "masks.bin", color: "#755139", desc: "Stratigraphic lithology ID (0..5) indexed from STACKS[province] at depth + fold." },
+    { name: "slope_deg", type: "u8", stride: 1, file: "masks.bin", color: "#916244", desc: "Central-difference surface slope in degrees (0..90)." },
+    { name: "biome_weights", type: "u8×4", stride: 4, file: "masks.bin", color: "#a84d08", desc: "4 interleaved weights [dry, warm, cool, wetland] summing to 255." },
+    { name: "hazard_flags", type: "u8", stride: 1, file: "masks.bin", color: "#b52b2b", desc: "Bitmask: 1 = flood exposure, 2 = spring head, 4 = steep (>45°), 8 = unstable debris/talus." }
+  ];
+
+  const byteBar = document.getElementById("byte-bar");
+  const planeDetail = document.getElementById("plane-detail");
+  let selectedPlane = 0;
+
+  const renderPlanes = () => {
+    byteBar.innerHTML = "";
+    PLANES.forEach((p, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "byte-seg" + (idx === selectedPlane ? " selected" : "");
+      btn.style.flex = String(p.stride);
+      btn.style.background = p.color;
+      btn.textContent = p.stride + "B";
+      btn.title = p.name + " (" + p.type + ")";
+      btn.addEventListener("click", () => {
+        selectedPlane = idx;
+        renderPlanes();
+      });
+      byteBar.appendChild(btn);
+    });
+    let off = 0;
+    for (let i = 0; i < selectedPlane; i++) {
+      if (PLANES[i].file === PLANES[selectedPlane].file) off += PLANES[i].stride;
+    }
+    const sel = PLANES[selectedPlane];
+    planeDetail.innerHTML =
+      "<strong>" + sel.name + "</strong> · <code>" + sel.file + "</code> · <code>" + sel.type + "</code> (" + sel.stride + " B/px)<br>" +
+      "<span style='font-family:var(--mono);font-size:12px;color:var(--muted);'>Byte offset = " + off + " × (grid_w × grid_h) + (row × grid_w + col) × " + sel.stride + "</span>" +
+      "<p style='margin:0.4rem 0 0;'>" + sel.desc + "</p>";
+  };
+  renderPlanes();
+
+  const slEw = document.getElementById("sl-ew");
+  const slEh = document.getElementById("sl-eh");
+  const slEres = document.getElementById("sl-eres");
+  const expReadouts = document.getElementById("export-readouts");
+
+  const renderExportBudget = () => {
+    const w_m = Number(slEw.value), h_m = Number(slEh.value), res = Number(slEres.value);
+    document.getElementById("lbl-ew").textContent = w_m.toLocaleString() + " m";
+    document.getElementById("lbl-eh").textContent = h_m.toLocaleString() + " m";
+    document.getElementById("lbl-eres").textContent = res.toFixed(2) + " m";
+    const gw = Math.round(w_m / res), gh = Math.round(h_m / res);
+    const px = gw * gh;
+    const step = Math.max(1, Math.min(128, Math.floor(500000 / Math.max(1, gw))));
+    const binBytes = px * 35;
+    const ok = px > 0 && px <= 32000000 && Math.max(gw, gh) <= 65536;
+    const fmtBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(3) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(2) + " MB" : (b / 1e3).toFixed(1) + " KB";
+    expReadouts.innerHTML = [
+      ["Grid", gw.toLocaleString() + " × " + gh.toLocaleString()],
+      ["Total pixels", px.toLocaleString() + (ok ? "" : " (OVER LIMIT!)")],
+      ["Binary payload (35 B/px)", fmtBytes(binBytes)],
+      ["Stripe height", step + " rows (" + Math.ceil(gh / step) + " stripes)"]
+    ].map(([k, v]) => `<div class="stat-box"><span>${k}</span><b style="color:${ok ? "var(--ink)" : "var(--amber)"}">${v}</b></div>`).join("");
+  };
+  [slEw, slEh, slEres].forEach((el) => el.addEventListener("input", renderExportBudget));
+  document.getElementById("export-presets").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-exp]");
+    if (!btn) return;
+    document.querySelectorAll("#export-presets button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    const m = btn.dataset.exp;
+    if (m === "river") { slEw.value = 1000; slEh.value = 1000; slEres.value = 4; }
+    if (m === "check") { slEw.value = 64; slEh.value = 64; slEres.value = 1; }
+    if (m === "stress") { slEw.value = 3000; slEh.value = 10000; slEres.value = 1; }
+    renderExportBudget();
+  });
+  renderExportBudget();
+})();
+</script>
+</body>
+</html>
