@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "master_seed": "atlas",
+  "extract": {
+    "center_lat": 14.6877,
+    "center_lon": -59.0161,
+    "width_m": 1700,
+    "height_m": 1700,
+    "heading_deg": 0,
+    "output_resolution_m": 1
+  },
+  "overrides": {},
+  "solvers": {}
+}

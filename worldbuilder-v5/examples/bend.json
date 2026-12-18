@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "master_seed": "8f3b8ec3a221052e",
+  "extract": {
+    "center_lat": -7.9925537,
+    "center_lon": -106.0139498,
+    "width_m": 1287,
+    "height_m": 1266,
+    "heading_deg": 0,
+    "output_resolution_m": 1
+  },
+  "overrides": {},
+  "solvers": {}
+}

@@ -3,8 +3,8 @@
   "master_seed": "atlas",
   "overrides": {},
   "extract": {
-    "center_lat": 21.9900915,
-    "center_lon": -49.1389802,
+    "center_lat": 21.9977109,
+    "center_lon": -49.1371855,
     "width_m": 1000,
     "height_m": 1000,
     "heading_deg": 0,

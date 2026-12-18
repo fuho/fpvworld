@@ -1,7 +1,16 @@
+import diagonal from "../examples/diagonal.json";
+import bend from "../examples/bend.json";
+import junction from "../examples/junction.json";
+import { api, observatory } from "./observatory";
+import { compare } from "./comparison";
+import { resetFor, refreshReset } from "./reset";
+import { debugWand } from "./debug";
 import { site, riverSite } from "./site";
 import { origins } from "./origins";
 import {
   createIcons,
+  Inbox,
+  WandSparkles,
   Fingerprint,
   Dices,
   FolderOpen,
@@ -48,6 +57,8 @@ import { hints, paramHint } from "./hints";
 const icons = () =>
   createIcons({
     icons: {
+      Inbox,
+      WandSparkles,
       Fingerprint,
       Dices,
       FolderOpen,
@@ -125,8 +136,55 @@ type Param = {
 let redraw = true;
 const view = new View(),
   full = view.globe;
-let incoming: any[] = [];
-const origin = { center_lat: 21.9900915, center_lon: -49.1389802 };
+let liveHistory = false;
+let replay: any;
+const replayId = Number(new URLSearchParams(location.search).get("replay"));
+function restoreReplay(r: any) {
+  const c = view.camera,
+    d = r.display;
+  c.position.fromArray(r.camera.position);
+  c.up.fromArray(r.camera.up);
+  c.fov = r.camera.fov;
+  c.updateProjectionMatrix();
+  view.controls.target.fromArray(r.camera.target);
+  view.controls.update();
+  c.updateMatrixWorld();
+  mode = r.mode;
+  layer = r.layer;
+  t = r.t;
+  view.water = d.water;
+  view.cut = d.cut;
+  view.slice = d.slice;
+  view.terrain.relief = d.relief;
+  full.u.grid.value = d.grid;
+  full.u.ghost.value = view.terrain.u.ghost.value = d.ghost;
+  full.clouds = d.clouds;
+  full.wind = d.wind;
+  full.windLayer = d.windLayer;
+  full.rain = d.rain;
+  full.u.season.value = d.season;
+  full.opacity = d.opacity.slice();
+  full.setMode(step === 1 ? mode : 0, c);
+  (step <= 2 ? full : view.terrain).u.layer.value = layer;
+  $("water").classList.toggle("on", view.water);
+  $("water").setAttribute("aria-pressed", String(view.water));
+  input("speed").value = String(r.speed);
+  refreshReset(input("speed"));
+  views();
+  layers();
+  icons();
+  time();
+  setLayersOpen(!!r.interface?.layersOpen);
+  $("controls")
+    .querySelectorAll("details")
+    .forEach(
+      (section, i) =>
+        (section.open = r.interface?.sections[i]?.open ?? section.open),
+    );
+  $("scroll").scrollTop = r.interface?.scroll ?? 0;
+  void compare(view, replayId, r, stageKey);
+}
+const origin = { center_lat: 21.9977109, center_lon: -49.1371855 };
 let world: World = {
   schema_version: 2,
   master_seed: "atlas",
@@ -140,6 +198,17 @@ let world: World = {
   overrides: {},
   solvers: {},
 };
+const defaultArea = { ...world.extract };
+// Named test recipes are separate from the immutable report replays.
+const sample = new Map([
+  ["diagonal", diagonal],
+  ["bend", bend],
+  ["junction", junction],
+]).get(new URLSearchParams(location.search).get("example") ?? "");
+if (sample && !replayId) {
+  world = structuredClone(sample);
+  input("seed").value = world.master_seed;
+}
 let step = 1,
   t = 1,
   playing = false,
@@ -231,6 +300,7 @@ function notice(message: string) {
 }
 view.notice = notice;
 function setFocus() {
+  view.forgetWeather();
   view.focus = Array.from({ length: 7 }, () => ({
     center_lat: world.extract.center_lat,
     center_lon: world.extract.center_lon,
@@ -266,6 +336,7 @@ function restoreEdit(from: string[], to: string[]) {
   const panel = document.querySelector("aside")!.classList.contains("show");
   to.push(currentEdit);
   currentEdit = from.pop()!;
+  view.forgetWeather();
   [world, view.focus] = JSON.parse(currentEdit);
   view.extract = world.extract;
   input("seed").value = world.master_seed;
@@ -295,7 +366,10 @@ function place(p: Place, heading?: number) {
   Object.assign(world.extract, pos);
   if (heading !== undefined) world.extract.heading_deg = round(heading, 1);
   for (const [k, v] of Object.entries(world.extract))
-    if ($(k)) input(k).value = String(v);
+    if ($(k)) {
+      input(k).value = String(v);
+      refreshReset(input(k));
+    }
   invalidate(step + 1);
   clearTimeout(siteTimer);
   siteTimer = window.setTimeout(refreshSite, 90);
@@ -339,10 +413,31 @@ $("findRiver").onclick = () => {
   refreshSite();
 };
 view.onSelect = place;
+view.onResize = (width, height) => {
+  const e = world.extract;
+  const unit = e.output_resolution_m;
+  const limit = Math.min(65536, Math.floor(2e6 / unit));
+  const pixels = (m: number) =>
+    Math.min(limit, Math.max(1, Math.round(m / unit)));
+  let cols = pixels(width),
+    rows = pixels(height);
+  if (cols * rows > 32e6) {
+    const factor = Math.sqrt(32e6 / (cols * rows));
+    cols = Math.floor(cols * factor);
+    rows = Math.floor(rows * factor);
+  }
+  e.width_m = cols * unit;
+  e.height_m = rows * unit;
+  place(e);
+  outputInfo();
+};
+$("previousFrame").onclick = () => navigate(step - 1);
+$("nextFrame").onclick = () => navigate(step + 1);
 view.onSlice = (v) => {
   if ($("slice")) {
     input("slice").value = String(v);
     fill(input("slice"));
+    refreshReset(input("slice"));
   }
 };
 function invalidate(from: number) {
@@ -412,7 +507,7 @@ view.onZoom = () => {
 };
 function displayBudget() {
   const box = $("budget");
-  const b = step <= 2 ? full.budget(step, t) : undefined;
+  const b = step <= 2 ? full.budget(step, liveHistory ? 1 : t) : undefined;
   box.hidden = !b;
   const early = step === 1 && t < 1 && b;
   $("pastEnergy").hidden = !early;
@@ -447,13 +542,6 @@ function displayBudget() {
     "\nTotal " +
     Math.round(b.total / 1e9).toLocaleString();
 }
-function flushHistory() {
-  if (!incoming.length) return;
-  parked = undefined;
-  for (const frame of incoming) full.addFrame(frame, info.constants);
-  incoming = [];
-  redraw = true;
-}
 function connect(coarse: boolean) {
   const w = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
@@ -467,7 +555,7 @@ function connect(coarse: boolean) {
     if (w !== worker) return;
     worker = undefined;
     waitingImport = false;
-    incoming = [];
+    liveHistory = false;
     view.interrupt();
     $("retry").hidden = false;
     notice(e.message || "Worker failed to load");
@@ -477,8 +565,9 @@ function connect(coarse: boolean) {
     if (coarse ? !drag || d.job !== previewJob : d.job !== job) return;
     if (d.type === "error") {
       if (coarse) return;
+      replay = undefined;
       view.interrupt();
-      incoming = [];
+      liveHistory = false;
       full.previewSea = 0;
       if (!coarse && !waitingImport) $("retry").hidden = false;
       notice(d.message);
@@ -496,8 +585,9 @@ function connect(coarse: boolean) {
         };
         input("seed").value = world.master_seed;
         setFocus();
+        if (replay) view.focus = structuredClone(replay.focus);
         invalidate(1);
-        go(1);
+        go(replay?.step ?? 1);
         return;
       }
       if (!coarse) stageKey = d.info.stageKey;
@@ -516,13 +606,14 @@ function connect(coarse: boolean) {
     if (d.type === "era") {
       redraw = true;
       if (coarse) return;
-      if (d.year === 0) {
-        incoming = [];
-        orbitKey = info.key;
+      if (d.year === 0) orbitKey = info.key;
+      parked = undefined;
+      full.addFrame(d, info.constants);
+      if (step === 1) {
+        liveHistory = true;
+        t = Math.min(1, d.year / Math.max(1e-9, value("tectonics.age_myr")));
+        time();
       }
-      // Never replay intermediate histories over an already visible world.
-      if (full.climateReady || incoming.length) incoming.push(d);
-      else full.addFrame(d, info.constants);
       if (!coarse && step < 3)
         progress(
           "Plate history   " +
@@ -534,7 +625,7 @@ function connect(coarse: boolean) {
     }
     if (d.type === "climate") {
       redraw = true;
-      flushHistory();
+      liveHistory = false;
       full.previewSea = 0;
       const g = full;
       g.setClimate(d, info.constants);
@@ -590,7 +681,7 @@ function connect(coarse: boolean) {
       notice("World bundle ready");
     }
     if (d.type === "done" && !coarse) {
-      flushHistory();
+      liveHistory = false;
       view.reveal();
       progress("");
       dirty = Math.max(dirty, step + 1);
@@ -601,6 +692,11 @@ function connect(coarse: boolean) {
       $("viewport").dataset.history = String(
         step === 1 ? full.frames.length : step === 2 ? 12 : frames.length,
       );
+      if (replay) {
+        const r = replay;
+        replay = undefined;
+        restoreReplay(r);
+      }
       time();
       stats();
       refreshSite();
@@ -626,6 +722,7 @@ function run(coarse = false, exporting = false) {
   const modelStage = Math.max(1, step - 1);
   const id = coarse ? ++previewJob : ++job;
   if (!coarse) {
+    liveHistory = false;
     clearTimeout(pending);
     waitingImport = false;
     $("retry").hidden = true;
@@ -700,6 +797,7 @@ function stats() {
     const m = cells[i];
     tag.textContent =
       "≈ " + (m >= 1000 ? round(m / 1000, 1) + " km" : round(m, 1) + " m");
+    tag.textContent += " / cell";
     if (i + 1 === step) $("counter").dataset.cell = tag.textContent;
     tag.title =
       [
@@ -709,7 +807,8 @@ function stats() {
         "Landforms",
         "Basin",
         "Full local solve",
-      ][i] + " · nominal cell spacing";
+      ][i] +
+      " · approximate ground distance between neighbouring simulation samples at full resolution. Smaller cells resolve finer features.";
   });
   const metrics =
     step === 1
@@ -756,10 +855,7 @@ function stats() {
       "scale",
       Math.round(c.radius_km * 2).toLocaleString("en-US") + " km diameter",
     );
-  if (step === 1) {
-    $("origins").innerHTML = origins(c, value, world.overrides);
-    if ($("jumpEnergy")) text("jumpEnergy", round(c.mean_temp_c, 1) + " °C");
-  }
+  if (step === 1) $("origins").innerHTML = origins(c, value, world.overrides);
 }
 function fill(el: HTMLInputElement) {
   el.style.setProperty(
@@ -816,6 +912,7 @@ function slider(p: Param, root: HTMLElement) {
     num.value = String(round(+range.value * factor, 5));
     num.style.width = Math.max(3, num.value.length + 0.4) + "ch";
     fill(range);
+    refreshReset(range);
   }
   function edit() {
     if (p.key === "tectonics.age_myr" && drag)
@@ -853,12 +950,26 @@ function slider(p: Param, root: HTMLElement) {
     range.value = String(+num.value / factor);
     edit();
   };
-  range.ondblclick = () => {
-    range.value = String(p.default);
-    edit();
-  };
+  const cb = document.createElement("input");
+  resetFor(
+    range,
+    special ? "automatic" : round(p.default * factor, 5) + p.unit,
+    p.label,
+    () => {
+      if (p.key === "tectonics.age_myr") range.max = String(p.max);
+      range.value = String(p.default);
+      delete world.overrides[p.key];
+      if (special) {
+        cb.checked = false;
+        range.disabled = num.disabled = true;
+      }
+      full.previewSea = 0;
+      refresh();
+      change();
+    },
+    () => (special ? p.key in world.overrides : value(p.key) !== p.default),
+  );
   if (special) {
-    const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.title = "Override " + p.label;
     cb.checked = p.key in world.overrides;
@@ -869,6 +980,8 @@ function slider(p: Param, root: HTMLElement) {
       if (cb.checked) edit();
       else {
         delete world.overrides[p.key];
+        range.value = String(p.default);
+        refresh();
         change();
       }
     };
@@ -1000,9 +1113,38 @@ function focusFields() {
       outputInfo();
       if (step === 6) change();
     };
+    const key = field.id as keyof Area;
+    resetFor(field, defaultArea[key], field.parentElement!.textContent!.trim());
   }
 }
+const folded = new Map<string, boolean>();
+function folds() {
+  const controls = $("controls");
+  for (const heading of controls.querySelectorAll<HTMLElement>(
+    ":scope > .group",
+  )) {
+    const drawer = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.className = "group";
+    summary.id = heading.id;
+    summary.append(...heading.childNodes);
+    drawer.append(summary);
+    heading.replaceWith(drawer);
+    while (
+      drawer.nextElementSibling &&
+      !drawer.nextElementSibling.matches(".group,details")
+    )
+      drawer.append(drawer.nextElementSibling);
+    drawer.open = true;
+  }
+  controls.querySelectorAll("details").forEach((drawer, i) => {
+    const id = step + "-" + i;
+    if (folded.has(id)) drawer.open = !folded.get(id);
+    drawer.ontoggle = () => folded.set(id, !drawer.open);
+  });
+}
 function render() {
+  refreshReset(input("seed"));
   $("origins").hidden = step !== 1;
   $("sitePanel").hidden = step === 1;
   text(
@@ -1013,7 +1155,7 @@ function render() {
       "Trace rain to rivers. Click the globe to choose a 625 km watershed.",
       "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
-      "Follow the channel, then drag the dot to rotate your local extract.",
+      "Drag the gold corners to resize the local map. Drag the round handle to rotate it.",
       "Test plant growth against flooding and soil loss. Export always uses the whole footprint.",
     ][step],
   );
@@ -1046,7 +1188,7 @@ function render() {
   $("controls").replaceChildren();
   if (step > 1) focusFields();
   else {
-    $("controls").innerHTML = '<div id="jump"></div>';
+    $("controls").innerHTML = '<div id="jump"><small>Jump to</small></div>';
     for (const [k, label] of [
       ["star", "Orbit"],
       ["planet", "Planet"],
@@ -1058,15 +1200,15 @@ function render() {
       b.onclick = () => {
         const section = $("section-" + k);
         if (!section) return;
+        (section.parentElement as HTMLDetailsElement).open = true;
+        $("jump")
+          .querySelectorAll("button")
+          .forEach((other) => other.classList.toggle("active", other === b));
         section.scrollIntoView({ block: "start" });
         section.focus({ preventScroll: true });
       };
       $("jump").append(b);
     }
-    $("jump").insertAdjacentHTML(
-      "beforeend",
-      '<span id="jumpEnergy" title="Estimated mean surface temperature"></span>',
-    );
   }
   const list = params.filter((p) => scope(p) === step);
   for (const tier of [0, 1, 2]) {
@@ -1135,10 +1277,15 @@ function render() {
         sel.value = world.solvers[k] ?? info.ids[i];
         sel.disabled = !info.alternates[i];
         sel.onchange = () => {
-          world.solvers[k] = sel.value;
+          if (sel.value === info.ids[i]) delete world.solvers[k];
+          else world.solvers[k] = sel.value;
           change();
         };
-        root.append(sel);
+        const label = document.createElement("label");
+        label.textContent = k.replaceAll("_", " ");
+        label.append(sel);
+        root.append(label);
+        if (!sel.disabled) resetFor(sel, info.ids[i], k);
       }
     }
   }
@@ -1160,6 +1307,14 @@ function render() {
     $("outputInfo").after(b);
     outputInfo();
   }
+  folds();
+  $("previousFrame").title = "Previous · " + steps[step - 1];
+  $("nextFrame").title =
+    "Open " + steps[step + 1] + " at the selected footprint";
+  $("frameSize").title =
+    step === 5
+      ? "Drag the square corners to resize the local map and the round handle to rotate it."
+      : "Fixed size of the next map. Drag the rectangle to move it.";
   $("timeline").hidden = step === 3;
   $("lock").hidden = step !== 1;
   displayBudget();
@@ -1168,7 +1323,7 @@ function render() {
     step === 1
       ? "Drag to orbit  ·  Scroll to zoom"
       : step === 5
-        ? "Drag the box to move  ·  Drag the dot to rotate"
+        ? "Corners resize  ·  Circle rotates"
         : step === 6
           ? "Drag to orbit  ·  Scroll to zoom"
           : "Click to place focus  ·  Drag to orbit",
@@ -1202,6 +1357,7 @@ function render() {
   icons();
   time();
 }
+const opacityDefaults = [...full.opacity];
 function views() {
   const options =
     step === 1
@@ -1276,6 +1432,11 @@ function views() {
     fill(control);
     el.append(control);
     pane.append(el);
+    resetFor(
+      control,
+      id === "slice" ? 0.72 : opacityDefaults[+id.slice(-1)],
+      label,
+    );
   }
   if (step === 1 && mode === 1)
     [
@@ -1372,7 +1533,7 @@ function layers() {
               "Dry → 1,000 → 3,700 mm/yr",
               "Cold −24 → Warm 38 °C",
               "Ice · cyan at 1,200 m",
-              "Cyan flow · Blue lakes · Amber salt basins",
+              "Cyan rivers ≥1,100 m³/s · Thicker lines carry more flow · Blue lakes · Amber salt basins",
             ]
           : [
               "",
@@ -1435,10 +1596,13 @@ function layers() {
       full.clouds = full.wind = layer === 0;
       input("wind").checked = full.wind;
       input("clouds").checked = full.clouds;
+      refreshReset(input("wind"));
+      refreshReset(input("clouds"));
       views();
       icons();
     }
   };
+  resetFor(input("layer"), "0", "map layer");
   function toggle(
     id: string,
     label: string,
@@ -1456,6 +1620,7 @@ function layers() {
         "</label>",
     );
     input(id).onchange = () => change(check(id));
+    resetFor(input(id), ["clouds", "wind", "ghost"].includes(id), label);
   }
   if (step < 3) {
     toggle(
@@ -1475,6 +1640,7 @@ function layers() {
     input("windLayer").value = String(full.windLayer);
     input("windLayer").onchange = () =>
       (full.windLayer = +input("windLayer").value);
+    resetFor(input("windLayer"), "0", "wind layer");
     toggle("rain", "Rain", full.rain, (v) => (full.rain = v));
     pop.insertAdjacentHTML(
       "beforeend",
@@ -1487,6 +1653,7 @@ function layers() {
       fill(input("season"));
     };
     fill(input("season"));
+    resetFor(input("season"), 0, "season");
   }
   if (step >= 3) {
     pop.insertAdjacentHTML(
@@ -1504,6 +1671,7 @@ function layers() {
         "×. Set to 1 for true proportions.";
     };
     fill(input("relief"));
+    resetFor(input("relief"), 1, "vertical exaggeration");
   }
   toggle("ghost", "Ghost shoreline", full.u.ghost.value, (v) => {
     full.u.ghost.value = view.terrain.u.ghost.value = v;
@@ -1529,6 +1697,7 @@ function go(next: number, aligned = false) {
   clearTimeout(pending);
   stop();
   redraw = true;
+  const backToWeather = aligned && next === 2 && step > 2;
   step = view.step = next;
   t = 1;
   mode = layer = 0;
@@ -1546,9 +1715,14 @@ function go(next: number, aligned = false) {
   }
   if (step >= 4) void parkTimeline();
   else if (step < 3) void restoreTimeline();
-  view.home();
+  view.home(backToWeather);
   render();
   $("scroll").scrollTop = 0;
+  if (replay && step === 6) {
+    baked = !!replay.baked;
+    zoomArea = replay.zoomArea;
+    $("whole").hidden = !zoomArea;
+  }
   run();
 }
 function time() {
@@ -1567,6 +1741,7 @@ function time() {
   );
   input("time").value = String(t);
   fill(input("time"));
+  refreshReset(input("time"));
   $<HTMLButtonElement>("lock").disabled =
     playing || t === 1 || !$("progress").hidden;
 }
@@ -1606,15 +1781,21 @@ function setLayersOpen(open: boolean) {
   $("layers").setAttribute("aria-expanded", String(open));
 }
 $("layers").onclick = () => setLayersOpen($("popover").hidden);
-view.canvas.addEventListener("pointerdown", () => {
-  setLayersOpen(false);
-  document.querySelector("aside")!.classList.remove("show");
-});
+$("viewport").addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.target !== view.canvas) return;
+    setLayersOpen(false);
+    document.querySelector("aside")!.classList.remove("show");
+  },
+  true,
+);
 $("water").onclick = () => {
   $("water").classList.toggle("on", (view.water = !view.water));
   $("water").setAttribute("aria-pressed", String(view.water));
 };
 document.onkeydown = (e) => {
+  if ($("comparison")) return;
   const target = e.target as Element;
   if (
     (e.metaKey || e.ctrlKey) &&
@@ -1669,7 +1850,7 @@ $("reset").onclick = () => {
 };
 $("cancel").onclick = () => {
   view.interrupt();
-  incoming = [];
+  liveHistory = false;
   full.previewSea = 0;
   ++job;
   worker?.terminate();
@@ -1689,9 +1870,12 @@ function applySeed() {
   }
   if (!seed || seed === world.master_seed) {
     input("seed").value = world.master_seed;
+    refreshReset(input("seed"));
     return;
   }
+  view.forgetWeather();
   input("seed").value = world.master_seed = seed;
+  refreshReset(input("seed"));
   delete world.seed_override;
   invalidate(1);
   go(1);
@@ -1699,7 +1883,10 @@ function applySeed() {
 $("applySeed").onclick = applySeed;
 input("seed").onkeydown = (e) => {
   if (e.key === "Enter") applySeed();
-  if (e.key === "Escape") input("seed").value = world.master_seed;
+  if (e.key === "Escape") {
+    input("seed").value = world.master_seed;
+    refreshReset(input("seed"));
+  }
 };
 $("random").onclick = () => {
   input("seed").value = crypto
@@ -1766,11 +1953,105 @@ function draw(ms: number) {
   stamp = ms;
   if (redraw || playing || step !== 1 || view.drag) {
     redraw = false;
-    view.draw(parked ? 1 : t, ms / 1000);
+    view.draw(parked || liveHistory ? 1 : t, ms / 1000);
   }
   requestAnimationFrame(draw);
 }
+resetFor(input("seed"), "atlas", "seed", () => {
+  input("seed").value = "atlas";
+  applySeed();
+});
+resetFor(input("speed"), "1", "playback speed");
+resetFor(input("time"), 1, "timeline");
+const openIssues = observatory();
+debugWand(
+  view,
+  () => ({
+    world,
+    focus: view.focus,
+    step,
+    stage: steps[step],
+    mode,
+    layer,
+    t,
+    playing,
+    speed: +input("speed").value,
+    zoomArea,
+    baked,
+    liveHistory,
+    clock: view.lastClock,
+    selection: view.polygon.map((p) => p.toArray()),
+    site: step >= 2 ? $("site").innerText : undefined,
+    budget: step <= 2 ? full.budget(step, liveHistory ? 1 : t) : undefined,
+    interface: {
+      scroll: $("scroll").scrollTop,
+      layersOpen: !$("popover").hidden,
+      sections: [...$("controls").querySelectorAll("details")].map((d) => ({
+        name: d.querySelector("summary")?.textContent,
+        open: d.open,
+      })),
+    },
+    parameters: Object.fromEntries(params.map((p) => [p.key, value(p.key)])),
+    solvers:
+      info &&
+      Object.fromEntries(
+        info.names.map((name: string, i: number) => [
+          name,
+          world.solvers[name] ?? info.ids[i],
+        ]),
+      ),
+    constants: info?.constants,
+    stageKey,
+    orbitKey,
+    calculation: $("message").textContent,
+    worker: { ...$("viewport").dataset },
+    camera: {
+      position: view.camera.position.toArray(),
+      up: view.camera.up.toArray(),
+      target: view.controls.target.toArray(),
+      fov: view.camera.fov,
+    },
+    display: {
+      water: view.water,
+      cut: view.cut,
+      slice: view.slice,
+      relief: view.terrain.relief,
+      grid: full.u.grid.value,
+      ghost: full.u.ghost.value,
+      clouds: full.clouds,
+      wind: full.wind,
+      windLayer: full.windLayer,
+      rain: full.rain,
+      season: full.u.season.value,
+      opacity: full.opacity,
+    },
+    domain: step > 2 ? selectedArea : undefined,
+  }),
+  download,
+  openIssues,
+);
 hints();
 render();
-run();
+if (replayId > 0 && Number.isSafeInteger(replayId)) {
+  progress("Loading report #" + replayId);
+  api(replayId + "/report")
+    .then((r) => {
+      replay = r;
+      waitingImport = true;
+      (worker ??= connect(false)).postMessage({
+        job: ++job,
+        world: r.world,
+        validate: true,
+        single: location.search.includes("single"),
+        preview: false,
+      });
+    })
+    .catch((e) => {
+      notice(String(e));
+      run();
+    });
+} else if (sample) {
+  baked = true;
+  go(6);
+} else run();
 requestAnimationFrame(draw);

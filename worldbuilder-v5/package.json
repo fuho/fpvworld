@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "issues": "node observatory/cli.mjs",
+    "test:observatory": "node tests/observatory.mjs",
     "dev": "vite",
     "build": "npm run wasm && tsc --noEmit && vite build",
     "wasm": "bash build-wasm.sh",
@@ -14,6 +16,8 @@
     "test:playback": "node tests/playback.mjs",
     "test:stress": "node tests/stress.mjs",
     "test:revision": "node tests/revision.mjs",
+    "test:interaction": "node tests/interaction.mjs",
+    "test:navigation": "node tests/navigation.mjs",
     "test:creation": "node tests/creation.mjs",
     "test:visual": "node tests/visual.mjs"
   },

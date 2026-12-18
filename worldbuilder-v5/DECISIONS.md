@@ -90,3 +90,16 @@ Baseline 217debd. The six tabs mix model inputs, time slices and progressively s
 
 42. Added four openable recipes for a shared site and verified each with the native CLI. Each uses 4 m output spacing to keep comparative exports small. The reference and bare-site pair isolates plant establishment. The tilted case changes the entire upstream climate. The long history deliberately allows the site to become ocean. A collection of hand-picked scenic seeds would have obscured these dependencies.
 43. Documented observed timings and memory separately from physical model limitations. A 30-million-pixel stress export passed. Retained the 32-million-pixel ceiling because a browser uses additional memory beyond the measured WASM heap. No change to the user's other worktrees or default simulator.
+
+
+## Terrain 5.4 · 18 December 2026
+
+Keep directed river geometry separate from the wet raster through refinement. Use shared, bounded spill calculations near Continental tile edges. Separate runoff pulses and ignition times from ecology iteration count. Share one continuous elevation reconstruction within Continental and spread contact loads before sea-level correction. The [decision and verification record](docs/terrain-5.4/README.md) captures the assumptions, limits, tests, changed atlas defaults and comparison to the [5.3 evidence](docs/terrain-5.3/README.md). Observatory remains the review authority.
+
+## Terrain 5.5 · River crossings, open shores and recovery
+
+The [second seed](http://127.0.0.1:4515/?issue=31) reproduced a tributary losing discharge at the visibility threshold while the larger trunk already contacted the sea. Use both as controls. Select one contributing window at a crossing and reconcile the directed graph before carving. Carry submerged endpoints through refinement, recompute drainage after coastal work and limit new mouth bars to available material. Use one standing level per closed depression and keep internal storage transfers out of river geometry. Integrate recharge, fertility and post-fire growth over elapsed time. The [verification record](docs/terrain-5.5/README.md) distinguishes local connectivity from whole-basin conservation and explains why channel history remains open. Fuho verifies the Observatory cases.
+
+## Terrain 5.6 · Standing water, outlets and wave exposure
+
+[Observatory #39](http://127.0.0.1:4515/?issue=39) linked two failures of inherited relief. A wet receiver chain could lose its bed clearance when finer terrain appeared. A discrete fetch test could carve a deep grid step that survived into Local. Reconstruct one receiving level at a time, reserve a fraction of inherited submerged depth through refinement and carry the receiving head upstream through the approach. Evaluate wave exposure with fractional blockage and distances in metres. Keep the receiver graph for drainage and constrain lateral channel adjustments by valley relief and basin membership. The [5.6 record](docs/terrain-5.6/README.md) documents the approximations, controls and open conservation questions.

@@ -835,7 +835,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-5.2")
+        h.update(b"worldbuilder-5.6-lakes")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {

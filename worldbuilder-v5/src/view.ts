@@ -66,6 +66,10 @@ export class View {
   polygon: T.Vector2[] = [];
   handle = new T.Vector2();
   grip = new T.Vector2();
+  private anchor = new T.Vector3();
+  private offset = new T.Quaternion();
+  private pointerId = -1;
+  onResize = (width: number, height: number) => {};
   onZoom = () => {};
   onSelect = (p: Place, heading?: number) => {};
   onSlice = (v: number) => {};
@@ -141,6 +145,17 @@ export class View {
         this.notice("Use Continental watershed for a closer view");
     });
   }
+  private weatherPose?: {
+    position: T.Vector3;
+    up: T.Vector3;
+    target: T.Vector3;
+    fov: number;
+  };
+  private returning = false;
+  forgetWeather() {
+    this.weatherPose = undefined;
+    this.returning = false;
+  }
   flight = 0;
   cover?: HTMLCanvasElement;
   get reducedMotion() {
@@ -156,6 +171,14 @@ export class View {
     this.interrupt();
     const id = this.flight;
     const orbit = this.step < 3;
+    if (this.step === 2 && next > 2) {
+      this.weatherPose = {
+        position: this.camera.position.clone(),
+        up: this.camera.up.clone(),
+        target: this.controls.target.clone(),
+        fov: this.camera.fov,
+      };
+    }
     if (
       this.reducedMotion ||
       (orbit ? !this.globe.frames.length : !this.terrain.domain)
@@ -258,6 +281,7 @@ export class View {
     const cover = this.cover;
     if (!cover) return;
     this.cover = undefined;
+    if (this.returning) this.restoreWeather(true);
     if (this.step > 2 && !this.reducedMotion) {
       const c = this.controls;
       const goal = this.camera.position.clone(),
@@ -300,20 +324,51 @@ export class View {
     this.controls.update();
     this.onZoom();
   }
-  home() {
+  private restoreWeather(animate: boolean) {
+    const pose = this.weatherPose;
+    this.returning = false;
+    if (!pose) return;
+    const id = this.flight;
+    const c = this.controls;
+    const start = performance.now();
+    const from = point(this.focus[3]);
+    const goal = pose.position.clone().sub(pose.target);
+    const altitude = goal.length() - 1;
+    const turn = new T.Quaternion().setFromUnitVectors(from, goal.normalize());
+    this.camera.fov = pose.fov;
+    this.camera.updateProjectionMatrix();
+    this.camera.up.copy(pose.up);
+    const frame = (now: number) => {
+      if (id !== this.flight || this.drag) return;
+      const t = animate ? T.MathUtils.smoothstep(now - start, 0, 750) : 1;
+      const rotation = new T.Quaternion().slerp(turn, t);
+      const h = Math.max(0.001, c.minDistance - 1);
+      c.target.copy(pose.target).multiplyScalar(t);
+      this.camera.position.copy(from).applyQuaternion(rotation)
+        .multiplyScalar(1 + h * Math.pow(altitude / h, t)).add(c.target);
+      c.update();
+      if (t < 1) requestAnimationFrame(frame);
+    };
+    frame(start);
+  }
+  home(backToWeather = false) {
     this.flight++;
     const c = this.controls,
       orbit = this.step <= 2;
+    this.camera.up.set(0, 1, 0);
     c.minDistance = orbit
       ? 1 + 900000 / this.radius
       : this.step === 6
         ? 0.055
         : 0.32;
     c.enablePan = !orbit;
+    // One finger uses the surface grab on the globe. Leave the two-finger
+    // gesture with OrbitControls so pinch zoom keeps its usual behaviour.
+    c.touches.ONE = orbit ? T.TOUCH.PAN : T.TOUCH.ROTATE;
     c.screenSpacePanning = false;
     c.maxDistance = orbit ? 6.8 : 7;
-    c.minPolarAngle = 0.02;
-    c.maxPolarAngle = orbit ? Math.PI - 0.02 : Math.PI * 0.49;
+    c.minPolarAngle = orbit ? 0 : 0.02;
+    c.maxPolarAngle = orbit ? Math.PI : Math.PI * 0.49;
     c.target.set(0, 0, 0);
     const v = orbit
       ? point(this.focus[3])
@@ -322,6 +377,9 @@ export class View {
       .copy(v)
       .multiplyScalar((orbit ? 3.28 : 3.37) / Math.min(1, this.camera.aspect));
     c.update();
+    this.returning = backToWeather && !!this.weatherPose;
+    if (this.returning && (!this.cover || this.reducedMotion))
+      this.restoreWeather(false);
     this.camera.updateMatrixWorld();
   }
   project(p: T.Vector3) {
@@ -375,7 +433,11 @@ export class View {
     );
   }
   down(e: PointerEvent) {
-    if (!this.controls.enabled) return;
+    if (!this.controls.enabled || e.button !== 0) return;
+    if (e.pointerType === "touch" && !e.isPrimary && this.drag === "globe") {
+      this.drag = "pinch";
+      return;
+    }
     const v = this.coords(e);
     this.pointer = v;
     if (this.cut && this.step >= 3 && v.distanceTo(this.grip) < 17)
@@ -386,6 +448,8 @@ export class View {
       v.distanceTo(this.handle) < 16
     )
       this.drag = "rotate";
+    else if (this.step === 5 && this.polygon.some((p) => p.distanceTo(v) < 10))
+      this.drag = "resize";
     else if (this.polygon.length) {
       const center = this.polygon
         .reduce((s, p) => s.add(p), new T.Vector2())
@@ -403,18 +467,66 @@ export class View {
       )
         this.drag = "move";
     }
+    const hit = this.pick(v);
+    if (hit && this.drag === "move")
+      this.offset.setFromUnitVectors(point(hit), point(this.target()));
+    if (!this.drag && this.step < 3 && hit) {
+      this.drag = "globe";
+      this.anchor.copy(point(hit));
+    }
     if (this.drag) {
+      this.flight++;
+      this.pointerId = e.pointerId;
+      if (this.drag === "globe" && e.pointerType === "touch") return;
       this.controls.enabled = false;
       this.canvas.setPointerCapture(e.pointerId);
       e.stopImmediatePropagation();
     }
   }
   move(e: PointerEvent) {
-    const p = this.pick(this.coords(e));
+    if (this.drag && e.pointerId !== this.pointerId) return;
+    const v = this.coords(e);
+    if (!this.drag) {
+      const corner =
+        this.step === 5
+          ? this.polygon.findIndex((p) => p.distanceTo(v) < 10)
+          : -1;
+      this.canvas.style.cursor =
+        corner >= 0
+          ? corner % 2
+            ? "nesw-resize"
+            : "nwse-resize"
+          : this.step === 5 &&
+              this.polygon.length &&
+              v.distanceTo(this.handle) < 16
+            ? "crosshair"
+            : "";
+    }
+    const p = this.pick(v);
     if (!p) return;
     $("location").textContent = format(p);
-    if (!this.drag) return;
-    if (this.drag === "rotate") {
+    if (!this.drag || this.drag === "pinch") return;
+    if (this.drag === "globe") {
+      // Rotate the whole camera basis so the picked surface point stays
+      // directly beneath the cursor even near a pole or at maximum zoom.
+      const q = new T.Quaternion().setFromUnitVectors(point(p), this.anchor);
+      this.camera.position.applyQuaternion(q);
+      this.camera.up.applyQuaternion(q);
+      this.controls.update();
+      this.camera.updateMatrixWorld();
+      $("location").textContent = format(ll(this.anchor));
+    } else if (this.drag === "resize") {
+      const [east, north] = axes(this.extract);
+      const hit = point(p);
+      const k = this.radius / hit.dot(point(this.extract));
+      const x = hit.dot(east) * k,
+        y = hit.dot(north) * k;
+      const a = (this.extract.heading_deg * Math.PI) / 180;
+      this.onResize(
+        2 * Math.abs(x * Math.cos(a) - y * Math.sin(a)),
+        2 * Math.abs(x * Math.sin(a) + y * Math.cos(a)),
+      );
+    } else if (this.drag === "rotate") {
       const v = this.local(point(p)).sub(this.local(point(this.extract)));
       this.onSelect(
         this.extract,
@@ -427,11 +539,12 @@ export class View {
         1,
       );
       this.onSlice(this.slice);
-    } else this.onSelect(p);
+    } else this.onSelect(ll(point(p).applyQuaternion(this.offset)));
   }
   up(e: PointerEvent) {
+    if (this.drag && e.pointerId !== this.pointerId) return;
     if (
-      !this.drag &&
+      (!this.drag || this.drag === "globe") &&
       this.step >= 2 &&
       this.step <= 5 &&
       this.coords(e).distanceTo(this.pointer) < 4
@@ -444,9 +557,23 @@ export class View {
   }
   overlay() {
     this.polygon = [];
-    for (const id of ["box", "arm", "handle", "sectionLine", "sectionGrip"])
+    const bar = $("frameNav");
+    for (const id of [
+      "box",
+      "arm",
+      "handle",
+      "turn",
+      "corners",
+      "sectionLine",
+      "sectionGrip",
+    ])
       svg(id).style.display = "none";
     const step = this.step;
+    bar.hidden =
+      step === 1 ||
+      step === 6 ||
+      (step > 2 && !this.terrain.domain) ||
+      (step === 2 && point(this.target()).dot(this.camera.position) < 1);
     if (step === 1 || (step > 2 && !this.terrain.domain)) return;
     const g = this.terrain,
       s = g.u.scale.value;
@@ -471,9 +598,8 @@ export class View {
       grip.setAttribute("cx", "" + this.grip.x);
       grip.setAttribute("cy", "" + this.grip.y);
     }
-    if (step === 6) return;
+    if (bar.hidden) return;
     const t = this.target();
-    if (step === 2 && point(t).dot(this.camera.position) < 1) return;
     const w = step === 5 ? this.extract.width_m : sizes[step + 1],
       h = step === 5 ? this.extract.height_m : w;
     const r = step === 5 ? (this.extract.heading_deg * Math.PI) / 180 : 0;
@@ -500,13 +626,38 @@ export class View {
       "points",
       this.polygon.map((p) => p.toArray().join(",")).join(" "),
     );
+    const label =
+      titleSize(w) +
+      " × " +
+      titleSize(h) +
+      (step === 5 ? " · " + this.extract.heading_deg + "°" : "");
+    if ($("frameSize").textContent !== label)
+      $("frameSize").textContent = label;
+    const center = image(0, 0);
+    bar.style.left =
+      T.MathUtils.clamp(
+        center.x,
+        bar.offsetWidth / 2 + 6,
+        this.canvas.clientWidth - bar.offsetWidth / 2 - 6,
+      ) + "px";
     if (step === 5) {
+      svg("corners").style.display = "";
+      this.polygon.forEach((p, i) =>
+        svg("corners").children[i].setAttribute(
+          "transform",
+          "translate(" + (p.x - 5) + " " + (p.y - 5) + ")",
+        ),
+      );
       const end = image(0, h / 2),
         v = end.clone().sub(image(0, 0)).normalize();
       this.handle = end.clone().addScaledVector(v, 27);
       const arm = svg("arm"),
         handle = svg("handle");
-      arm.style.display = handle.style.display = "";
+      arm.style.display = handle.style.display = svg("turn").style.display = "";
+      svg("turn").setAttribute(
+        "transform",
+        "translate(" + this.handle.x + " " + this.handle.y + ")",
+      );
       arm.setAttribute(
         "d",
         "M" + end.toArray().join(" ") + "L" + this.handle.toArray().join(" "),
@@ -514,8 +665,21 @@ export class View {
       handle.setAttribute("cx", "" + this.handle.x);
       handle.setAttribute("cy", "" + this.handle.y);
     }
+    const edges = this.polygon.map((p) => p.y);
+    if (step === 5) edges.push(this.handle.y);
+    const below = Math.max(...edges) + 16;
+    const above = Math.min(...edges) - 48;
+    const limit = this.canvas.clientHeight - 90;
+    bar.style.top =
+      T.MathUtils.clamp(
+        below > limit && above >= 65 ? above : below,
+        65,
+        limit,
+      ) + "px";
   }
+  lastClock = 0;
   draw(t: number, clock: number) {
+    this.lastClock = clock;
     this.controls.update();
     this.camera.updateMatrixWorld();
     const orbit = this.step <= 2;
@@ -531,7 +695,12 @@ export class View {
     compass.style.transform =
       "rotate(" +
       (orbit
-        ? 0
+        ? (Math.atan2(
+            this.camera.matrixWorld.elements[1],
+            this.camera.matrixWorld.elements[5],
+          ) *
+            180) /
+          Math.PI
         : (-this.controls.getAzimuthalAngle() * 180) / Math.PI -
           (this.step === 6 ? this.extract.heading_deg : 0)) +
       "deg)";

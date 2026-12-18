@@ -1,0 +1,61 @@
+case 13
+seam tx=4 apron=32 (2559,4069) owner=true z=861.753 depth=2.084 Q=91.4932 guide=0.0000
+seam tx=4 apron=32 (2560,4068) owner=false z=861.757 depth=2.082 Q=91.1725 guide=0.0000
+Continental tx=4 apron=32 (2548,4070) owner=true z=818.310 depth=2.107 Q=94.3357 guide=0.0000
+Continental tx=4 apron=32 (2549,4071) owner=true z=818.310 depth=2.107 Q=94.3215 guide=0.0000
+seam tx=5 apron=32 (2559,4069) owner=false z=864.533 depth=0.000 Q=53.0754 guide=0.0000
+seam tx=5 apron=32 (2560,4068) owner=true z=864.533 depth=0.000 Q=52.7547 guide=0.0000
+seam tx=5 apron=32 (2559,4069) owner=false z=864.533 depth=0.000 Q=53.0754 guide=0.0000
+seam tx=5 apron=32 (2560,4068) owner=true z=864.533 depth=0.000 Q=52.7547 guide=0.0000
+seam tx=4 apron=32 (2559,4069) owner=true z=861.753 depth=2.084 Q=91.4932 guide=0.0000
+seam tx=4 apron=32 (2560,4068) owner=false z=861.757 depth=2.082 Q=91.1725 guide=0.0000
+Continental tx=4 apron=32 (2548,4070) owner=true z=818.310 depth=2.107 Q=94.3357 guide=0.0000
+Continental tx=4 apron=32 (2549,4071) owner=true z=818.310 depth=2.107 Q=94.3215 guide=0.0000
+seam tx=4 apron=64 (2559,4069) owner=true z=861.740 depth=2.095 Q=92.7823 guide=0.0000
+seam tx=4 apron=64 (2560,4068) owner=false z=861.743 depth=2.092 Q=92.4616 guide=0.0000
+Continental tx=4 apron=64 (2548,4070) owner=true z=818.297 depth=2.117 Q=95.6247 guide=0.0000
+Continental tx=4 apron=64 (2549,4071) owner=true z=818.297 depth=2.117 Q=95.6106 guide=0.0000
+seam tx=5 apron=64 (2559,4069) owner=false z=861.794 depth=2.054 Q=87.6800 guide=0.0000
+seam tx=5 apron=64 (2560,4068) owner=true z=861.798 depth=2.051 Q=87.3593 guide=0.0000
+seam tx=4 apron=112 (2559,4069) owner=true z=861.740 depth=2.095 Q=92.7823 guide=0.0000
+seam tx=4 apron=112 (2560,4068) owner=false z=861.743 depth=2.092 Q=92.4616 guide=0.0000
+Continental tx=4 apron=112 (2548,4070) owner=true z=818.297 depth=2.117 Q=95.6247 guide=0.0000
+Continental tx=4 apron=112 (2549,4071) owner=true z=818.297 depth=2.117 Q=95.6106 guide=0.0000
+seam tx=5 apron=112 (2559,4069) owner=false z=861.740 depth=2.095 Q=92.7798 guide=0.0000
+seam tx=5 apron=112 (2560,4068) owner=true z=861.743 depth=2.092 Q=92.4591 guide=0.0000
+seam tx=4 apron=32 (2559,4069) owner=true z=861.753 depth=2.084 Q=91.4932 guide=0.0000
+seam tx=4 apron=32 (2560,4068) owner=false z=861.757 depth=2.082 Q=91.1725 guide=0.0000
+Continental tx=4 apron=32 (2548,4070) owner=true z=818.310 depth=2.107 Q=94.3357 guide=0.0000
+Continental tx=4 apron=32 (2549,4071) owner=true z=818.310 depth=2.107 Q=94.3215 guide=0.0000
+seam tx=5 apron=32 (2559,4069) owner=false z=864.533 depth=0.000 Q=53.0754 guide=0.0000
+seam tx=5 apron=32 (2560,4068) owner=true z=864.533 depth=0.000 Q=52.7547 guide=0.0000
+Regional tx=39 apron=48 (20388,32566) owner=true z=816.576 depth=0.000 Q=94.3314 guide=94.3314
+Regional tx=39 apron=48 (20388,32567) owner=true z=817.360 depth=0.000 Q=94.3301 guide=94.3301
+Regional tx=39 apron=48 (20389,32567) owner=true z=816.597 depth=0.000 Q=94.3290 guide=94.3290
+Regional tx=39 apron=48 (20389,32568) owner=true z=817.905 depth=0.000 Q=94.3278 guide=94.3278
+Regional tx=39 apron=48 (20390,32568) owner=true z=816.819 depth=0.000 Q=94.3266 guide=94.3266
+Regional tx=39 apron=48 (20390,32569) owner=true z=818.198 depth=0.000 Q=94.3255 guide=94.3255
+Regional tx=39 apron=48 (20391,32569) owner=true z=817.106 depth=0.000 Q=94.3244 guide=94.3244
+Regional tx=39 apron=48 (20391,32570) owner=true z=818.381 depth=0.000 Q=94.3234 guide=94.3234
+sample (495,646) z=814.4 recorded=814.4 depth=1.967 Q=94.33
+sample (585,459) z=826.3 recorded=826.3 depth=0.000 Q=0.00
+sample (304,609) z=828.4 recorded=828.4 depth=0.000 Q=0.00
+sample (190,853) z=827.0 recorded=827 depth=0.000 Q=0.00
+sample (414,796) z=820.9 recorded=820.9 depth=0.000 Q=0.00
+sample (716,661) z=823.8 recorded=823.8 depth=0.000 Q=0.00
+sample (755,462) z=820.9 recorded=820.9 depth=0.000 Q=0.00
+case 11
+sample (575,398) z=293.6 recorded=293.6 depth=0.000 Q=0.00
+sample (140,287) z=301.7 recorded=301.7 depth=0.000 Q=0.00
+sample (567,519) z=303.1 recorded=303.1 depth=0.000 Q=0.00
+sample (825,514) z=288.9 recorded=288.9 depth=0.000 Q=0.00
+sample (888,412) z=289.2 recorded=289.2 depth=0.000 Q=0.00
+sample (623,352) z=299.2 recorded=299.2 depth=0.000 Q=0.00
+sample (301,258) z=297.2 recorded=297.2 depth=0.000 Q=0.00
+length=1269.41 drop=10.239 grade=0.807%
+dry and near-bare=21466 above 0.2 with fire off=21466
+case 7
+strip=true epochs=8 z=308.698 depth=8.266
+strip=true epochs=25 z=308.698 depth=8.141
+strip=false epochs=8 z=308.759 depth=8.129
+strip=false epochs=25 z=308.760 depth=18.852

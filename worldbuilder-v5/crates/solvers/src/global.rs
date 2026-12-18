@@ -98,6 +98,8 @@ pub struct Planet {
     pub plates: Vec<Plate>,
     pub plate: Vec<u8>,
     pub z: Vec<f32>,
+    // Local tangent-plane reconstructions for the drainage vertices.
+    surface: Vec<[f32; 4]>,
     pub thickness: Vec<f32>,
     pub stress: Vec<V>,
     pub slab: Vec<f32>,
@@ -113,6 +115,8 @@ pub struct Planet {
     pub lake: Vec<f32>,
     pub salt: Vec<bool>,
     pub basin: Vec<u32>,
+    /// Directed endpoints, flow (m³/s), and first downstream storage stage (m).
+    pub reaches: Vec<(V, V, f32, f32)>,
     pub receiver: Vec<usize>,
     pub drainage_rank: Vec<u32>,
     pub lowstand: f64,
@@ -143,6 +147,7 @@ impl Planet {
             plates: vec![],
             plate: vec![0; n],
             z: vec![0.; n],
+            surface: Vec::new(),
             thickness: vec![0.; n],
             stress: vec![V::default(); n],
             slab: vec![0.; n],
@@ -158,6 +163,7 @@ impl Planet {
             lake: vec![0.; n],
             salt: vec![false; n],
             basin: vec![0; n],
+            reaches: vec![],
             receiver: vec![],
             drainage_rank: vec![],
             lowstand: 0.,
@@ -175,6 +181,41 @@ impl Planet {
             s.run(w, &mut p)
         }
         p
+    }
+    // Retain the exact sampled elevations at the spill graph vertices.
+    // Use a compact partition of tangent planes rather than changing the
+    // slope abruptly every time a query crosses a triangle edge.
+    pub fn elevation(&self, p: V, tri: [usize; 3]) -> f32 {
+        let mut sum = 0.;
+        let mut weights = 0.;
+        let mut seen = [usize::MAX; 21];
+        let mut count = 0;
+        for i in tri {
+            for j in std::iter::once(i).chain(self.mesh.near(i)) {
+                if seen[..count].contains(&j) {
+                    continue;
+                }
+                seen[count] = j;
+                count += 1;
+                let d = p - self.mesh.p[j];
+                let [x, y, z, inv] = self.surface[j];
+                let r2 = d.dot(d) * inv as f64;
+                if r2 >= 1. {
+                    continue;
+                }
+                if r2 < 1e-16 {
+                    return self.z[j];
+                }
+                let a = 1. - r2;
+                let w = a * a * a / r2;
+                sum += w * (self.z[j] as f64 + d.dot(V(x as f64, y as f64, z as f64)));
+                weights += w;
+            }
+        }
+        if weights == 0. {
+            return self.z[tri[0]];
+        }
+        (sum / weights) as f32
     }
     pub fn local_fold(&self, p: V) -> (f64, u8) {
         let (idx, w) = self.mesh.locate(p);
@@ -452,6 +493,32 @@ fn tectonics(w: &World, t: &mut Planet) {
                     - t.slab[i] as f64 * 2.5)
                     / grav)
                     .clamp(-30000., 30000.) as f32;
+            }
+            // Flexural support distributes the load of a slab, arc and
+            // crustal step across neighbouring columns. Exchange equal
+            // area-weighted volume per pair before solving the sea datum.
+            // Restrict the pass to contacts so interior relief survives.
+            let spacing = t.phys.radius_km * sqrt(4. * std::f64::consts::PI / n as f64);
+            let coupling = (38. / spacing).powi(2).min(0.85);
+            for _ in 0..2 {
+                tmp.fill(0.);
+                for i in 0..n {
+                    if boundary[i] == 0 && t.slab[i] == 0. {
+                        continue;
+                    }
+                    for j in g.near(i) {
+                        if j < i && (boundary[j] != 0 || t.slab[j] > 0.) {
+                            continue;
+                        }
+                        let exchange = (t.z[j] - t.z[i]) as f64 * coupling / 6.
+                            * g.area[i].min(g.area[j]) as f64;
+                        tmp[i] += exchange;
+                        tmp[j] -= exchange;
+                    }
+                }
+                for i in 0..n {
+                    t.z[i] += (tmp[i] / g.area[i] as f64) as f32;
+                }
             }
             if tick == 0 {
                 let mut sorted = t.z.clone();
@@ -742,7 +809,53 @@ fn climate(w: &World, t: &mut Planet) {
         }
     }
 }
-fn drainage(_: &World, t: &mut Planet) {
+// Weighted least squares on the spherical one-ring. Limit the slope so
+// extrapolated values stay within that vertex's local relief range.
+fn tangent_planes(g: &Globe, z: &[f32]) -> Vec<[f32; 4]> {
+    let mut planes = vec![[0.; 4]; z.len()];
+    rows(&mut planes, 256, |row, chunk| {
+        for (col, out) in chunk.iter_mut().enumerate() {
+            let i = row * 256 + col;
+            let p = g.p[i];
+            let east = if p.2.abs() < 0.9 {
+                Z.cross(p)
+            } else {
+                X.cross(p)
+            }
+            .unit();
+            let north = p.cross(east);
+            let (mut a, mut b, mut c, mut u, mut v) = (0., 0., 0., 0., 0.);
+            let (mut lo, mut hi, mut shortest) = (0f64, 0f64, 1f64);
+            for j in g.near(i) {
+                let d = g.p[j] - p;
+                let dh = (z[j] - z[i]) as f64;
+                lo = lo.min(dh);
+                hi = hi.max(dh);
+                shortest = shortest.min(d.dot(d));
+                let x = d.dot(east);
+                let y = d.dot(north);
+                a += x * x;
+                b += x * y;
+                c += y * y;
+                u += x * dh;
+                v += y * dh;
+            }
+            let gradient = (east * (u * c - v * b) + north * (v * a - u * b))
+                * (1. / (a * c - b * b).max(1e-25));
+            let support = shortest * 1.96;
+            let limit = hi.min(-lo) * 2.;
+            let slope = gradient * (limit / (sqrt(support) * gradient.len()).max(1e-15)).min(1.);
+            *out = [
+                slope.0 as f32,
+                slope.1 as f32,
+                slope.2 as f32,
+                (1. / support) as f32,
+            ];
+        }
+    });
+    planes
+}
+fn drainage(w: &World, t: &mut Planet) {
     let g = &mut t.mesh;
     if !t.preview {
         let start = g.p.len();
@@ -766,6 +879,7 @@ fn drainage(_: &World, t: &mut Planet) {
     }
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
+    t.surface = tangent_planes(g, &t.z);
     let mut flow = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
     t.q.resize(n, 0.);
     t.lake.resize(n, 0.);
@@ -796,6 +910,34 @@ fn drainage(_: &World, t: &mut Planet) {
             t.q[j] += (t.q[i] - evap[i]).max(0.);
         }
     }
+    // A closed depression has one water surface. Count the evaporation
+    // of progressively higher inundated cells until it balances inflow.
+    // The last cell is fractionally wet. Spill links within this storage
+    // remain in the routing graph, not in the open channel geometry.
+    let mut closed: Vec<_> = (0..n)
+        .filter(|&i| t.salt[root[i]] && flow.line[i] > t.z[i])
+        .collect();
+    closed.sort_unstable_by(|&a, &b| {
+        root[a]
+            .cmp(&root[b])
+            .then(t.z[a].total_cmp(&t.z[b]))
+            .then(a.cmp(&b))
+    });
+    let mut level = flow.line.clone();
+    for cells in closed.chunk_by(|&i, &j| root[i] == root[j]) {
+        let k = root[cells[0]];
+        let mut budget = t.q[k] as f64;
+        for (index, &i) in cells.iter().enumerate() {
+            let loss =
+                g.area[i] as f64 * r * r / 31557600. * (0.15 + 0.07 * t.temp[i].max(0.) as f64);
+            if budget <= loss {
+                let next = cells.get(index + 1).map_or(flow.line[i], |&j| t.z[j]);
+                level[k] = t.z[i] + (next - t.z[i]) * (budget / loss) as f32;
+                break;
+            }
+            budget -= loss;
+        }
+    }
     for &i in &flow.order {
         let j = flow.receiver[i];
         t.basin[i] = if i == j { i as u32 } else { t.basin[j] };
@@ -804,24 +946,203 @@ fn drainage(_: &World, t: &mut Planet) {
         t.lake[i] = if t.z[i] <= 0. {
             -t.z[i]
         } else {
-            (flow.line[i] - t.z[i])
-                * if t.salt[i] {
-                    t.q[k] / evap[k].max(1e-8)
-                } else {
-                    1.
-                }
+            (level[k] - t.z[i]).max(0.)
         };
     }
     // After evaporative sinks have been resolved, every nonterminal edge
     // descends exactly one rank. This total order is independent of request order.
+    let mut receiving_level = vec![0.; n];
     t.drainage_rank.resize(n, 0);
+    t.drainage_rank.fill(0);
     for &i in &flow.order {
         let j = flow.receiver[i];
         if i != j {
             t.drainage_rank[i] = t.drainage_rank[j] + 1;
+            // A spill out of one lake is controlled from below by the
+            // next lake, never by the upstream reservoir's higher head.
+            receiving_level[i] = if t.inland(j) {
+                t.z[j] + t.lake[j]
+            } else {
+                receiving_level[j]
+            };
         }
     }
     t.receiver = flow.receiver;
+    // One connected polyline network for both the globe and the watershed.
+    // Use the dominant upstream branch for the tangent at a confluence.
+    t.reaches.clear();
+    let mut upstream: Vec<usize> = (0..n).collect();
+    for (i, &j) in t.receiver.iter().enumerate() {
+        if i != j && (upstream[j] == j || t.q[i] > t.q[upstream[j]]) {
+            upstream[j] = i;
+        }
+    }
+    // Spill nodes fix connectivity. Between controls, search across the
+    // valley for lower relief, bounded by slope and a fraction of edge
+    // length. Use only global inputs here so a child seed cannot affect
+    // the cached parent. Each junction has one position for all its arms.
+    let g = &t.mesh;
+    let relief_seed = seed(w.seed_override.get(&1).unwrap_or(&w.master_seed), "2", &[]);
+    let frequency = r / (t.phys.spacing[0] * 22.);
+    let mut path = g.p.clone();
+    let mut junction = vec![false; n];
+    for (i, &j) in t.receiver.iter().enumerate() {
+        if i != j && upstream[j] != i && t.q[i] >= 250. {
+            junction[j] = true;
+        }
+    }
+    for (i, &j) in t.receiver.iter().enumerate() {
+        let k = upstream[i];
+        if i == j
+            || i == k
+            || junction[i]
+            || t.inland(i)
+            || t.q[i] < 250.
+            || t.z[i] <= 0.
+            || t.z[j] <= 0.
+        {
+            continue;
+        }
+        let a = g.p[i];
+        let along = g.p[j] - g.p[k];
+        let side = a.cross(along).unit();
+        let length = (g.p[j] - a).len().min((a - g.p[k]).len());
+        let grade = (t.z[k] - t.z[j]).abs() as f64 / (r * along.len()).max(1.);
+        let reach = (0.32 * length).min(10000. / r) / (1. + grade * 150.);
+        // Soft minimum of transverse relief with a cost for lateral travel.
+        let (mut offset, mut mass) = (0., 0.);
+        for m in -4..=4 {
+            let u = m as f64 / 4.;
+            let sample = (a + side * (reach * u)).unit();
+            let (tri, _) = g.locate(sample);
+            let relief = (t.elevation(sample, tri) - t.z[i]) as f64;
+            // Keep the search inside the contributing basin. Penalise
+            // climbing out of the valley and sharp changes in heading.
+            if !tri.iter().any(|&v| t.basin[v] == t.basin[i]) {
+                continue;
+            }
+            let bend = (sample - (g.p[k] + g.p[j]) * 0.5).len() / length;
+            let cost = fbm(relief_seed, sample * frequency, 3)
+                + (relief / 120.).clamp(-1., 1.)
+                + 0.14 * u * u
+                + 0.65 * bend * bend;
+            let weight = exp(-10. * cost);
+            mass += weight;
+            offset += weight * u;
+        }
+        if mass > 0. {
+            path[i] = (a + side * (reach * offset / mass)).unit();
+        }
+    }
+    // Relax sharp *exposed* bends together. A local fit in isolation can
+    // displace adjacent controls to opposite sides of the same valley.
+    // Read one immutable path per sweep so vertex numbering cannot bias
+    // the curvature. Keep confluences, lake controls and mouths fixed.
+    let mut changes = Vec::new();
+    for _ in 0..3 {
+        changes.clear();
+        for (i, &j) in t.receiver.iter().enumerate() {
+            let k = upstream[i];
+            if i == j
+                || i == k
+                || junction[i]
+                || t.q[i] < 250.
+                || [k, i, j].iter().any(|&v| t.z[v] <= 0. || t.inland(v))
+            {
+                continue;
+            }
+            let a = path[i];
+            let incoming = a - path[k];
+            let outgoing = path[j] - a;
+            let turn = 1. - incoming.unit().dot(outgoing.unit());
+            if turn < 0.18 {
+                continue;
+            }
+            let length = incoming.len().min(outgoing.len());
+            let side = a.cross(path[j] - path[k]).unit();
+            let offset = ((path[k] + path[j]) * 0.5 - a).dot(side);
+            let step = offset.clamp(-0.15 * length, 0.15 * length);
+            let candidate = (a + side * step).unit();
+            let (idx, weights) = g.locate(candidate);
+            let mut support = 0.;
+            for (v, w) in idx.into_iter().zip(weights) {
+                if t.basin[v] == t.basin[i] {
+                    support += w
+                }
+            }
+            if support < 0.5 {
+                continue;
+            }
+            let relief = |pt, tri, weights| {
+                let h = t.elevation(pt, tri);
+                // Isolated drainage experiments can omit folded strata.
+                if t.fold.is_empty() {
+                    return h as f64;
+                }
+                let (fold, province) = t.fold_at(pt, tri, weights);
+                let hard = strata((fold as f32 + h) as f64, province).k as f32;
+                h as f64
+                    + t.phys.spacing[0]
+                        * 0.15
+                        * crate::tile::amplitude(h) as f64
+                        * crate::tile::relief(relief_seed, pt, frequency * 22., hard) as f64
+            };
+            let (start, w) = g.locate(a);
+            let rise = relief(candidate, idx, weights) - relief(a, start, w);
+            // The path shortening pays for only a limited climb. Where
+            // valley walls confine the channel, retain the original bend.
+            let saving = (incoming.len() + outgoing.len()
+                - (candidate - path[k]).len()
+                - (path[j] - candidate).len())
+                * r;
+            if saving > 0. && rise < saving * 0.003 {
+                changes.push((i, candidate));
+            }
+        }
+        for &(i, pt) in &changes {
+            path[i] = pt
+        }
+    }
+    let tangent = |i: usize| (path[t.receiver[i]] - path[upstream[i]]) * 0.5;
+    for (i, &j) in t.receiver.iter().enumerate() {
+        let outflow = (t.q[i] - evap[i]).max(0.);
+        if i == j
+            || t.z[i] <= 0.
+            || outflow < 250.
+            || (t.inland(i)
+                && (t.salt[i]
+                    || (t.inland(j) && (t.z[i] + t.lake[i] - t.z[j] - t.lake[j]).abs() < 0.002)))
+        {
+            continue;
+        }
+        let (a, b) = (path[i], path[j]);
+        let mut prev = a;
+        let normal = a.cross(b).unit();
+        let length = (b - a).len();
+        let grade = (t.z[i] - t.z[j]).abs() as f64 / (r * length);
+        let radius = (length * 0.12).min(3500. / r) / (1. + grade * 100.);
+        let end = if upstream[j] == i { tangent(j) } else { b - a };
+        for k in 1..=10 {
+            let u = k as f64 / 10.;
+            let v = 1. - u;
+            let next = if k == 10 {
+                b
+            } else {
+                let point = (a * (v * v * (1. + 2. * u))
+                    + b * (u * u * (1. + 2. * v))
+                    + tangent(i) * (u * v * v)
+                    - end * (u * u * v))
+                    .unit();
+                let relief =
+                    |offset: f64| fbm(relief_seed, (point + normal * offset).unit() * frequency, 3);
+                let fall = (relief(-radius) - relief(radius)) * 2.;
+                let shift = radius * (fall / (1. + fall.abs())) * 16. * u * u * v * v;
+                (point + normal * shift).unit()
+            };
+            t.reaches.push((prev, next, outflow, receiving_level[i]));
+            prev = next;
+        }
+    }
 }
 #[cfg(test)]
 mod tests {

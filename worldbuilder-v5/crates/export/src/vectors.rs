@@ -40,7 +40,6 @@ struct Reach {
     lake: bool,
     depth: f32,
     q: f32,
-    width: f64,
     start: u32,
     end: u32,
 }
@@ -73,7 +72,10 @@ impl Reach {
             let coords: Vec<_> = ring.iter().copied().map(geo).collect();
             features.push(json!({"type":"Feature","properties":{"kind":"lake","water":if salt{"endorheic_saline"}else{"freshwater"},"uv_m":ring},"geometry":{"type":"Polygon","coordinates":[coords]}}))
         } else {
-            let width = self.width / self.center.len() as f64;
+            // Row spans measure the intersection along the raster axis.
+            // Use the modeled width perpendicular to flow, even when the
+            // reach runs along a row or leaves the extract.
+            let width = wetted_width(self.q);
             let coords: Vec<_> = self.center.iter().copied().map(geo).collect();
             features.push(json!({"type":"Feature","properties":{"kind":"river","width_m":width,"depth_m":self.depth,"discharge_m3s":self.q,"uv_m":self.center},"geometry":{"type":"LineString","coordinates":coords}}))
         }
@@ -98,7 +100,9 @@ impl Vectors {
                         || u16::from_le_bytes([b[8], b[9]]) >= f16::from_f32(0.08).to_bits()
                     {
                         let sample = Sample::unpack(b);
-                        if sample.height() > 0. {
+                        // Tidal channel beds may lie below datum. Keep
+                        // their flowing spans, but exclude the open sea.
+                        if sample.height() > 0. || sample.v[FLOW] >= 0.45 {
                             let uv = frame.project(
                                 id.point((x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64),
                             );
@@ -164,7 +168,7 @@ impl Vectors {
                 let l = point(span.start as f64);
                 let r = point(span.end as f64);
                 let width = libm::hypot(l[0] - r[0], l[1] - r[1]);
-                let lake = span.depth > 3. && width > 25.;
+                let lake = span.depth > 3. && width > 25. && span.discharge < 1.;
                 let mut a = match active.iter().position(|a| {
                     same && a.lake == lake && a.start <= span.end && a.end >= span.start
                 }) {
@@ -176,7 +180,6 @@ impl Vectors {
                 };
                 a.start = span.start;
                 a.end = span.end;
-                a.width += width;
                 a.left.push(l);
                 a.right.push(r);
                 a.center.push(point((a.start as f64 + a.end as f64) * 0.5));

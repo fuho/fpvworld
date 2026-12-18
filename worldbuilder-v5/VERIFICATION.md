@@ -2,6 +2,14 @@
 
 Measured on one Apple Silicon Mac using the atlas seed. The timings are examples from local runs and depend on processor load, GPU acceleration and cache state.
 
+## Terrain 5.4
+
+The [5.4 verification record](docs/terrain-5.4/README.md) includes the measured changes, direct test links, solver limitations, saved frames and SHA-256 fingerprints. Run `cargo test --release -p planet-export --test terrain -- --ignored --nocapture` for the five full-resolution controls. All five passed alongside 45 regular Rust tests, Clippy, the browser build, workbook and strip checks. The three-engine parity run preceded the final cube-edge rotation and junction mixing changes. Chromium export parity passed again on the final build.
+
+## Terrain regression baseline
+
+The [5.3 investigation record](docs/terrain-5.3/README.md) links ten Observatory reports to solver measurements, diagnostic figures and the proposed repair order. The [reproduction guide](docs/terrain-5.3/reproduce.md) includes an independent native check of river geometry, tile overlap, water depth and wildfire. These measurements capture known defects for comparison with future revisions.
+
 ## Reproduce
 
 From this directory, install the tools in the [README](README.md) and run the following.

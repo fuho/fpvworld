@@ -1,0 +1,152 @@
+running 5 tests
+221 same-plate profiles, mean 1.288 m
+test ridge ... ok
+seam z, depth, Q [853.0148, 2.2167358, 109.07342]
+test shared_spill ... ok
+80-pixel cross-section slopes (0.48125, 1.1625)
+test diagonal ... ok
+strip false epochs 25 wet 14159 overlap 1.00000 median 0.000 max 0.000
+strip true epochs 25 wet 14159 overlap 0.99605 median 0.034 max 0.213
+dry and near bare 4789, restored with fire disabled 4789
+test burn_control ... ok
+strip false epochs 8 wet 14159 overlap 0.99986 median 0.000 max 0.034
+strip true epochs 8 wet 14159 overlap 0.99612 median 0.034 max 0.201
+test junction ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.54s
+
+
+Final browser workbook and Chromium export comparison passed.
+Preview benchmark, milliseconds from the test worker
+{
+  "parent": {
+    "ms": 8007.245000004768,
+    "frames": 14,
+    "events": [
+      4179.535000026226,
+      4508.34500002861,
+      4681.7699999809265,
+      4853.930000007153,
+      5090.535000026226,
+      5258.264999985695,
+      5425.694999992847,
+      5591.740000009537,
+      5759.339999973774,
+      5953.954999983311,
+      6114.850000023842,
+      6266.829999983311,
+      6429.939999997616,
+      6584.295000016689,
+      6737.22000002861,
+      6969.180000007153,
+      7134.579999983311,
+      7285.944999992847,
+      7444.839999973774,
+      7604.574999988079,
+      7757.415000021458
+    ],
+    "threads": 6,
+    "bytes": 579469312,
+    "tiles": [
+      0,
+      0,
+      2,
+      2,
+      5,
+      0
+    ]
+  },
+  "first": {
+    "ms": 1389.0250000357628,
+    "frames": 10,
+    "events": [
+      137.93000000715256,
+      280.2699999809265,
+      422.2750000357628,
+      564.3400000333786,
+      709.2699999809265,
+      850.1700000166893,
+      990.9399999976158,
+      1132.2649999856949,
+      1273.410000026226
+    ],
+    "threads": 6,
+    "bytes": 579469312,
+    "tiles": [
+      0,
+      0,
+      2,
+      2,
+      5,
+      60
+    ]
+  },
+  "edit": {
+    "ms": 1361.6499999761581,
+    "frames": 10,
+    "events": [
+      134.33499997854233,
+      277.27499997615814,
+      422.69999998807907,
+      564.3100000023842,
+      706.4099999666214,
+      848.6899999976158,
+      989.6449999809265,
+      1134.5799999833107,
+      1278.0349999666214
+    ],
+    "threads": 6,
+    "bytes": 579469312,
+    "tiles": [
+      0,
+      0,
+      2,
+      2,
+      5,
+      120
+    ]
+  }
+}
+
+Direct links in Chromium
+junction Moving plates
+loaded junction 1.7 km × 1.7 km · Baked atlas
+diagonal Moving plates
+loaded diagonal 1.29 km × 1.27 km · Baked 76246f47a25abaae
+bend Moving plates
+loaded bend 1.29 km × 1.27 km · Baked 8f3b8ec3a221052e
+
+Final Observatory CLI 8
+{
+  "id": 4,
+  "result": "Stage key changed · 4.41% of pixels changed by >24/255 in any channel",
+  "attachment": false
+}
+{
+  "id": 7,
+  "result": "Stage key changed · 40.60% of pixels changed by >24/255 in any channel",
+  "attachment": false
+}
+{
+  "id": 11,
+  "result": "Stage key changed · 41.05% of pixels changed by >24/255 in any channel",
+  "attachment": false
+}
+{
+  "id": 12,
+  "result": "Stage key changed · 41.05% of pixels changed by >24/255 in any channel",
+  "attachment": false
+}
+{
+  "id": 13,
+  "result": "Stage key changed · 31.61% of pixels changed by >24/255 in any channel",
+  "attachment": false
+}
+
+Cross-engine fixture on the preceding 5.4 build before cube-face rotation and junction mixing
+chromium 149.0.7827.55 single 1 threads passed
+chromium 149.0.7827.55 auto 6 threads passed
+webkit 26.5 single 1 threads passed
+webkit 26.5 auto 6 threads passed
+firefox 151.0 single 1 threads passed
+firefox 151.0 auto 6 threads passed

@@ -163,6 +163,7 @@ async function run(d: any) {
       rivers = studio.rivers();
     const nodes = d.drainage ? studio.drainage_nodes() : new Float32Array(),
       indices = d.drainage ? studio.drainage_indices() : new Uint32Array();
+    const lakes = studio.lake_mesh(), lakeIndices = studio.lake_indices();
     const cycle = studio.ice_cycle(),
       winds = studio.winds(),
       lowstand = studio.lowstand();
@@ -170,6 +171,8 @@ async function run(d: any) {
       "climate",
       {
         climate,
+        lakes,
+        lakeIndices,
         nodes,
         indices,
         rivers,
@@ -180,6 +183,8 @@ async function run(d: any) {
       },
       [
         climate.buffer,
+        lakes.buffer,
+        lakeIndices.buffer,
         rivers.buffer,
         cycle.buffer,
         winds.buffer,

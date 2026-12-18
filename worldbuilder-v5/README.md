@@ -4,7 +4,7 @@ This directory contains a standalone Rust workspace and a Three.js workbook. It 
 
 ## Run locally
 
-Install Node.js 22 or newer, npm, Rust with rustup, and Bash. Prepare the Rust tools once.
+Install Node.js with built-in node:sqlite enabled (tested on Node.js 26), npm, Rust with rustup, and Bash. Prepare the Rust tools once.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -20,6 +20,18 @@ Open [WorldBuilder V5](http://127.0.0.1:4515/). Vite binds to loopback and fails
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
 - Serve the production files at the origin root over HTTPS or loopback. Vite sets Cross-Origin-Opener-Policy to same-origin and Cross-Origin-Embedder-Policy to require-corp. The worker uses up to six threads under cross-origin isolation. If unavailable, it loads the single-threaded module. Use [the single-threaded URL](http://127.0.0.1:4515/?single) to force that path.
 
+## Replay the 5.6 terrain checks
+
+Compare the [two types of shoreline](http://127.0.0.1:4515/?replay=32), [oblique coast](http://127.0.0.1:4515/?replay=36) and [lake outlet chain](http://127.0.0.1:4515/?replay=38). From Weather & rivers, zoom and rotate, visit Continental, then use Previous to return to the saved globe view. The [5.6 verification record](docs/terrain-5.6/README.md) includes native cross sections, browser determinism checks and remaining limits.
+
+## Replay the 5.5 terrain checks
+
+Open the [second-seed estuary](http://127.0.0.1:4515/?replay=31), [Regional crossing](http://127.0.0.1:4515/?replay=18), [Local outlet](http://127.0.0.1:4515/?replay=24) or [lake basin](http://127.0.0.1:4515/?replay=20) with the local Observatory running. The [5.5 verification record](docs/terrain-5.5/README.md) includes the offline checks, sample counts, changed fire control and remaining limitations.
+
+### Earlier controls
+
+Open the [diagonal river](http://127.0.0.1:4515/?example=diagonal), [sloping bend](http://127.0.0.1:4515/?example=bend) or [atlas junction](http://127.0.0.1:4515/?example=junction) for a full Local calculation. The [verification notes](docs/terrain-5.4/README.md) explain how to compare these with the original Observatory cameras.
+
 ## Try a controlled experiment
 
 Use **Open** to load one of the files below. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
@@ -31,7 +43,7 @@ Use **Open** to load one of the files below. Each one uses the atlas seed and th
 | [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
 | [Long history](examples/long-history.json) | Scrub back 4,540 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
 
-The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 5.2 reads previous world descriptors. Expect regenerated terrain and new hashes. The examples describe hypothetical worlds and simplified processes.
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 5.6 reads previous world descriptors. Expect regenerated terrain and new hashes. The examples describe hypothetical worlds and simplified processes.
 
 ## Seed, duration and water
 
@@ -47,14 +59,18 @@ The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/
 
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square over a simulated river near 21.990° N, 49.139° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens with a 1 km square over a simulated river near 21.998° N, 49.137° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
 1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. This keeps the configured present stellar output and planet age, so the regenerated climate can differ from the historical frame.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Rivers** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.
 3. **Continental** shows the watershed. This is the static step. Place the next focus on the terrain.
 4. **Regional** shows the evolution of valleys, ice and coasts. Choose a smaller region for the next stage.
-5. **Mesoscale** shows channel carving and erosion. Position the extract and rotate it with the handle or enter a heading.
+5. **Mesoscale** shows channel carving and erosion. Drag the square corners to resize the local extract. Drag the round handle to rotate it, or enter a heading. The map and export use the same footprint.
 6. **Local extract** shows soil, water and biomass. Edit the dimensions and spacing in metres. Large areas start with a reduced preview. Zoom into a small area and pause to solve it at local detail. **Full strip** returns to the complete footprint. **Bake full model** computes the detailed terrain. **Export bundle** always uses the entire requested extent and output spacing, including while zoomed in.
+
+Use **Previous** and **Next** beneath the selection to switch steps. The 625, 80 and 10 km windows have fixed dimensions. The local footprint can be resized in Mesoscale or edited numerically in Local extract. **Jump to** opens and scrolls to a parameter section. Select its chevron to fold it. Reset arrows light up when a value changes. A physics override resets to automatic calculation.
+
+The globe draws present-day rivers carrying at least 1,100 m³/s with symbolic line weights. Continental samples the same paths down to 250 m³/s and routes smaller tributaries on its own elevation grid. The estimated wetted width in metres is `5 × √Q` for discharge Q in m³/s. A parabolic cross-section uses estimated mean speed and gravity to derive depth. This is a hydraulic approximation. Channels smaller than one model cell retain a wet centre sample. Where the banks are resolved, discharge describes the whole reach and should never be summed across its width.
 
 **Find river** in steps 2–5 searches the current map and moves the next focus to a wet inland reach when available. Run it again at each scale. A channel can shift as finer relief changes its course. Site readings sample the present selection or the final local map centre. Playback leaves these reference readings in place.
 
@@ -65,6 +81,44 @@ Local **Plant establishment** controls terrestrial growth, **Flood tolerance** s
 Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses a timeline. **W** toggles water without changing the model. **Layers** exposes diagnostic views. In a block cutaway, drag the section handle or move the section slider. Globe sliders retain the detailed mesh while you drag. Derived values and an approximate ocean shoreline preview update immediately. The full model refreshes after release. Terrain sliders can request a reduced preview. The default vertical scale is 1×. Use **Layers** to increase it without changing exports. Camera transitions follow the selected focus and respect the system’s reduced motion preference. Hover over a control for help. Double-click a parameter slider to restore its default.
 
 **Save** downloads a world descriptor, including the seed, overrides and extract. **Open** validates and regenerates a saved world. Camera and playback positions are transient. The browser may cache terrain tiles and park tectonic history in origin-private storage. Clearing that storage discards caches. Keep saved JSON for worlds you want to revisit.
+
+## Observatory
+
+**Issues** opens the local inbox. Use **Debug** to draw around a problem. Each completed stroke creates a new case by default. Clear **Automatically post to local Issues** for clipboard-only capture, or choose **Post report** to file one manually. **Post note** adds a message to the case. Use **Open issue** to reply, edit the title, add comma-separated topics and change status. The first note supplies a title for an untitled capture. **Copy** and **Save** still work without the backend.
+
+### Investigate a pattern
+
+1. Search for a topic, phrase, case number or seed. Check one or more reports and choose **Group selected**. Name the investigation or choose one already open. A case can belong to several investigations.
+2. In **Collecting**, record a hypothesis and nominate a counterexample. **Collect more** sets the wand destination for this tab. Switch it back to **Inbox · Ungrouped** when finished. Try changing only one input at a time, then compare across seeds or stages. The case cards summarize changed parameters and shared settings. Check suggested matches against the underlying evidence.
+3. Switch to **Analyzing** once there is enough evidence. Discuss the likely cause on the investigation and keep case-specific details in each report. Link the fix revision to all open cases with the CLI review command.
+4. **Replay & compare** opens another tab using the current build. Inspect the original, current frame, split view or absolute pixel difference. Drag the divider on the image or use the slider. **Attach current** saves the new frame in the discussion. **Explore** returns to interactive mode with the captured world and camera.
+5. Mark each case resolved individually or reopen it. An investigation can close only after all its reports are resolved. Marking a closed case as a regression reopens the investigation.
+
+Reports include both the annotated and clean JPEGs, camera, timeline, settings, worker and browser metadata, model inputs, revision and a few nearby samples when the map is ready. Sample locations come from screen picks. Drainage and local readouts describe the present or final solve. Replays use the saved camera aspect ratio and pause at the saved time. An in-progress capture replays the completed model. A matching stage key identifies matching model inputs. Hardware, rendering changes and JPEG compression can affect pixel comparisons. A difference is a prompt for review. Legacy captures lack a clean original and a cloud animation timestamp.
+
+### Local API and CLI
+
+Run the CLI from this directory with the Vite server running. The IDs below are examples.
+
+```sh
+npm run issues -- list
+npm run issues -- list "Terrain continuity"
+npm run issues -- show 1
+npm run issues -- download 1 report.json
+npm run issues -- import report.json
+npm run issues -- reply 1 "Reproduced on the current build."
+npm run issues -- group "Coastal geometry" 1,3
+npm run issues -- update 4 '{"topics":["Terrain continuity"],"status":"Analyzing","addMembers":[5]}'
+npm run issues -- check 4
+npm run issues -- check 4 --attach
+npm run issues -- review 4 REVISION "Rebuilt the transition. Check the three coastlines."
+```
+
+The check command uses Playwright to replay one case or each member of an investigation. The attach flag adds frames to the discussion. Review sets open members to Verify and records the fix summary and revision. The CLI writes as Codex by default. Labels distinguish local contributors and do not authenticate them. No background agent runs automatically.
+
+GET /api/observatory/ lists case summaries. POST accepts a report object under the report key or a title and members array for a new investigation. GET and POST /api/observatory/ID read and update an item. Append /report for the original JSON. The /events stream signals live updates. Browser deep links use ?issue=ID and ?replay=ID.
+
+The service runs on loopback under both npm run dev and npm run preview. SQLite and content-addressed files live in ~/.local/share/worldbuilder-v5 outside the Git checkout. Back up that whole directory with the service stopped. Set WB_OBSERVATORY_DIR to change storage and WB_URL to override the CLI server URL. Treat this as a trusted local workspace. Static hosting alone provides only file and clipboard capture. Run npm run test:observatory for an isolated browser and persistence test.
 
 ## Export and consume
 
