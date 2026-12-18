@@ -1179,3 +1179,97 @@ footer button {
     width: min(330px, 90vw);
   }
 }
+
+#ticks {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #96b2bd 0 1px,
+      transparent 1px calc(100% / 7)
+    ),
+    repeating-linear-gradient(
+      90deg,
+      #384953 0 1px,
+      transparent 1px calc(100% / 35)
+    );
+}
+#labels {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 0;
+}
+#labels button {
+  display: block;
+  min-width: 0;
+  background: none;
+  text-align: center;
+  border: 0;
+  color: #a6bbc9;
+  padding: 0;
+  font: 500 11px var(--sans, sans-serif);
+  line-height: 1.4;
+}
+#labels span {
+  display: block;
+  font: 10px var(--mono);
+  opacity: 0.85;
+}
+#labels button:hover,
+#labels .current {
+  color: var(--mint);
+}
+#now {
+  width: 105px;
+  font-size: 12px;
+}
+#timeline {
+  padding-block: 10px;
+}
+#rail {
+  min-width: 0;
+  container-type: inline-size;
+}
+@container (max-width:485px) {
+  #labels button {
+    font-size: 9px;
+  }
+  #labels span {
+    display: none;
+  }
+}
+@container (max-width:306px) {
+  #labels button {
+    font-size: 8px;
+    overflow: hidden;
+  }
+}
+
+#handoff,
+#lock {
+  width: 162px;
+  justify-content: center;
+  white-space: nowrap;
+}
+#handoff {
+  font-size: 12px;
+  border: 1px solid #32404e;
+  color: #a6bbc9;
+}
+#handoff:hover {
+  color: var(--mint);
+}
+@media (max-width: 1150px) {
+  #handoff,
+  #lock {
+    width: 142px;
+  }
+}
+@media (max-width: 480px) {
+  #handoff,
+  #lock {
+    width: 128px;
+  }
+  #now {
+    min-width: 55px;
+  }
+}

@@ -50,7 +50,7 @@ try {
   await page.keyboard.press("w");
   assert.equal(await page.getAttribute("#water", "aria-pressed"), "false");
   await page.keyboard.press("w");
-  await range("#time", 0.5);
+  await range("#time", 1 - Math.log10(1 - 0.9 * 0.5));
   await page.click("#lock");
   await ready(1);
   const recipe = JSON.parse(await save("#save"));
@@ -60,7 +60,7 @@ try {
   await page.setInputFiles("#file", "examples/check.json");
   await page.waitForFunction(
     () =>
-      document.querySelector("#time")?.value === "1" &&
+      document.querySelector("#time")?.value === "2" &&
       document.querySelector("#labels")?.innerText.includes("1200"),
   );
   await ready(1);
@@ -78,11 +78,11 @@ try {
   });
   await page.mouse.up();
   assert.notEqual(await page.inputValue("#center_lon"), old);
-  await go(3);
-  assert.equal(await page.locator("#timeline").isVisible(), false);
+  assert.ok(+(await go(3)).history >= 9);
+  assert.equal(await page.locator("#timeline").isVisible(), true);
   for (const step of [4, 5]) {
     assert.ok(+(await go(step)).history >= 12);
-    await range("#time", 0.35);
+    await range("#time", step - Math.log10(1 - 0.9 * 0.35));
     await page.locator("#views button").nth(1).click();
     await range("#slice", 0.45);
   }

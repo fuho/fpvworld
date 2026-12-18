@@ -31,7 +31,18 @@ try {
   for (const i of [1, 2, 3, 4, 5, 6]) {
     if (i > 1) await p.locator('[data-step="' + i + '"]').click();
     await p.waitForSelector('[data-ready="' + i + '"]');
+    if (i > 2) assert.equal(await p.inputValue("#relief"), "1");
     await shot("view" + i);
+    if (i === 1) {
+      await p.locator("#time").fill("0.04");
+      await shot("formation");
+      await p.locator("#time").fill("2");
+    }
+    if (i === 3) {
+      await p.locator("#time").fill("3.01");
+      await shot("watershed-early");
+      await p.locator("#time").fill("4");
+    }
     if (i === 1) {
       for (const [k, name] of [
         [1, "core"],
@@ -50,6 +61,16 @@ try {
       await shot("block" + i);
     }
   }
+  await p.click("#views button:first-child");
+  await p.fill("#center_lat", "21.7630689");
+  await p.fill("#center_lon", "-49.3134942");
+  await p.locator("#center_lon").blur();
+  await p.waitForSelector('[data-ready="6"]');
+  assert.equal(await p.inputValue("#relief"), "1");
+  assert.match(await p.innerText("#location"), /21.763/);
+  await shot("banks");
+  await p.click("#water");
+  await shot("bed");
   assert.deepEqual(errors, []);
 } catch (e) {
   console.error(e);

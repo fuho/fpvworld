@@ -86,7 +86,9 @@ try {
   console.log("OPFS, resident geological bytes", bytes);
   assert.ok(bytes[1] > 0 && bytes[1] < 120000000);
   for (const pos of [0.15, 0.86, 0.32, 1]) {
-    await p.locator("#time").fill(String(pos));
+    await p
+      .locator("#time")
+      .fill(String(+(1 - Math.log10(1 - 0.9 * pos)).toFixed(7)));
     await p.waitForFunction(
       (x) =>
         Math.abs(+document.getElementById("viewport").dataset.decoded - x) <
@@ -98,7 +100,7 @@ try {
   await screenshot("ten-gyr");
   const water = async () => p.getAttribute("#budget", "title");
   const now = await water();
-  await p.locator("#time").fill("0");
+  await p.locator("#time").fill("1");
   const early = await water();
   console.log(now, early);
   assert.notEqual(now, early);
@@ -107,7 +109,9 @@ try {
   await ready(2);
   await hints();
   const present = await water();
-  await p.locator("#time").fill("0");
+  await p
+    .locator("#time")
+    .fill(String(+(2 - Math.log10(1 - 0.9 * 0.79)).toFixed(7)));
   const lgm = await water();
   console.log(present, lgm);
   assert.equal(present.split("Total ")[1], lgm.split("Total ")[1]);

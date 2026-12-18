@@ -13,7 +13,7 @@ import {
 import { input, text, round, steps } from "./ui/common";
 import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
-import { time } from "./timeline";
+import { time, stop } from "./timeline";
 
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
@@ -42,6 +42,7 @@ export function connect(coarse: boolean) {
     app.worker = undefined;
     app.waitingImport = false;
     app.incoming = [];
+    stop();
     view.interrupt();
     $("retry").hidden = false;
     notice(e.message || "Worker failed to load");
@@ -63,6 +64,7 @@ export function connect(coarse: boolean) {
       return;
     if (d.type === "error") {
       if (coarse) return;
+      stop();
       view.interrupt();
       app.incoming = [];
       full.previewSea = 0;
@@ -224,20 +226,6 @@ export function connect(coarse: boolean) {
   return w;
 }
 export function run(coarse = false, exporting = false) {
-  if (app.step === 1 || app.step === 6) {
-    const year =
-      app.step === 1
-        ? value("tectonics.age_myr")
-        : value("detail.ecology_sim_years") / 1000;
-    const labels = $("labels").querySelectorAll("span");
-    if (labels.length >= 5) {
-      if (app.step === 1)
-        for (let i = 0; i < 4; i++)
-          labels[i].textContent =
-            "−" + round((year * (4 - i)) / 4, 2) + (i ? "" : " Myr");
-      else labels[4].textContent = year + " kyr";
-    }
-  }
   const modelStage = Math.max(1, app.step - 1);
   const id = coarse ? ++app.previewJob : ++app.job;
   if (!coarse) {
@@ -271,10 +259,12 @@ export function run(coarse = false, exporting = false) {
     exporting,
     compress: input("compress").checked,
     bake: app.baked,
+    histories: [...histories.keys()],
   });
 }
 export function bindWorkerClient() {
   $("cancel").onclick = () => {
+    stop();
     view.interrupt();
     app.incoming = [];
     full.previewSea = 0;

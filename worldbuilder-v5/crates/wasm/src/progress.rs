@@ -58,6 +58,7 @@ pub fn begin(engine: &mut Engine, width: usize, height: usize, target: u8) {
 }
 pub fn end(engine: &mut Engine) {
     engine.cache.observer = None;
+    engine.cache.replay = None;
     ACTIVE.with(|a| {
         if let Some(s) = a.borrow_mut().take() {
             for (i, data) in s.history.iter().enumerate() {
@@ -81,7 +82,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
     ACTIVE.with(|a| {
         let mut active = a.borrow_mut();
         let Some(s) = active.as_mut() else { return };
-        if stage == s.target && stage > 2 {
+        if stage == s.target && stage >= 2 {
             if step == 0 {
                 s.indices.clear();
                 for i in 0..s.w * s.h {

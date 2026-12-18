@@ -257,6 +257,9 @@ fn channel_at(parent: &[Sample], stride: i32, u: f64, v: f64, min_q: f32, scale:
 pub type Packed = Arc<Vec<u8>>;
 #[derive(Default)]
 pub struct Cache {
+    // When reopening an extract without its in-memory delta track, replay
+    // just the requested tier once per tile. Its parent buffers stay valid.
+    pub replay: Option<(u8, std::collections::BTreeSet<TileId>)>,
     pub interactive: bool,
     pub observer: Option<Observer>,
     scratch: Option<TileData>,
@@ -327,6 +330,14 @@ impl Cache {
         let mut key = w.key(stage, p.preview, Some(id));
         if self.interactive && stage == 5 {
             key.push_str("-strip");
+        }
+        if let Some((target, seen)) = &mut self.replay {
+            if *target == stage
+                && (stage == 5 || id.level == p.phys.levels[stage as usize - 2])
+                && seen.insert(id)
+            {
+                self.remove(&key);
+            }
         }
         if let Some(data) = self.remove(&key) {
             self.insert(key, data.clone());

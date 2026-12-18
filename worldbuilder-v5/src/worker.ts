@@ -236,7 +236,9 @@ async function run(d: any) {
       ][stage],
     });
     if (!d.preview && !strip) await restore(stage, w, h, 0, h);
-    const vertices = studio.view(stage, w, h);
+    const replay =
+      !d.preview && !d.histories?.includes(JSON.stringify([info.stageKey, e]));
+    const vertices = studio.view(stage, w, h, replay);
     send(
       "terrain",
       {

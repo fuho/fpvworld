@@ -128,6 +128,9 @@ fn watershed(w: &World, t: &mut TileData) {
         t.guide[i] *= bias;
     }
     let f = route(t, 0., w.solver(5) == ALTERNATES[5]);
+    if let Some(send) = t.observer {
+        send(2, 1, t)
+    }
     for i in t.inside() {
         if t.z(i) > 0. && f.line[i] > t.z(i) {
             let loss =
@@ -1322,7 +1325,34 @@ fn channel_plan(t: &mut TileData, stage: u8) -> Vec<Bank> {
     plan
 }
 pub fn channels(t: &mut TileData, stage: u8) {
-    for b in channel_plan(t, stage) {
+    let plan = channel_plan(t, stage);
+    if stage == 2 {
+        if let Some(send) = t.observer {
+            send(stage, 2, t);
+            // Reconstruct progress along the same incision from the solved
+            // profile. Restore original columns before applying the final cut.
+            let initial: Vec<_> = plan
+                .iter()
+                .map(|b| [t.values[B][b.i], t.values[S][b.i], t.values[WATER][b.i]])
+                .collect();
+            for frame in 1..=5 {
+                for (b, &[base, soil, water]) in plan.iter().zip(&initial) {
+                    let cut = b.cut * frame as f32 / 6.;
+                    let loose = cut.min(soil);
+                    t.values[B][b.i] = base - (cut - loose);
+                    t.values[S][b.i] = soil - loose;
+                    t.values[WATER][b.i] = water.max(b.water - t.z(b.i)).max(-t.z(b.i));
+                }
+                send(stage, 2 + frame, t);
+            }
+            for (b, &[base, soil, water]) in plan.iter().zip(&initial) {
+                t.values[B][b.i] = base;
+                t.values[S][b.i] = soil;
+                t.values[WATER][b.i] = water;
+            }
+        }
+    }
+    for b in plan {
         let i = b.i;
         let loose = b.cut.min(t.values[S][i]);
         t.values[S][i] -= loose;

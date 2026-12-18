@@ -10,6 +10,82 @@ Commands and baseline observations follow the V6 results. Timing varies with mac
 | Safari on iPadOS | Unverified |
 | Playwright Chromium, WebKit and Firefox | Compare single and six-thread builds with native using `tests/engines.mjs` |
 
+## Phase 4 gates and comparison
+
+Formatting, Clippy with warnings denied, all 50 Rust tests, single and threaded WASM, TypeScript and the production build passed. Creation, revision, browser, engines, strip, playback, visual and production stress passed including the retries described below. The threaded build emits the experimental atomics warning. Vite flags the main chunk size.
+
+For `examples/check.json`, Chromium 149, WebKit 26.5 and Firefox 151 each matched the native CLI byte for byte for all six files in both single-thread and six-thread mode. The automatic path also exercises Deflate. The BLAKE3 of the actual compact `manifest.json` file was `b6d4f584099345c8b4010b4ca7346e7bb2647a5e685b449b4a7a90d6cec9141c`. This equivalence is checked on the parity fixture. The large stress run compares two browser encodings, without a 30M native comparison.
+
+All times are individual observations on the local Apple Silicon machine. Some tests ran concurrently. V5.2 performance comes from the earlier measurements below. Terrain, visual and recipe comparisons used the original source at a94ca4f in the assigned worktree. No separate checkout was accessed. The unchanged native recipe digests and terrain measurements in Phase 3 were rechecked after the presentation changes.
+
+| Workload | V5.2 | V6.0 |
+|---|---:|---:|
+| ten-billion, 10 Gyr history | 10.86 s, 100 frames | 14.875 s, 256 frames |
+| Total water at both endpoints | 851,054,435 km³ | 847,004,513 km³ |
+| 10 × 1 km strip after parent | 1.01 s | 0.914 s |
+| Stage 5 fertility edit | 0.98 s | 0.884 s |
+| Rotated 3 × 10 km, 1 m stored export | 85.2 s | 94.84 s |
+| Stored ZIP | 1,050,065,087 B | 1,050,022,240 B |
+| Reported WASM memory | 1,025,245,184 B | 1,022,164,992 B |
+
+The level 1 Deflate rerun took 98.71 s for 656,335,343 B, 37.5% smaller, with the same linear memory. An initial preview launch overlapped teardown of the stored run on port 4526. The retry started after shutdown. The three stored and compressed payload hashes matched each other and Phase 3.
+
+```text
+elevation.bin  5724961603f9f02896cd0cb89800b3051d5f81575cea901d530c8fdf2b3b3cd3
+masks.bin  0cc85954a8d3554200b6c1134e6db012135423291a7b8d9e18a2915fc158b96a
+soil_hydro.bin  0ebea2cd726804632c6e57d6813ba46dbb4cdda66b75e84188a1369cf331f4db
+```
+
+The new parent solve took 12.715 s. Strip edit misses stayed unchanged through Stage 4. The stored export made 104 window loads against at least 596 cold loads across stripes. Memory is the worker's linear buffer length at completion, excluding JS, browser blobs and GPU resources. The 30M check does not extrapolate to all 32M shapes. The descriptor accepts up to 65,536 per side, 2,000 km spans and 0.25–5,000 m spacing within the 32M total. Widely spaced samples over enormous areas can demand many additional full-resolution tiles for vectors. Memory and runtime on those extremes are unverified.
+
+A cold Play run through all stages including the return seeks and pause check took 35.90 s at 8× after the globe loaded. The independent 256-frame run used 55,914,434 OPFS bytes. A separate Chromium probe sought frame 3 of every eight-frame group forward and backward, waiting for the decoded position. Peak sampled live decoded data was 26,542,404 bytes, versus 2,949,156 at the endpoint. CDP reported a peak sampled 9,870,808 bytes of renderer JS heap used and 288,116,507 bytes of backing storage. The worker retained a 945,618,944-byte linear buffer after visiting local terrain. These categories overlap or refer to different processes. The measured history payload fits 120 MB. **A 120 MB whole-application JS/WASM cap is not met.** No instantaneous peak allocation or browser-wide resident-set bound was measured.
+
+An extra native vector control used the original atlas recipe at latitude 21.7630689, longitude −49.3134942, 256 × 256 m and heading 37.5°. At 0.25, 4 and 128 m the CLI emitted identical 17,963-byte GeoJSON, 30 LineStrings and up to 33 vertices per line. A separate synthetic east-west bend verifies that a simple meander remains one line.
+
+### Compositor telemetry
+
+Run `npm run test:playback` with the dev server on port 4525. The test collects Chromium CDP trace events named `Display::FrameDisplayed`, sorts timestamps and reports nearest-rank percentiles of successive intervals. The adapter reported ANGLE Metal on Apple M5 Max. The table uses actual display events. Callback cadence is measured independently alongside the trace.
+
+| Interaction | Intervals | Callbacks/s | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|---:|---:|
+| 120 water toggles | 118 | 60.12 | 16.667 | 16.667 | 16.668 |
+| Orbit drag | 242 | 60.05 | 16.667 | 16.667 | 16.668 |
+| Ecology playback | 148 | 60.39 | 16.667 | 16.667 | 16.668 |
+| Tectonic playback | 135 | 59.72 | 16.667 | 16.668 | 33.333 |
+
+The six individual stage callback rates outside the compositor traces were 58.25, 60.02, 59.58, 60.01, 60.02 and 60.00/s. Tectonics dropped a refresh at p99. The 16 ms toggle target was not demonstrated. Neither displayed intervals nor handler durations identify the latency for an individual action, including the 16–80 ms drag target.
+
+### Visual and time controls
+
+The visual suite fixes the terrain relief control at 1× and captures the active reach with water both enabled and disabled. At the old comparison site V6 shows higher shadow contrast and a changed drainage pattern. The wet control shows dark banks and a visible bed when water is disabled. Rectangular vegetation patches and abrupt channels remain visible in places. Visual inspection is qualitative. It does not certify every outcrop, landform, flow direction or world. Replay checks cover all seven eras, nine watershed frames, pause, reverse scrubbing and the 600 Myr lock. The initial revision test sent more decimals than the range input could accept. Its retry uses the control's seven-decimal precision and retains the original seek tolerance.
+
+## Requirement map
+
+All paths are relative to this directory. Rust tests are named by their final path component. The checks indicate exercise of each change. They do not establish quantitative geological accuracy. See [model limits](DECISIONS.md) and the results below for the extent of verification.
+
+| Requirement | Implementation | Checks |
+|---|---|---|
+| V6-01 · Derive formation inputs and animate cooling | [`crates/core/src/lib.rs`](crates/core/src/lib.rs)<br>[`crates/solvers/src/preplanet.rs`](crates/solvers/src/preplanet.rs)<br>[`src/origins.ts`](src/origins.ts)<br>[`src/globe.ts`](src/globe.ts) | `formation_pins_and_weathering`, `cooling_and_bombardment`, [`creation.mjs`](tests/creation.mjs), [`visual.mjs`](tests/visual.mjs) |
+| V6-02 · Change plate velocities and topology, archive long histories | [`crates/solvers/src/global.rs`](crates/solvers/src/global.rs)<br>[`src/worker.ts`](src/worker.ts)<br>[`src/archive.ts`](src/archive.ts)<br>[`src/worker-client.ts`](src/worker-client.ts) | `evolving_continents`, [`revision.mjs`](tests/revision.mjs) |
+| V6-03 · Buffer early climate and solve glacial phases | [`crates/core/src/lib.rs`](crates/core/src/lib.rs)<br>[`crates/solvers/src/water.rs`](crates/solvers/src/water.rs)<br>[`crates/wasm/src/lib.rs`](crates/wasm/src/lib.rs) | `formation_pins_and_weathering`, `changing_basins_freeze_and_thaw`, `intermediate_sheets_are_solved`, [`revision.mjs`](tests/revision.mjs) |
+| V6-04 · Advect plume tracks, shape edifices and transport ash | [`crates/solvers/src/global.rs`](crates/solvers/src/global.rs)<br>[`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs)<br>[`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs) | `moving_plume`, `ash_follows_wind`, `phreatic_gradient_and_ash` |
+| V6-05 · Quarry headwalls and troughs, transfer moraine sediment | [`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs) | `glacial_trough_and_moraine` |
+| V6-06 · Add shielded simple and complex impacts | [`crates/solvers/src/craters.rs`](crates/solvers/src/craters.rs)<br>[`crates/solvers/src/preplanet.rs`](crates/solvers/src/preplanet.rs)<br>[`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs) | `shielding_and_rims`, `cooling_and_bombardment` |
+| V6-07 · Couple rock strength, carbonate sinks, delta fans, wave bars and debris | [`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs)<br>[`crates/solvers/src/global.rs`](crates/solvers/src/global.rs) | `delta_and_benches`, `continuous_folds`, `coast`, `channel` |
+| V6-08 · Step down the radius-scaled terrain ladder | [`crates/core/src/lib.rs`](crates/core/src/lib.rs)<br>[`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs)<br>[`crates/cli/examples/inspect.rs`](crates/cli/examples/inspect.rs) | `canonical_ladder`, `cascade`, [`strip.mjs`](tests/strip.mjs) |
+| V6-09 · Couple channels, roots, talus, uplift and hydraulic head | [`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs)<br>[`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs) | `phreatic_gradient_and_ash`, `floodplains`, `pure_ecology`, `total_budget_across_apron`, `soil_flux` |
+| V6-10 · Add terrain occlusion, bedding, scree and wet banks | [`src/terrain.ts`](src/terrain.ts) | [`visual.mjs`](tests/visual.mjs), [`creation.mjs`](tests/creation.mjs) |
+| V6-11 · Interpolate k=7 data on the k=8 surface | [`src/globe.ts`](src/globe.ts)<br>[`src/refined.ts`](src/refined.ts)<br>[`crates/wasm/src/lib.rs`](crates/wasm/src/lib.rs)<br>[`crates/solvers/src/global.rs`](crates/solvers/src/global.rs) | [`creation.mjs`](tests/creation.mjs), [`revision.mjs`](tests/revision.mjs), [`playback.mjs`](tests/playback.mjs) |
+| V6-12 · Connect seven eras and replay watershed deltas | [`src/timeline.ts`](src/timeline.ts)<br>[`src/main.ts`](src/main.ts)<br>[`src/view.ts`](src/view.ts)<br>[`src/worker-client.ts`](src/worker-client.ts)<br>[`src/worker.ts`](src/worker.ts)<br>[`crates/wasm/src/progress.rs`](crates/wasm/src/progress.rs)<br>[`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs)<br>[`index.html`](index.html)<br>[`src/style.css`](src/style.css) | [`playback.mjs`](tests/playback.mjs), [`browser.mjs`](tests/browser.mjs), [`revision.mjs`](tests/revision.mjs), [`visual.mjs`](tests/visual.mjs) |
+| V6-13 · Normalize pentagons and serialize one ocean-seeking rotation | [`crates/topology/src/lib.rs`](crates/topology/src/lib.rs)<br>[`crates/solvers/src/global.rs`](crates/solvers/src/global.rs)<br>[`crates/export/src/lib.rs`](crates/export/src/lib.rs) | `fuzz_cube_edges_and_corners`, `invariant`, [`engines.mjs`](tests/engines.mjs) |
+| V6-14 · Resolve high shear, apron inputs and river graph edges | [`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs)<br>[`crates/solvers/src/terrain.rs`](crates/solvers/src/terrain.rs)<br>[`crates/export/src/vectors.rs`](crates/export/src/vectors.rs) | `east_west_meander`, `vectors_are_independent_of_raster_spacing`, `border_is_independent_of_materialization_order` |
+| V6-15 · Fuzz wet and dry cube boundaries | [`crates/export/src/lib.rs`](crates/export/src/lib.rs)<br>[`crates/topology/src/lib.rs`](crates/topology/src/lib.rs) | `fuzz_cube_edges_and_corners`, `seams`, `three_face_aprons` |
+| V6-16 · Bound eviction and stripe reuse | [`crates/solvers/src/tile.rs`](crates/solvers/src/tile.rs)<br>[`crates/export/src/lib.rs`](crates/export/src/lib.rs) | [`stress.mjs`](tests/stress.mjs), `export_layout_and_stripes`, [`strip.mjs`](tests/strip.mjs) |
+| V6-17 · Send static metadata once and stream optional Deflate | [`crates/wasm/src/lib.rs`](crates/wasm/src/lib.rs)<br>[`src/worker.ts`](src/worker.ts)<br>[`src/worker-client.ts`](src/worker-client.ts)<br>[`index.html`](index.html) | [`stress.mjs`](tests/stress.mjs), [`engines.mjs`](tests/engines.mjs) |
+| V6-18 · Trace actual compositor presentation intervals | [`tests/playback.mjs`](tests/playback.mjs) | [`playback.mjs`](tests/playback.mjs) |
+| V6-19 · Decompose workbook, undo and worker lifecycle | [`src/main.ts`](src/main.ts)<br>[`src/state/history.ts`](src/state/history.ts)<br>[`src/state/workbook.ts`](src/state/workbook.ts)<br>[`src/ui/common.ts`](src/ui/common.ts)<br>[`src/ui/panels.ts`](src/ui/panels.ts)<br>[`src/ui/layers.ts`](src/ui/layers.ts)<br>[`src/ui/workbook.ts`](src/ui/workbook.ts)<br>[`src/timeline.ts`](src/timeline.ts)<br>[`src/worker-client.ts`](src/worker-client.ts) | [`creation.mjs`](tests/creation.mjs), [`browser.mjs`](tests/browser.mjs), [`revision.mjs`](tests/revision.mjs) |
+| V6-20 · Supply GLSL stacks and coefficients from Rust | [`crates/solvers/src/global.rs`](crates/solvers/src/global.rs)<br>[`crates/wasm/src/lib.rs`](crates/wasm/src/lib.rs)<br>[`src/terrain.ts`](src/terrain.ts) | [`visual.mjs`](tests/visual.mjs), [`creation.mjs`](tests/creation.mjs), [`engines.mjs`](tests/engines.mjs) |
+
 ## Phase 1 gate
 
 38 Rust tests, formatting, Clippy with warnings denied, both WASM builds, TypeScript, Vite, creation, revision, browser, engines, strip, playback, visual and production stress passed. The first revision run caught a missing Deflate tooltip. The rerun passed. Chromium 149, WebKit 26.5 and Firefox 151 each matched the native CLI for all six unzipped files, both single and six-threaded. The automatic path uses Deflate in this check. On the 37.5° stress fixture the stored ZIP took 88.95 s and 1,050,128,608 bytes. With `DEFLATE=1 npm run test:stress` it took 97.46 s and 423,513,932 bytes. Both used 946,995,200 bytes of WASM memory, passed ZIP integrity checks and produced identical binary hashes. Window loads were 133 vs at least 666 cold. Some other tests ran concurrently.
@@ -97,8 +173,11 @@ From this directory, install the tools in the [README](README.md) and run the fo
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm test
+cargo test --workspace
 npm run build
+cargo build --release -p planet-cli
+python3 tests/experiments.py
+cargo run --release -p planet-cli --example inspect -- --fixed
 npx playwright install chromium firefox webkit
 npm run dev
 ```
@@ -114,6 +193,7 @@ npm run test:strip
 npm run test:playback
 npm run test:visual
 npm run test:stress
+DEFLATE=1 npm run test:stress
 ```
 
 Screenshots and native test exports go under the ignored `artifacts/` directory. The Playwright download is temporary. For a permanent archive, use Export bundle in the workbook. The production build reports warnings about experimental WASM atomics and a roughly 600 kB minified main chunk.

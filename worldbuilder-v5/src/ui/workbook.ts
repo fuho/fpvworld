@@ -1,7 +1,7 @@
 import { $, format } from "../view";
 import { app, view } from "../state/workbook";
-import { text, titles, steps, icon, round, icons } from "./common";
-import { navigate, change, leaveZoom, value } from "../main";
+import { text, titles, steps, icon, icons } from "./common";
+import { navigate, change, leaveZoom } from "../main";
 import {
   focusFields,
   groups,
@@ -178,7 +178,7 @@ export function render() {
     $("outputInfo").after(b);
     outputInfo();
   }
-  $("timeline").hidden = app.step === 3;
+
   $("lock").hidden = app.step !== 1;
   displayBudget();
   text(
@@ -192,28 +192,6 @@ export function render() {
           : "Click to place focus  ·  Drag to orbit",
   );
   text("location", format(app.step < 3 ? view.focus[3] : view.focus[app.step]));
-  const labels = [
-    [],
-    [
-      "−" + value("tectonics.age_myr") + " Myr",
-      "−" + round(value("tectonics.age_myr") * 0.75, 1),
-      "−" + round(value("tectonics.age_myr") * 0.5, 1),
-      "−" + round(value("tectonics.age_myr") * 0.25, 1),
-      "Present",
-    ],
-    ["LGM", "−15 kyr", "−10 kyr", "−5 kyr", "Present"],
-    [],
-    ["−2 Myr", "−1.5", "−1", "−0.5", "Present"],
-    ["−50 kyr", "−37.5", "−25", "−12.5", "Present"],
-    [
-      "0 yr",
-      "25%",
-      "50%",
-      "75%",
-      value("detail.ecology_sim_years") / 1000 + " kyr",
-    ],
-  ][app.step];
-  $("labels").innerHTML = labels.map((v) => "<span>" + v + "</span>").join("");
   stats();
   views();
   layers();

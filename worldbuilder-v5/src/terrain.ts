@@ -41,6 +41,18 @@ const fs =
   noise +
   `
 uniform vec3 tint;
+uniform float season;
+// Approximate horizon angle along four terrain rays. Distances are
+// measured in the displayed frame. Diagnostic layers bypass this pass.
+float horizon(vec2 dir,float z){
+    float rise=0.;
+    for(int k=0;k<3;k++){
+        vec2 d=dir*pixel*float(2<< (2*k));
+        float h=(elevation(st+d).x-z)*scale.w;
+        rise=max(rise,h/max(1e-8,length(d*scale.xy)));
+    }
+    return atan(rise*4.);
+}
 void main(){
  vec4 z=elevation(st),s=texture2D(soil,st),m=texture2D(materialMap,st);
  float packedCell=floor(texture2D(materialMap,(floor(st/pixel)+.5)*pixel).w+.5);
@@ -97,7 +109,23 @@ void main(){
             col=mix(col,vec3(.145,.345,.19),smoothstep(.36,.8,bio));
             vec3 triplanar=abs(n);triplanar/=dot(triplanar,vec3(1.));
             float rock=dot(triplanar,vec3(noise3(world.yzz*150.),noise3(world.xzz*150.),noise3(world.xyy*150.)));
-            col=mix(col,vec3(.54,.46,.4)*(.68+.5*rock),smoothstep(.055,.34,slope+grain*.08));
+            float exposed=smoothstep(.04,.27,slope+grain*.05)*(1.-smoothstep(.2,3.,z.w));
+            float bedding=(z.x-z.w-z.z+m.z)/32.;
+            float resolved=1.-smoothstep(.1,.45,fwidth(bedding));
+            float seam=resolved*(1.-smoothstep(.015,.085,abs(fract(bedding)-.5)));
+            float facet=resolved*sin(bedding*6.283185)*.22;
+            vec3 normal=normalize(vec3(-hill.x,1.,-hill.y)+exposed*vec3(fine*.075,facet,rock*.12));
+            float sky=horizon(vec2(1,0),z.x)+horizon(vec2(-1,0),z.x)+horizon(vec2(0,1),z.x)+horizon(vec2(0,-1),z.x);
+            float ao=.32+.68*exp(-.205*sky);
+            float key=max(0.,dot(normal,normalize(vec3(-.84,.56,.27))));
+            light=(.45+1.10*key)*ao;
+            vec3 cliff=mix(vec3(.39,.326,.27),vec3(.83,.729,.59),.42+.3*rock+.17*sin(3.14*bedding)*resolved);
+            col=mix(col,cliff*(1.-seam*.45),exposed);
+            float rubble=max(step(8.,floor(code/10.)),smoothstep(.07,.32,slope)*smoothstep(.18,1.,z.w));
+            col=mix(col,vec3(.56,.506,.46)*(.78+.46*fine),rubble*.85);
+            light=mix(light,.62*ao+.3*light,.4*rubble);
+            col=mix(col,vec3(.73,.56,.3),bio*max(0.,-season)*.55);
+            col.g+=.08*bio*max(0.,season);
             float ridge=smoothstep(-.4,.48,(z.x-scale.z)/rangeM);
         col*=.73+.24*grain+.065*fine+.21*ridge;
         float riparian=exp(-max(waterTable,0.)*.6)*smoothstep(.15,.55,moisture);
@@ -105,7 +133,10 @@ void main(){
         col+=vec3(.13,.11,.08)*smoothstep(.1,.65,ridge)*(1.-bio);
             col=mix(col,vec3(.115,.087,.07),clamp(z.z*.4,.0,.52));
             if(z.x<0.)col=mix(vec3(.58,.50,.39),vec3(.21,.17,.15),smoothstep(.0,4100.,-z.x))*(.8+grain*.4);
-            if(water && z.y>.055)col*=.82;
+            float bank=clamp(smoothstep(.002,.17,z.y+fine*.012)+.5*flow*exp(-waterTable),0.,1.);
+            vec3 gravel=mix(vec3(.76,.64,.445),vec3(.34,.303,.235),smoothstep(.02,.35,z.y+grain*.055));
+            if(z.x>0.)col=mix(col,gravel*(.88+.21*fine),bank*(1.-bio*.76));
+            if(water)col*=1.-.15*bank;
         }
         if(layer==1)col=mix(vec3(.12,.27,.37),vec3(.94,.77,.41),smoothstep(-.5,.5,(z.x-scale.z)/rangeM));
         if(layer==2)col=mix(vec3(.18,.16,.135),vec3(.18,.89,1.),clamp(flow+.4*step(.01,z.y),0.,1.));
@@ -120,7 +151,7 @@ void main(){
         if(layer==12)col=mix(vec3(.38,.29,.24),vec3(.98,.86,.54),clamp(z.w/3.,0.,1.));
         if(layer==8){col=vec3(.25,.28,.26);float flags=floor(code/10.);if(flags>.5)col=mod(flags,2.)>=1.?vec3(.1,.56,.95):flags>=4.?vec3(1.,.33,.16):vec3(.3,1.,.78);}
         if(!water && ghost && abs(z.x)<fwidth(z.x))col=vec3(.8,1.,.97);
-        col*=light*tint;
+        col*=layer==0?light*tint:vec3(clamp(.86+.14*light,.88,1.08));
     }
  }
  gl_FragColor=vec4(col,alpha);
@@ -160,6 +191,7 @@ export class Terrain {
     tint: new T.Vector3(1, 1, 1),
     pixel: new T.Vector2(),
     timeMix: 0,
+    season: 0,
     topo: null,
     soil: null,
     materialMap: null,

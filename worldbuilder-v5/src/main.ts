@@ -5,7 +5,7 @@ import { site, riverSite } from "./site";
 import { fill, scope } from "./ui/panels";
 import { checkpoint, bindHistory } from "./state/history";
 import { run, connect, bindWorkerClient } from "./worker-client";
-import { stop, draw, bindTimeline } from "./timeline";
+import { stop, draw, bindTimeline, modelTime } from "./timeline";
 import { render } from "./ui/workbook";
 import { hints } from "./hints";
 
@@ -43,6 +43,10 @@ export function place(p: Place, heading?: number) {
   };
   for (let i = app.step + 1; i <= 6; i++) view.focus[i] = pos;
   Object.assign(app.world.extract, pos);
+  if (app.step === 6) {
+    view.focus[6] = pos;
+    text("location", format(pos));
+  }
   if (heading !== undefined) app.world.extract.heading_deg = round(heading, 1);
   for (const [k, v] of Object.entries(app.world.extract))
     if ($(k)) input(k).value = String(v);
@@ -193,9 +197,10 @@ export async function navigate(next: number) {
   stop();
   clearTimeout(app.zoomTimer);
   const from = app.step;
-  if ((await view.align(next, app.t)) && app.step === from) go(next, true);
+  if ((await view.align(next, modelTime())) && app.step === from)
+    go(next, true);
 }
-export function go(next: number, aligned = false) {
+export function go(next: number, aligned = false, cursor?: number) {
   if (!aligned) view.interrupt();
   clearTimeout(app.zoomTimer);
   app.zoomArea = undefined;
@@ -203,10 +208,11 @@ export function go(next: number, aligned = false) {
   if (next !== 6) app.baked = false;
   if (app.step === 6 && next < 6) invalidate(6);
   clearTimeout(app.pending);
-  stop();
+  if (cursor === undefined) stop();
+  full.genesis = -1;
   app.redraw = true;
   app.step = view.step = next;
-  app.t = 1;
+  app.t = cursor ?? 1;
   app.mode = app.layer = 0;
   view.cut = false;
   full.setMode(0, view.camera);
@@ -272,7 +278,6 @@ document.onkeydown = (e) => {
   }
   if (
     e.code === "Space" &&
-    app.step !== 3 &&
     !target.matches("button,summary,input[type=checkbox]")
   ) {
     e.preventDefault();
@@ -289,7 +294,7 @@ $("reset").onclick = () => {
   for (const p of app.params)
     if (scope(p) === app.step) delete app.world.overrides[p.key];
   if (app.info)
-    for (const i of [[], [0, 1, 2], [3, 4], [5], [6], [7], [8]][app.step])
+    for (const i of [[], [0, 1, 2, 9], [3, 4], [5], [6], [7], [8]][app.step])
       delete app.world.solvers[app.info.names[i]];
   invalidate(app.step);
   go(app.step);

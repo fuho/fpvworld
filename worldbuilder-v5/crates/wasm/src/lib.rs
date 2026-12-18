@@ -166,7 +166,13 @@ impl Studio {
         }
         data
     }
-    pub fn view(&mut self, stage: u8, width: usize, height: usize) -> Result<Vec<f32>, String> {
+    pub fn view(
+        &mut self,
+        stage: u8,
+        width: usize,
+        height: usize,
+        replay: bool,
+    ) -> Result<Vec<f32>, String> {
         if !(2..=5).contains(&stage) || width.max(height) > 2048 {
             return Err("Invalid preview".into());
         }
@@ -179,6 +185,9 @@ impl Studio {
             );
         }
         if !self.engine.planet.preview {
+            if replay {
+                self.engine.cache.replay = Some((stage, Default::default()))
+            }
             progress::begin(&mut self.engine, width, height, stage)
         }
         let data = self.engine.view(stage, width, height);
