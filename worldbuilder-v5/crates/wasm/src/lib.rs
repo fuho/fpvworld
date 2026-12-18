@@ -37,9 +37,18 @@ impl Studio {
     pub fn advance(&mut self) {
         self.engine.advance()
     }
+    pub fn metadata(&self) -> String {
+        let rocks = (0..6)
+            .map(|id| {
+                let r = planet_solvers::rock(id);
+                [r.k, r.permeability, r.angle, r.fertility]
+            })
+            .collect::<Vec<_>>();
+        json!({"params":PARAMS,"ids":IDS,"alternates":ALTERNATES,"names":NAMES,"stacks":planet_solvers::STACKS,"rocks":rocks}).to_string()
+    }
     pub fn info(&self) -> String {
         let e = &self.engine;
-        json!({"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"params":PARAMS,"ids":IDS,"alternates":ALTERNATES,"names":NAMES,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
+        json!({"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
     }
     pub fn weather(&self) -> Vec<f32> {
         let t = &self.engine.planet;
@@ -196,6 +205,9 @@ impl Studio {
         self.hashes
             .push(self.digest.finalize().to_hex().to_string());
         self.digest.reset();
+    }
+    pub fn window_loads(&self) -> Vec<usize> {
+        vec![self.stats.loads, self.stats.cold_loads]
     }
     pub fn manifest(&self) -> String {
         self.engine.manifest(&self.stats, &self.hashes).to_string()

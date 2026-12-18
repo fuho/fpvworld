@@ -256,45 +256,76 @@ pub struct Cache {
     pub interactive: bool,
     pub observer: Option<Observer>,
     scratch: Option<TileData>,
-    pub entries: BTreeMap<String, (u64, Packed)>,
+    entries: std::collections::HashMap<String, Entry>,
+    oldest: Option<String>,
+    newest: Option<String>,
     pub hits: [usize; 6],
     pub misses: [usize; 6],
     pub used: usize,
-    tick: u64,
+
     pub evicted: Vec<(String, Packed)>,
     pub persist: bool,
 }
+struct Entry {
+    prev: Option<String>,
+    next: Option<String>,
+    data: Packed,
+}
 impl Cache {
+    pub fn contains(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+    pub fn remove(&mut self, key: &str) -> Option<Packed> {
+        let entry = self.entries.remove(key)?;
+        if let Some(ref k) = entry.prev {
+            self.entries.get_mut(k).unwrap().next = entry.next.clone()
+        } else {
+            self.oldest = entry.next.clone()
+        }
+        if let Some(ref k) = entry.next {
+            self.entries.get_mut(k).unwrap().prev = entry.prev
+        } else {
+            self.newest = entry.prev
+        }
+        self.used -= entry.data.len();
+        Some(entry.data)
+    }
     pub fn insert(&mut self, key: String, data: Packed) {
-        if self.entries.contains_key(&key) {
+        if self.contains(&key) {
             return;
         }
-        while self.used + data.len() > 512 * 1024 * 1024 {
-            let first = self
-                .entries
-                .iter()
-                .min_by_key(|(_, v)| v.0)
-                .unwrap()
-                .0
-                .clone();
-            let (_, dead) = self.entries.remove(&first).unwrap();
-            self.used -= dead.len();
-            if self.persist && self.evicted.len() < 8 {
+        while self.used + data.len() > 448 * 1024 * 1024 {
+            let Some(first) = self.oldest.take() else {
+                break;
+            };
+            let dead = self.remove(&first).unwrap();
+            if self.persist && self.evicted.len() < 6 {
                 self.evicted.push((first, dead))
             }
         }
-        self.tick += 1;
+        let prev = self.newest.replace(key.clone());
+        if let Some(ref k) = prev {
+            self.entries.get_mut(k).unwrap().next = Some(key.clone())
+        } else {
+            self.oldest = Some(key.clone())
+        }
         self.used += data.len();
-        self.entries.insert(key, (self.tick, data));
+        self.entries.insert(
+            key,
+            Entry {
+                prev,
+                next: None,
+                data,
+            },
+        );
     }
     pub fn tile(&mut self, w: &World, p: &Planet, stage: u8, id: TileId) -> Packed {
         let mut key = w.key(stage, p.preview, Some(id));
         if self.interactive && stage == 5 {
             key.push_str("-strip");
         }
-        self.tick += 1;
-        if let Some((tick, data)) = self.entries.get_mut(&key) {
-            *tick = self.tick;
+        if let Some(data) = self.remove(&key) {
+            self.insert(key, data.clone());
             self.hits[stage as usize] += 1;
             return data.clone();
         }
@@ -320,8 +351,14 @@ impl Cache {
         let side = n + 2 * a;
         let len = side * side;
         let r = p.phys.radius_km * 1000.;
-        let center = id.metric(0.5, 0.5, r, n);
+        let center = id.oriented_metric(0.5, 0.5, r, n, p.cube);
         let dx = libm::sqrt(center.area) as f32;
+        let per_cell = stage == 2
+            || [0., 1.].into_iter().any(|u| {
+                [0., 1.]
+                    .into_iter()
+                    .any(|v| id.metric(u, v, r, n).shear.abs() > 0.43)
+            });
         let pos = |x: usize| (x as f64 - a as f64 + 0.5) / n as f64;
         let seed = w.rng(stage, &[]);
         // Noise coordinates must never use a tile-center metric. Even tiny scale
@@ -349,7 +386,7 @@ impl Cache {
                     );
                     let (t, u, v) = TileId::at(pt, level);
                     dependencies.entry(t).or_insert_with(|| {
-                        let (tri, weights) = p.mesh.locate(t.point(0.5, 0.5));
+                        let (tri, weights) = p.mesh.locate(p.cube.world(t.point(0.5, 0.5)));
                         let i = (0..3)
                             .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
                             .unwrap();
@@ -357,7 +394,7 @@ impl Cache {
                         let receiver = p.receiver[cell];
                         (
                             p.drainage_rank[cell],
-                            TileId::at(p.mesh.p[receiver], level).0,
+                            p.cube.at(p.mesh.p[receiver], level).0,
                         )
                     });
                     let off = 30
@@ -417,7 +454,7 @@ impl Cache {
         let mut tile = if let Some(mut slot) = self
             .scratch
             .take()
-            .filter(|v| v.side == side && v.metrics.len() == 1 && stage > 2)
+            .filter(|v| v.side == side && v.metrics.len() == 1 && !per_cell)
         {
             slot.id = id;
             slot.dx = dx;
@@ -443,7 +480,7 @@ impl Cache {
                 density: p.phys.density as f32,
                 values: std::array::from_fn(|_| vec![0.; len]),
                 climate: vec![Climate::default(); len],
-                metrics: if stage == 2 {
+                metrics: if per_cell {
                     vec![center; len]
                 } else {
                     vec![center]
@@ -458,14 +495,14 @@ impl Cache {
         if stage >= 4 {
             centerlines(&mut parent, span as usize, min_q);
         }
-        let [_, east, north] = basis(id.face);
+        let [_, east, north] = basis(id.face).map(|v| p.cube.world(v));
         let floor = w.get("meso.river_noise_floor") as f32;
         let refinement = w.get("watershed.refinement") as f32;
         let contrast = w.get("meso.strata_contrast") as f32;
         let mut init = vec![(Sample::default(), Climate::default(), 0., 0.); len];
         rows(&mut init, side, |y, row| {
             for (x, out) in row.iter_mut().enumerate() {
-                let pt = id.point(pos(x), pos(y));
+                let pt = p.cube.world(id.point(pos(x), pos(y)));
                 let (idx, weights) = p.mesh.locate(pt);
                 let at = |field: &[f32]| {
                     (field[idx[0]] as f64 * weights[0]
@@ -565,17 +602,45 @@ impl Cache {
             tile.climate[i] = c;
             tile.anchor[i] = h;
             tile.guide[i] = q;
-            if stage == 2 {
-                tile.metrics[i] = id.metric(pos(i % side), pos(i / side), r, n)
+            if per_cell {
+                tile.metrics[i] = id.oriented_metric(pos(i % side), pos(i / side), r, n, p.cube)
             }
         }
+
         id.missing_corners(n, a, |i, j, k, weight| {
+            let mut channel_index = 0;
             let blend = |u: f32, v: f32| lerp(u as f64, v as f64, weight) as f32;
             for channel in &mut tile.values {
-                channel[i] = blend(channel[j], channel[k])
+                // Extrapolate both normal derivatives, bounded to two cells.
+                let project = |edge: usize| {
+                    let step = if i.abs_diff(edge) >= side { side } else { 1 };
+                    let inner = if i > edge { edge - step } else { edge + step };
+                    channel[edge]
+                        + (channel[edge] - channel[inner]) * (i.abs_diff(edge) / step).min(2) as f32
+                };
+                let z = blend(project(j), project(k));
+                channel[i] = if channel_index == 0 || channel_index == 10 {
+                    z
+                } else {
+                    z.max(0.)
+                };
+                channel_index += 1;
             }
             for channel in [&mut tile.anchor, &mut tile.guide] {
-                channel[i] = blend(channel[j], channel[k])
+                // Extrapolate both normal derivatives, bounded to two cells.
+                let project = |edge: usize| {
+                    let step = if i.abs_diff(edge) >= side { side } else { 1 };
+                    let inner = if i > edge { edge - step } else { edge + step };
+                    channel[edge]
+                        + (channel[edge] - channel[inner]) * (i.abs_diff(edge) / step).min(2) as f32
+                };
+                let z = blend(project(j), project(k));
+                channel[i] = if channel_index == 0 || channel_index == 10 {
+                    z
+                } else {
+                    z.max(0.)
+                };
+                channel_index += 1;
             }
             let (u, v) = (tile.climate[j], tile.climate[k]);
             tile.climate[i] = Climate {

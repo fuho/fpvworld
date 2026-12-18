@@ -1,0 +1,93 @@
+import {
+  createIcons,
+  Fingerprint,
+  Dices,
+  FolderOpen,
+  Save,
+  Download,
+  RotateCcw,
+  ArrowLeft,
+  ArrowRight,
+  PanelLeft,
+  Waves,
+  Layers,
+  ChevronDown,
+  Plus,
+  Minus,
+  Scan,
+  X,
+  Play,
+  Pause,
+  LockKeyhole,
+  Globe2,
+  Mountain,
+  CloudSun,
+  Box,
+  Slice,
+  Sun,
+  MapPin,
+  Sprout,
+  Wind,
+  Earth,
+  Shell,
+} from "lucide";
+import { $ } from "../view";
+
+export const icons = () =>
+  createIcons({
+    icons: {
+      Fingerprint,
+      Dices,
+      FolderOpen,
+      Save,
+      Download,
+      RotateCcw,
+      ArrowLeft,
+      ArrowRight,
+      PanelLeft,
+      Waves,
+      Layers,
+      ChevronDown,
+      Plus,
+      Minus,
+      Scan,
+      X,
+      Play,
+      Pause,
+      LockKeyhole,
+      Globe2,
+      Mountain,
+      CloudSun,
+      Box,
+      Slice,
+      Sun,
+      MapPin,
+      Sprout,
+      Wind,
+      Earth,
+      Shell,
+    },
+  });
+export const icon = (name: string) => '<i data-lucide="' + name + '"></i>';
+export const input = (id: string) => $<HTMLInputElement>(id);
+export const text = (id: string, v: string) => ($(id).textContent = v);
+export const check = (id: string) => input(id).checked;
+export const round = (x: number, n = 3) => Number(x.toFixed(n));
+export const steps = [
+  "",
+  "Planet & tectonics",
+  "Weather & rivers",
+  "Continental",
+  "Regional",
+  "Mesoscale",
+  "Local extract",
+];
+export const titles = [
+  "",
+  steps[1],
+  "Weather & global rivers",
+  "Continental watershed",
+  "Regional landforms",
+  "Mesoscale basin",
+  "Local extract & ecology",
+];

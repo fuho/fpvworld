@@ -2,7 +2,7 @@
 // separate from solver state and never participate in a cache key.
 use planet_export::{Engine, Frame};
 use planet_solvers::{Planet, TileData};
-use planet_topology::TileId;
+
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen(
@@ -86,7 +86,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
                 s.indices.clear();
                 for i in 0..s.w * s.h {
                     let pt = s.f.pixel((i % s.w) as f64, (i / s.w) as f64, s.w, s.h);
-                    let (id, x, y) = TileId::at(pt, t.id.level);
+                    let (id, x, y) = s.f.cube.at(pt, t.id.level);
                     if id != t.id {
                         continue;
                     }
@@ -129,7 +129,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
                 continue;
             }
             let pt = s.f.pixel((i % s.w) as f64, (i / s.w) as f64, s.w, s.h);
-            let (id, x, y) = TileId::at(pt, t.id.level);
+            let (id, x, y) = s.f.cube.at(pt, t.id.level);
             if id != t.id {
                 continue;
             }

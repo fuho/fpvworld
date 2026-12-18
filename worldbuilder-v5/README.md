@@ -1,4 +1,4 @@
-# WorldBuilder V5
+# WorldBuilder V6
 
 This directory contains a standalone Rust workspace and a Three.js workbook. It can run independently of the simulator at the repository root. Start all commands here.
 
@@ -14,11 +14,11 @@ npm ci
 npm run dev
 ```
 
-Open [WorldBuilder V5](http://127.0.0.1:4515/). Vite binds to loopback and fails if 4515 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
+Open [WorldBuilder V6](http://127.0.0.1:4525/). Vite binds to loopback and fails if 4525 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
 
 - The first launch builds missing WASM. Run `npm run wasm` after Rust edits and reload the page. A cached matching wasm-bindgen from wasm-pack also works.
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
-- Serve the production files at the origin root over HTTPS or loopback. Vite sets Cross-Origin-Opener-Policy to same-origin and Cross-Origin-Embedder-Policy to require-corp. The worker uses up to six threads under cross-origin isolation. If unavailable, it loads the single-threaded module. Use [the single-threaded URL](http://127.0.0.1:4515/?single) to force that path.
+- Serve the production files at the origin root over HTTPS or loopback. Vite sets Cross-Origin-Opener-Policy to same-origin and Cross-Origin-Embedder-Policy to require-corp. The worker uses up to six threads under cross-origin isolation. If unavailable, it loads the single-threaded module. Use [the single-threaded URL](http://127.0.0.1:4525/?single) to force that path.
 
 ## Try a controlled experiment
 
@@ -31,7 +31,7 @@ Use **Open** to load one of the files below. Each one uses the atlas seed and th
 | [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
 | [Long history](examples/long-history.json) | Scrub back 4,540 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
 
-The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 5.2 reads previous world descriptors. Expect regenerated terrain and new hashes. The examples describe hypothetical worlds and simplified processes.
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 6.0 reads schema 1 and 2, including these original examples, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-6.0` and the browser uses a separate `worldbuilder-v6/` directory. The examples describe hypothetical worlds and simplified processes.
 
 ## Seed, duration and water
 
@@ -74,7 +74,7 @@ The native CLI accepts the same descriptor as the workbook. Use a new output dir
 cargo run --release -p planet-cli -- examples/check.json map-out
 ```
 
-The browser produces a ZIP. The CLI writes the six files directly. The default fixture is a small 64 × 64 rotated extract. The current input limits are 32 million output pixels, 65,536 per side, 2,000 km per side and spacing from 0.25 to 5,000 m. Allow disk and browser memory for at least 35 bytes per pixel plus vector data and working buffers.
+The browser produces a ZIP. Select **Compress ZIP with Deflate** on Local extract to use streaming level 1 compression. The hashes cover the uncompressed binary data. The CLI writes the six files directly. The default fixture is a small 64 × 64 rotated extract. The current input limits are 32 million output pixels, 65,536 per side, 2,000 km per side and spacing from 0.25 to 5,000 m. Allow disk and browser memory for at least 35 bytes per pixel plus vector data and working buffers.
 
 | File | How to read it |
 | --- | --- |
@@ -85,7 +85,7 @@ The browser produces a ZIP. The CLI writes the six files directly. The default f
 | hydrology_vectors.geojson | River lines, lake rings and spring heads with longitude/latitude coordinates and local metres in properties.uv_m |
 | sparse_3d_volumes.json | Reserved version 1 extension with an empty volumes array |
 
-The frame includes actual pixel_width_m and pixel_height_m after rounding. The four biome weights are dry, warm, cool and wetland affinity. The values express habitat conditions and can remain nonzero where biomass is zero. Hazard bits 1, 2, 4 and 8 mark flood exposure, springs, steep terrain and unstable debris respectively.
+The frame includes `R_cube`, a row-major rotation from unit cube directions to planet coordinates, fixed for the completed globe. The tangent vectors already use planet coordinates. The frame includes actual pixel_width_m and pixel_height_m after rounding. The four biome weights are dry, warm, cool and wetland affinity. The values express habitat conditions and can remain nonzero where biomass is zero. Hazard bits 1, 2, 4 and 8 mark flood exposure, springs, steep terrain and unstable debris respectively.
 
 Use little-endian reads at `offset + (row * grid_w + column) * stride`. Local U points right and V points up in the rotated extract. The origin is at the center. For planetary positions, apply the manifest's tangent vectors at pixel centers and normalize the resulting vector. North vectors follow the corners clockwise from the top left. The canonical terrain cell size is derived from planet radius and quadtree level. Output spacing controls resampling. The display mesh samples a bounded number of points even after baking.
 

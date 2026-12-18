@@ -1,4 +1,4 @@
-import { Zip, ZipPassThrough, strToU8 } from "fflate";
+import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from "fflate";
 import type { Studio } from "../public/single/planet_wasm";
 let studio: Studio,
   moduleReady: Promise<any>,
@@ -71,7 +71,7 @@ const disk = async () => {
   try {
     return await (
       await navigator.storage.getDirectory()
-    ).getDirectoryHandle("worldbuilder-v5", { create: true });
+    ).getDirectoryHandle("worldbuilder-v6", { create: true });
   } catch {
     return null;
   }
@@ -105,7 +105,7 @@ async function persist() {
     try {
       const file = await root?.getFileHandle(key, { create: true });
       const writer = await file?.createWritable();
-      await writer?.write(bytes.slice().buffer);
+      await writer?.write(bytes as Uint8Array<ArrayBuffer>);
       await writer?.close();
     } catch {
       /* A full or disabled OPFS leaves the deterministic in-memory path intact. */
@@ -136,7 +136,10 @@ async function run(d: any) {
       ),
     };
   const json = JSON.stringify(model);
-  if (!studio) studio = new wasm.Studio(json, d.preview);
+  if (!studio) {
+    studio = new wasm.Studio(json, d.preview);
+    send("metadata", JSON.parse(studio.metadata()));
+  }
   const done = studio.update(json, d.preview);
   studio.interactive(strip);
   const info = JSON.parse(studio.info());
@@ -157,7 +160,7 @@ async function run(d: any) {
     await tick();
     if (latest) return;
   }
-  if (d.exporting) await bundle(e);
+  if (d.exporting) await bundle(e, d.compress);
   else if (d.stage === 1) {
     const climate = studio.weather(),
       rivers = studio.rivers();
@@ -227,7 +230,7 @@ async function run(d: any) {
     preview: d.preview,
   });
 }
-async function bundle(e: any) {
+async function bundle(e: any, compress: boolean) {
   const height = Math.round(e.height_m / e.output_resolution_m);
   const width = Math.round(e.width_m / e.output_resolution_m);
   const step = Math.max(1, Math.min(128, Math.floor(500000 / width)));
@@ -251,7 +254,7 @@ async function bundle(e: any) {
       rows: y + Math.min(step, height - y),
     });
     for (let i = 0; i < 15; i++)
-      chunks[i].push(new Blob([studio.plane(i).slice().buffer]));
+      chunks[i].push(new Blob([studio.plane(i).buffer as ArrayBuffer]));
     await persist();
     await tick();
     if (latest) return;
@@ -260,14 +263,16 @@ async function bundle(e: any) {
   const result: Blob[] = [];
   const zip = new Zip((err, bytes) => {
     if (err) throw err;
-    result.push(new Blob([bytes.slice().buffer]));
+    result.push(new Blob([bytes as Uint8Array<ArrayBuffer>]));
   });
   for (const [name, start, end] of [
     ["elevation.bin", 0, 2],
     ["soil_hydro.bin", 2, 11],
     ["masks.bin", 11, 15],
   ] as const) {
-    const file = new ZipPassThrough(name);
+    const file = compress
+      ? new ZipDeflate(name, { level: 1 })
+      : new ZipPassThrough(name);
     zip.add(file);
     for (let i = start; i < end; i++) {
       for (const blob of chunks[i]) {
@@ -290,7 +295,10 @@ async function bundle(e: any) {
     f.push(strToU8(text), true);
   }
   zip.end();
-  send("download", { blob: new Blob(result, { type: "application/zip" }) });
+  send("download", {
+    windowLoads: Array.from(studio.window_loads()),
+    blob: new Blob(result, { type: "application/zip" }),
+  });
 }
 self.onmessage = async ({ data }) => {
   latest = data;

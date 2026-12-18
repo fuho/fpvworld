@@ -2,6 +2,41 @@ use libm::{atan, sqrt, tan};
 use planet_math::*;
 use std::f64::consts::FRAC_PI_4 as Q;
 pub mod ico;
+/// Columns of the planet-fixed rotation, mapping cube to planetary coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct Rotation(pub [V; 3]);
+impl Default for Rotation {
+    fn default() -> Self {
+        Self([X, Y, Z])
+    }
+}
+impl Rotation {
+    pub fn world(self, p: V) -> V {
+        self.0[0] * p.0 + self.0[1] * p.1 + self.0[2] * p.2
+    }
+    pub fn local(self, p: V) -> V {
+        V(self.0[0].dot(p), self.0[1].dot(p), self.0[2].dot(p))
+    }
+    pub fn at(self, p: V, level: u8) -> (TileId, f64, f64) {
+        TileId::at(self.local(p), level)
+    }
+    pub fn corners(self) -> [V; 8] {
+        std::array::from_fn(|i| {
+            self.world(
+                V(
+                    if i & 1 == 0 { 1. } else { -1. },
+                    if i & 2 == 0 { 1. } else { -1. },
+                    if i & 4 == 0 { 1. } else { -1. },
+                )
+                .unit(),
+            )
+        })
+    }
+    pub fn matrix(self) -> [[f64; 3]; 3] {
+        [X, Y, Z].map(|row| self.0.map(|axis| axis.dot(row)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct TileId {
     pub face: u8,
@@ -95,6 +130,9 @@ impl TileId {
         [self.face as u32, self.level as u32, self.tx, self.ty]
     }
     pub fn metric(self, x: f64, y: f64, r: f64, n: usize) -> Metric {
+        self.oriented_metric(x, y, r, n, Rotation::default())
+    }
+    pub fn oriented_metric(self, x: f64, y: f64, r: f64, n: usize, rotation: Rotation) -> Metric {
         let [u, v] = self.uv(x, y);
         let [norm, a, b] = basis(self.face);
         let (t, s) = (tan(Q * u), tan(Q * v));
@@ -105,7 +143,7 @@ impl TileId {
         let f = b.tangent(p) * (scale * (1. + s * s));
         let (l, m, k) = (e.dot(e), f.dot(f), e.dot(f));
         let det = l * m - k * k;
-        let north = Z.tangent(p).unit();
+        let north = rotation.local(Z).tangent(p).unit();
         Metric {
             du: sqrt(l),
             dv: sqrt(m),

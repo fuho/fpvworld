@@ -43,7 +43,7 @@ for (const engine of [chromium, webkit, firefox]) {
           body: "<!doctype html><title>WorldBuilder parity</title>",
         }),
       );
-      await page.goto("http://127.0.0.1:4515/engine-check");
+      await page.goto("http://127.0.0.1:4525/engine-check");
       console.log(
         engine.name(),
         single,
@@ -78,6 +78,7 @@ for (const engine of [chromium, webkit, firefox]) {
                 single,
                 stage: 5,
                 exporting: true,
+                compress: !single,
                 preview: false,
               });
             });
@@ -89,8 +90,10 @@ for (const engine of [chromium, webkit, firefox]) {
       );
       const files = unzipSync(Buffer.from(result.zip, "base64"));
       const manifest = JSON.parse(strFromU8(files["manifest.json"]));
+      assert.equal(result.threads, single ? 1 : 6);
+      assert.deepEqual(manifest, native);
       assert.deepEqual(manifest.blake3, native.blake3);
-      for (const name of Object.keys(native.blake3))
+      for (const name of [...Object.keys(native.blake3),"manifest.json","sparse_3d_volumes.json","hydrology_vectors.geojson"])
         assert.ok(readFileSync(dir + "/native/" + name).equals(files[name]));
       console.log(
         engine.name(),

@@ -11,7 +11,7 @@ try {
     viewport: { width: 1280, height: 840 },
   });
   page.setDefaultTimeout(120000);
-  await page.goto("http://127.0.0.1:4515/");
+  await page.goto("http://127.0.0.1:4525/");
   await page.waitForSelector('[data-ready="1"]');
   const measure = () =>
     page.evaluate(async () => {

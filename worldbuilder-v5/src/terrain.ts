@@ -56,7 +56,7 @@ void main(){
     float thickness=32.*max(1.,ceil(.015/(32.*scale.w)));
     // Use the same era stacks as the Rust lithology lookup. Province
     // and hazard IDs use nearest sampling while fold depth stays continuous.
-    const int eras[40]=int[40](0,0,5,0,5,0,0,3,5,4,3,2,5,3,4,0,4,3,4,2,3,2,4,3,1,1,3,1,0,1,4,1,1,1,1,1,1,1,1,1);
+    const int eras[40]=int[40](ROCK_STACKS);
     int province=int(clamp(mod(floor(code+.5),10.),0.,4.));
     float band=float(eras[province*8+int(mod(floor(strata/thickness),8.))]);
     col=mix(vec3(.29,.215,.17),vec3(.69,.46,.31),.5+.47*sin(band*9.));
@@ -116,7 +116,7 @@ void main(){
         if(layer==7)col=mix(vec3(.22,.6,.36),vec3(.92,.24,.12),clamp(degrees(atan(length(grad)/relief))/48.,0.,1.));
         if(layer==9)col=mix(vec3(.62,.44,.27),vec3(.21,.83,.59),cover);
         if(layer==10)col=mix(vec3(.67,.41,.23),vec3(.22,.74,1.),moisture);
-        if(layer==11)col=mix(vec3(.48,.54,.60),vec3(.94,.47,.31),floor(packedCell/1000.)/130.);
+        const float erodibility[6]=float[6](ROCK_K); if(layer==11)col=mix(vec3(.48,.54,.60),vec3(.94,.47,.31),erodibility[int(floor(packedCell/1000.))]/MAX_K);
         if(layer==12)col=mix(vec3(.38,.29,.24),vec3(.98,.86,.54),clamp(z.w/3.,0.,1.));
         if(layer==8){col=vec3(.25,.28,.26);float flags=floor(code/10.);if(flags>.5)col=mod(flags,2.)>=1.?vec3(.1,.56,.95):flags>=4.?vec3(1.,.33,.16):vec3(.3,1.,.78);}
         if(!water && ghost && abs(z.x)<fwidth(z.x))col=vec3(.8,1.,.97);
@@ -138,6 +138,14 @@ function texture(data: Float32Array, w: number, h: number) {
   return tex;
 }
 export class Terrain {
+  lithology: Record<string, string> = {};
+  setRocks(stacks: number[][], rocks: number[][]) {
+    this.lithology = {
+      ROCK_K: rocks.map((r) => r[0].toFixed(6)).join(","),
+      MAX_K: Math.max(...rocks.map((r) => r[0])).toFixed(6),
+      ROCK_STACKS: stacks.flat().join(","),
+    };
+  }
   group = new T.Group();
   u = uniforms({
     clock: 0,
@@ -195,7 +203,7 @@ export class Terrain {
       b = new Float32Array(w * h * 4),
       c = new Float32Array(w * h * 4);
     // Erodibility coefficients in planet_solvers::rock, scaled by 100.
-    const erodibility = [24, 38, 80, 68, 130, 26];
+
     for (let i = 0, k = 0; i < v.length; i += 16, k += 4) {
       a[k] = v[i + 15];
       a[k + 1] = v[i + 3];
@@ -208,7 +216,7 @@ export class Terrain {
       c[k] = v[i + 4];
       c[k + 1] = v[i + 5];
       c[k + 2] = v[i + 12];
-      c[k + 3] = v[i + 13] + 10 * v[i + 11] + 1000 * erodibility[v[i + 10]];
+      c[k + 3] = v[i + 13] + 10 * v[i + 11] + 1000 * v[i + 10];
       min = Math.min(min, a[k]);
       max = Math.max(max, a[k]);
     }
@@ -237,6 +245,7 @@ export class Terrain {
       const mesh = new T.Mesh(
         i < 2 ? g : new T.PlaneGeometry(1, 1, Math.max(w, h) - 1, 1),
         new T.ShaderMaterial({
+          defines: this.lithology,
           uniforms: {
             ...u,
             pass: { value: i === 1 ? 1 : 0 },

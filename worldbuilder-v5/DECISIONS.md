@@ -1,3 +1,13 @@
+# WorldBuilder V6 decisions
+
+## Phase 1 · Placement, memory and reproducibility
+
+- V6-13 and V6-15. Only the 12 pentagons need a force correction. Apply 6/degree after collecting arc deposits. For a finished globe search 768 Fibonacci poles × 16 twists. A multi-source graph distance from land and discharge above 500 m³/s approximates angular clearance. Reject depths under 500 m when better candidates exist. The search maximizes the worst score on this finite grid. No orientation can guarantee eight deep corners for arbitrary land distributions. Dry worlds use identity. North, wind, export, progress and vector transforms share the same frame.
+- At a three-face vertex use a bounded two-cell normal extrapolation from each edge before blending. Recompute the metric per cell above 0.43 absolute shear. Blend the two or three charts within two cells of the seam in face order, rounding only their seam coordinates to about one millionth of a cell. Salt depressions with exposed uphill spill paths terminate locally. Fuzz checks cover continuous samples and the actual global receiver graph. They cannot prove all local river beds descend after later erosion.
+- V6-16. The solver uses a linked hash map with expected constant-time recency updates and eviction. Hash table order never determines a numerical reduction. Cap packed entries at 448 MiB and queue at most six disk writes. A 40-slot FIFO uses weak references between stripes, so old stripes cannot pin evicted buffers. The cold comparison counts distinct primary tile IDs per stripe, a lower bound on the prior lookup count. It measures window misses, not avoided terrain solves.
+- V6-17 and V6-20. Each worker sends one static schema including the six rocks and five stacks. GLSL receives generated defines. Transfer independent buffers, copying borrowed WASM views before a transfer. ZIP stores by default and optionally deflates the three rasters at level 1, trading CPU time for size. Browser blobs and GPU resources are outside the linear heap.
+- V6-19. Workbook state is shared by the UI and worker client. Event binding happens after initialization. The 50-entry input history excludes buffers, orbit and playback. The V5 notes below are historical.
+
 # WorldBuilder V5 · planet creation review
 
 Baseline 217debd. The six tabs mix model inputs, time slices and progressively smaller map footprints. A user can jump into a valley without knowing what the star, plates or runoff contributed. The initial checklist is followed by the implemented changes and the reasons for each choice.

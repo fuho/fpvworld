@@ -75,7 +75,7 @@ pub fn strata(depth: f64, province: u8) -> Rock {
     let i = (libm::floor(depth / 32.) as i64).rem_euclid(8) as usize;
     rock(STACKS[province as usize][i])
 }
-const STACKS: [[u8; 8]; 5] = [
+pub const STACKS: [[u8; 8]; 5] = [
     [0, 0, 5, 0, 5, 0, 0, 3],
     [5, 4, 3, 2, 5, 3, 4, 0],
     [4, 3, 4, 2, 3, 2, 4, 3],
@@ -83,6 +83,7 @@ const STACKS: [[u8; 8]; 5] = [
     [1; 8],
 ];
 pub struct Planet {
+    pub cube: planet_topology::Rotation,
     pub observer: Option<fn(&Planet, f64, &[u8])>,
     pub hotspots: Vec<V>,
     pub cloud: Vec<f32>,
@@ -129,6 +130,7 @@ impl Planet {
         let n = mesh.p.len();
         Self {
             mesh,
+            cube: Default::default(),
             phys: Physics::new(w),
             preview,
             observer: None,
@@ -428,7 +430,7 @@ fn tectonics(w: &World, t: &mut Planet) {
             let mean = g.near(i).map(|j| uplift[j]).sum::<f64>() / g.near(i).count() as f64;
             tmp[i] = uplift[i] * (1. - 0.5 * k)
                 + (mean - uplift[i]) * k * 7.
-                + k * (edge[i] + volcanic[i] * heat);
+                + k * (edge[i] * (6. / g.near(i).count() as f64) + volcanic[i] * heat);
         }
         std::mem::swap(&mut tmp, &mut uplift);
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
@@ -812,6 +814,25 @@ fn drainage(_: &World, t: &mut Planet) {
                 }
         };
     }
+    // A partially evaporated lake can expose an uphill spill path.
+    // End the reach in that closed depression. Wet spill surfaces are
+    // rounded upward by one ULP if f32 subtraction reversed their order.
+    for &i in &flow.order {
+        let j = flow.receiver[i];
+        let downstream = t.z[j] + t.lake[j];
+        if t.z[i] + t.lake[i] < downstream {
+            if t.salt[i] || t.water.total_m3 == 0. {
+                flow.receiver[i] = i;
+            } else {
+                t.lake[i] = (downstream - t.z[i]).next_up();
+            }
+        }
+        t.basin[i] = if flow.receiver[i] == i {
+            i as u32
+        } else {
+            t.basin[j]
+        };
+    }
     // After evaporative sinks have been resolved, every nonterminal edge
     // descends exactly one rank. This total order is independent of request order.
     t.drainage_rank.resize(n, 0);
@@ -822,6 +843,69 @@ fn drainage(_: &World, t: &mut Planet) {
         }
     }
     t.receiver = flow.receiver;
+    t.cube = ocean_frame(t);
+}
+
+/// Multi-source wavefront approximates spherical clearance in mesh edges.
+/// Rank Fibonacci orientations by worst corner, using depth to break ties.
+fn ocean_frame(t: &Planet) -> planet_topology::Rotation {
+    use planet_topology::Rotation;
+    let mut distance = vec![u16::MAX; t.z.len()];
+    let mut queue = VecDeque::new();
+    for (i, d) in distance.iter_mut().enumerate() {
+        if t.z[i] >= 0. || t.q[i] > 500. {
+            *d = 0;
+            queue.push_back(i);
+        }
+    }
+    if queue.len() == distance.len() || t.water.total_m3 == 0. {
+        return Rotation::default();
+    }
+    while let Some(i) = queue.pop_front() {
+        for j in t.mesh.near(i) {
+            if distance[j] == u16::MAX {
+                distance[j] = distance[i] + 1;
+                queue.push_back(j);
+            }
+        }
+    }
+    let mut best = Rotation::default();
+    let mut score = f64::NEG_INFINITY;
+    for i in 0..768 {
+        let z = (i as f64 + 0.5) / 768.;
+        let lon = i as f64 * 2.399963229728653;
+        let radius = sqrt(1. - z * z);
+        let c = V(radius * cos(lon), radius * sin(lon), z);
+        let east = Z.cross(c).unit();
+        for j in 0..16 {
+            let angle = j as f64 * std::f64::consts::FRAC_PI_2 / 16.;
+            let a = east * cos(angle) + c.cross(east) * sin(angle);
+            let candidate = Rotation([a, c.cross(a), c]);
+            let mut worst = f64::INFINITY;
+            for corner in candidate.corners() {
+                let (tri, w) = t.mesh.locate(corner);
+                let mut depth = 0.;
+                let mut clearance = 0.;
+                for k in 0..3 {
+                    depth -= w[k] * t.z[tri[k]] as f64;
+                    clearance += w[k] * distance[tri[k]] as f64;
+                }
+                worst = worst.min(if depth < 500. {
+                    depth / 500. - 1.
+                } else {
+                    clearance + depth.min(10000.) / 10000.
+                });
+                if worst <= score {
+                    break;
+                }
+            }
+            if worst > score {
+                best = candidate;
+                score = worst;
+            }
+        }
+    }
+    best
 }
 #[cfg(test)]
 mod tests {

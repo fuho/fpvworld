@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 const server = await preview({
-  preview: { host: "127.0.0.1", port: 4516, strictPort: true },
+  preview: { host: "127.0.0.1", port: 4526, strictPort: true },
 });
 const browser = await chromium.launch({
   args:
@@ -21,7 +21,7 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") console.error(m.text());
   });
-  await page.goto("http://127.0.0.1:4516/");
+  await page.goto("http://127.0.0.1:4526/");
   await page.waitForSelector('[data-ready="1"]');
   await page.click('[data-step="5"]');
   await page.waitForSelector('[data-ready="5"]');
@@ -47,6 +47,8 @@ try {
     10000,
   );
   try {
+    const compressed = process.env.DEFLATE === "1";
+    if (compressed) await page.check("#compress");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       page.click("#next"),
@@ -71,7 +73,11 @@ try {
     assert.equal(json.frame.grid_w, 3000);
     assert.equal(json.frame.grid_h, 10000);
     assert.equal(json.frame.heading_deg, 37.5);
-    assert.ok(statSync(path).size >= 1050000000);
+    if (compressed) assert.ok(statSync(path).size < 950000000);
+    else assert.ok(statSync(path).size >= 1050000000);
+    const [loads, cold] = JSON.parse(state.windowLoads);
+    assert.ok(loads < cold);
+    execFileSync("unzip", ["-tq", path]);
     assert.ok(+state.memory < 1.2e9);
   } finally {
     clearInterval(ticker);

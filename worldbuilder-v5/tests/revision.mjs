@@ -36,7 +36,7 @@ async function save() {
   return JSON.parse(readFileSync(await dl.path(), "utf8"));
 }
 try {
-  await p.goto("http://127.0.0.1:4515/");
+  await p.goto("http://127.0.0.1:4525/");
   await ready(1);
   await hints();
   assert.equal(

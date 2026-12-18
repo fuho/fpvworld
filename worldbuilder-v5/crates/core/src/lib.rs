@@ -748,11 +748,11 @@ impl World {
         let mut w: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
         if w.master_seed.is_empty()
             || w.master_seed.len() > 128
-            || !(1..=2).contains(&w.schema_version)
+            || !(1..=3).contains(&w.schema_version)
         {
             return Err("Invalid world seed or schema".into());
         }
-        w.schema_version = 2;
+        w.schema_version = 3;
         for (k, v) in &w.overrides {
             let p = PARAMS
                 .iter()
@@ -835,7 +835,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-5.2")
+        h.update(b"worldbuilder-6.0")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {

@@ -99,9 +99,9 @@ impl Vectors {
                     {
                         let sample = Sample::unpack(b);
                         if sample.height() > 0. {
-                            let uv = frame.project(
+                            let uv = frame.project(frame.cube.world(
                                 id.point((x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64),
-                            );
+                            ));
                             if frame.in_bounds(uv) {
                                 let q = sample.v[FLOW];
                                 let depth = sample.v[WATER];
@@ -159,8 +159,9 @@ impl Vectors {
                     span.discharge = span.discharge.max(more.discharge);
                     span.depth = span.depth.max(more.depth);
                 }
-                let point =
-                    |x: f64| f.clamp(f.project(sphere(face, axis(x), axis(y as f64 + 0.5))));
+                let point = |x: f64| {
+                    f.clamp(f.project(f.cube.world(sphere(face, axis(x), axis(y as f64 + 0.5)))))
+                };
                 let l = point(span.start as f64);
                 let r = point(span.end as f64);
                 let width = libm::hypot(l[0] - r[0], l[1] - r[1]);

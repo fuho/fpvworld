@@ -27,6 +27,7 @@ pub const PLANES: [(&str, &str, usize, usize); 15] = [
     ("hazard_flags", "u8", 1, 2),
 ];
 pub struct Frame {
+    pub cube: Rotation,
     pub origin: V,
     pub u: V,
     pub v: V,
@@ -43,6 +44,7 @@ impl Frame {
         let u = east * cos(h) - north * sin(h);
         let v = north * cos(h) + east * sin(h);
         Self {
+            cube: Rotation::default(),
             origin,
             u,
             v,
@@ -155,7 +157,10 @@ impl Engine {
         self.world = w;
     }
     pub fn frame(&self) -> Frame {
-        Frame::new(&self.world.extract, &self.planet.phys)
+        Frame {
+            cube: self.planet.cube,
+            ..Frame::new(&self.world.extract, &self.planet.phys)
+        }
     }
     // Count the actual cubic support of a rotated preview, including its
     // ghost aprons. Only the interactive tier can use a coarser address.
@@ -167,8 +172,9 @@ impl Engine {
             let mut ids = std::collections::BTreeSet::new();
             'rows: for y in 0..height {
                 for x in 0..width {
-                    let (id, u, v) =
-                        TileId::at(frame.pixel(x as f64, y as f64, width, height), level);
+                    let (id, u, v) = frame
+                        .cube
+                        .at(frame.pixel(x as f64, y as f64, width, height), level);
                     ids.insert(id);
                     let a = libm::floor(u * 128. - 0.5);
                     let b = libm::floor(v * 128. - 0.5);
@@ -212,7 +218,7 @@ impl Engine {
         height: usize,
         start: usize,
         count: usize,
-        mut vectors: Option<&mut Vectors>,
+        mut stats: Option<&mut Stats>,
     ) -> Vec<Sample> {
         let frame = self.frame();
         let n = if self.planet.preview || (self.cache.interactive && stage == 5) {
@@ -226,41 +232,52 @@ impl Engine {
         } else {
             self.planet.phys.levels[stage as usize - 2]
         };
+        let mut fifo = std::collections::VecDeque::new();
         let mut tiles = BTreeMap::<TileId, Packed>::new();
+        // Reuse still-resident tiles across adjacent stripes without pinning evictions.
+        if let Some(state) = stats.as_deref_mut() {
+            for (addr, weak) in state.window.drain(..) {
+                if let Some(tile) = weak.upgrade() {
+                    fifo.push_back(addr);
+                    tiles.insert(addr, tile);
+                }
+            }
+        }
+        let mut touched = std::collections::BTreeSet::new();
+        let mut previous = None;
         let mut out = Vec::with_capacity(width * count);
         for y in start..start + count {
             for x in 0..width {
                 let p = frame.pixel(x as f64, y as f64, width, height);
-                let (id, u, v) = TileId::at(p, level);
-                let read = |i: i32, j: i32| {
-                    let (addr, ix, iy) = if i >= 0 && j >= 0 && i < n && j < n {
-                        (id, i, j)
-                    } else {
-                        let (a, b, c) = TileId::at(
-                            id.point((i as f64 + 0.5) / n as f64, (j as f64 + 0.5) / n as f64),
-                            level,
-                        );
-                        (
-                            a,
-                            ((b * n as f64) as i32).min(n - 1),
-                            ((c * n as f64) as i32).min(n - 1),
-                        )
-                    };
+                let (id, u, v) = frame.cube.at(p, level);
+                let s = sample_cube(frame.cube.local(p), id, u, v, n, |addr, ix, iy| {
                     let data = tiles.entry(addr).or_insert_with(|| {
+                        fifo.push_back(addr);
                         let buf = self.cache.tile(&self.world, &self.planet, stage, addr);
-                        if let Some(v) = vectors.as_deref_mut() {
-                            v.capture(&frame, addr, &buf, n as u32)
+                        if let Some(v) = stats.as_deref_mut() {
+                            v.loads += 1;
+                            v.vectors.capture(&frame, addr, &buf, n as u32)
                         }
                         buf
                     });
                     Sample::unpack(&data[((iy * n + ix) * 30) as usize..])
-                };
-                let s = interpolate(u * n as f64 - 0.5, v * n as f64 - 0.5, read);
+                });
+                if stats.is_some() && previous != Some(id) {
+                    touched.insert(id);
+                    previous = Some(id);
+                }
                 out.push(s);
-                if tiles.len() > 40 {
-                    tiles.clear()
+                while fifo.len() > 40 {
+                    tiles.remove(&fifo.pop_front().unwrap());
                 }
             }
+        }
+        if let Some(state) = stats {
+            state.cold_loads += touched.len();
+            state.window = fifo
+                .into_iter()
+                .map(|addr| (addr, std::sync::Arc::downgrade(&tiles[&addr])))
+                .collect();
         }
         out
     }
@@ -295,7 +312,7 @@ impl Engine {
         let [w, h] = self.world.extract.grid();
         let first = start.saturating_sub(1);
         let last = (start + count + 1).min(h);
-        let samples = self.window(5, w, h, first, last - first, Some(&mut stats.vectors));
+        let samples = self.window(5, w, h, first, last - first, Some(stats));
         let mut planes: Vec<Vec<u8>> = PLANES
             .iter()
             .map(|p| Vec::with_capacity(p.2 * w * count))
@@ -350,13 +367,16 @@ impl Engine {
         let corners = [[-1., 1.], [1., 1.], [1., -1.], [-1., -1.]]
             .map(|[x, y]| f.north(x * f.width / 2., y * f.height / 2.));
         let vec = |V(x, y, z)| [x, y, z];
-        json!({"model_revision":"5.2","biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
+        json!({"model_revision":"6.0","biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
     }
 }
 pub struct Stats {
     pub min: f32,
     pub max: f32,
     pub vectors: Vectors,
+    pub loads: usize,
+    pub cold_loads: usize,
+    window: Vec<(TileId, std::sync::Weak<Vec<u8>>)>,
 }
 impl Default for Stats {
     fn default() -> Self {
@@ -364,6 +384,9 @@ impl Default for Stats {
             min: f32::MAX,
             max: f32::MIN,
             vectors: Vectors::default(),
+            loads: 0,
+            cold_loads: 0,
+            window: Vec::new(),
         }
     }
 }
@@ -406,7 +429,7 @@ impl Engine {
         for y in start..start + count {
             for x in 0..width {
                 let p = frame.pixel(x as f64, y as f64, width, height);
-                let (id, u, v) = TileId::at(p, level);
+                let (id, u, v) = frame.cube.at(p, level);
                 ids.insert(id);
                 let a = u * n as f64 - 0.5;
                 let b = v * n as f64 - 0.5;
@@ -428,7 +451,7 @@ impl Engine {
             let mut parents = BTreeSet::new();
             for id in ids {
                 let key = self.world.key(s, self.planet.preview, Some(id));
-                if self.cache.entries.contains_key(&key) {
+                if self.cache.contains(&key) {
                     continue;
                 }
                 missing.push(key);
@@ -459,8 +482,8 @@ mod tests {
             e.advance()
         }
         let p = V::geo(21.62, -49.24);
-        let id = TileId::at(p, e.planet.phys.levels[3]).0;
-        let [lat, lon] = id.point(1., 0.5).ll();
+        let id = e.planet.cube.at(p, e.planet.phys.levels[3]).0;
+        let [lat, lon] = e.planet.cube.world(id.point(1., 0.5)).ll();
         e.world.extract.center_lat = lat;
         e.world.extract.center_lon = lon;
         e.world.extract.width_m = 9.;
@@ -509,12 +532,15 @@ mod tests {
         for _ in 0..4 {
             e.advance()
         }
-        let id = TileId::at(V::geo(24.2, 18.4), e.planet.phys.levels[3]).0;
+        let id = e
+            .planet
+            .cube
+            .at(V::geo(24.2, 18.4), e.planet.phys.levels[3])
+            .0;
         // Warm the required parent, then measure just the requested Stage 5 tile.
         let key = e.world.key(5, false, Some(id));
         e.cache.tile(&e.world, &e.planet, 5, id);
-        let (_, tile) = e.cache.entries.remove(&key).unwrap();
-        e.cache.used -= tile.len();
+        let tile = e.cache.remove(&key).unwrap();
         let start = std::time::Instant::now();
         let data = e.cache.tile(&e.world, &e.planet, 5, id);
         eprintln!("Marine tile with cached parent {:?}", start.elapsed());
@@ -525,5 +551,141 @@ mod tests {
             assert_eq!(s.v[S], 2.);
             assert!(s.v[WATER] > 200.);
         }
+    }
+}
+
+// Within two cells of a face edge, blend overlapping chart evaluations
+// in fixed face order. All three charts contribute at a cube vertex.
+fn sample_cube(
+    p: V,
+    id: TileId,
+    u: f64,
+    v: f64,
+    n: i32,
+    mut get: impl FnMut(TileId, i32, i32) -> Sample,
+) -> Sample {
+    let size = (1u32 << id.level) as f64;
+    let nf = n as f64;
+    let mut chart = |id: TileId, u: f64, v: f64| {
+        interpolate(u * nf - 0.5, v * nf - 0.5, |i, j| {
+            if i >= 0 && i < n && j >= 0 && j < n {
+                return get(id, i, j);
+            }
+            let (a, b, c) = TileId::at(
+                id.point((i as f64 + 0.5) / nf, (j as f64 + 0.5) / nf),
+                id.level,
+            );
+            get(
+                a,
+                ((b * nf) as i32).min(n - 1),
+                ((c * nf) as i32).min(n - 1),
+            )
+        })
+    };
+    let [x, y] = id.uv(u, v);
+    if x.abs().max(y.abs()) < 1. - 4. / (nf * size) {
+        return chart(id, u, v);
+    }
+    let mut sum = [0.; 10];
+    let mut total = 0.;
+    let mut nearest = Sample::default();
+    let mut largest = 0.;
+    for face in 0..6 {
+        let [normal, a, b] = basis(face);
+        let d = p.dot(normal);
+        if d < 0.5 {
+            continue;
+        }
+        // Round chart coordinates to a millionth of a cell so face ties agree after rotation.
+        let scale = nf * size * 524288.;
+        let uv = |axis: V| {
+            libm::round(scale * libm::atan(p.dot(axis) / d) / std::f64::consts::FRAC_PI_4) / scale
+        };
+        let (x, y) = (uv(a), uv(b));
+        let w = ((1. - x.abs().max(y.abs())) * nf * size / 8. + 0.5).clamp(0., 1.);
+        if w == 0. {
+            continue;
+        }
+        let index = |x: f64| {
+            let v = (x + 1.) * size * 0.5;
+            let i = (v as u32).min(size as u32 - 1);
+            (i, v - i as f64)
+        };
+        let (tx, u) = index(x);
+        let (ty, v) = index(y);
+        let s = chart(TileId { face, tx, ty, ..id }, u, v);
+        if w > largest {
+            nearest = s;
+            largest = w;
+        }
+        total += w;
+        for (o, val) in sum.iter_mut().zip(s.v) {
+            *o += w * val as f64;
+        }
+    }
+    nearest.v = sum.map(|x| (x / total) as f32);
+    nearest
+}
+#[test]
+fn fuzz_cube_edges_and_corners() {
+    for dry in [false, true] {
+        let mut w = World::parse(include_str!("../../../examples/check.json")).unwrap();
+        if dry {
+            w.overrides.insert("planet.ocean_frac".into(), 0.);
+        }
+        let mut e = Engine::new(w, true);
+        for _ in 0..4 {
+            e.advance()
+        }
+        let t = &e.planet;
+        let rot = t.cube;
+        assert!((rot.0[0].cross(rot.0[1]) - rot.0[2]).len() < 1e-12);
+        let mut samples = Vec::new();
+        for i in 0..3 {
+            let axes = [X, Y, Z];
+            let a = axes[i];
+            let b = axes[(i + 1) % 3];
+            let c = axes[(i + 2) % 3];
+            for side in [-1., 1.] {
+                for sign in [-1., 1.] {
+                    for k in 0..3 {
+                        let offset = mix(13 * i as u64 + k) as f64 / u64::MAX as f64 * 1.98 - 0.99;
+                        samples.push((a * side + b * sign + c * offset).unit());
+                    }
+                }
+            }
+        }
+        for corner in rot.corners() {
+            let (tri, w) = t.mesh.locate(corner);
+            if !dry {
+                assert!((0..3).map(|k| t.z[tri[k]] as f64 * w[k]).sum::<f64>() < -500.);
+            }
+            samples.push(rot.local(corner));
+        }
+        for p in samples {
+            let mut sample = |q: V| {
+                let (id, x, y) = rot.at(rot.world(q), t.phys.levels[0]);
+                sample_cube(q, id, x, y, 128, |id, x, y| {
+                    let buf = e.cache.tile(&e.world, t, 2, id);
+                    Sample::unpack(&buf[((y * 128 + x) * 30) as usize..])
+                })
+            };
+            let reference = sample(p);
+            for axis in [X, Y, Z] {
+                let s = sample((p + axis * 1e-15).unit());
+                for (a, b) in reference.v.into_iter().zip(s.v) {
+                    assert!((a - b).abs() <= 1e-5, "{a} {b} {p:?}");
+                }
+            }
+        }
+        let mut crossings = 0;
+        for (i, &j) in t.receiver.iter().enumerate() {
+            if rot.at(t.mesh.p[i], 0).0.face != rot.at(t.mesh.p[j], 0).0.face {
+                assert!(t.drainage_rank[i] > t.drainage_rank[j]);
+                assert!(t.z[i] + t.lake[i] + 1e-5 >= t.z[j] + t.lake[j]);
+                crossings += 1;
+            }
+        }
+        assert!(dry || crossings > 0);
     }
 }

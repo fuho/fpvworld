@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::json!({"version":1,"volumes":[]}),
         ),
     ] {
-        fs::write(dir.join(name), serde_json::to_string_pretty(&v)?)?;
+        fs::write(dir.join(name), serde_json::to_string(&v)?)?;
     }
     Ok(())
 }

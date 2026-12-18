@@ -44,7 +44,7 @@ const save = async (selector) => {
   return readFileSync(await download.path());
 };
 try {
-  await page.goto("http://127.0.0.1:4515/");
+  await page.goto("http://127.0.0.1:4525/");
   assert.equal((await ready(1)).history, "100");
   for (const n of [1, 2, 0]) await page.locator("#views button").nth(n).click();
   await page.keyboard.press("w");
@@ -54,7 +54,7 @@ try {
   await page.click("#lock");
   await ready(1);
   const recipe = JSON.parse(await save("#save"));
-  assert.equal(recipe.schema_version, 2);
+  assert.equal(recipe.schema_version, 3);
   assert.equal(recipe.overrides["tectonics.age_myr"], 600);
   const fixture = JSON.parse(readFileSync("examples/check.json"));
   await page.setInputFiles("#file", "examples/check.json");

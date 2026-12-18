@@ -378,7 +378,7 @@ fn meso(w: &World, t: &mut TileData) {
 mod tests {
     use super::*;
     use crate::Planet;
-    use planet_topology::TileId;
+
     #[test]
     fn cascade() {
         let w = World::parse(r#"{"schema_version":1,"master_seed":"atlas"}"#).unwrap();
@@ -386,7 +386,7 @@ mod tests {
         let mut cache = Cache::default();
         let point = p.mesh.p[p.z.iter().position(|&h| h > 500.).unwrap()];
         for stage in 2..=4 {
-            let id = TileId::at(point, p.phys.levels[stage - 2]).0;
+            let id = p.cube.at(point, p.phys.levels[stage - 2]).0;
             let data = cache.tile(&w, &p, stage as u8, id);
             assert_eq!(data.len(), 128 * 128 * 30);
             for chunk in data.chunks(30) {
@@ -746,14 +746,14 @@ fn aspect() {
 #[test]
 fn pure_ecology() {
     use crate::Planet;
-    use planet_topology::TileId;
+
     let mut w=World::parse(r#"{"schema_version":1,"master_seed":"atlas","overrides":{"detail.erosion_ecology_ratio":0}}"#).unwrap();
     let p = Planet::build(&w, true);
     let mut cache = Cache::default();
     let point = p.mesh.p[(0..p.z.len())
         .find(|&i| p.z[i] > 500. && p.temp[i] > 10. && p.rain[i] > 500.)
         .unwrap()];
-    let id = TileId::at(point, p.phys.levels[3]).0;
+    let id = p.cube.at(point, p.phys.levels[3]).0;
     let first = cache.tile(&w, &p, 5, id);
     let misses = cache.misses;
     w.overrides.insert("detail.ecology_sim_years".into(), 0.);
@@ -773,6 +773,7 @@ fn pure_ecology() {
 mod fixtures {
     use super::*;
     use planet_topology::TileId;
+
     fn world() -> World {
         World::parse(r#"{"schema_version":1,"master_seed":"fixture"}"#).unwrap()
     }

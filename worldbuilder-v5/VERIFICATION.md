@@ -1,3 +1,19 @@
+# WorldBuilder V6 verification
+
+Commands and baseline observations follow the V6 results. Timing varies with machine load. The old measurements are historical unless labelled rerun.
+
+| Platform | Coverage |
+| --- | --- |
+| Native Apple Silicon | Rust workspace and release CLI |
+| Native Intel x86-64 | No Intel machine verified. Historical Rosetta results below |
+| Safari.app on macOS | Unverified |
+| Safari on iPadOS | Unverified |
+| Playwright Chromium, WebKit and Firefox | Compare single and six-thread builds with native using `tests/engines.mjs` |
+
+## Phase 1 gate
+
+38 Rust tests, formatting, Clippy with warnings denied, both WASM builds, TypeScript, Vite, creation, revision, browser, engines, strip, playback, visual and production stress passed. The first revision run caught a missing Deflate tooltip. The rerun passed. Chromium 149, WebKit 26.5 and Firefox 151 each matched the native CLI for all six unzipped files, both single and six-threaded. The automatic path uses Deflate in this check. On the 37.5° stress fixture the stored ZIP took 88.95 s and 1,050,128,608 bytes. With `DEFLATE=1 npm run test:stress` it took 97.46 s and 423,513,932 bytes. Both used 946,995,200 bytes of WASM memory, passed ZIP integrity checks and produced identical binary hashes. Window loads were 133 vs at least 666 cold. Some other tests ran concurrently.
+
 # WorldBuilder V5 verification
 
 Measured on one Apple Silicon Mac using the atlas seed. The timings are examples from local runs and depend on processor load, GPU acceleration and cache state.
@@ -15,7 +31,7 @@ npx playwright install chromium firefox webkit
 npm run dev
 ```
 
-With the development server running on 4515, run these separately from a second terminal. The stress check opens its own temporary production preview on 4516 and needs space for a 1.05 GB download.
+With the development server running on 4525, run these separately from a second terminal. The stress check opens its own temporary production preview on 4526 and needs space for a 1.05 GB download.
 
 ```sh
 npm run test:creation

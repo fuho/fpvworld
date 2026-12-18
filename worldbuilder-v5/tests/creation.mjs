@@ -26,7 +26,7 @@ const enter = async (id, v) => {
   await p.locator("#" + id).blur();
 };
 try {
-  await p.goto("http://127.0.0.1:4515/");
+  await p.goto("http://127.0.0.1:4525/");
   await ready(1);
   await screenshot("origins");
   await p.fill("#seed", "cancel-check");

@@ -13,7 +13,7 @@ try {
       body: "<title>Strip benchmark</title>",
     }),
   );
-  await page.goto("http://127.0.0.1:4515/benchmark");
+  await page.goto("http://127.0.0.1:4525/benchmark");
   const times = await page.evaluate(async () => {
     const worker = new Worker("/src/worker.ts?worker_file&type=module", {
       type: "module",

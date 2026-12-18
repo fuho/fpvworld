@@ -38,6 +38,16 @@ fn main() {
             "Stage {stage} local deviation / spacing (median, p95, p99, max) {:?}",
             [50, 95, 99, 100].map(|p| curvature[(curvature.len() - 1) * p / 100])
         );
+        let mean = data.iter().map(|s| s.height() as f64).sum::<f64>() / data.len() as f64;
+        let variance = data
+            .iter()
+            .map(|s| {
+                let h = s.height() as f64 - mean;
+                h * h
+            })
+            .sum::<f64>()
+            / data.len() as f64;
+        println!("Stage {stage} variance {variance:.6} m²");
         let mut ranked = vec![];
         for (i, p) in data.iter().enumerate() {
             let x = i % n;
