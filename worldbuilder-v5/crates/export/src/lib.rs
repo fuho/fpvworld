@@ -313,6 +313,9 @@ impl Engine {
         let first = start.saturating_sub(1);
         let last = (start + count + 1).min(h);
         let samples = self.window(5, w, h, first, last - first, Some(stats));
+        if start + count == h {
+            stats.vectors.complete(self);
+        }
         let mut planes: Vec<Vec<u8>> = PLANES
             .iter()
             .map(|p| Vec::with_capacity(p.2 * w * count))
@@ -447,7 +450,9 @@ impl Engine {
             }
         }
         let mut missing = vec![];
-        for s in (2..=stage).rev() {
+        let mut tier = Some((stage, level));
+        while let Some((s, l)) = tier {
+            tier = self.planet.phys.parent(s, l, self.cache.interactive);
             let mut parents = BTreeSet::new();
             for id in ids {
                 let key = self.world.key(s, self.planet.preview, Some(id));
@@ -455,8 +460,7 @@ impl Engine {
                     continue;
                 }
                 missing.push(key);
-                if s > 2 {
-                    let level = self.planet.phys.levels[s as usize - 3];
+                if let Some((_, level)) = tier {
                     let apron = 0.125 + 4. * (1 << (id.level - level)) as f64 / n as f64;
                     for x in [-apron, 0.5, 1. + apron] {
                         for y in [-apron, 0.5, 1. + apron] {

@@ -1,3 +1,4 @@
+mod craters;
 pub mod flood;
 pub mod global;
 pub mod preplanet;

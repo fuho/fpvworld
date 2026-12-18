@@ -1048,6 +1048,27 @@ pub struct Physics {
     pub spacing: [f64; 4],
 }
 impl Physics {
+    /// Canonical address dependency. The k=8 → L2 jump alone would be 5.7×,
+    /// so the first solve always starts at L1. Interactive 128² tiles
+    /// already have the density of the micro tier and read L10 directly.
+    pub fn parent(&self, stage: u8, level: u8, interactive: bool) -> Option<(u8, u8)> {
+        if stage == 5 && interactive {
+            return Some((4, self.levels[2]));
+        }
+        if level <= 1 {
+            return None;
+        }
+        let parent = level.saturating_sub(2).max(1);
+        let pass = if parent <= self.levels[0] {
+            2
+        } else if parent <= self.levels[1] {
+            3
+        } else {
+            4
+        };
+        Some((pass, parent))
+    }
+
     /// Linear scenario anchored at today's flux. Beyond the formation date
     /// retain the earliest forcing instead of extrapolating negative energy.
     pub fn epoch(&self, w: &World, lookback_myr: f64) -> [f64; 2] {
@@ -1142,7 +1163,8 @@ impl Physics {
             1e5 * g("atmo.surface_pressure_bar") / (287.05 * (mean_temp_c + 273.15)),
         );
         let base = radius_km * 1000. * std::f64::consts::FRAC_PI_2 / 512.;
-        let levels = [1200., 150., 18., 1.].map(|dx| round(log2(base / dx)).max(0.) as u8);
+        let local = round(log2(base)) as u8;
+        let levels = [local - 10, local - 6, local - 4, local];
         let spacing = levels.map(|l| base / (1u32 << l) as f64);
         Self {
             radius_km,
@@ -1263,5 +1285,25 @@ fn formation_pins_and_weathering() {
         assert!(c.epoch(&w, 4540.)[1] < 0.);
         w.overrides.insert("override.mean_temp_c".into(), 7.);
         assert_eq!(Physics::new(&w).epoch(&w, 4540.)[1], 7.);
+    }
+}
+
+#[test]
+fn canonical_ladder() {
+    let mut w = World::parse(r#"{"schema_version":3,"master_seed":"tiers"}"#).unwrap();
+    for mass in 11..=500 {
+        w.overrides
+            .insert("planet.mass_earth".into(), mass as f64 / 100.);
+        let p = Physics::new(&w);
+        let (mut stage, mut level) = (5, p.levels[3]);
+        let mut dx = p.spacing[3];
+        while let Some((s, l)) = p.parent(stage, level, false) {
+            let next = dx * (1 << (level - l)) as f64;
+            assert!(next / dx <= 4.5);
+            (stage, level, dx) = (s, l, next);
+        }
+        let globe = p.radius_km * 1000. * libm::sqrt(4. * std::f64::consts::PI / 655362.);
+        assert!(globe / dx <= 4.5);
+        assert_eq!(level, 1)
     }
 }

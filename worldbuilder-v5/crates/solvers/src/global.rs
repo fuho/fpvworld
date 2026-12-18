@@ -82,7 +82,37 @@ pub const STACKS: [[u8; 8]; 5] = [
     [1, 1, 3, 1, 0, 1, 4, 1],
     [1; 8],
 ];
+#[derive(Clone, Copy)]
+struct Vent {
+    center: V,
+    age: f64,
+}
+impl Vent {
+    fn drift(&mut self, omega: V, dt: f64, vigor: f64) {
+        self.center = (self.center + omega.cross(self.center) * (0.00023 * dt * vigor)).unit();
+        self.age += dt;
+    }
+    fn activity(self) -> f64 {
+        exp(-self.age / 310.)
+    }
+}
+#[test]
+fn moving_plume() {
+    let mut vents = vec![];
+    for _ in 0..6 {
+        vents.push(Vent { center: X, age: 0. });
+        for v in &mut vents {
+            v.drift(Z, 80., 1.)
+        }
+    }
+    for a in vents.windows(2) {
+        assert!(a[0].center.1 > a[1].center.1 && a[0].activity() < a[1].activity())
+    }
+}
 pub struct Planet {
+    pub ash: Vec<f32>,
+    pub shield: Vec<f32>,
+    pub arc: Vec<f32>,
     pub formation: crate::preplanet::Formation,
     pub ice_frames: Vec<u16>,
     pub splits: u32,
@@ -147,6 +177,9 @@ impl Planet {
             preview,
             observer: None,
             hotspots: vec![],
+            ash: vec![0.; n],
+            shield: vec![0.; n],
+            arc: vec![0.; n],
             cloud: vec![0.; n],
             vapor: vec![0.; n],
             mid: vec![V::default(); n],
@@ -318,13 +351,9 @@ fn tectonics(w: &World, t: &mut Planet) {
     for h in 0..w.get("tectonics.hotspot_count") as usize {
         let center = g.p[(rand(s ^ 888, h) * n as f64) as usize];
         t.hotspots.push(center);
-        for (i, p) in g.p.iter().enumerate() {
-            let d = 1. - center.dot(*p);
-            if d < 0.003 {
-                volcanic[i] += exp(-d * 5200.)
-            }
-        }
     }
+    let mut trail = Vec::<Vent>::new();
+    let mut eruption = 0.;
     let mut donor = vec![0; n];
     for (i, &p) in g.p.iter().enumerate() {
         base[i] = fbm(s ^ 99, warped[i] * 2.7, 6);
@@ -400,6 +429,35 @@ fn tectonics(w: &World, t: &mut Planet) {
         boundary.fill(0);
         let dt = myr - previous_myr;
         previous_myr = myr;
+        if myr >= eruption || tick == steps {
+            let since = (myr + 80. - eruption).max(0.);
+            for vent in &mut trail {
+                let j = g.locate(vent.center).0[0];
+                vent.drift(t.plates[t.plate[j] as usize].omega, since, vigor);
+            }
+            trail.retain(|v| v.age <= 560.);
+            if myr >= eruption {
+                eruption += 80.;
+                trail.extend(t.hotspots.iter().map(|&center| Vent { center, age: 0. }));
+            }
+            volcanic.fill(0.);
+            for &vent in &trail {
+                let power = vent.activity();
+                let mut queue = VecDeque::from([g.locate(vent.center).0[0]]);
+                let mut visited = std::collections::BTreeSet::new();
+                while let Some(i) = queue.pop_front() {
+                    if !visited.insert(i) {
+                        continue;
+                    }
+                    let d = 1. - vent.center.dot(g.p[i]);
+                    if d < 0.00065 {
+                        volcanic[i] = f64::max(volcanic[i], power * exp(-d * 8500.));
+                        queue.extend(g.near(i));
+                    }
+                }
+            }
+        }
+        t.arc.fill(0.);
         for (i, &p) in g.p.iter().enumerate() {
             let a = t.plates[t.plate[i] as usize];
             if tick == 0 {
@@ -441,6 +499,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                             .max_by(|&u, &v| dir.dot(g.p[u]).total_cmp(&dir.dot(g.p[v])))
                             .unwrap_or(j);
                         edge[arc] += c * 0.78;
+                        t.arc[arc] = (t.arc[arc] + c as f32).min(1.);
                     } else {
                         edge[i] += c * if b.continental { 2.1 } else { 1.4 };
                     }
@@ -566,6 +625,7 @@ fn tectonics(w: &World, t: &mut Planet) {
             for i in 0..n {
                 let a = t.plates[t.plate[i] as usize];
                 let crust = if a.continental { 35. } else { 7. };
+                t.shield[i] = (volcanic[i] * heat).min(1.) as f32;
                 let root = (crust + uplift[i] * 7. + base[i] * 6.
                     - t.formation.weakness[i] as f64 * 1.5)
                     .clamp(4., 85.);
@@ -580,6 +640,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                     + base[i] * 4100.
                     + detail[i] * (420. + uplift[i].abs() * 950.)
                     + uplift[i] * 1350.
+                    + t.shield[i] as f64 * 1900.
                     - t.slab[i] as f64 * 2.5)
                     / grav)
                     .clamp(-30000., 30000.) as f32;
@@ -883,7 +944,7 @@ fn drainage(_: &World, t: &mut Planet) {
             macro_rules! interp{($($f:ident),*)=>{$(t.$f.push((t.$f[a]+t.$f[b])*0.5);)*}}
             interp!(
                 z, rain, temp, summer, winter, ice, velocity, wind, stress, slab, thickness, cloud,
-                lgm_rain, lgm_cloud, mid, jet, vapor
+                lgm_rain, lgm_cloud, mid, jet, vapor, shield, arc
             );
             let mid = t.z.len() - 1;
             let stress = (t.stress[a].len() + t.stress[b].len()).min(4.);
@@ -893,7 +954,7 @@ fn drainage(_: &World, t: &mut Planet) {
                 0.
             };
             let relief = (t.z[a] - t.z[b]).abs().min(1400.) * 0.034 * stress as f32;
-            t.z[mid] += scarp + relief;
+            t.z[mid] += scarp + relief + 340. * t.arc[mid] * t.arc[mid] + 140. * t.shield[mid];
             t.plate.push(t.plate[a]);
             let mut f = t.fold[a];
             let h = t.fold[b];
@@ -906,6 +967,7 @@ fn drainage(_: &World, t: &mut Planet) {
     }
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
+    t.ash = disperse(g, &t.wind, &t.arc, &t.shield);
     let mut flow = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
     t.q.resize(n, 0.);
     t.lake.resize(n, 0.);
@@ -1240,4 +1302,44 @@ fn evolving_continents() {
         .zip(&t.plates)
         .any(|(a, b)| a.omega != b.omega));
     assert_ne!(initial.basin_age_myr, t.basin_age_myr);
+}
+
+fn disperse(g: &Globe, wind: &[V], arc: &[f32], shield: &[f32]) -> Vec<f32> {
+    let n = g.p.len();
+    // Three upwind transport steps, normalizing the angular kernel so
+    // deposition is insensitive to the five-valent vertices.
+    let mut ash: Vec<f32> = (0..n).map(|i| arc[i] + 0.38 * shield[i]).collect();
+    for _ in 0..3 {
+        let mut field = ash.clone();
+        rows(&mut field, 1024, |row, cells| {
+            for (x, a) in cells.iter_mut().enumerate() {
+                let i = row * 1024 + x;
+                let (mut sum, mut norm) = (0., 0.);
+                for j in g.near(i) {
+                    let k = wind[j].dot((g.p[i] - g.p[j]).unit()).max(0.) as f32;
+                    sum += k * ash[j];
+                    norm += k;
+                }
+                *a = (*a * 0.42 + 0.52 * sum / norm.max(0.01)).min(1.);
+            }
+        });
+        ash = field;
+    }
+
+    ash
+}
+#[test]
+fn ash_follows_wind() {
+    let g = Globe::new(4);
+    let mut vent = vec![0.; g.p.len()];
+    vent[0] = 1.;
+    let flow = (g.p[g.near(0).next().unwrap()] - g.p[0]).unit();
+    let wind = vec![flow; g.p.len()];
+    let ash = disperse(&g, &wind, &vent, &vec![0.; g.p.len()]);
+    let down = g.near(0).next().unwrap();
+    let up = g
+        .near(0)
+        .min_by(|&a, &b| flow.dot(g.p[a]).total_cmp(&flow.dot(g.p[b])))
+        .unwrap();
+    assert!(ash[down] > ash[up] + 0.01)
 }

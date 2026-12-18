@@ -49,7 +49,7 @@ The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/
 
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square over a simulated river near 21.990° N, 49.139° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens at the original 1 km V5 comparison square near 21.990° N, 49.139° W. The changed drainage can move the river outside this square. For an active V6 reach, set latitude 21.7630689 and longitude −49.3134942. Jump straight to **Local extract** or use the numbered tabs to work down from planetary scale.
 
 1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. This keeps the configured present stellar output and planet age, so the regenerated climate can differ from the historical frame.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Rivers** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.
@@ -60,7 +60,7 @@ The default seed `atlas` opens with a 1 km square over a simulated river near 21
 
 **Find river** in steps 2–5 searches the current map and moves the next focus to a wet inland reach when available. Run it again at each scale. A channel can shift as finer relief changes its course. Site readings sample the present selection or the final local map centre. Playback leaves these reference readings in place.
 
-Desktop tabs show nominal model spacing. For atlas, the plate and atmospheric mesh averages about 56 km per cell. Drainage refines to 28 km. Terrain steps then target about 1.2 km, 153 m, 19 m and 1.2 m. Actual tile spacing varies with planet radius and location. The map uses a bounded display mesh. Large strip previews can use a coarser model and fewer epochs. Bake runs the full local solver. Export samples that solver at the requested spacing. Finer output pixels interpolate between solver cells.
+Desktop tabs show nominal model spacing. For atlas, the plate and atmospheric mesh averages about 56 km per cell. Drainage refines to 28 km. Terrain tabs then target about 1.2 km, 76 m, 19 m and 1.2 m. The solver also computes intermediate tiles at 9.8 km, 4.9 km, 305 m and 4.8 m. Actual tile spacing varies with planet radius and location. The map uses a bounded display mesh. Large strip previews can use a coarser model and fewer epochs. Bake runs the full local solver. Export samples that solver at the requested spacing. Finer output pixels interpolate between solver cells.
 
 Local **Plant establishment** controls terrestrial growth, **Flood tolerance** sets the standing depth that excludes it and **Wildfire** sets risk per 4,000 years of dry, eligible conditions. Biomass is a relative index. Root protection affects erosion and litter feeds humus. Earlier maps use climate-based vegetation potential. Water, nutrients and vegetation are simplified. The model omits species, aquatic ecosystems and atmospheric evolution.
 
@@ -84,7 +84,7 @@ The browser produces a ZIP. Select **Compress ZIP with Deflate** on Local extrac
 | elevation.bin | Two f32 planes for total height and bedrock |
 | soil_hydro.bin | Four f16 depth planes, f32 discharge and four u16 planes for moisture, fertility, insolation and biomass |
 | masks.bin | Rock ID, slope in degrees, four interleaved biome weights and hazard flags |
-| hydrology_vectors.geojson | River lines, lake rings and spring heads with longitude/latitude coordinates and local metres in properties.uv_m |
+| hydrology_vectors.geojson | Downstream river centre lines from the thinned wet graph, lake rings and spring heads with longitude/latitude coordinates and local metres in properties.uv_m |
 | sparse_3d_volumes.json | Reserved version 1 extension with an empty volumes array |
 
 The frame includes `R_cube`, a row-major rotation from unit cube directions to planet coordinates, fixed for the completed globe. The tangent vectors already use planet coordinates. The frame includes actual pixel_width_m and pixel_height_m after rounding. The four biome weights are dry, warm, cool and wetland affinity. The values express habitat conditions and can remain nonzero where biomass is zero. Hazard bits 1, 2, 4 and 8 mark flood exposure, springs, steep terrain and unstable debris respectively.

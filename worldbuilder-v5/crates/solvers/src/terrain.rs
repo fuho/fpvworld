@@ -65,6 +65,15 @@ fn route(t: &mut TileData, sea: f32, d8: bool) -> Flow {
         if i % n == 1 || i % n == n - 2 || i / n == 1 || i / n == n - 2 {
             q[i] = q[i].max(t.guide[i] * 0.22)
         }
+        // Carbonate conduits take a share of surface flow into the aquifer.
+        if t.material(i).id == 3 && t.climate[i].rain > 350. {
+            let fraction = clamp(t.climate[i].rain / 2600.);
+            q[i] *= 1. - fraction;
+            t.guide[i] *= 1. - fraction;
+            if flow.line[i] > z[i] {
+                t.values[B][i] -= t.dx * 0.036 * fraction;
+            }
+        }
         let mut sum = 0.;
         let mut weights = [0.; 8];
         for (k, d) in offsets(n).into_iter().enumerate() {
@@ -97,7 +106,11 @@ fn route(t: &mut TileData, sea: f32, d8: bool) -> Flow {
         let depth = (flow.line[i] - z[i]).max(0.);
         let infill = (t.dx * 0.095).min(depth);
         t.values[S][i] += infill;
-        t.values[WATER][i] = (depth - infill).max(0.);
+        t.values[WATER][i] = if t.material(i).id == 3 && t.climate[i].rain > 350. {
+            0.
+        } else {
+            (depth - infill).max(0.)
+        };
         if z[i] < 0. {
             t.values[WATER][i] = (-t.z(i)).max(0.);
         }
@@ -123,6 +136,86 @@ fn watershed(w: &World, t: &mut TileData) {
             t.values[WATER][i] *= clamp(t.values[FLOW][i] / loss.max(1e-8));
         }
     }
+}
+// Excavate broad sliding beds and pluck the concave side of a
+// freeze-thaw headwall. Adjacent cirques leave a narrow shared divide.
+// Transfer all debris to a lateral margin or down-glacier runout.
+fn quarry(t: &mut TileData, ice: &[f32], slide: &[f32], strength: f32) {
+    let n = t.side;
+    let mut till = vec![0.; n * n];
+    let mut cut = vec![0.; n * n];
+    for i in t.inside() {
+        if ice[i] < 2. || t.z(i) < t.low - 500. {
+            continue;
+        }
+        let near = [i - 1, i + 1, i - n, i + n];
+        let lip = near.iter().map(|&j| t.z(j) - t.z(i)).fold(0., f32::max);
+        let thaw = clamp(1. - t.climate[i].temp.abs() / 15.);
+        let head = thaw * lip.min(t.dx) * 0.14;
+        let basal =
+            clamp(ice[i] / 95.) * (0.036 * t.dx + 0.12 * slide[i] + 0.05 * t.climate[i].velocity);
+        // Unloading returns part of the depression as elastic rebound.
+        let rebound = 0.24 * clamp((t.climate[i].temp + 3.) / 8.);
+        let amount = strength * (basal + head).min(0.38 * t.dx) * (1. - rebound);
+        cut[i] = amount;
+        let mut j = i;
+        for _ in 0..10 {
+            if j % n == 0 || j % n == n - 1 || j < n || j >= n * n - n || ice[j] < 2. {
+                break;
+            }
+            let k = [j - 1, j + 1, j - n, j + n]
+                .into_iter()
+                .min_by(|&a, &b| (ice[a] + t.z(a)).total_cmp(&(ice[b] + t.z(b))))
+                .unwrap();
+            if ice[k] + t.z(k) >= ice[j] + t.z(j) {
+                break;
+            }
+            j = k;
+        }
+        let side = near
+            .into_iter()
+            .min_by(|&a, &b| ice[a].total_cmp(&ice[b]))
+            .unwrap();
+        let lateral = amount * 0.38 * clamp(1. - ice[side] / ice[i]);
+        till[side] += lateral;
+        // Transport trapped beneath the ice to the edge of the resolved
+        // flow path, spreading the load rather than stacking it in a pit.
+        if j == i {
+            j = side
+        }
+        till[j] += amount - lateral;
+    }
+    for i in 0..n * n {
+        t.values[B][i] -= cut[i];
+        t.values[S][i] += till[i]
+    }
+}
+
+fn delta(t: &mut TileData, i: usize, j: usize, q: f32) {
+    let n = t.side as isize;
+    let (u, v) = (
+        (j as isize % n) - (i as isize % n),
+        (j as isize / n) - (i as isize / n),
+    );
+    for r in 1..=7 {
+        let spread = r / 2;
+        for b in -spread..=spread {
+            let x = i as isize % n + u * r - v * b;
+            let y = i as isize / n + v * r + u * b;
+            if x < 0 || y < 0 || x >= n || y >= n {
+                continue;
+            }
+            let k = (y * n + x) as usize;
+            if t.z(k) < 0. {
+                t.values[S][k] += libm::log1pf(q) * 0.058 * t.dx * (1. - r as f32 / 8.)
+                    / (1. + 0.5 * b.abs() as f32);
+            }
+        }
+    }
+}
+fn retreat(k: f32, drop: f32, dx: f32) -> f32 {
+    let weak = clamp((k - 0.4) * 1.5);
+    weak * drop.min(dx * 0.6) * 0.095
 }
 fn regional(w: &World, t: &mut TileData) {
     let n = t.side;
@@ -155,11 +248,10 @@ fn regional(w: &World, t: &mut TileData) {
                 next[i] = (next[i] - t.climate[i].temp * 0.25).max(0.);
             }
         }
+        quarry(t, &next, &slide, strength);
         ice = next;
         for i in t.inside() {
-            let cut = strength * (slide[i] * 0.15 + t.climate[i].velocity * 0.0625).min(t.dx * 0.5);
-            t.values[B][i] += uplift * (t.z(i) / 1400.).clamp(0., 2.) * 1.6 - cut;
-            t.values[S][i] += cut * clamp(1. - ice[i] / 100.) * 0.8;
+            t.values[B][i] += uplift * (t.z(i) / 1400.).clamp(0., 2.) * 1.6;
             slide[i] = 0.;
             if t.z(i) < 0. {
                 t.values[WATER][i] = (t.low - t.z(i)).max(0.);
@@ -185,13 +277,19 @@ fn regional(w: &World, t: &mut TileData) {
                 }
                 let down = t.z(j).max(sea);
                 let diff = (t.z(i) - down).max(0.);
+                let material = t.material(i).k as f32;
                 let rate = k
-                    * t.material(i).k as f32
+                    * material
+                    * material
                     * powf(t.values[FLOW][i].max(0.), m)
                     * 0.0325
                     * duration
                     * powf((diff / t.dx).max(0.01), p - 1.);
-                t.values[B][i] -= (diff * rate / (1. + rate)).min(t.dx * 1.25);
+                t.values[B][i] -=
+                    (diff * rate / (1. + rate)).min(t.dx * 1.25) + retreat(material, diff, t.dx);
+                if phase == 1 && iter == 3 && down == 0. && t.z(i) > 0. && t.values[FLOW][i] > 10. {
+                    delta(t, i, j, t.values[FLOW][i])
+                }
             }
             let datum = if phase == 0 {
                 sea
@@ -228,8 +326,8 @@ fn regional(w: &World, t: &mut TileData) {
             }
             let beach = expf(-h[i].abs() / t.dx);
             t.values[B][i] -= waves * fetch * beach * t.material(i).k as f32 * t.dx * 0.24;
-            t.values[S][i] +=
-                beach * ((1. - fetch) * 0.06 * t.dx + libm::log1pf(t.values[FLOW][i]) * 1.5);
+            t.values[S][i] += beach * (1. - fetch) * 0.06 * t.dx
+                + waves * fetch * t.dx * 0.23 * expf(-((h[i] / t.dx + 0.13) * 14.).powi(2));
         }
         t.values[WATER][i] = (-t.z(i)).max(if t.z(i) > 0. { t.values[WATER][i] } else { 0. });
     }
@@ -255,7 +353,22 @@ fn meso(w: &World, t: &mut TileData) {
             t.values[WATER][i].max((libm::log1pf(t.guide[i]) * 0.35 - 0.18).max(0.));
         if quake && c.stress > 0. && slope > 0.85 * tanf(t.material(i).angle.to_radians() as f32) {
             let depth = t.dx * 0.15;
-            t.values[S][i] += depth;
+            let mut toe = i;
+            for _ in 0..8 {
+                if toe < n || toe >= n * n - n || toe % n == 0 || toe % n == n - 1 {
+                    break;
+                }
+                let j = [toe - 1, toe + 1, toe - n, toe + n]
+                    .into_iter()
+                    .min_by(|&a, &b| t.z(a).total_cmp(&t.z(b)))
+                    .unwrap();
+                if t.z(j) >= t.z(toe) {
+                    break;
+                }
+                toe = j;
+            }
+            t.values[S][toe] += depth;
+            t.flags[toe] |= 8;
             t.values[B][i] -= depth;
         }
     }
@@ -282,9 +395,15 @@ fn meso(w: &World, t: &mut TileData) {
             if t.z(i) < -1. {
                 continue;
             }
+            // Replenish incoming alluvium from the shared parent lattice at
+            // each substep, tapering to zero before the active core.
+            let margin = (i % n).min(n - 1 - i % n).min(i / n).min(n - 1 - i / n);
+            let blend = clamp(1. - margin as f32 / t.apron.max(1) as f32);
+            let inflow = blend * t.guide[i].min(500.) * 0.00012;
+            sediment[i] += inflow * (0.01 + t.values[S][i].min(2.) * 0.02);
             let input = if pass == 1 { flood } else { 1. };
             let rainfall = 0.002 * (t.climate[i].rain / 1000.).clamp(0., 4.);
-            let h = t.values[WATER][i] + rainfall + (t.guide[i] * input * 0.0004).min(0.5);
+            let h = t.values[WATER][i] + inflow + rainfall + (t.guide[i] * input * 0.0004).min(0.5);
             let mut sum = 0.;
             let neighbors = [i - 1, i + 1, i - n, i + n];
             for (k, j) in neighbors.into_iter().enumerate() {
@@ -355,7 +474,7 @@ fn meso(w: &World, t: &mut TileData) {
         for i in t.inside() {
             water[i] = water[i].max(0.) * 0.97;
             sediment[i] = sediment[i].max(0.);
-            bed[i] += 0.003 * (t.anchor[i] - bed[i] - soil[i]).clamp(-t.dx, t.dx);
+            bed[i] += 0.00055 * (t.anchor[i] - bed[i] - soil[i]).clamp(-t.dx, t.dx);
         }
         t.values[WATER] = water;
         t.values[B] = bed;
@@ -456,6 +575,37 @@ fn fire_risk(reference: f64, years: f32) -> f64 {
     }
     1. - libm::pow(1. - reference, years as f64 / 4000.)
 }
+// Nested head relaxation. L10 captures broad hills, L12 refines them
+// with stream Dirichlet boundaries before metre-scale ecology starts.
+pub fn phreatic(t: &mut TileData) {
+    let n = t.side;
+    let mut h: Vec<_> = (0..n * n)
+        .map(|i| {
+            let depth = t.values[TABLE][i].max(0.35 + 6. * (1. - clamp(t.climate[i].rain / 1400.)));
+            if t.guide[i] > 0. || t.values[WATER][i] > 0.05 {
+                t.z(i)
+            } else {
+                t.z(i) - depth
+            }
+        })
+        .collect();
+    for r in [16, 8, 4, 2, 1] {
+        let mut next = h.clone();
+        for y in r..n - r {
+            for i in y * n + r..(y + 1) * n - r {
+                if t.guide[i] > 0. || t.values[WATER][i] > 0.05 {
+                    continue;
+                }
+                let avg = (h[i - r] + h[i + r] + h[i - r * n] + h[i + r * n]) * 0.25;
+                next[i] = (0.4 * h[i] + 0.6 * avg).clamp(t.z(i) - 32., t.z(i));
+            }
+        }
+        h = next;
+    }
+    for i in t.inside() {
+        t.values[TABLE][i] = (t.z(i) - h[i]).max(0.);
+    }
+}
 fn detail(w: &World, t: &mut TileData) {
     let n = t.side;
     let layers = n * n;
@@ -473,6 +623,11 @@ fn detail(w: &World, t: &mut TileData) {
     let decay = w.get("detail.humus_decay_halflife_yr") as f32;
     let tilt = w.obliquity() as f32;
     let daily = w.solver(8) == ALTERNATES[8];
+    let banks = if alpha > 0. {
+        channel_plan(t, 5)
+    } else {
+        vec![]
+    };
     let mut steps = vec![Step::default(); layers];
     let mut wt = vec![0.; layers];
     let mut shade = vec![0.; layers];
@@ -485,12 +640,21 @@ fn detail(w: &World, t: &mut TileData) {
         } else {
             colonization * growing_season(c.temp, c.seasonal_range)
         };
-        wt[i] = t.z(i) - 8. * (1. - wet) - 0.25;
-        t.values[F][i] = t.material(i).fertility as f32 * 0.4;
+        let depth = t.values[TABLE][i];
+        wt[i] = t.z(i)
+            - if depth > 0. {
+                depth
+            } else {
+                8. * (1. - wet) + 0.25
+            };
+        t.values[F][i] = clamp(t.material(i).fertility as f32 * 0.4 + c.ash * 0.45);
     }
     let supply = t.values[WATER].clone();
     let mut next_water = vec![0.; layers];
     for e in 0..epochs {
+        #[cfg(test)]
+        let before = column_budget(t, &steps).0;
+        let _mineral = carve_epoch(t, &banks, alpha / epochs as f32, armor);
         let mut key = t.id.key().to_vec();
         key.push(e as u32);
         let s = w.rng(5, &key);
@@ -582,7 +746,8 @@ fn detail(w: &World, t: &mut TileData) {
                     )
                 };
                 let weather = alpha * dt * 0.000024 * rock.k as f32 * moist * expf(-soil / 1.5);
-                let aeration = clamp(1. - t.values[WATER][i] / tolerance);
+                let oxygen = clamp(1. - t.values[WATER][i] / tolerance);
+                let aeration = oxygen * oxygen * (3. - 2. * oxygen);
                 let capacity = colonization
                     * growing_season(c.temp, c.seasonal_range)
                     * aeration
@@ -593,6 +758,7 @@ fn detail(w: &World, t: &mut TileData) {
                     * clamp(0.35 + soil + weather + h);
                 let mut growth =
                     biomass + (capacity - biomass) * (1. - expf(-dt * 0.00032 * (0.18 + biomass)));
+                growth *= 1. - (1. - aeration) * (1. - expf(-dt * 0.012));
                 if aeration == 0. || dry {
                     growth = 0.;
                 }
@@ -669,7 +835,7 @@ fn detail(w: &World, t: &mut TileData) {
             }
         });
         #[cfg(test)]
-        let (before, exchange, flux) = column_budget(t, &steps);
+        let (_, exchange, flux) = column_budget(t, &steps);
         for i in t.inside() {
             let a = steps[i];
             wt[i] = a.wt;
@@ -698,7 +864,7 @@ fn detail(w: &World, t: &mut TileData) {
         #[cfg(test)]
         {
             let after = column_budget(t, &steps).0;
-            let residual = after - before - exchange - flux;
+            let residual = after - before - exchange - flux - _mineral;
             assert!(
                 residual.abs() <= before.abs().max((t.n * t.n) as f64) * 2e-7,
                 "epoch {e} mass residual {residual}"
@@ -713,7 +879,8 @@ fn detail(w: &World, t: &mut TileData) {
                 t.values[F][i] * 0.75
                     + 0.16 * clamp(2. * h)
                     + 0.085 * t.material(i).fertility as f32
-                    + steps[i].ash,
+                    + steps[i].ash
+                    + 0.125 * c.ash,
             );
             let weights = [
                 1. - moisture,
@@ -818,6 +985,79 @@ mod fixtures {
         tile.values[B].fill(32.);
         tile.values[S].fill(0.2);
         tile
+    }
+    #[test]
+    fn glacial_trough_and_moraine() {
+        let mut t = field();
+        let n = t.side;
+        let at = |x: usize, y: usize| y * n + x;
+        t.dx = 75.;
+        let mut ice = vec![0.; n * n];
+        for i in t.inside() {
+            let x = (i % n).abs_diff(48);
+            t.values[B][i] =
+                1000. - (i / n) as f32 * 4. + if x > 6 || i / n < 36 { 80. } else { 0. };
+            t.climate[i].temp = 0.;
+            if x <= 6 && (36..=60).contains(&(i / n)) {
+                ice[i] = 150.;
+            }
+        }
+        let mass = |t: &TileData| {
+            (0..n * n)
+                .map(|i| t.values[B][i] as f64 + t.values[S][i] as f64)
+                .sum::<f64>()
+        };
+        let m = mass(&t);
+        quarry(&mut t, &ice, &vec![12.; n * n], 1.);
+        assert!((m - mass(&t)).abs() < m * 2e-7);
+        assert!(t.values[S][at(48, 61)] > 5. && t.values[S][at(55, 43)] > 0.5);
+        assert!(t.values[B][at(48, 36)] < t.values[B][at(48, 37)]);
+        assert!(t.z(at(48, 44)) < 824. && (t.z(at(48, 44)) - t.z(at(51, 44))).abs() < 0.1);
+    }
+    #[test]
+    fn delta_and_benches() {
+        let mut t = field();
+        let i = 48 * t.side + 48;
+        t.values[B].fill(-0.9);
+        t.values[B][i] = 1.;
+        t.dx = 75.;
+        delta(&mut t, i, i + 1, 350.);
+        assert!(t.z(i + 4) > 0. && t.z(i + 4 + t.side) > 0. && t.z(i + 9) < 0.);
+        let mut h: Vec<_> = (0..96).map(|i| 64. - i as f32 * 0.25).collect();
+        for _ in 0..50 {
+            for i in 0..95 {
+                let k = crate::strata(if i % 16 < 8 { 0. } else { 32. }, 1).k;
+                h[i] -= retreat(k as f32, h[i] - h[i + 1], 1.);
+            }
+        }
+        let slopes: Vec<_> = h.windows(2).map(|p| p[0] - p[1]).collect();
+        assert!(
+            slopes.iter().filter(|&&s| s < 0.05).count() >= 5
+                && slopes.iter().filter(|&&s| s > 0.6).count() >= 5
+        );
+    }
+    #[test]
+    fn phreatic_gradient_and_ash() {
+        let mut t = field();
+        t.dx = 5.;
+        for i in t.inside() {
+            let x = (i % t.side).abs_diff(48);
+            t.values[B][i] += x as f32 * 0.45;
+            if x == 0 {
+                t.guide[i] = 12.;
+            }
+        }
+        phreatic(&mut t);
+        let c = 48 * t.side + 48;
+        assert!(t.values[TABLE][c + 25] > t.values[TABLE][c] + 1.);
+        let mut t = field();
+        for i in t.inside() {
+            if i % t.side > 48 {
+                t.climate[i].ash = 0.5
+            }
+        }
+        detail(&world(), &mut t);
+        assert!(t.values[F][c + 16] > t.values[F][c - 16] + 0.1);
     }
     #[test]
     fn ecology_limits() {
@@ -946,9 +1186,52 @@ mod fixtures {
 
 // Burn channels in physical units. A channel narrower than a pixel keeps
 // a wetted center sample for sub-pixel rendering at the next level.
-pub fn channels(t: &mut TileData, stage: u8) {
+struct Bank {
+    i: usize,
+    bar: usize,
+    cut: f32,
+    water: f32,
+}
+fn carve_epoch(t: &mut TileData, banks: &[Bank], fraction: f32, armor: f32) -> f64 {
+    let mut exchange = 0.;
+    let n = t.side;
+    let core = |i: usize| {
+        (t.apron..t.apron + t.n).contains(&(i % n)) && (t.apron..t.apron + t.n).contains(&(i / n))
+    };
+    for b in banks {
+        let i = b.i;
+        let incise = b.cut
+            * fraction
+            * (0.6 + 0.85 * t.material(i).k as f32)
+            * expf(-armor * t.values[BIO][i]);
+        let loose = incise.min(t.values[S][i]);
+        t.values[S][i] -= loose;
+        t.values[B][i] -= incise - loose;
+        t.values[S][b.bar] += incise;
+        if core(i) != core(b.bar) {
+            exchange += if core(i) {
+                -incise as f64
+            } else {
+                incise as f64
+            }
+        }
+        if b.water.is_finite() {
+            t.values[WATER][i] = t.values[WATER][i].max(b.water - t.z(i));
+        }
+    }
+    for i in t.inside() {
+        let uplift = fraction * 0.08 * clamp(t.climate[i].stress / 200.);
+        t.values[B][i] += uplift;
+        if core(i) {
+            exchange += uplift as f64
+        }
+    }
+    exchange
+}
+fn channel_plan(t: &mut TileData, stage: u8) -> Vec<Bank> {
     let threshold = [0., 0., 55., 5., 0.45, 0.05][stage as usize];
     let n = t.side;
+    let mut bars = vec![0; n * n];
     let mut incise = vec![0f32; n * n];
     let mut depth = vec![0f32; n * n];
     let mut surface = vec![f32::INFINITY; n * n];
@@ -972,6 +1255,18 @@ pub fn channels(t: &mut TileData, stage: u8) {
         let width = 3.7 * sqrtf(q);
         let d = (0.32 * powf(q, 0.4) * gravity).min(16.);
         let met = t.metric(i);
+        // Second moment of nearby wet points points to the inside of a bend.
+        let mut bend = [0f32; 2];
+        for d in offsets(n) {
+            for l in [1, 2, 3] {
+                let k = i.wrapping_add_signed(d * l);
+                if k < n * n && (k % n).abs_diff(i % n) <= 3 && t.guide[k] >= threshold {
+                    bend[0] += k as f32 % n as f32 - (i % n) as f32;
+                    bend[1] += (k / n) as f32 - (i / n) as f32;
+                }
+            }
+        }
+        let norm = sqrtf(bend[0] * bend[0] + bend[1] * bend[1]).max(1.);
         let r = ((width * 0.5 / met.du.min(met.dv) as f32) as isize).min(32);
         for y in -r..=r {
             let row = i / n;
@@ -984,36 +1279,54 @@ pub fn channels(t: &mut TileData, stage: u8) {
                 }
                 let j = i.wrapping_add_signed(y * n as isize + x);
                 let u = 2. * met.dist(x as f64, y as f64) as f32 / width;
-                let cut = d * (1. - u * u);
+                let inner = (bend[0] * x as f32 + bend[1] * y as f32) / norm / (r.max(1) as f32);
+                let cut = d * (1. - u * u) * (1. - 0.47 * inner);
                 if cut > incise[j] {
                     incise[j] = cut;
+                    let shift = |d: f32| libm::roundf(d / norm * r as f32 * 0.45) as isize;
+                    let bx = (i % n) as isize - x + shift(bend[0]);
+                    let by = (i / n) as isize - y + shift(bend[1]);
+                    let bar = by.clamp(1, n as isize - 2) as usize * n
+                        + bx.clamp(1, n as isize - 2) as usize;
+                    bars[j] = if bar == j { j + 1 } else { bar };
                     depth[j] = (cut - 0.25 * d).max(0.);
                     surface[j] = t.z(i) - 0.25 * d;
                 }
             }
         }
     }
+    let mut plan = Vec::new();
     for i in t.inside() {
         let cut = if depth[i] > 0. {
             (t.z(i) - surface[i] + depth[i]).clamp(0., incise[i] + t.dx * 0.35)
         } else {
             incise[i]
         };
-        if stage >= 4 && t.z(i) > 0. && t.values[WATER][i] < 1.5 {
+        if (stage == 4 || (stage == 5 && incise[i] > 0.)) && t.z(i) > 0. && t.values[WATER][i] < 1.5
+        {
             t.values[WATER][i] = 0.;
         }
-        if cut > 0. {
-            let loose = cut.min(t.values[S][i]);
-            t.values[S][i] -= loose;
-            t.values[B][i] -= cut - loose;
+        if incise[i] > 0. {
+            plan.push(Bank {
+                i,
+                bar: bars[i],
+                cut,
+                water: if depth[i] > 0. {
+                    surface[i]
+                } else {
+                    f32::NEG_INFINITY
+                },
+            });
         }
-        // Existing troughs may already be below the carved profile. They
-        // still fill to the channel surface even when no incision is needed.
-        if depth[i] > 0. {
-            t.values[WATER][i] = t.values[WATER][i].max(surface[i] - t.z(i));
-        }
-        if t.z(i) < 0. {
-            t.values[WATER][i] = t.values[WATER][i].max(-t.z(i));
-        }
+    }
+    plan
+}
+pub fn channels(t: &mut TileData, stage: u8) {
+    for b in channel_plan(t, stage) {
+        let i = b.i;
+        let loose = b.cut.min(t.values[S][i]);
+        t.values[S][i] -= loose;
+        t.values[B][i] -= b.cut - loose;
+        t.values[WATER][i] = t.values[WATER][i].max(b.water - t.z(i)).max(-t.z(i));
     }
 }

@@ -61,6 +61,7 @@ impl Sample {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Climate {
+    pub ash: f32,
     pub temp: f32,
     pub seasonal_range: f32,
     pub rain: f32,
@@ -159,6 +160,20 @@ pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> 
 // crossing a child tile must become one polyline before width is restored.
 // Two Zhang-Suen iterations use at most four extra parent cells on each
 // side. Each half-step deletes simultaneously and preserves junctions.
+pub fn thin_pixel(p: [bool; 8], pass: usize) -> bool {
+    if !(2..=6).contains(&p.iter().filter(|&&b| b).count()) {
+        return false;
+    }
+    if (0..8).filter(|&j| !p[j] && p[(j + 1) % 8]).count() != 1 {
+        return false;
+    }
+    let keep = if pass.is_multiple_of(2) {
+        p[2] && p[4] && (p[0] || p[6])
+    } else {
+        p[0] && p[6] && (p[2] || p[4])
+    };
+    !keep
+}
 fn centerlines(parent: &mut [Sample], n: usize, threshold: f32) {
     let mut remove = Vec::new();
     for pass in 0..4 {
@@ -178,18 +193,7 @@ fn centerlines(parent: &mut [Sample], n: usize, threshold: f32) {
                     i - n - 1,
                 ];
                 let p = around.map(|j| parent[j].v[FLOW] >= threshold);
-                if !(2..=6).contains(&p.iter().filter(|&&b| b).count()) {
-                    continue;
-                }
-                if (0..8).filter(|&j| !p[j] && p[(j + 1) % 8]).count() != 1 {
-                    continue;
-                }
-                let keep = if pass % 2 == 0 {
-                    p[2] && p[4] && (p[0] || p[6])
-                } else {
-                    p[0] && p[6] && (p[2] || p[4])
-                };
-                if !keep {
+                if thin_pixel(p, pass) {
                     remove.push(i);
                 }
             }
@@ -360,19 +364,18 @@ impl Cache {
                     .any(|v| id.metric(u, v, r, n).shear.abs() > 0.43)
             });
         let pos = |x: usize| (x as f64 - a as f64 + 0.5) / n as f64;
-        let seed = w.rng(stage, &[]);
+        let seed = w.rng(stage, &[id.level as u32]);
+        let visible = stage == 5 || id.level == p.phys.levels[stage as usize - 2];
+        let observer = self.observer.filter(|_| visible);
         // Noise coordinates must never use a tile-center metric. Even tiny scale
         // changes cause a different phase on a neighboring tile.
-        let wavelength = p.phys.spacing[stage as usize - 2]
-            * (512 / n) as f64
-            * (1u32 << (p.phys.levels[stage as usize - 2] - id.level)) as f64;
+        let wavelength = r * std::f64::consts::FRAC_PI_2 / (n << id.level) as f64;
         let freq = r / wavelength;
         // Read only the required window of the parent lattice, including cubic support.
         let mut parent = Vec::new();
         let mut span = 0;
         let mut scale = 1.;
-        if stage > 2 {
-            let level = p.phys.levels[stage as usize - 3];
+        if let Some((pass, level)) = p.phys.parent(stage, id.level, coarse) {
             scale = (1 << (id.level - level)) as f64 * n as f64 / parent_n as f64;
             let pad = (a as f64 / scale) as i32 + if stage >= 4 { 8 } else { 4 };
             span = (n as f64 / scale) as i32 + 2 * pad + 1;
@@ -408,7 +411,7 @@ impl Cache {
             // inherited parent flux at outlets outside the footprint.
             let mut tiles = BTreeMap::new();
             for addr in upstream_order(&dependencies) {
-                tiles.insert(addr, self.tile(w, p, stage - 1, addr));
+                tiles.insert(addr, self.tile(w, p, pass, addr));
             }
             for (addr, off) in window {
                 parent.push(Sample::unpack(&tiles[&addr][off..]));
@@ -462,13 +465,13 @@ impl Cache {
             slot.density = p.phys.density as f32;
             slot.low = p.lowstand as f32;
             slot.metrics[0] = center;
-            slot.observer = self.observer;
+            slot.observer = observer;
             slot.flags.fill(0);
             slot.weights.fill([0; 4]);
             slot
         } else {
             TileData {
-                observer: self.observer,
+                observer,
                 id,
                 n,
                 apron: a,
@@ -499,6 +502,12 @@ impl Cache {
         let floor = w.get("meso.river_noise_floor") as f32;
         let refinement = w.get("watershed.refinement") as f32;
         let contrast = w.get("meso.strata_contrast") as f32;
+        let impacts = crate::craters::Impacts::new(
+            seed,
+            wavelength,
+            w.get("atmo.surface_pressure_bar"),
+            w.get("planet.ocean_frac"),
+        );
         let mut init = vec![(Sample::default(), Climate::default(), 0., 0.); len];
         rows(&mut init, side, |y, row| {
             for (x, out) in row.iter_mut().enumerate() {
@@ -524,10 +533,11 @@ impl Cache {
                     fold: fold as f32,
                     province,
                     stress: at(&p.slab),
+                    ash: at(&p.ash),
                 };
                 let mut value = Sample::default();
                 let mut q;
-                if stage == 2 {
+                if parent.is_empty() {
                     value.v[B] = at(&p.z);
                     value.v[WATER] = (at(&p.lake) - 125.).max(0.);
                     q = at(&p.q);
@@ -561,21 +571,47 @@ impl Cache {
                 let hardness = strata((climate.fold + anchor) as f64, province).k as f32;
                 let mask = q / (q + if stage == 2 { 2500. } else { 18. });
                 let amp = match stage {
-                    2 => 0.15 * refinement,
-                    3 => 0.12,
-                    4 => 0.078 * libm::sqrtf(contrast),
-                    _ => 0.047,
+                    2 => (if visible { 0.24 } else { 0.095 }) * refinement,
+                    3 => 0.23,
+                    4 => 0.165 * libm::sqrtf(contrast),
+                    _ => 0.11,
                 } * (0.46 + (anchor.abs() / 2600.).min(1.3));
                 let burn = if stage >= 4 {
                     libm::log1pf(q) * 0.008
                 } else {
-                    mask * if stage == 2 { 0.18 } else { 0.037 }
+                    mask * if stage == 2 && visible { 0.18 } else { 0.037 }
                 };
                 value.v[B] += wavelength as f32
                     * (amp
                         * (rough + ridge * (1.3 - hardness))
                         * (1. - mask * (1. - if stage >= 4 { floor } else { 0.7 }))
                         - burn);
+                // Resistant spurs below the structural tier. Use the same
+                // world phase on both sides of any tile seam.
+                if stage == 4 {
+                    let spur = noise(seed ^ 93, pt * (freq / 32.)) as f32;
+                    value.v[B] += wavelength as f32
+                        * spur
+                        * (1. - mask)
+                        * 0.84
+                        * (1.3 - 0.42 * hardness)
+                        * libm::sqrtf(contrast);
+                }
+                value.v[B] += impacts.relief(pt * r);
+                if stage == 2 && visible {
+                    let shield = at(&p.shield);
+                    let arc = at(&p.arc);
+                    // The interpolated vent envelope sets the footprint. A
+                    // narrower cone is truncated and excavated at its summit.
+                    let cone = 1800. * (arc - 0.42).max(0.) - 5300. * (arc - 0.91).max(0.);
+                    let burst = (shield - 0.33).max(0.)
+                        + if climate.stress > 0. {
+                            0.
+                        } else {
+                            (climate.fold.abs() / 3000. - 0.8).clamp(0., 0.3)
+                        };
+                    value.v[B] += cone + 380. * shield * shield + libm::floorf(8. * burst) * 22.;
+                }
                 value.v[WATER] = if anchor < 0. {
                     (-value.height()).max(0.)
                 } else {
@@ -651,26 +687,21 @@ impl Cache {
                 ice: blend(u.ice, v.ice),
                 velocity: blend(u.velocity, v.velocity),
                 stress: blend(u.stress, v.stress),
+                ash: blend(u.ash, v.ash),
                 lat: blend(u.lat, v.lat),
                 fold: blend(u.fold, v.fold),
                 province: if weight < 0.5 { u.province } else { v.province },
             };
         });
-        if let Some(snapshot) = self.observer {
+        if let Some(snapshot) = observer {
             snapshot(stage, 0, &tile)
         }
         LOCAL[stage as usize - 2].run(w, &mut tile);
-        if stage != 5 || w.get("detail.erosion_ecology_ratio") > 0. {
+        if stage != 5 {
             crate::terrain::channels(&mut tile, stage);
         }
-        if stage == 5 {
-            let tolerance = w.get("detail.flood_tolerance_m") as f32;
-            // Channel incision can inundate previously dry ground after the last epoch.
-            for i in tile.inside() {
-                if tile.z(i) < 0. || tile.values[WATER][i] >= tolerance {
-                    tile.values[BIO][i] = 0.;
-                }
-            }
+        if stage == 4 {
+            crate::terrain::phreatic(&mut tile);
         }
         if p.water.total_m3 == 0. {
             // No liquid sources or standing water on an air-dry planet.
@@ -680,7 +711,7 @@ impl Cache {
             tile.flags.iter_mut().for_each(|f| *f &= !3);
             tile.weights.fill([255, 0, 0, 0]);
         }
-        if let Some(snapshot) = self.observer {
+        if let Some(snapshot) = observer {
             snapshot(stage, usize::MAX, &tile)
         }
         let mut data = Vec::with_capacity(n * n * 30);
