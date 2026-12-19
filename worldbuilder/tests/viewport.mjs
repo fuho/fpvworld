@@ -62,13 +62,15 @@ async function drag(i, d) {
     async ([i, d]) => {
       const { view, full } = window.wb;
       const s = full.section;
-      const point = s.offsets
+      const point = s.edges[(i + 1) % 3]
         .clone()
-        .applyMatrix3(s.basis.clone().transpose())
-        .addScaledVector(s.axes[(i + 1) % 3], 0.29)
-        .addScaledVector(s.axes[(i + 2) % 3], 0.29);
+        .add(s.edges[(i + 2) % 3])
+        .normalize()
+        .multiplyScalar(0.62);
       const v = view.project(point);
-      const delta = view.project(point.addScaledVector(s.axes[i], d)).sub(v);
+      const delta = view
+        .project(point.applyAxisAngle(s.hinges[i], (d * Math.PI) / 180))
+        .sub(v);
       const { left, top } = view.canvas.getBoundingClientRect();
       return [left + v.x, top + v.y, delta.x, delta.y];
     },
@@ -81,7 +83,7 @@ async function drag(i, d) {
   await p.mouse.up();
   const change = Number(await p.inputValue("#plane" + i)) - prev;
   assert.ok(
-    Math.abs(change - d) < 0.035,
+    Math.abs(change - d) < 1.2,
     "face " + i + " moved " + change + " expected " + d,
   );
 }
@@ -112,6 +114,7 @@ try {
   await click("map2");
   await click("layers");
   await shot("formation");
+  assert.match(await p.innerText("#plateRate"), /Initial plates/);
   const originChange = diff(grid, await pixels());
   console.log(
     "Origin grid, field mean RGB delta",
@@ -135,7 +138,7 @@ try {
   const first = await p.evaluate(async () => {
     const { full } = window.wb;
     const a = full.surface.getAttribute("eraB");
-    return Array.from({ length: a.count }, (_, i) => a.getZ(i));
+    return Array.from({ length: a.count }, (_, i) => [a.getZ(i), a.getX(i)]);
   });
   await seek(1 - Math.log10(1 - (0.9 * 1000) / 1200));
   await p.waitForFunction(
@@ -150,25 +153,25 @@ try {
     const a = full.surface.getAttribute("eraA"),
       b = full.surface.getAttribute("eraB"),
       t = full.u.timeMix.value;
-    const first = full.surface.getAttribute("startingHeight");
+
     let changed = 0,
       wet = 0;
     for (let i = 0; i < ids.length; i++) {
-      if (ids[i] !== (t < 0.5 ? a : b).getZ(i)) changed++;
-      if (first.getX(i) > 0 !== a.getX(i) * (1 - t) + b.getX(i) * t > 0) wet++;
+      if (ids[i][0] !== (t < 0.5 ? a : b).getZ(i)) changed++;
+      if (ids[i][1] > 0 !== a.getX(i) * (1 - t) + b.getX(i) * t > 0) wet++;
     }
     return { changed, wet, n: ids.length };
   }, first);
   console.log("atlas first billion years", motion);
-  assert.ok(motion.changed > 0 && motion.wet > 0);
+  assert.ok(motion.changed > motion.n * 0.3 && motion.wet > motion.n * 0.1);
   const ordinary = await pixels();
   await click("layers");
-  await click("coast");
+  await click("map8");
   await click("layers");
-  await shot("shoreline");
+  await shot("ages");
   assert.ok(diff(ordinary, await pixels()) > 0.1);
   await click("layers");
-  await click("coast");
+  await click("map0");
   await click("layers");
   await seek(1.05);
   await shot("early");
@@ -178,6 +181,12 @@ try {
   await click("map2");
   await click("layers");
   await shot("arrows");
+  assert.match(await p.innerText("#plateRate"), /[1-9]\d*\.\d mm\/yr/);
+  const volumes = await p.evaluate(() =>
+    window.wb.full.frames.map((f) => f.budget.continental_km3),
+  );
+  assert.ok(volumes.length === 100 && volumes[0] > 0);
+  assert.ok(volumes.every((v) => Math.abs(v / volumes[0] - 1) < 1e-10));
   const arrows = await pixels();
   await click("layers");
   await click("vectors");
@@ -190,8 +199,8 @@ try {
   await click("cutaway");
   await shot("cut");
   for (let i = 0; i < 3; i++) {
-    await drag(i, 0.12);
-    await drag(i, -0.12);
+    await drag(i, 7);
+    await drag(i, -7);
   }
   assert.ok(
     await p.evaluate(async () => {
@@ -204,8 +213,35 @@ try {
       );
     }),
   );
-  await p.fill("#plane0", "0.24");
-  await p.fill("#plane1", "-0.25");
+  await p.fill("#plane0", "16");
+  await p.fill("#plane1", "-18");
+  await pixels();
+  assert.ok(
+    await p.evaluate(() => {
+      const s = window.wb.full.section;
+      return s.walls.children.every((wall, i) => {
+        const pos = wall.geometry.getAttribute("position");
+        const point = s.axes[0].clone();
+        for (let k = 0; k < pos.count; k++) {
+          point.fromBufferAttribute(pos, k);
+          if (k % 2 === 0 && point.length() > 1e-7) return false;
+          if (k % 2 === 1 && Math.abs(point.length() - 1) > 1e-6) return false;
+          if (
+            Math.abs(s.axes[i].dot(point)) > 1e-6 ||
+            s.axes.some((n) => n.dot(point) < -1e-6)
+          )
+            return false;
+        }
+        return (
+          Math.abs(
+            Math.cos((s.angles.getComponent(i) * Math.PI) / 180) -
+              s.rest[i].dot(s.axes[i]),
+          ) < 1e-6
+        );
+      });
+    }),
+    "all planes contain the center and meet on shared radii",
+  );
   await shot("cut2");
   await click("interior");
   await shot("inside");

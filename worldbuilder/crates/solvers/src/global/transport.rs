@@ -1,0 +1,365 @@
+//! Transport on the fixed icosphere. Volumes are in km times steradians
+//! (multiply by the planet radius squared to obtain cubic kilometres).
+use super::{clean, Plate};
+use libm::{cos, sin, sqrt};
+use planet_core::rows;
+use planet_math::*;
+use planet_topology::ico::Globe;
+
+// 1 mm/year = 1 km/Myr. omega carries direction and relative speed.
+pub const SPEED: f64 = 52.;
+#[derive(Clone, Copy)]
+pub struct Spin {
+    axis: V,
+    s: f64,
+    c: f64,
+}
+impl Spin {
+    pub fn new(omega: V, travel: f64) -> Self {
+        let angle = omega.len() * travel;
+        Self {
+            axis: omega.unit(),
+            s: sin(angle),
+            c: cos(angle),
+        }
+    }
+    pub fn apply(self, p: V) -> V {
+        p * self.c + self.axis.cross(p) * self.s + self.axis * (self.axis.dot(p) * (1. - self.c))
+    }
+}
+
+#[derive(Default, Copy, Clone)]
+pub struct Column {
+    // Buoyant crust in excess of a 7 km basaltic layer.
+    pub root: f64,
+    pub age: f64,
+    pub base: f64,
+    // A material coordinate survives repeated remapping better than the
+    // short-wavelength relief sampled at that coordinate.
+    pub origin: V,
+    pub weakness: f64,
+    pub uplift: f64,
+    pub stress: V,
+    pub slab: f64,
+}
+impl Column {
+    pub fn continent(self) -> bool {
+        self.root >= 12.
+    }
+    pub fn subsidence(self) -> f64 {
+        // Young ocean floor follows half-space cooling. Bound old floor
+        // depth as the thermal boundary layer approaches equilibrium.
+        let a = self.age;
+        if a < 70. {
+            350. * sqrt(a)
+        } else {
+            350. * sqrt(70.) + 850. * (1. - libm::exp(-(a - 70.) / 55.))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Map {
+    plate: u8,
+    to: [u32; 3],
+    weight: [f64; 3],
+}
+#[derive(Clone, Copy, Default)]
+struct Deposit {
+    rock: Column,
+    area: f64,
+    best: f64,
+    id: u8,
+}
+pub struct Transport {
+    map: Vec<Map>,
+    dest: Vec<Deposit>,
+    labels: Vec<u8>,
+    flux: Vec<f64>,
+    last: f64,
+    dirty: bool,
+}
+impl Transport {
+    pub fn new(n: usize) -> Self {
+        Self {
+            map: vec![Map::default(); n],
+            dest: vec![Deposit::default(); n],
+            labels: vec![0; n],
+            flux: vec![0.; n],
+            last: 0.,
+            dirty: true,
+        }
+    }
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+    pub fn advance(
+        &mut self,
+        g: &Globe,
+        fields: &mut [Column],
+        labels: &mut [u8],
+        plates: &[Plate],
+        dt: f64,
+        travel: f64,
+    ) {
+        if travel == 0. {
+            return;
+        }
+        let spins: Vec<_> = plates.iter().map(|p| Spin::new(p.omega, travel)).collect();
+        let refresh = self.dirty || travel != self.last;
+        self.dirty = false;
+        self.last = travel;
+        // A rigid plate keeps its remap stencil until a pole or owner changes.
+        // Independent searches can run in parallel. Deposits always reduce
+        // in ascending source index, including on atomics WASM.
+        rows(&mut self.map, 2048, |row, cells| {
+            for (k, map) in cells.iter_mut().enumerate() {
+                let i = row * 2048 + k;
+                let id = labels[i];
+                if !refresh && id == map.plate {
+                    continue;
+                }
+                let q = spins[id as usize].apply(g.p[i]);
+                let (to, w) = g.locate(q);
+                let mut weight = w.map(|x| x.max(0.));
+                let sum = weight.iter().sum::<f64>();
+                for x in &mut weight {
+                    *x *= g.area[i] as f64 / sum;
+                }
+                *map = Map {
+                    plate: id,
+                    to: to.map(|j| j as u32),
+                    weight,
+                };
+            }
+        });
+        self.dest.fill(Deposit::default());
+        for (m, f) in self.map.iter().zip(fields.iter()) {
+            let stress = spins[m.plate as usize].apply(f.stress);
+            // Old, cold oceanic lithosphere loses overlaps to more
+            // buoyant columns. Continental roots stack instead of vanishing.
+            let priority = if f.continent() {
+                8.
+            } else {
+                1. / (1. + f.age.min(200.) * 0.009)
+            };
+            for k in 0..3 {
+                let d = &mut self.dest[m.to[k] as usize];
+                let a = m.weight[k];
+                d.rock.root += a * f.root;
+                let w = a * priority;
+                d.area += w;
+                if w > d.best {
+                    d.best = w;
+                    d.id = m.plate;
+                }
+                d.rock.age += w * (f.age + dt);
+                d.rock.base += w * f.base;
+                d.rock.origin = d.rock.origin + f.origin * w;
+                d.rock.weakness += w * f.weakness;
+                d.rock.uplift += w * f.uplift;
+                d.rock.stress = d.rock.stress + stress * w;
+                d.rock.slab += w * f.slab;
+            }
+        }
+        let mut gaps = Vec::new();
+        for (i, d) in self.dest.iter().enumerate() {
+            let f = &mut fields[i];
+            if d.area <= 0. {
+                // A spreading gap receives new ocean floor. Grow both
+                // neighbouring plates into it at equal half rates.
+                *f = Column {
+                    origin: g.p[i],
+                    ..Default::default()
+                };
+                self.labels[i] = 255;
+                gaps.push(i);
+                continue;
+            }
+            self.labels[i] = d.id;
+            let inv = 1. / d.area;
+            *f = Column {
+                root: d.rock.root / g.area[i] as f64,
+                age: d.rock.age * inv,
+                base: d.rock.base * inv,
+                origin: d.rock.origin.unit(),
+                weakness: d.rock.weakness * inv,
+                uplift: d.rock.uplift * inv,
+                stress: d.rock.stress.tangent(g.p[i]) * inv,
+                slab: d.rock.slab * inv,
+            };
+        }
+        while !gaps.is_empty() {
+            let mut found = Vec::new();
+            gaps.retain(|&i| {
+                if let Some(j) = g
+                    .near(i)
+                    .filter(|&j| self.labels[j] != 255)
+                    .max_by(|&a, &b| g.p[i].dot(g.p[a]).total_cmp(&g.p[i].dot(g.p[b])))
+                {
+                    found.push((i, self.labels[j]));
+                    false
+                } else {
+                    true
+                }
+            });
+            for (i, id) in found {
+                self.labels[i] = id;
+            }
+        }
+        clean(g, &mut self.labels, labels);
+        // Gravitational spreading of overthickened crust. Exchange equal
+        // volumes across each edge, limiting the amount available to flow.
+        for _ in 0..5 {
+            self.flux.fill(0.);
+            for (i, f) in fields.iter().enumerate() {
+                if f.root <= 31. {
+                    continue;
+                }
+                let excess = (f.root - 31.).min(f.root * 0.8);
+                for j in g.near(i) {
+                    let transfer =
+                        excess.min((f.root - fields[j].root).max(0.)) * (g.area[i] as f64 / 7.);
+                    self.flux[i] -= transfer;
+                    self.flux[j] += transfer;
+                }
+            }
+            for (i, f) in fields.iter_mut().enumerate() {
+                f.root += self.flux[i] / g.area[i] as f64;
+            }
+        }
+    }
+}
+
+// Resolve the local traction into a torque about the planet centre.
+// Slab pull strengthens with cooling. A ridge pushes both plates apart.
+// Remove mean spin so a shared rotation cannot masquerade as drift.
+pub struct Torque {
+    force: [V; 256],
+    length: [f64; 256],
+}
+impl Torque {
+    pub fn new() -> Self {
+        Self {
+            force: [V::default(); 256],
+            length: [0.; 256],
+        }
+    }
+    pub fn add(&mut self, id: u8, p: V, dir: V, pull: f64) {
+        let k = id as usize;
+        self.force[k] = self.force[k] + p.cross(dir) * pull;
+        self.length[k] += 1.;
+    }
+    pub fn balance(&mut self, g: &Globe, labels: &[u8], plates: &mut [Plate]) {
+        let mut area = [0.; 256];
+        for (i, &id) in labels.iter().enumerate() {
+            area[id as usize] += g.area[i] as f64;
+        }
+        let mut mean = V::default();
+        for (i, plate) in plates.iter_mut().enumerate() {
+            if self.length[i] > 0. {
+                let traction = self.force[i] * (1. / self.length[i]);
+                plate.omega = plate.omega * 0.94 + traction * 0.28;
+                let speed = plate.omega.len();
+                if speed > 1.45 {
+                    plate.omega = plate.omega * (1.45 / speed);
+                }
+            }
+            mean = mean + plate.omega * area[i];
+        }
+        let total = area.iter().sum::<f64>();
+        for plate in plates {
+            plate.omega = plate.omega - mean * (1. / total);
+        }
+        *self = Self::new();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn half_turn_carries_a_continent() {
+        let g = Globe::new(4);
+        let mut labels = vec![0; g.p.len()];
+        let mut cells: Vec<_> =
+            g.p.iter()
+                .map(|p| {
+                    let land = p.0 > 0.85;
+                    Column {
+                        origin: *p,
+                        root: if land { 28. } else { 0. },
+                        base: if land { 1. } else { -1. },
+                        weakness: if land { 1. } else { 0. },
+                        age: 32.,
+                        ..Default::default()
+                    }
+                })
+                .collect();
+        let volume = |c: &[Column]| {
+            c.iter()
+                .zip(&g.area)
+                .map(|(f, &a)| f.root * a as f64)
+                .sum::<f64>()
+        };
+        let v = volume(&cells);
+        let mut t = Transport::new(g.p.len());
+        let pole = Plate {
+            omega: Z,
+            ..Default::default()
+        };
+        for _ in 0..24 {
+            t.advance(
+                &g,
+                &mut cells,
+                &mut labels,
+                &[pole],
+                5.,
+                std::f64::consts::PI / 24.,
+            );
+            assert!((volume(&cells) / v - 1.).abs() < 1e-12);
+        }
+        for (&p, c) in g.p.iter().zip(cells) {
+            assert!(c.origin.dot(V(-p.0, -p.1, p.2)) > 0.985);
+            if p.0 < -0.98 {
+                assert!(c.root > 15. && c.base > 0.5 && c.weakness > 0.7);
+            }
+            if p.0 > 0.98 {
+                assert!(c.root < 1. && c.base < 0.);
+            }
+            assert!((c.age - 152.).abs() < 1e-6);
+        }
+    }
+    #[test]
+    fn ridge_replenishes_and_collision_thickens() {
+        let g = Globe::new(4);
+        let mut labels: Vec<_> = g.p.iter().map(|p| u8::from(p.1 < 0.)).collect();
+        let mut cells = vec![
+            Column {
+                root: 28.,
+                age: 75.,
+                ..Default::default()
+            };
+            g.p.len()
+        ];
+        let mut t = Transport::new(g.p.len());
+        let plates = [
+            Plate {
+                omega: Z,
+                ..Default::default()
+            },
+            Plate {
+                omega: -Z,
+                ..Default::default()
+            },
+        ];
+        t.advance(&g, &mut cells, &mut labels, &plates, 5., 0.);
+        assert!(cells.iter().all(|c| c.age == 75. && c.root == 28.));
+        t.advance(&g, &mut cells, &mut labels, &plates, 5., 0.18);
+        let sample = |p| cells[g.locate(p).0[0]];
+        assert_eq!(sample(X).age, 0.);
+        assert_eq!(sample(X).root, 0.);
+        assert!(sample(-X).root > 35.);
+        assert!(sample(X).subsidence() < sample(-X).subsidence());
+    }
+}

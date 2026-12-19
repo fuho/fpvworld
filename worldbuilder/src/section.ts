@@ -1,12 +1,15 @@
 import * as T from "three";
 import { release } from "./shared";
 
-// All coordinates are planet-fixed. The three normals form an orthonormal
-// basis. Limiting offsets keeps their common apex inside the unit sphere.
+// The normals pivot about planet-fixed diameters. At ±30° the three
+// half-spaces still enclose an opening, with a common vertex at the origin.
 export class Section {
   readonly walls = new T.Group();
   readonly axes: T.Vector3[] = [];
-  readonly offsets = new T.Vector3();
+  readonly angles = new T.Vector3();
+  readonly rest: T.Vector3[] = [];
+  readonly hinges: T.Vector3[] = [];
+  readonly edges: T.Vector3[] = [];
   readonly basis = new T.Matrix3();
   readonly highlight = { value: -1 };
   readonly strength = { value: 0.76 };
@@ -21,10 +24,10 @@ export class Section {
     const tilt = new T.Quaternion()
       .setFromAxisAngle(up, 0.15)
       .multiply(new T.Quaternion().setFromAxisAngle(right, -0.09));
-    this.axes.length = 0;
+    this.rest.length = 0;
     for (let i = 0; i < 3; i++) {
       const a = (i * 2 * Math.PI) / 3 + 0.48;
-      this.axes.push(
+      this.rest.push(
         saved
           ? new T.Vector3().fromArray(saved[i])
           : dir
@@ -35,11 +38,39 @@ export class Section {
               .applyQuaternion(tilt),
       );
     }
-    this.basis.fromArray(this.axes.flatMap((v) => v.toArray())).transpose();
-    this.dirty = true;
+    for (let i = 0; i < 3; i++) {
+      const bisector = this.rest[(i + 1) % 3]
+        .clone()
+        .add(this.rest[(i + 2) % 3])
+        .normalize();
+      this.hinges[i] = bisector.cross(this.rest[i]).normalize();
+    }
+    this.rebuild();
   }
-  shift(i: number, value: number) {
-    this.offsets.setComponent(i, T.MathUtils.clamp(value, -0.48, 0.48));
+  rotate(i: number, degrees: number) {
+    this.angles.setComponent(i, T.MathUtils.clamp(degrees, -30, 30));
+    this.rebuild();
+  }
+  private rebuild() {
+    this.axes.length = 0;
+    for (const [i, n] of this.rest.entries())
+      this.axes.push(
+        n
+          .clone()
+          .applyAxisAngle(
+            this.hinges[i],
+            T.MathUtils.degToRad(this.angles.getComponent(i)),
+          ),
+      );
+    // Intersect each pair of planes. The third normal chooses the ray.
+    for (let i = 0; i < 3; i++) {
+      const edge = this.axes[(i + 1) % 3]
+        .clone()
+        .cross(this.axes[(i + 2) % 3])
+        .normalize();
+      this.edges[i] = edge.dot(this.axes[i]) < 0 ? edge.negate() : edge;
+    }
+    this.basis.fromArray(this.axes.flatMap((v) => v.toArray())).transpose();
     this.dirty = true;
   }
   // The near sphere must be open. The first face the ray reaches after
@@ -54,7 +85,7 @@ export class Section {
     let distance = Infinity,
       index = -1;
     for (const [i, n] of this.axes.entries()) {
-      const gap = entry.dot(n) - this.offsets.getComponent(i);
+      const gap = entry.dot(n);
       if (gap < 0) return;
       const speed = -ray.direction.dot(n);
       if (speed > 0 && gap / speed < distance) {
@@ -172,9 +203,6 @@ export class Section {
       this.dirty = true;
     }
     if (!this.dirty && !framesChanged) return;
-    const center = this.offsets
-      .clone()
-      .applyMatrix3(this.basis.clone().transpose());
     const a = surface.getAttribute("eraA"),
       b = surface.getAttribute("eraB");
     this.walls.children.forEach((mesh, j) => {
@@ -184,17 +212,12 @@ export class Section {
       const ids = g.userData.ids;
       for (let i = 0; i <= steps; i++) {
         if (this.dirty) {
-          const angle = (i * Math.PI) / (2 * steps);
-          const d = this.axes[(j + 1) % 3]
+          const rim = this.edges[(j + 1) % 3]
             .clone()
-            .multiplyScalar(Math.cos(angle))
-            .addScaledVector(this.axes[(j + 2) % 3], Math.sin(angle));
-          const t = center.dot(d);
-          const rim = center
-            .clone()
-            .addScaledVector(d, Math.sqrt(1 - center.lengthSq() + t * t) - t);
+            .lerp(this.edges[(j + 2) % 3], i / steps)
+            .normalize();
           ids[i] = this.nearest(rim, i ? ids[i - 1] : ids[0]);
-          points.setXYZ(2 * i, center.x, center.y, center.z);
+          points.setXYZ(2 * i, 0, 0, 0);
           points.setXYZ(2 * i + 1, rim.x, rim.y, rim.z);
         }
         const id = ids[i];

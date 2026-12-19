@@ -472,15 +472,14 @@ export class View {
     if (hitFace) {
       const { index, point } = hitFace,
         section = this.globe.section;
-      const dir = section.axes[index];
-      const slope = this.project(point.clone().addScaledVector(dir, 0.01))
-        .sub(this.project(point))
-        .multiplyScalar(100);
-      // A face seen head-on has no projected normal. Use vertical motion there.
-      if (slope.length() < 45) slope.set(0, -this.canvas.clientHeight * 0.35);
+      // Screen displacement per degree of rotation at the picked point.
+      const slope = this.project(
+        point.clone().applyAxisAngle(section.hinges[index], Math.PI / 180),
+      ).sub(this.project(point));
+      if (slope.length() < 0.5) slope.set(0, -this.canvas.clientHeight / 180);
       this.planeDrag = {
         index,
-        start: section.offsets.getComponent(index),
+        start: section.angles.getComponent(index),
         slope: slope.divideScalar(slope.lengthSq()),
       };
       this.drag = "plane";
@@ -533,8 +532,8 @@ export class View {
     if (this.drag === "plane") {
       const { index, start, slope } = this.planeDrag;
       const section = this.globe.section;
-      section.shift(index, start + v.sub(this.pointer).dot(slope));
-      this.onPlane(index, section.offsets.getComponent(index));
+      section.rotate(index, start + v.sub(this.pointer).dot(slope));
+      this.onPlane(index, section.angles.getComponent(index));
       return;
     }
     if (!this.drag) {
@@ -747,6 +746,14 @@ export class View {
     u.water.value = this.water;
     if (orbit) this.globe.update(clock, t, this.step);
     else this.terrain.update(t, clock, this.cut, this.slice);
+    if (this.step === 1 && u.layer.value === 2) {
+      const rate = document.getElementById("plateRate");
+      const label =
+        this.globe.genesis >= 0
+          ? " · Initial plates"
+          : " · Mean speed ≈ " + this.globe.meanSpeed.toFixed(1) + " mm/yr";
+      if (rate && rate.textContent !== label) rate.textContent = label;
+    }
     this.overlay();
     const compass = $("north").querySelector("svg")!;
     compass.style.transform =

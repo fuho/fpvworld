@@ -12,20 +12,19 @@ const vs =
   vertexFetch +
   `
 uniform float timeMix,ice,transition,lowstand,iceMix;
-attribute float startingHeight;
 uniform int pass;
 vec3 palette(float id){return .51+.33*cos(6.28318*(vec3(.03,.34,.64)+id*.618));}
 varying vec3 p;
 varying vec4 rock,c,h,w;
-varying vec3 plateColor;varying float lakeDepth,firstHeight;
+varying vec3 plateColor;varying float lakeDepth;
 void main(){
   #ifdef REFINED
   vec4 eraA=lookupPair(eraAMap),eraB=lookupPair(eraBMap),climate=lookupPair(climateMap),humidity=lookupPair(humidityMap),weather=lookupPair(weatherMap);
-  vec2 advances=lookupPair(advancesMap).xy;
+  vec2 advances=lookupPair(advancesMap).xy, ages=lookupPair(agesMap).xy;
   #endif
   rock=mix(eraA,eraB,timeMix);
+  rock.z=mix(ages.x,ages.y,timeMix);
   // Interpolate colors rather than treating integer plate IDs as a scalar.
-  firstHeight=startingHeight;
   #ifdef REFINED
   plateColor=mix(parentColors(eraAMap),parentColors(eraBMap),timeMix);
   #else
@@ -48,15 +47,15 @@ const fs =
   `
 varying vec3 p;
 varying vec4 rock,c,h,w;
-varying vec3 plateColor;varying float lakeDepth,firstHeight;
+varying vec3 plateColor;varying float lakeDepth;
 uniform int pass,layer;
-uniform bool startingCoast,grid,cut,ghost,water,dryWorld;
+uniform bool grid,cut,ghost,water,dryWorld;
 uniform float molten,ice,coolingC,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
-uniform mat3 wedge; uniform vec3 offsets; uniform float solid;
+uniform mat3 wedge;  uniform float solid;
 void main(){
  vec3 n=normalize(p),eye=normalize(cameraPosition-p);
- if(cut && all(greaterThan(wedge*n,offsets)))discard;
+ if(cut && all(greaterThan(wedge*n,vec3(0.))))discard;
  vec3 L=normalize(vec3(-.57,.60,.68)),N=mat3(viewMatrix)*n;
  float sun=dot(N,L),rim=1.-max(0.,dot(n,eye));
  float light=.35+.77*smoothstep(-.4,.94,sun);
@@ -133,6 +132,11 @@ void main(){
     if(layer==5)col=mix(vec3(.04,.15,.39),vec3(.99,.4,.16),smoothstep(-24.,38.,temp));
     if(layer==6)col=mix(col,vec3(.47,.92,1.),smoothstep(0.,1200.,c.z));
     if(water && !dryWorld && layer>=2 && layer<=6 && z<sea)col=mix(col,vec3(.04,.18,.36),.23*solid);
+    if(layer==8){
+       vec3 basalt=mix(vec3(1.,.34,.12),vec3(.11,.77,.71),smoothstep(0.,75.,rock.z));
+       basalt=mix(basalt,vec3(.07,.16,.41),smoothstep(75.,180.,rock.z));
+       col=mix(basalt,vec3(.49,.46,.41),smoothstep(17.,21.,rock.y));
+    }
     if(ghost && !water)col=mix(col,vec3(.78,1.,.95),1.-smoothstep(.2,1.3,abs(z-sea)/max(fwidth(z),1.)));
     float hgt=rock.x*.00095;
     float rel=clamp((dFdx(hgt)*-.93+dFdy(hgt)*.82),-.31,.34);
@@ -145,10 +149,6 @@ void main(){
     col=mix(col,vec3(.76,.92,1.),.29*(1.-smoothstep(.15,.95,min(line.x,line.y))));
  }
  col*=light*tint;
- if(startingCoast && pass<=1){
-    float px=abs(firstHeight)/max(fwidth(firstHeight),1.);
-    col=mix(col,vec3(1.,.78,.23),.93*(1.-smoothstep(.2,1.15,px)));
- }
  col+=vec3(.155,.46,.78)*pow(rim,3.)*light;
  col+=vec3(.28,.65,.99)*pow(rim,13.);
  gl_FragColor=vec4(col,alpha);
@@ -156,6 +156,8 @@ void main(){
 
 type Budget = {
   poles: number[][];
+  spin_per_myr: number;
+  continental_km3: number;
   mean_temp_c: number;
   flux: number;
   coverage: number;
@@ -182,14 +184,13 @@ export class Globe {
     dryWorld: false,
     molten: -1,
     solid: 1,
-    startingCoast: false,
-    offsets: new T.Vector3(),
     eraAMap: null,
     eraBMap: null,
     climateMap: null,
     humidityMap: null,
     weatherMap: null,
     advancesMap: null,
+    agesMap: null,
     geologic: 0,
     meanTemp: 15,
     lapse: 0.0065,
@@ -230,7 +231,9 @@ export class Globe {
       ? x - i
       : (year - this.frames[i].year) /
         Math.max(1e-8, this.frames[j].year - this.frames[i].year);
-    const mix = (k: Exclude<keyof Budget, "poles">) => a[k] + (b[k] - a[k]) * f;
+    const mix = (
+      k: Exclude<keyof Budget, "poles" | "spin_per_myr" | "continental_km3">,
+    ) => a[k] + (b[k] - a[k]) * f;
     return {
       mean: climate ? 0 : mix("mean_temp_c"),
       flux: climate ? 0 : mix("flux"),
@@ -253,9 +256,8 @@ export class Globe {
   nodes: Float32Array = new Float32Array();
   section = new Section();
   motion = new T.Group();
-  vigor = 1;
   vectors = true;
-  compareCoast = false;
+  meanSpeed = 0;
   slabs = new T.Group();
   mode = 0;
   step = 1;
@@ -272,7 +274,6 @@ export class Globe {
 
   constructor() {
     this.u.wedge.value = this.section.basis;
-    this.u.offsets.value = this.section.offsets;
     this.group.add(
       this.interior,
       this.air,
@@ -337,17 +338,14 @@ export class Globe {
       this.surface = new T.BufferGeometry();
       this.shells.forEach((m) => (m.geometry = this.surface));
       this.surface.setIndex(new T.BufferAttribute(d.indices, 1));
-      this.surface.setAttribute(
-        "advances",
-        new T.BufferAttribute(
-          new Float32Array((this.points.length / 3) * 2),
-          2,
-        ),
-      );
-      this.surface.setAttribute(
-        "startingHeight",
-        new T.BufferAttribute(d.startingHeight, 1),
-      );
+      for (const field of ["advances", "ages"])
+        this.surface.setAttribute(
+          field,
+          new T.BufferAttribute(
+            new Float32Array((this.points.length / 3) * 2),
+            2,
+          ),
+        );
       this.prevIce = -1;
       this.cycle = new Uint16Array();
       this.surface.setAttribute(
@@ -412,13 +410,13 @@ export class Globe {
         new T.ShaderMaterial({
           uniforms: { ...this.u, pass: { value: 6 }, opacity: { value: 1 } },
           vertexShader: `attribute float head;
-          varying vec3 plateColor;varying float lakeDepth,firstHeight;
+          varying vec3 plateColor;varying float lakeDepth;
           varying vec3 p;
           varying vec4 rock,c,h,w;
           attribute vec4 air;
           void main(){
             p=position;
-            plateColor=vec3(0.);lakeDepth=head;firstHeight=0.;
+            plateColor=vec3(0.);lakeDepth=head;
             rock=h=vec4(0.);
             c=vec4(air.x,0.,0.,0.);
             w=vec4(air.yz,0.,air.w);
@@ -648,6 +646,13 @@ export class Globe {
       attr.needsUpdate = true;
       this.refined?.refresh(name);
     }
+    if (this.u.layer.value === 8) {
+      const ages = this.surface.getAttribute("ages");
+      for (let i = 0, k = 5; i < ages.count; i++, k += 6)
+        ages.setXY(i, a.data[k] * 5, b.data[k] * 5);
+      ages.needsUpdate = true;
+      this.refined?.refresh("ages");
+    }
     if (this.u.layer.value === 2 && !pre) this.arrows(b);
     if (this.mode) this.curtains(a.data, b.data);
   }
@@ -658,10 +663,13 @@ export class Globe {
       this.section.orient(camera, axes);
   }
   // Sample the active label and its Euler pole. Arrow length represents
-  // 1,500 Myr of instantaneous tangent velocity, not a future position.
+  // 10 Myr of instantaneous tangent velocity, not a future position.
   private arrows(frame: (typeof this.frames)[number]) {
     release(this.motion);
-    if (!this.vigor || !frame.budget.poles) return;
+    this.meanSpeed = 0;
+    if (!frame.budget.spin_per_myr || !frame.budget.poles) return;
+    let sum = 0,
+      samples = 0;
     const points: number[] = [];
     for (let i = 0; i < this.points.length / 3; i += 397) {
       const pole = frame.budget.poles[frame.data[6 * i + 3]];
@@ -670,14 +678,21 @@ export class Globe {
         v = new T.Vector3()
           .fromArray(pole)
           .cross(p)
-          .multiplyScalar(0.00023 * 300 * this.vigor);
-      if (v.length() < 0.006) continue;
+          .multiplyScalar(10 * frame.budget.spin_per_myr);
+      // Include slow samples even when their arrows would be subpixel.
+      const distance = v.length();
+      sum += distance;
+      samples++;
+      if (distance < 0.006) continue;
       const q = p.clone().add(v).normalize(),
         side = p.clone().cross(v).multiplyScalar(0.19);
       const base = q.clone().addScaledVector(v, -0.32);
       for (const x of [p, q, q, base.clone().add(side), q, base.sub(side)])
         points.push(...x.normalize().multiplyScalar(1.005).toArray());
     }
+    // 10 Myr vectors in radii → km/Myr, numerically equal to mm/yr.
+    this.meanSpeed =
+      (sum * this.constants.radius_km) / (10 * Math.max(samples, 1));
     const geometry = new T.BufferGeometry();
     geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
     const lines = new T.LineSegments(
@@ -698,8 +713,7 @@ export class Globe {
     // Clip the same solids and tubes used by Interior against the open octant.
     const add = (mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>) => {
       mesh.material.onBeforeCompile = (shader) => {
-        for (const key of ["cut", "wedge", "offsets"])
-          shader.uniforms[key] = this.u[key];
+        for (const key of ["cut", "wedge"]) shader.uniforms[key] = this.u[key];
         shader.vertexShader =
           "varying vec3 localPt;\n" +
           shader.vertexShader.replace(
@@ -707,10 +721,10 @@ export class Globe {
             "#include <begin_vertex>\nlocalPt=position;",
           );
         shader.fragmentShader =
-          "varying vec3 localPt;uniform bool cut;uniform mat3 wedge;uniform vec3 offsets;\n" +
+          "varying vec3 localPt;uniform bool cut;uniform mat3 wedge;\n" +
           shader.fragmentShader.replace(
             "#include <clipping_planes_fragment>",
-            "#include <clipping_planes_fragment>\nif(cut && all(greaterThan(wedge*localPt,offsets)))discard;",
+            "#include <clipping_planes_fragment>\nif(cut && all(greaterThan(wedge*localPt,vec3(0.))))discard;",
           );
       };
       this.interior.add(mesh);
@@ -861,7 +875,7 @@ export class Globe {
         transparent: true,
         depthWrite: false,
         vertexShader: `attribute vec4 slab;attribute vec3 dir;uniform float timeMix,transition;varying float a;varying vec3 pt;void main(){float d=mix(slab.x,slab.y,timeMix)*slab.z*transition;a=slab.z;vec3 p=normalize(position+dir*d*(1.-d)*.55/slab.w)*(.99-d);pt=p;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-        fragmentShader: `varying vec3 pt;uniform bool cut;uniform mat3 wedge;uniform vec3 offsets;varying float a;void main(){if(cut && all(greaterThan(wedge*pt,offsets)))discard;gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
+        fragmentShader: `varying vec3 pt;uniform bool cut;uniform mat3 wedge;varying float a;void main(){if(cut && all(greaterThan(wedge*pt,vec3(0.))))discard;gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
       }),
     );
     m.renderOrder = 5;
@@ -879,8 +893,6 @@ export class Globe {
     x.ice.value = weather ? 1 - t : 0;
     x.lowstand.value =
       this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
-    x.startingCoast.value =
-      this.compareCoast && step === 1 && this.genesis < 0 && !x.dryWorld.value;
     x.cut.value = this.mode === 2;
     x.clouds.value = this.clouds
       ? inside
@@ -942,7 +954,7 @@ export class Globe {
           x.layer.value === 0);
       if (
         this.drainage.visible ||
-        (i === 1 && [2, 3, 4, 5, 6].includes(x.layer.value))
+        (i === 1 && [2, 3, 4, 5, 6, 8].includes(x.layer.value))
       )
         m.visible = false;
       m.material.uniforms.opacity.value =

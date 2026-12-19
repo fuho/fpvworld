@@ -102,8 +102,6 @@ export function connect(coarse: boolean) {
       const cold = !app.info;
       app.info = { ...schema, ...d.info };
       app.params = app.info.params;
-      full.vigor =
-        value("tectonics.vigor") * app.info.constants.mantle_activity;
       // Match the present-to-maximum temperature anomaly in global::climate.
       full.u.coolingC.value =
         6 *
@@ -143,12 +141,6 @@ export function connect(coarse: boolean) {
       app.redraw = true;
       if (coarse) return;
       if (d.year === 0) {
-        // Preserve the initial datum-relative heights before archive.append
-        // evicts the packed epoch during a deferred Weather refresh.
-        d.startingHeight = new Float32Array(d.points.length / 3);
-        for (let i = 0; i < d.startingHeight.length; i++)
-          d.startingHeight[i] =
-            ((d.data[6 * i] | (d.data[6 * i + 1] << 8)) << 16) >> 16;
         app.incoming = [];
         delete $("viewport").dataset.archive;
         archive = new EpochStore(app.info.key, () => {

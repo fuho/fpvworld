@@ -52,7 +52,7 @@ export function render() {
     "guide",
     [
       "",
-      "Set the star and orbit, then shape the crust. Choose Plates in Layers to see motion arrows.",
+      "Play through Plates to follow moving crust. In Layers, compare plate motion and seafloor age.",
       "Ice advances to a maximum 21 kyr ago, then retreats. Click the globe to choose a 625 km watershed.",
       "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",

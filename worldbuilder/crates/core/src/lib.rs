@@ -773,7 +773,7 @@ params!(
 );
 pub const IDS: [&str; 10] = [
     "astro.rocky.v1",
-    "tectonics.euler_kinematic.v2",
+    "tectonics.rotating_columns.v3",
     "geology.folded.v1",
     "climate.three_layer_atmo.v1",
     "drainage.priority_flood.v1",
@@ -904,6 +904,13 @@ impl World {
                 return Err(format!("Out of bounds: {k}"));
             }
         }
+        // Old descriptors sometimes pin the former default by its ID.
+        if w.solvers
+            .get(NAMES[1])
+            .is_some_and(|s| s == "tectonics.euler_kinematic.v2")
+        {
+            w.solvers.remove(NAMES[1]);
+        }
         for (k, v) in &w.solvers {
             if !NAMES
                 .iter()
@@ -979,7 +986,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-6.1")
+        h.update(b"worldbuilder-6.2")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {
@@ -1203,6 +1210,12 @@ pub fn rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Send
         f(i, r)
     }
 }
+#[test]
+fn migrate_label_only_tectonics() {
+    let w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","solvers":{"stage1_tectonics":"tectonics.euler_kinematic.v2"}}"#).unwrap();
+    assert_eq!(w.solver(1), "tectonics.rotating_columns.v3");
+}
+
 #[test]
 fn earth() {
     let mut w = World::parse(r#"{"schema_version":1,"master_seed":"Earth"}"#).unwrap();

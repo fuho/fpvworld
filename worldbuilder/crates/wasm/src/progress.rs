@@ -157,6 +157,8 @@ fn observe(stage: u8, step: usize, t: &TileData) {
 }
 pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
     let mut meta = serde_json::to_value(t.water).unwrap();
+    meta["spin_per_myr"] = t.spin_per_myr.into();
+    meta["continental_km3"] = t.continental_km3.into();
     meta["flux"] = t.epoch[0].into();
     meta["mean_temp_c"] = t.epoch[1].into();
     // Express the instantaneous Euler poles in the same basis as the globe.

@@ -62,12 +62,12 @@ try {
     }
   }
   await p.click("#views button:first-child");
-  await p.fill("#center_lat", "22.1973061");
-  await p.fill("#center_lon", "-48.6612192");
+  await p.fill("#center_lat", "22.5595422");
+  await p.fill("#center_lon", "-48.4234437");
   await p.locator("#center_lon").blur();
   await p.waitForSelector('[data-ready="6"]');
   assert.equal(await p.inputValue("#relief"), "1");
-  assert.match(await p.innerText("#location"), /22\.197/);
+  assert.match(await p.innerText("#location"), /22\.560/);
   await shot("banks");
   await p.click("#water");
   await shot("bed");

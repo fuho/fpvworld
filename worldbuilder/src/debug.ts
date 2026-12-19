@@ -207,7 +207,7 @@ export function debugWand(
     }
     report = structuredClone({
       format: "WorldBuilderV5/debug-1",
-      model: "6.1",
+      model: "6.2",
       build: revision,
       cleanImage: cleanPreview(view.cover ?? view.canvas),
       layerName: document.querySelector("#layer input:checked + span")

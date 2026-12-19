@@ -137,7 +137,7 @@ try {
   await p.setViewportSize({ width: 390, height: 844 });
   await screenshot("seed-mobile");
   assert.ok(await p.isVisible(".brand span"));
-  assert.equal(await p.innerText(".brand span"), "V6.1");
+  assert.equal(await p.innerText(".brand span"), "V6.2");
   assert.ok(
     await p.evaluate(
       () => document.querySelector("header").scrollWidth <= innerWidth,

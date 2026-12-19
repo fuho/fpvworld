@@ -79,6 +79,13 @@ try {
   });
   await page.mouse.up();
   assert.notEqual(await page.inputValue("#center_lon"), old);
+  // A screen-space drag can land in deep ocean, which skips land erosion.
+  // Keep the drag assertion, then exercise the full histories on known land.
+  for (const key of ["center_lat", "center_lon"]) {
+    await page.fill("#" + key, String(fixture.extract[key]));
+    await page.locator("#" + key).blur();
+    assert.equal(Number(await page.inputValue("#" + key)), fixture.extract[key]);
+  }
   assert.ok(+(await go(3)).history >= 9);
   assert.equal(await page.locator("#timeline").isVisible(), true);
   for (const step of [4, 5]) {

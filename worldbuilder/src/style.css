@@ -904,6 +904,11 @@ footer button {
     display: none;
   }
 }
+@media (min-width: 681px) and (max-width: 720px) {
+  .seed input {
+    width: 80px;
+  }
+}
 @media (max-width: 680px) {
   .seed {
     height: 34px;

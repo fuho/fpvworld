@@ -135,7 +135,6 @@ const actions: Record<string, string> = {
   layer: "Choose which physical field colors the surface.",
   grid: "Show longitude and latitude lines.",
   clouds: "Show modeled clouds on the Surface map.",
-  coast: "The gold line marks the coastline at the start of plate history.",
   wind: "Trace the direction of atmospheric circulation.",
   vectors: "On the Plates map, arrows show direction and relative speed.",
   rain: "Show rain over areas of high precipitation.",

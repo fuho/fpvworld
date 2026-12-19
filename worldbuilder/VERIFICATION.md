@@ -1,3 +1,58 @@
+# WorldBuilder 6.2 verification
+
+## Motion and water
+
+The baseline below is the 6.1 Atlas measurement retained in the next section. Reproduce the new run with `npm run test:viewport` on a development server. Sample 163,842 k=7 vertices at the start of Plates and 1,000 Myr into the default 1,200 Myr history. Use the nearest saved plate label and the interpolated elevation relative to that epoch's sea surface.
+
+| Endpoint comparison | 6.1 | 6.2 |
+|---|---:|---:|
+| Different plate ID | 5,114 (3.12%) | 149,188 (91.06%) |
+| Different side of sea level | 7,083 (4.32%) | 61,683 (37.65%) |
+
+These are separate vertex counts. A plate can split or merge, a label can be reused and a shore can cross the same cell repeatedly. These values are neither distance traveled nor Earth calibration targets. The geological solver changes rock even with no renderer attached.
+
+- `crates/solvers/src/global/transport.rs` tests a rigid half turn over 24 steps. The marker reaches the antipode, with inherited base, root and weakness, and leaves its former site. The area integral of excess thickness stays within 1e-12 relative error at every step. A separate pair of counterrotating plates creates new ocean on one side and thickens root on the other.
+- `cargo run --release -p planet-solvers --example drift -- atlas 1 1200` checked 100 observed frames. The peak relative drift in the 5.22 billion km³ buoyant excess was 5.84e−14. Liquid ocean plus land ice and snow matched the initial liquid-equivalent inventory to the precision of the f64 ledger. This checks accounting, not an independent reintegration of the rounded display mesh. Mean instantaneous k=7 vertex speed went from 28.7 to 11.2 mm/year. Plate count fell from 19 to 9, with one recorded split and eight sutures. Water coverage went from 0.68 to 0.77.
+- Repeat with `atlas 0 1000` and `atlas 1 1000` to end the solve exactly at 1 Gyr. With zero activity no labels changed and 0.00% of area changed sides of 19 km supported thickness. With activity 1, 41.76% of area crossed that threshold and the final mean speed was 13.7 mm/year. Supported thickness includes local uplift. These runs differ from scrubbing a longer playback because their last frame is integrated at the target age and the stellar clock is anchored to the end of each run.
+- `water_changes_shorelines_without_moving_rock` varies the water input between 0.25 and 0.68 at the same seed. The two coarse histories have different sea coverage, identical plate IDs and supported thickness, and rock elevation within 3 mm after restoring their sea datums. One run records history, one does not. `changing_basins_freeze_and_thaw` also exercises intermediate glacier budgets.
+
+## Geography and compatibility
+
+- The linked presets now use 22.5595334° N, 48.4234342° W. `cargo test --release -p planet-export --test current -- --nocapture` found 2,196/2,196 connected wet cells at 4 m spacing and 35,168/35,168 at 1 m. Both channels reached three edges of the 256 m square, with about 1,654 m³/s at the center. The #38 seed test verified 1,047 lake inlets, 876 spills and 25,363 submerged links.
+- The opt-in historical command in [Geographic regressions](#geographic-regressions) ran separately. **Only 1/14 passed at the original 5.6 locations** (`ridge`, 281 profiles, 8.804 m mean). All six continuity and all three shore fixtures failed. The original wave site is now at 8,439.5 m, the shared spill at −6,259.0 m and the burn comparison has no dry samples. The diagonal has zero measured slope and the junction stroke misses the river. Keep all original assertions. These checks do not establish equivalent behavior on the new geography. Continuity across all zoom levels, the effect of fire, junction accuracy, wave erosion and the old lake cases remain unverified there.
+- The browser drag in `tests/browser.mjs` left zero Mesoscale history frames on its first run. Deep ocean skips land erosion. The test still checks the drag and now returns to the fixed `examples/check.json` location for the full terrain history assertions. The native parity recipe and the performance benchmark coordinates are unchanged.
+
+## Workbook and export
+
+- Rust formatting, strict Clippy and 68 regular workspace tests passed. The 14 optional tests are reported above. The release build produced single and threaded WASM, passed TypeScript and bundled with Vite. Rust warned about experimental atomics and Vite about a chunk over 500 kB.
+- `tests/viewport.mjs` measured mean absolute RGB changes of 1.358 for the Origin grid, 102.392 when changing to the plate field, and 0.000010 across the Origin handoff on Surface in a fixed-clock central patch. This last number is a display continuity check. It cannot validate the geological time gap. The suite also checks the seafloor layer, arrow toggle, drag gestures on all three cut faces, center and rim constraints after unequal rotations, the shared interior solids, wind bands, cooling and phone layout.
+- `tests/preview.mjs` exposed 2 px of header overflow at 681 px wide. After adjusting the seed input the header and toolbar passed at all 17 widths from 320 to 1,440 px. `tests/observatory.mjs` verified angle persistence and compared the globe and Continental views in disposable storage. Both reported 0.00% of pixels over the 24/255 difference threshold. `tests/navigation.mjs` measured 0 px drift with either reduced or normal motion. Creation, revision, browser, interaction, visual and single/threaded shore tests passed.
+- Timing samples were taken with other checks running. Terrain and machine load differ, so these runs cannot isolate the cost of the new solver. The strip benchmark starts after its 26.556 s parent solve. The 256-frame 10 Gyr history occupied 155,228,657 bytes in OPFS and reported 2,949,156 resident geological bytes at the sample. This excludes the rest of JavaScript, WASM and GPU memory. Compression of more rapidly changing fields costs disk space.
+
+| Workload | 5.2 historical | 6.1 historical | 6.2 |
+|---|---:|---:|---:|
+| 10 Gyr history | 10.86 s, 100 frames | 12.920–13.355 s, 256 frames | 41.958 s, 256 frames |
+| 10 × 1 km strip | 1.01 s | 1.211 s | 1.236 s |
+| Stage 5 fertility edit | 0.98 s | 1.178 s | 1.213 s |
+| 30M DEFLATE | — | 112.453 s, 564,895,488 B | 120.740 s, 531,808,470 B |
+| 30M stored ZIP | 85.2 s, 1,050,065,087 B | 96.439 s, 1,050,006,709 B | 107.068 s, 1,050,552,527 B |
+| WASM linear bytes at completion | 1,025,245,184 | 1,034,747,904 | 1,062,666,240 |
+
+Both 3 × 10 km runs at 1 m and 37.5° passed ZIP integrity, agreed on all three raster hashes, loaded 117 windows against 707 cold, and reported the same WASM heap. This tests that footprint only. JS, graphics and process memory are additional. A second 10 Gyr native audit with `drift atlas 1 10000` kept peak relative error in the excess crust volume to 4.53e−14 and reported zero discrepancy in the reservoir ledger. It ended with three active plate labels and 17.8 mm/yr mean speed. This illustrates how plate attrition can dominate a long run despite ongoing splitting. The 21 splits and 33 joins count explicit events only. Small plates can also disappear during remapping.
+
+`tests/playback.mjs` passed forward, reverse and pause checks on Chromium via ANGLE Metal on an Apple M5 Max. The initial steps 1 and 2 sampled 56.94 and 60.01 animation callbacks/s. WebGL timer query p50/p95 draw times in ms for steps 1–6 were 2.932/6.622, 6.294/10.949, 10.026/13.831, 10.587/13.860, 11.134/14.531 and 11.706/13.890. CDP measured 57.24 fps on returning to tectonics, with p50/p95/p99 intervals of 16.667/16.668/50 ms. This includes occasional long frames and is not an input latency measurement.
+
+
+## Native and WASM export checks for 6.2
+
+`tests/engines.mjs` ran on the final solver binaries. Each browser matched native `planet-cli` byte for byte on `examples/check.json`, including all three rasters, the manifest with BLAKE3 hashes, the sparse volumes and hydrology vectors. The test asserts one or six worker threads. End-to-end times include worker startup, export and comparison. These times are for a 64 × 64 export, separate from the large Chromium benchmark above. An earlier run was stopped when the solver changed and excluded from this table.
+
+| Browser | One thread | Six threads |
+|---|---:|---:|
+| Firefox 151.0 | 415.898 s | 244.041 s |
+| Chromium 149.0.7827.55 | 31.529 s | 20.552 s |
+| WebKit 26.5 | 29.572 s | 19.225 s |
+
 # WorldBuilder 6.1 verification
 
 ## Globe playback and map controls

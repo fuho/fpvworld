@@ -41,9 +41,8 @@ export function restoreReplay(r: any) {
   full.clouds = d.clouds;
   full.wind = d.wind;
   full.windBands = d.windBands ?? 1 << (d.windLayer ?? 0);
-  full.compareCoast = d.compareCoast ?? false;
   full.vectors = d.vectors ?? true;
-  full.section.offsets.fromArray(d.planes ?? [0, 0, 0]);
+  full.section.angles.fromArray(d.planeAngles ?? [0, 0, 0]);
   full.section.strength.value = d.wallOpacity ?? 0.76;
   full.rain = d.rain;
   full.u.season.value = d.season;
@@ -151,9 +150,8 @@ export function startReview() {
           windBands: full.windBands,
           windLayer: Math.max(0, Math.floor(Math.log2(full.windBands || 1))),
           vectors: full.vectors,
-          compareCoast: full.compareCoast,
-          planes: full.section.offsets.toArray(),
-          cutAxes: full.section.axes.map((v) => v.toArray()),
+          planeAngles: full.section.angles.toArray(),
+          cutAxes: full.section.rest.map((v) => v.toArray()),
           wallOpacity: full.section.strength.value,
           rain: full.rain,
           season: full.u.season.value,

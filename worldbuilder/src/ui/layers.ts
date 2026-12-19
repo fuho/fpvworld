@@ -46,14 +46,10 @@ export function views() {
     el.textContent = label;
     const control = document.createElement("input");
     control.type = "range";
-    control.min = id.startsWith("plane")
-      ? "-.48"
-      : id === "slice"
-        ? ".06"
-        : "0";
-    control.max = id.startsWith("plane") ? ".48" : "1";
+    control.min = id.startsWith("plane") ? "-30" : id === "slice" ? ".06" : "0";
+    control.max = id.startsWith("plane") ? "30" : "1";
     control.title = label;
-    control.step = ".01";
+    control.step = id.startsWith("plane") ? "0.1" : ".01";
     control.value = String(v);
     control.id = id;
     control.setAttribute("aria-label", label);
@@ -88,13 +84,13 @@ export function views() {
   if (planet && section) {
     const c = app.info?.constants;
     pane.innerHTML =
-      "<small>Cutaway</small><p>Drag any exposed face to push or pull it.</p>";
+      "<small>Cutaway</small><p>Drag a face to pivot it through the planet’s center.</p>";
     for (let i = 0; i < 3; i++)
       range(
         "plane" + i,
-        "Plane " + (i + 1),
-        full.section.offsets.getComponent(i),
-        (v) => full.section.shift(i, v),
+        "Plane " + (i + 1) + " · degrees",
+        full.section.angles.getComponent(i),
+        (v) => full.section.rotate(i, v),
       );
     range(
       "wallOpacity",
@@ -103,10 +99,10 @@ export function views() {
       (v) => (full.section.strength.value = v),
     );
     const reset = document.createElement("button");
-    reset.textContent = "Recenter cut";
+    reset.textContent = "Reset angles to this view";
     reset.title = "Center all three planes on this view";
     reset.onclick = () => {
-      full.section.offsets.set(0, 0, 0);
+      full.section.angles.set(0, 0, 0);
       full.section.orient(view.camera);
       views();
     };
@@ -163,6 +159,7 @@ export function layers() {
           "Elevation & bathymetry",
           "Plates & subduction",
           "Crust thickness",
+          "Seafloor age",
         ]
       : app.step === 2
         ? [
@@ -188,7 +185,12 @@ export function layers() {
             "Surface material",
             "Sediment depth",
           ];
-  const ids = app.step === 2 ? [0, 1, 4, 5, 6, 7] : names.map((_, i) => i);
+  const ids =
+    app.step === 1
+      ? [0, 1, 2, 3, 8]
+      : app.step === 2
+        ? [0, 1, 4, 5, 6, 7]
+        : names.map((_, i) => i);
   if (app.step >= 3 && app.step < 6) {
     for (let i = ids.length - 1; i >= 0; i--) {
       if (![0, 1, 2, 7, 11, 12].includes(ids[i])) {
@@ -206,6 +208,11 @@ export function layers() {
             "Blue depths · Green lowlands · White peaks",
             "Plate colors · Orange subduction",
             "Thin 5 km → Thick 58 km",
+            "",
+            "",
+            "",
+            "",
+            "Young ridges · 75 Myr · 180+ Myr · Gray continental crust",
           ]
         : app.step === 2
           ? [
@@ -235,7 +242,17 @@ export function layers() {
             ];
     const ramps =
       app.step === 1
-        ? ["", "", "", "#192e45,#ffa151"]
+        ? [
+            "",
+            "",
+            "",
+            "#192e45,#ffa151",
+            "",
+            "",
+            "",
+            "",
+            "#ff571f,#1cc4b5,#122969",
+          ]
         : app.step === 2
           ? ["", "", "", "", "#bf7d36,#29b599,#173bbf", "#0a2663,#fc6629"]
           : [
@@ -254,6 +271,13 @@ export function layers() {
               "#604a3d,#f9dc89",
             ];
     text("legend", keys[app.layer] ?? "");
+    if (app.step === 1 && app.layer === 2) {
+      const rate = document.createElement("span");
+      rate.id = "plateRate";
+      rate.title =
+        "Mean speed at sampled points on the globe, including slow points with hidden arrows. Each arrow shows 10 Myr at the current velocity.";
+      $("legend").append(rate);
+    }
     if (ramps[app.layer])
       $("legend").style.setProperty(
         "--ramp",
@@ -334,19 +358,11 @@ export function layers() {
       full.vectors,
       (v) => (full.vectors = v),
     );
-    toggle(
-      "coast",
-      "Starting shoreline · gold during Plates",
-      full.compareCoast,
-      (v) => (full.compareCoast = v),
-    );
-    input("coast").title =
-      "Compare the first tectonic coastline with the displayed epoch during Plates.";
     input("vectors").title =
       "On the Plates map, arrows show the direction and relative speed at the current epoch.";
     pop.insertAdjacentHTML(
       "beforeend",
-      "<p>Origin shows elapsed time. Plates shows time before today. The two simulations can be billions of years apart. The plate and crust maps preview the first tectonic state during Origin.</p>",
+      "<p>Origin shows elapsed time. Plates shows time before today. The two simulations can be billions of years apart. The plate, crust and seafloor maps preview the first tectonic state during Origin.</p>",
     );
   }
   if (app.step === 2) {

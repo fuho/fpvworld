@@ -1,9 +1,11 @@
+mod transport;
 use crate::{flood::priority, Pass};
 use libm::{asin, cos, exp, sin, sqrt};
 use planet_core::*;
 use planet_math::*;
 use planet_topology::ico::Globe;
 use std::collections::VecDeque;
+use transport::{Column, Spin, Torque, Transport, SPEED};
 pub const GLOBAL: [Pass<Planet>; 4] = [
     Pass {
         index: 1,
@@ -89,7 +91,7 @@ struct Vent {
 }
 impl Vent {
     fn drift(&mut self, omega: V, dt: f64, vigor: f64) {
-        self.center = (self.center + omega.cross(self.center) * (0.00023 * dt * vigor)).unit();
+        self.center = Spin::new(omega, dt * vigor).apply(self.center);
         self.age += dt;
     }
     fn activity(self) -> f64 {
@@ -102,7 +104,7 @@ fn moving_plume() {
     for _ in 0..6 {
         vents.push(Vent { center: X, age: 0. });
         for v in &mut vents {
-            v.drift(Z, 80., 1.)
+            v.drift(Z, 80., 0.001)
         }
     }
     for a in vents.windows(2) {
@@ -118,6 +120,8 @@ pub struct Planet {
     pub splits: u32,
     pub sutures: u32,
     pub basin_age_myr: f64,
+    pub continental_km3: f64,
+    pub spin_per_myr: f64,
     pub upwind: Vec<usize>,
     pub cube: planet_topology::Rotation,
     pub observer: Option<fn(&Planet, f64, &[u8])>,
@@ -174,6 +178,8 @@ impl Planet {
             splits: 0,
             sutures: 0,
             basin_age_myr: 0.,
+            continental_km3: 0.,
+            spin_per_myr: 0.,
             upwind: vec![],
             mesh,
             cube: Default::default(),
@@ -341,7 +347,7 @@ fn tectonics(w: &World, t: &mut Planet) {
             omega: V::geo(rand(s, i + 100) * 180. - 90., rand(s, i + 200) * 360.)
                 * (0.2 + rand(s, i + 300)),
             age: 10. + rand(s, i + 400) * 165.,
-            continental: rand(s, i + 500) > ocean,
+            continental: rand(s, i + 500) > 0.65,
         })
     }
     while let Some(i) = queue.pop_front() {
@@ -358,36 +364,64 @@ fn tectonics(w: &World, t: &mut Planet) {
         }
     }
 
-    let mut start = t.plate.clone();
-    let mut uplift = vec![0f64; n];
-    let mut age = vec![0f64; n];
     let warp = |p: V| V(noise(s, p * 5.), noise(s ^ 1, p * 5.), noise(s ^ 2, p * 5.)) * 0.16;
     let warped: Vec<_> = g.p.iter().map(|&p| (p + warp(p)).unit()).collect();
-    // Smooth the transport field across contacts. Labels remain discrete.
-    let mut drift: Vec<_> = warped
+    let mut next: Vec<_> = warped
         .iter()
         .map(|&p| {
-            let (ix, wt) = g.locate(p);
-            let k = if wt[0] > wt[1] && wt[0] > wt[2] {
-                0
-            } else if wt[1] > wt[2] {
-                1
-            } else {
-                2
-            };
-            t.plates[start[ix[k]] as usize].omega.cross(p) * (-0.00023 * vigor)
+            let (tri, weights) = g.locate(p);
+            let k = (0..3)
+                .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
+                .unwrap();
+            t.plate[tri[k]]
         })
         .collect();
-    for _ in 0..if t.preview { 2 } else { 12 } {
-        drift = (0..n)
-            .map(|i| {
-                g.near(i).fold(drift[i], |v, j| v + drift[j])
-                    * (1. / (1 + g.near(i).count()) as f64)
+    clean(g, &mut next, &mut t.plate);
+    let basins = &t.formation.relief[n * (crate::preplanet::STEPS - 1)..];
+    let mut rock: Vec<_> =
+        g.p.iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let plate = t.plates[t.plate[i] as usize];
+                let base = fbm(s ^ 99, warped[i] * 2.7, 6) + basins[i] as f64 / 5000.;
+                Column {
+                    age: plate.age,
+                    base,
+                    origin: p,
+                    weakness: t.formation.weakness[i] as f64,
+                    ..Default::default()
+                }
             })
             .collect();
+    // Distinguish plate membership from crust type. Smooth continental
+    // margins can cross plate boundaries. Water supply is independent.
+    let scores: Vec<_> = rock
+        .iter()
+        .zip(&warped)
+        .enumerate()
+        .map(|(i, (f, &p))| {
+            fbm(s ^ 123, p * 1.85, 4)
+                + 0.4 * f.base
+                + if t.plates[t.plate[i] as usize].continental {
+                    0.42
+                } else {
+                    0.
+                }
+        })
+        .collect();
+    let mut sorted = scores.clone();
+    let shelf = *sorted
+        .select_nth_unstable_by(n * 63 / 100, f64::total_cmp)
+        .1;
+    for (f, score) in rock.iter_mut().zip(scores) {
+        let x = sat(0.5 + (score - shelf) * 4.);
+        f.root = (27. + f.base * 4.) * x * x * (3. - 2. * x);
     }
-    let mut base = vec![0.; n];
-    let mut detail = vec![0.; n];
+    let mut transport = Transport::new(n);
+    let mut traction = Torque::new();
+    traction.balance(g, &t.plate, &mut t.plates);
+    t.spin_per_myr = (SPEED * vigor / t.phys.radius_km).min(0.018);
+    let mut change = 100.;
     let mut volcanic = vec![0.; n];
     for h in 0..w.get("tectonics.hotspot_count") as usize {
         let center = g.p[(rand(s ^ 888, h) * n as f64) as usize];
@@ -395,87 +429,44 @@ fn tectonics(w: &World, t: &mut Planet) {
     }
     let mut trail = Vec::<Vent>::new();
     let mut eruption = 0.;
-    let mut donor = vec![0; n];
-    for (i, &p) in g.p.iter().enumerate() {
-        base[i] = fbm(s ^ 99, warped[i] * 2.7, 6);
-        detail[i] = fbm(s ^ 77, p * 19., 4);
-        donor[i] = g.locate(warped[i]).0[0];
-    }
-    let mut next = vec![0; n];
+    let mut visited = vec![0usize; n];
+    let mut stamp = 0usize;
     let mut boundary = vec![0u8; n];
     let mut edge = vec![0.; n];
     let mut tmp = vec![0.; n];
-    let mut changed = vec![0; n];
+    let mut texture = vec![0.; n];
+
     let mut tick = 0;
     let mut previous_myr = 0.;
     let stride = if t.preview { 8 } else { 1 };
-    let mut datum = 0.;
     let mut frame = 0;
     let frames = if steps >= 249 {
         steps.min(255)
     } else {
         steps.min(99)
     };
-    let mut origin = warped.clone();
-    let mut epoch = 0.;
+
     let mut cycle = 0;
     let mut contact = vec![0f64; 256];
     let mut insulation = vec![0f64; 256];
     let mut partner = [0u8; 256];
     let mut next_change = 300.;
-    let basins = &t.formation.relief[n * (crate::preplanet::STEPS - 1)..];
-    for i in 0..n {
-        base[i] += basins[i] as f64 / 5000.;
-    }
-
     loop {
         let g = &t.mesh;
         let myr = (tick as f64 * 5.).min(duration);
-        // Sphere Voronoi walk. Between bisector crossings the same donor
-        // remains nearest, so skip directly to its next possible crossing.
-        for i in 0..n {
-            if tick >= changed[i] {
-                let target = origin[i] + drift[i] * ((myr - epoch) / 5.);
-                let mut j = donor[i];
-                loop {
-                    let mut best = j;
-                    let mut score = target.dot(g.p[j]);
-                    for k in g.near(j) {
-                        let h = target.dot(g.p[k]);
-                        if h > score {
-                            best = k;
-                            score = h;
-                        }
-                    }
-                    if best == j {
-                        break;
-                    }
-                    j = best;
-                }
-                donor[i] = j;
-                let mut wait = 500;
-                for k in g.near(j) {
-                    let delta = g.p[k] - g.p[j];
-                    let speed = drift[i].dot(delta);
-                    if speed > 0. {
-                        wait = wait.min((-target.dot(delta) / speed) as usize);
-                    }
-                }
-                changed[i] = tick + wait.max(1);
-            }
-            next[i] = start[donor[i]];
-        }
-        clean(g, &mut next, &mut t.plate);
-        edge.fill(0.);
-        boundary.fill(0);
         let dt = myr - previous_myr;
         previous_myr = myr;
-        if myr >= eruption || tick == steps {
-            let since = (myr + 80. - eruption).max(0.);
-            for vent in &mut trail {
-                let j = g.locate(vent.center).0[0];
-                vent.drift(t.plates[t.plate[j] as usize].omega, since, vigor);
-            }
+        // Bound each rotation on very hot, small planets. Apply the same
+        // angular rate to advected volcanic edifices and crust.
+        let angular_rate = t.spin_per_myr;
+        transport.advance(g, &mut rock, &mut t.plate, &t.plates, dt, dt * angular_rate);
+        edge.fill(0.);
+        boundary.fill(0);
+        for vent in &mut trail {
+            let j = g.locate(vent.center).0[0];
+            vent.drift(t.plates[t.plate[j] as usize].omega, dt, angular_rate);
+        }
+        {
             trail.retain(|v| v.age <= 560.);
             if myr >= eruption {
                 eruption += 80.;
@@ -485,9 +476,9 @@ fn tectonics(w: &World, t: &mut Planet) {
             for &vent in &trail {
                 let power = vent.activity();
                 let mut queue = VecDeque::from([g.locate(vent.center).0[0]]);
-                let mut visited = std::collections::BTreeSet::new();
+                stamp += 1;
                 while let Some(i) = queue.pop_front() {
-                    if !visited.insert(i) {
+                    if std::mem::replace(&mut visited[i], stamp) == stamp {
                         continue;
                     }
                     let d = 1. - vent.center.dot(g.p[i]);
@@ -501,10 +492,7 @@ fn tectonics(w: &World, t: &mut Planet) {
         t.arc.fill(0.);
         for (i, &p) in g.p.iter().enumerate() {
             let a = t.plates[t.plate[i] as usize];
-            if tick == 0 {
-                age[i] = a.age;
-            }
-            age[i] += dt;
+            let continent = rock[i].continent();
             let mut slab = 0.;
             for j in g.near(i) {
                 if t.plate[i] == t.plate[j] {
@@ -515,11 +503,22 @@ fn tectonics(w: &World, t: &mut Planet) {
                 let rel = (a.omega - b.omega).cross(p);
                 let c = rel.dot(dir) * vigor;
                 let shear = rel.cross(dir).len() * vigor;
-                let sub = !a.continental && (b.continental || a.age > b.age);
+                let other = rock[j].continent();
+                let sub = !continent
+                    && (other
+                        || rock[i].age > rock[j].age
+                        || (rock[i].age == rock[j].age && t.plate[i] < t.plate[j]));
                 let Some(kind) = boundary_kind(c, shear, sub) else {
                     continue;
                 };
-                if kind == 1 && a.continental && b.continental {
+                let pull = match kind {
+                    2 => c.min(1.5) * (rock[i].age / 80.).clamp(0.1, 1.),
+                    0 => -0.18,
+                    1 if continent && other => -0.45 * c.min(1.5),
+                    _ => 0.,
+                };
+                traction.add(t.plate[i], p, dir, pull);
+                if kind == 1 && continent && other {
                     let k = t.plate[i] as usize;
                     contact[k] += dt * c;
                     partner[k] = t.plate[j];
@@ -529,7 +528,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                     boundary[i] = (kind << 6) | intensity;
                 }
                 if kind == 1 || kind == 2 {
-                    t.stress[i] = t.stress[i] + dir * (c * dt * 0.012);
+                    rock[i].stress = rock[i].stress + dir * (c * dt * 0.012);
                     if sub {
                         edge[i] -= c * 1.6;
                         slab += c * dt * 3.;
@@ -542,38 +541,45 @@ fn tectonics(w: &World, t: &mut Planet) {
                         edge[arc] += c * 0.78;
                         t.arc[arc] = (t.arc[arc] + c as f32).min(1.);
                     } else {
-                        edge[i] += c * if b.continental { 2.1 } else { 1.4 };
+                        edge[i] += c * if other { 2.1 } else { 1.4 };
                     }
                 } else if kind == 0 {
-                    edge[i] += c * if a.continental { 0.76 } else { -0.81 };
-                    if !a.continental {
-                        age[i] = 0.;
+                    edge[i] += c * if continent { 0.76 } else { -0.81 };
+                    if !continent {
+                        rock[i].age = 0.;
                     }
                 }
                 edge[i] += shear * 0.13;
             }
-            t.slab[i] = if slab > 0. {
-                (t.slab[i] + slab as f32).min(t.phys.transition_km as f32)
+            rock[i].slab = if slab > 0. {
+                (rock[i].slab + slab).min(t.phys.transition_km)
             } else {
                 0.
             };
         }
         for i in 0..n {
-            let k = dt * 0.0024;
-            let mean = g.near(i).map(|j| uplift[j]).sum::<f64>() / g.near(i).count() as f64;
-            tmp[i] = uplift[i] * (1. - 0.5 * k)
-                + (mean - uplift[i]) * k * 7.
+            let k = (dt * 0.0024).min(0.09);
+            let mean = g.near(i).map(|j| rock[j].uplift).sum::<f64>() / g.near(i).count() as f64;
+            tmp[i] = rock[i].uplift * (1. - 0.5 * k)
+                + (mean - rock[i].uplift) * k * 7.
                 + k * (edge[i] * (6. / g.near(i).count() as f64) + volcanic[i] * heat);
         }
-        std::mem::swap(&mut tmp, &mut uplift);
-        // Rebase donor trajectories at each change so changing velocity
-        // never retroactively moves a plate over its preceding history.
+        for (f, &v) in rock.iter_mut().zip(&tmp) {
+            f.uplift = v.clamp(-2., 3.);
+        }
+        if myr >= change && vigor > 0. {
+            traction.balance(g, &t.plate, &mut t.plates);
+            transport.invalidate();
+            change += 100.;
+        }
         if myr >= next_change && vigor > 0. {
             cycle += 1;
             next_change += 300.;
             let mut area = [0usize; 256];
-            for &label in &t.plate {
+            let mut land = [0usize; 256];
+            for (f, &label) in rock.iter().zip(&t.plate) {
                 area[label as usize] += 1;
+                land[label as usize] += usize::from(f.continent());
             }
             let mut joined = [false; 256];
             let old = t.plates.clone();
@@ -582,15 +588,17 @@ fn tectonics(w: &World, t: &mut Planet) {
                     continue;
                 }
                 let load = contact[i] / area[i] as f64;
-                if plate.continental {
-                    insulation[i] += heat * area[i] as f64 / n as f64;
+                plate.continental = land[i] * 2 >= area[i];
+                if land[i] > 0 {
+                    insulation[i] += heat * land[i] as f64 / n as f64;
                     if load > 0. {
                         let other = partner[i] as usize;
                         let brake = (load * 0.007).min(0.65);
                         plate.omega = plate.omega * (1. - brake) + old[other].omega * (brake * 0.6);
-                        if cycle % 5 == 0
+                        if cycle % 2 == 0
                             && load > 0.25
                             && area[other] >= area[i]
+                            && land[other] > 0
                             && !joined[other]
                             && !joined[i]
                         {
@@ -607,7 +615,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                 }
             }
             if let Some(i) = (0..old.len())
-                .filter(|&j| area[j] > n / 35 && insulation[j] > 0.31 && !joined[j])
+                .filter(|&j| area[j] > n / 35 && insulation[j] > 0.095 && !joined[j])
                 .max_by(|&a, &b| insulation[a].total_cmp(&insulation[b]))
             {
                 let mut center = V::default();
@@ -631,9 +639,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                         t.plates[slot] = child
                     }
                     for (k, id) in t.plate.iter_mut().enumerate() {
-                        if *id as usize == i
-                            && g.p[k].dot(normal) + 0.03 * t.formation.weakness[k] as f64 > 0.
-                        {
+                        if *id as usize == i && g.p[k].dot(normal) + 0.03 * rock[k].weakness > 0. {
                             *id = slot as u8;
                         }
                     }
@@ -642,50 +648,52 @@ fn tectonics(w: &World, t: &mut Planet) {
                     t.splits += 1;
                 }
             }
+            prune(g, &mut t.plate);
             contact.fill(0.);
-            epoch = myr;
-            start.clone_from(&t.plate);
-            for i in 0..n {
-                origin[i] = g.p[i];
-                donor[i] = i;
-                changed[i] = tick;
-                drift[i] = t.plates[start[i] as usize].omega.cross(g.p[i]) * (-0.00023 * vigor);
-            }
+            transport.invalidate();
         }
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
             let (mut sum, mut area) = (0., 0.);
-            for (i, &id) in t.plate.iter().enumerate() {
-                if !t.plates[id as usize].continental {
-                    sum += age[i].min(200.) * g.area[i] as f64;
-                    area += g.area[i] as f64;
+            t.continental_km3 = 0.;
+            // Sample in the transported material frame so repeated spatial
+            // averaging does not erase mountain belts or pin them to the map.
+            rows(&mut texture, 1024, |r, values| {
+                for (j, h) in values.iter_mut().enumerate() {
+                    let f = rock[r * 1024 + j];
+                    *h = fbm(s ^ 77, f.origin * 24., 4) * (940. + 380. * f.uplift.abs());
                 }
-            }
-            t.basin_age_myr = sum / area.max(1e-12);
-            for i in 0..n {
-                let a = t.plates[t.plate[i] as usize];
-                let crust = if a.continental { 35. } else { 7. };
+            });
+            for (i, &f) in rock.iter().enumerate() {
+                let cell = g.area[i] as f64;
+                t.continental_km3 += f.root * cell * t.phys.radius_km * t.phys.radius_km;
+                if !f.continent() {
+                    sum += f.age.min(200.) * cell;
+                    area += cell;
+                }
+                t.stress[i] = f.stress;
+                t.slab[i] = f.slab as f32;
                 t.shield[i] = (volcanic[i] * heat).min(1.) as f32;
-                let root = (crust + uplift[i] * 7. + base[i] * 6.
-                    - t.formation.weakness[i] as f64 * 1.5)
-                    .clamp(4., 85.);
+                // Airy compensation of transported buoyant crust. Ridges
+                // cool and deepen, while thickened roots support ranges.
+                // Reduce the buoyancy of deep roots as denser lower crust
+                // forms. Keep the actual transported volume unchanged.
+                let supported = f.root.min(30.) + 26. * libm::tanh((f.root - 30.).max(0.) / 26.);
+                let root = (7. + supported + f.uplift * 3. - f.weakness * 1.5).clamp(4., 75.);
                 t.thickness[i] = root as f32;
-                let airy = (root - crust) * 185.
-                    + if a.continental {
-                        1650.
-                    } else {
-                        -400. - 32. * sqrt(age[i].min(200.)) - 1.8 * (t.basin_age_myr - 100.)
-                    };
+                let continent = sat(f.root / 25.);
+                let airy = -2500. - f.subsidence() * (1. - continent) + (root - 7.) * 125.;
                 t.z[i] = ((airy
-                    + base[i] * 4100.
-                    + detail[i] * (420. + uplift[i].abs() * 950.)
-                    + uplift[i] * 1350.
+                    + f.base * 1900.
+                    + texture[i]
+                    + f.uplift * 740.
                     + t.shield[i] as f64 * 1900.
-                    - t.slab[i] as f64 * 2.5)
+                    - f.slab * 2.5)
                     / grav)
                     .clamp(-30000., 30000.) as f32;
             }
+            t.basin_age_myr = sum / area.max(1e-12);
             // Flexural support distributes the load of a slab, arc and
             // crustal step across neighbouring columns. Exchange equal
             // area-weighted volume per pair before solving the sea datum.
@@ -712,25 +720,17 @@ fn tectonics(w: &World, t: &mut Planet) {
                     t.z[i] += (tmp[i] / g.area[i] as f64) as f32;
                 }
             }
-            if tick == 0 {
-                let mut sorted = t.z.clone();
-                datum = *sorted
-                    .select_nth_unstable_by(
-                        ((ocean * n as f64) as usize).min(n - 1),
-                        f32::total_cmp,
-                    )
-                    .1;
-                if ocean == 1. {
-                    datum += 1.;
-                }
-            }
+            // Use a fixed reference for the empirical relief curve. Changing
+            // the water inventory must never stretch, erode or lift the rock.
             for h in &mut t.z {
-                let z = *h - datum;
-                *h = if z > 0. {
-                    z * (0.32 + 0.000055 * z).min(1.)
+                *h *= if *h > 0. {
+                    (0.32 + 0.000055 * *h).min(1.)
                 } else {
-                    z * 1.28
+                    1.28
                 };
+            }
+            if tick == 0 {
+                t.set_inventory(ocean);
             }
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1]);
@@ -747,7 +747,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                         t.thickness[i] as u8,
                         t.plate[i],
                         stress,
-                        (age[i] / 5.) as u8,
+                        (rock[i].age / 5.) as u8,
                     ]);
                 }
                 send(t, myr, &data);
@@ -784,16 +784,19 @@ fn clean(g: &Globe, src: &mut [u8], dst: &mut [u8]) {
             *out = candidate;
         }
     }
-    src.copy_from_slice(dst);
-    for (i, out) in dst.iter_mut().enumerate() {
-        if g.near(i).any(|j| src[j] == src[i]) {
-            continue;
+    prune(g, dst);
+}
+fn prune(g: &Globe, dst: &mut [u8]) {
+    // An in-place join guarantees a pair. Subsequent isolated vertices
+    // cannot undo the pair by simultaneously exchanging owners.
+    for i in 0..dst.len() {
+        if !g.near(i).any(|j| dst[j] == dst[i]) {
+            dst[i] = g
+                .near(i)
+                .map(|j| dst[j])
+                .max_by_key(|&a| g.near(i).filter(|&j| dst[j] == a).count())
+                .unwrap();
         }
-        *out = g
-            .near(i)
-            .map(|j| src[j])
-            .max_by_key(|&a| g.near(i).filter(|&j| src[j] == a).count())
-            .unwrap();
     }
 }
 fn geology(w: &World, t: &mut Planet) {
@@ -1602,6 +1605,50 @@ mod fixtures {
             assert!((x - y).abs() < 0.01, "{x} vs {y}");
         }
     }
+}
+
+#[test]
+fn water_changes_shorelines_without_moving_rock() {
+    let run = |fraction, age, observe| {
+        let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+        w.overrides.insert("planet.ocean_frac".into(), fraction);
+        w.overrides.insert("tectonics.age_myr".into(), age);
+        let mut p = Planet::new(&w, true);
+        if observe {
+            p.observer = Some(|_, _, _| {});
+        }
+        tectonics(&w, &mut p);
+        p
+    };
+    let initial = run(0.68, 0., false);
+    let wet = run(0.68, 1000., true);
+    let dry = run(0.25, 1000., false);
+    assert!(dry.water.total_m3 < wet.water.total_m3 && dry.water.coverage < wet.water.coverage);
+    assert_eq!(dry.plate, wet.plate);
+    assert_eq!(dry.thickness, wet.thickness);
+    assert_eq!(dry.continental_km3, wet.continental_km3);
+    assert!((initial.continental_km3 / wet.continental_km3 - 1.).abs() < 1e-10);
+    assert_eq!(initial.water.total_m3, wet.water.total_m3);
+    for (&a, &b) in dry.z.iter().zip(&wet.z) {
+        assert!(((a as f64 + dry.water.level_m) - (b as f64 + wet.water.level_m)).abs() < 0.003);
+    }
+    let n = wet.plate.len();
+    assert!(
+        wet.plate
+            .iter()
+            .zip(&initial.plate)
+            .filter(|(a, b)| a != b)
+            .count()
+            > n / 3
+    );
+    assert!(
+        wet.thickness
+            .iter()
+            .zip(&initial.thickness)
+            .filter(|(a, b)| (**a > 19.) != (**b > 19.))
+            .count()
+            > n / 10
+    );
 }
 
 #[test]

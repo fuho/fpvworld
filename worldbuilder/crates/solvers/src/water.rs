@@ -51,6 +51,24 @@ fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f64) {
 }
 
 impl Planet {
+    // Convert the descriptor's initial, ice-free wetted area to one fixed
+    // volume. Quantiles are weighted by spherical cell area, not cell count.
+    pub(crate) fn set_inventory(&mut self, fraction: f64) {
+        let a = &self.mesh.area;
+        let mut order: Vec<_> = (0..self.z.len()).collect();
+        order.sort_unstable_by(|&i, &j| self.z[i].total_cmp(&self.z[j]).then(i.cmp(&j)));
+        let mut remaining = fraction * a.iter().map(|&v| v as f64).sum::<f64>();
+        let mut level = self.z[*order.last().unwrap()] as f64 + 1.;
+        for i in order {
+            remaining -= a[i] as f64;
+            if remaining < 0. {
+                level = self.z[i] as f64;
+                break;
+            }
+        }
+        self.reservoir = Some(basin(&self.z, a, level).0 * (self.phys.radius_km * 1000.).powi(2));
+    }
+
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
     pub(crate) fn equilibrate(&mut self, mean_temp_c: f64) {
