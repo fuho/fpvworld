@@ -7,7 +7,7 @@ import { refreshReset } from "./reset";
 import { debugWand } from "./debug";
 import { app, view, full } from "./state/workbook";
 import { $ } from "./view";
-import { time, modelTime } from "./timeline";
+import { time, modelTime, setDate, axis } from "./timeline";
 import { views, layers } from "./ui/layers";
 import { input, icons, steps } from "./ui/common";
 import { setLayersOpen, value, download, go, notice, progress } from "./main";
@@ -26,12 +26,25 @@ export function restoreReplay(r: any) {
   c.updateMatrixWorld();
   const mode = (app.mode = r.mode);
   const layer = (app.layer = r.layer);
-  // Legacy reports saved the actual ice/terrain fraction. New captures
-  // also carry the seven-era cursor, including the direction of ice travel.
-  app.t =
-    r.cursor ??
-    (step === 2 ? 0.79 + 0.21 * r.t : step === 6 && r.t < 1 ? 0.9 * r.t : r.t);
-  full.genesis = r.genesis ?? -1;
+  // Earlier reports stored a fraction of their selected solver pass.
+  const legacy = r.cursor ?? r.t ?? 1;
+  const cAxis = axis();
+  setDate(
+    r.beforeYears ??
+      (r.genesis >= 0
+        ? cAxis.age - r.genesis * (cAxis.age - cAxis.solid)
+        : (1 - legacy) *
+          [
+            0,
+            cAxis.solid,
+            1e5,
+            1e4,
+            1e4,
+            1e3,
+            value("detail.ecology_sim_years"),
+          ][step]),
+  );
+  input("autoScale").checked = r.autoScale ?? true;
   view.water = d.water;
   view.cut = d.cut;
   view.slice = d.slice;
@@ -91,7 +104,9 @@ export function startReview() {
       } = app;
       const t = modelTime();
       return {
-        cursor: app.t,
+        autoScale: input("autoScale").checked,
+        beforeYears: app.before,
+        cursor: axis().position(app.before),
         genesis: full.genesis,
         world,
         focus: view.focus,

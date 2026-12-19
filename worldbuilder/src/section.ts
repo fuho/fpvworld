@@ -14,6 +14,21 @@ bool removed(vec3 p) {
   return wideCut ? any(side) : all(side);
 }`;
 
+// Full 3D potential-temperature anomalies, sampled at the actual depth
+// and longitude of each fragment on the rotating cut.
+export const mantleShader = `
+uniform highp sampler3D thermalA,thermalB;
+uniform float timeMix,thermalMix,outerCore;
+vec3 mantleColor(vec3 pt,vec3 base){
+  float r=length(pt);
+  if(r<=outerCore||r>.993)return base;
+  vec3 p=pt/r;
+  vec3 uvw=vec3(.5+atan(-p.z,p.x)/6.2831853,.5+asin(clamp(p.y,-1.,1.))/3.14159265,
+      ((r-outerCore)/(1.-outerCore)*12.-.5)/11.);
+  float heat=mix(texture(thermalA,uvw).r,texture(thermalB,uvw).r,thermalMix)-.502;
+  vec3 tint=heat<0.?vec3(.08,.38,.72):vec3(1.,.79,.24);
+  return mix(base,tint,smoothstep(.00,.38,abs(heat)));
+}`;
 export class Section {
   readonly walls = new T.Group();
   readonly axes: T.Vector3[] = [];
@@ -193,12 +208,15 @@ export class Section {
             vertexShader: `attribute vec4 profile; varying vec3 pt; varying vec2 f; uniform float timeMix;
           void main(){pt=position; f=mix(profile.xy,profile.zw,timeMix);
             gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-            fragmentShader: `varying vec3 pt;varying vec2 f;uniform vec2 core;
+            fragmentShader:
+              mantleShader +
+              `varying vec3 pt;varying vec2 f;uniform vec2 core;
           uniform float transition,strength;uniform int face,hoveredFace;
           void main(){
             float r=length(pt);
             vec3 col=mix(vec3(.84,.24,.065),vec3(.29,.067,.04),r);
             if(r>1.-transition)col=vec3(.74,.31,.15);
+            col=mantleColor(pt,col);
             if(r>1.-f.y*transition && f.y>0.)col=vec3(.12,.56,.88);
             if(r>1.-f.x*.0009)col=vec3(.32,.23,.18);
             if(r<core.y)col=vec3(1.,.53,.1)+.27*(1.-r/core.y);

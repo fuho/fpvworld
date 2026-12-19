@@ -1,3 +1,64 @@
+# WorldBuilder 7.0 verification
+
+## One clock and feedback
+
+These are individual local runs with other builds and tests sharing the machine. Times depend on the seed, site, cache state and concurrent work. The earlier section on the standalone model is preserved below for historical context. See [the clock](WORLD_CLOCK.md) and [model limits](DECISIONS.md#volumetric-mantle).
+
+- On Atlas, the native CLI for `examples/check-land.json` spent 14.801 s on plates, the mantle and the coupled coarse surface. The next stages took 3.2 ms for geology, 126.8 ms for climate and 162.7 ms for drainage. The 64 × 64 sample spans elevations 308.58–320.51 m.
+- Its manifest records 4,540 Myr, 929 mantle advances, 18,757 surface updates and 1,001 dated recent samples. The endpoint mantle RMS speed was 4.475 mm/yr. Dimensionless heat went from 13.41790 to 8.96914. Core, impacts and internal production contributed 2.33816, 0.07129 and 1.27731. Surface and slabs removed 3.52600 and 4.60951. The maximum relative heat ledger error was 9.69 × 10⁻¹⁴ **after correction**. The cumulative absolute interpolation correction was 7.14136, about 53% of the starting integral across all steps. Local errors and convergence remain unverified.
+- Coarse erosion and deposition each totaled 2.62473 × 10¹⁸ m³. Maximum normalized ocean plus grounded ice accounting residual was 6.34 × 10⁻¹⁷. The finer spherical water and active-core tile budget checks remain separate. The coarse residual measures inventory bookkeeping, without a groundwater or atmospheric reservoir.
+- `cargo test --release -p planet-solvers shared_clock_feedback -- --nocapture` reran the same 4,540 Myr seed at k=5 with two separate controls. Disabling cold return changed 9,356 of 10,242 final plate IDs. Disabling mantle drag changed 9,376. Reassignment and splitting affect IDs. This measures sensitivity, not physical distance or agreement with Earth. `mantle::descending_slab_changes_flow_and_closes_heat_ledger` checks the flow response directly.
+- `tests/viewport.mjs` measured 155,367 changed plate IDs and 61,104 switches between wet and dry across 163,842 k=7 sites in the first billion years of solid history. The first seeded strike displaced its center by −1,268 m. The formation handoff image difference was zero at the sampled boundary. The last Myr had 15 resolved ice peaks with these settings. The count varies with forcing, lookup threshold and world.
+- `tests/clock.mjs` checks monotonicity and inversion over eight ages, and both one-sided rates across the internal marks for solid worlds. The browser playback test traversed all seven bookmarks, paused and sought backward. Chromium compositor traces measured 56.46 fps for plates (95th percentile interval 50.0 ms), 60.21 for water, 60.05 for orbit and 60.12 for ecology. These are displayed intervals. Loading pauses at changes in scale are outside those samples.
+
+## Browser runs and export costs
+
+| Run | Measurement |
+|---|---|
+| 10 Gyr, revision test | 48.476 s and 58.809 s, 256 frames, 151,546,538 bytes archived and 2,949,156 bytes of decoded geological data resident |
+| 10 × 1 km strip preview at 1 m requested spacing | 62.295 s cold parent, 1.423 s first local pass, 1.359 s fertility edit, 10 local frames each, 817,823,744 bytes WASM |
+| 3 × 10 km river site, 1 m, 37.5°, DEFLATE | 148.861 s, 419,947,231 bytes ZIP, 1,048,772,608 bytes WASM, 116 window loads against 638 cold |
+| Same river site, stored ZIP | 116.499 s, 1,050,403,221 bytes ZIP, 1,063,452,672 bytes WASM, 116 window loads against 638 cold |
+| Original offshore stress site, earlier V7 run | 34.158 s, 122,397,266 bytes ZIP, 936,706,048 bytes WASM |
+
+Both river archives passed ZIP integrity checks and matched on all three raster BLAKE3 hashes. The strip uses the reduced preview. The stress run exports all 30 million pixels. The river test is centered on 30.037566° N, 84.4046197° W. `WB_OFFSHORE=1` selects the old test site for stress and engine checks. The offshore stress run predates the final regional rainfall adjustment. WASM readings are linear memory at completion. They exclude JS, browser and GPU allocations. The decoded history count excludes other caches. These do not establish a whole-app memory limit.
+
+For scale, the historical V5.2 record below lists 10.86 s for the 100-frame 10 Gyr history, 1.01 s for the strip after its parent, 0.98 s for the edit, and 85.2 s, 1,050,065,087 bytes and 1,025,245,184 WASM bytes for the stored ZIP. The V6.2.1 256-frame history took 47.146 s. These workloads differ in geographic conditions, computation and machine load.
+
+## Terrain measurements
+
+The original 512² `cargo run --release -p planet-cli --example inspect -- --fixed` site is entirely wet at all four scales on Atlas V7. All measurements use the absolute height deviation from the four-neighbour mean divided by pixel spacing. The [historical table](#terrain-comparison) has the original controls.
+
+| Span | Median | p95 | p99 | Maximum | Elevation variance m² |
+|---|---:|---:|---:|---:|---:|
+| 625 km | 0.002974 | 0.008376 | 0.010888 | 0.020221 | 141134.61 |
+| 80 km | 0.004831 | 0.013631 | 0.017694 | 0.032531 | 46654.75 |
+| 10 km | 0.000775 | 0.002300 | 0.003125 | 0.007600 | 5162.21 |
+| 1 km | 0.000250 | 0.000500 | 0.000750 | 0.002250 | 146.33 |
+
+The V7 river example at **4 m**, 250², has median 0.001766, p95 0.042938, p99 0.094139, maximum 0.273100 and variance 485.41 m². Its upper tail is much steeper than the offshore site. A low maximum offshore cannot validate terrain calibration on land.
+
+## Controlled native exports
+
+I ran the four example JSON files with `target/release/planet-cli`. Each mean includes all 62,500 pixels of the same V7 footprint. Biomass is the unsigned channel divided by 65,535. Peaks are local maxima above 0.35 in the normalized recent ice record. The final column gives the dimensionless shell integral.
+
+| Example | Biomass | Humus m | Elevation m | Sediment m | Peaks | Heat |
+|---|---:|---:|---:|---:|---:|---:|
+| river | 0.007034 | 0.003262 | 348.713048 | 0.131127 | 15 | 8.96914 |
+| bare-river | 0 | 0 | 348.709795 | 0.130474 | 15 | 8.96914 |
+| tilted-river | 0.037553 | 0.020220 | 349.297257 | 133.399123 | 20 | 8.96914 |
+| long-history | 0.007023 | 0.006032 | 3097.490420 | 176.824533 | 14 | 6.51831 |
+
+Setting colonization to zero removed local humus and biomass. Changing the tilt to 75° changed the recent ice record while keeping the shell integral unchanged. **The very large sediment depths in the high-tilt and 10 Gyr runs need calibration.** At 75° the median is 117.5 m, so a handful of pixels cannot explain the mean. The 10 Gyr world has different geography at the same coordinates. These tests establish numerical responses only.
+
+## Regression status
+
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` passed. 76 regular tests include `invariant`, `vectors_are_independent_of_raster_spacing`, `total_budget_across_apron`, the ice and spherical water tests, the mantle tests, clock migration, current river continuity at two spacings and receiving lake geometry.
+- I ran all 14 opt-in geographic tests separately at their preserved 5.6 coordinates with `cargo test --release -p planet-export --test shore --test terrain --test continuity --no-fail-fast -- --ignored --nocapture --test-threads=2`. **2 passed and 12 failed.** `ridge` passed (263 same-plate profiles, 4.684 m mean) and `junction` passed. All six continuity and three shore tests failed along with `burn_control`, `diagonal` and `shared_spill`. The old wave point is 1,253.76 m above sea level and the former shared spill lies at −2,057.65 m. Changed geography prevents direct comparisons there. These failures leave gaps in coverage for V7 coastlines, channels and ecological responses. No equivalence to the original sites is established.
+- `npm run build` passed both WASM builds, TypeScript and production bundling. Warnings cover experimental Rust atomics and a 722 kB minified main chunk. `npm run test:preview` checked 17 widths. The browser, creation, revision, viewport, visual, interaction, navigation, Observatory, shore, playback, strip and compressed stress suites passed during development. Navigation measured zero pixel drift in both motion settings. Observatory used a temporary workspace. The shore check compared independent one- and six-thread workers. The timing runs used overlapping tests and should be repeated in isolation for performance comparisons.
+- Both the offshore and land fixtures matched native byte for byte with Firefox 151, Chromium 149 and WebKit 26.5 in `tests/engines.mjs`. On land the one/six-thread times were 719/515 s, 64/50 s and 54/43 s respectively. The two workers ran concurrently per browser. The Firefox watchdog is 1,800 s and is a correctness timeout. For each browser the test checks both the single and six-thread build, all six files, the complete manifest and raster BLAKE3 hashes. Separate workers use fresh engines. The final cache invalidation patch adds year length and thermal gradient comparisons when editing an existing world. Fresh-engine parity runs began before this patch and do not test edit invalidation.
+
 # WorldBuilder 6.2.1 verification
 
 ## Standalone mantle experiment

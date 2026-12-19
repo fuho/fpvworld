@@ -112,6 +112,13 @@ fn moving_plume() {
     }
 }
 pub struct Planet {
+    pub history: crate::history::History,
+    pub recent: Vec<crate::history::ClimatePoint>,
+    pub environment: Vec<u8>,
+    pub regional_history: Vec<[f32; 3]>,
+    pub thermal: Vec<u8>,
+    pub cooling_layers: Vec<Vec<u8>>,
+    pub inheritance: Vec<f32>,
     pub ash: Vec<f32>,
     pub shield: Vec<f32>,
     pub arc: Vec<f32>,
@@ -173,6 +180,13 @@ impl Planet {
         let mesh = Globe::new(if preview { 5 } else { 7 });
         let n = mesh.p.len();
         Self {
+            history: Default::default(),
+            recent: vec![],
+            environment: vec![],
+            regional_history: vec![],
+            thermal: vec![],
+            cooling_layers: vec![],
+            inheritance: vec![0.; n],
             formation: crate::preplanet::accrete(w, &mesh.p),
             ice_frames: vec![],
             splits: 0,
@@ -324,15 +338,53 @@ fn spreading_requires_divergence() {
 }
 
 fn tectonics(w: &World, t: &mut Planet) {
+    integrate(w, t, true, true)
+}
+fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
     let s = t.seed;
     let count = w.get("tectonics.plate_count") as usize;
-    let heat = t.phys.mantle_activity;
-    let vigor = w.get("tectonics.vigor") * heat;
+    let clock = w.clock();
+    let mut mantle = crate::mantle::Mantle::new(s);
+    let heat_mult = w.get("planet.mantle_heat_mult");
+    let mut at = 0.;
+    let mut hits = t.formation.strikes.iter().peekable();
+    for frame in 0..crate::preplanet::STEPS {
+        let age = |k: f64| clock.origin * k / (crate::preplanet::STEPS - 1) as f64;
+        while let Some(hit) = hits.next_if(|h| h.at <= frame as f64) {
+            mantle.advance(age(hit.at) - at, age(hit.at), heat_mult);
+            mantle.impact(t.mesh.p[hit.point], hit.radius);
+            at = age(hit.at);
+        }
+        let end = age(frame as f64);
+        mantle.advance(end - at, end, heat_mult);
+        at = end;
+        if t.observer.is_some() {
+            t.cooling_layers.push(mantle.texture());
+        }
+    }
+    let mut heat = mantle.activity;
+    let activity = w.get("tectonics.vigor");
+    let mut vigor = activity * heat;
+    let coarse = mantle.mesh().p.len();
+    let mut surface = crate::history::Surface::new(coarse);
+    let mut heights = vec![0f32; coarse];
     let ocean = w.get("planet.ocean_frac");
-    let duration = w.get("tectonics.age_myr");
+    let duration = clock.solid;
     let steps = libm::ceil(duration / 5.) as usize;
     let g = &t.mesh;
     let n = g.p.len();
+    // Restrict each fine contact to a shell cell in a fixed order.
+    let mut owner = vec![0usize; n];
+    for i in 0..n {
+        owner[i] = if i < coarse {
+            i
+        } else {
+            let (idx, weights) = mantle.mesh().locate(g.p[i]);
+            idx[(0..3)
+                .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
+                .unwrap()]
+        };
+    }
     let mut seen = vec![false; n];
     let mut queue = VecDeque::new();
     for i in 0..count {
@@ -421,7 +473,7 @@ fn tectonics(w: &World, t: &mut Planet) {
     let mut traction = Torque::new();
     traction.balance(g, &t.plate, &mut t.plates);
     t.spin_per_myr = (SPEED * vigor / t.phys.radius_km).min(0.018);
-    let mut change = 100.;
+    let mut change = 50.;
     let mut volcanic = vec![0.; n];
     for h in 0..w.get("tectonics.hotspot_count") as usize {
         let center = g.p[(rand(s ^ 888, h) * n as f64) as usize];
@@ -440,7 +492,7 @@ fn tectonics(w: &World, t: &mut Planet) {
     let mut previous_myr = 0.;
     let stride = if t.preview { 8 } else { 1 };
     let mut frame = 0;
-    let frames = if steps >= 249 {
+    let frames = if steps >= 1000 {
         steps.min(255)
     } else {
         steps.min(99)
@@ -456,6 +508,7 @@ fn tectonics(w: &World, t: &mut Planet) {
         let myr = (tick as f64 * 5.).min(duration);
         let dt = myr - previous_myr;
         previous_myr = myr;
+        t.history.age_myr = clock.origin + myr;
         // Bound each rotation on very hot, small planets. Apply the same
         // angular rate to advected volcanic edifices and crust.
         let angular_rate = t.spin_per_myr;
@@ -512,7 +565,18 @@ fn tectonics(w: &World, t: &mut Planet) {
                     continue;
                 };
                 let pull = match kind {
-                    2 => c.min(1.5) * (rock[i].age / 80.).clamp(0.1, 1.),
+                    2 => {
+                        // Replace prescribed slab pull with cold input to
+                        // the volume solve. Buoyancy returns via basal drag.
+                        let cell = owner[i];
+                        mantle.sink[cell] +=
+                            c.min(1.5) * (rock[i].age / 80.).clamp(0.1, 1.) * f64::from(g.area[i])
+                                / f64::from(mantle.mesh().area[cell])
+                                * t.phys.radius_km
+                                / 6371.
+                                * sqrt(n as f64 / 10242.);
+                        0.
+                    }
                     0 => -0.18,
                     1 if continent && other => -0.45 * c.min(1.5),
                     _ => 0.,
@@ -567,10 +631,37 @@ fn tectonics(w: &World, t: &mut Planet) {
         for (f, &v) in rock.iter_mut().zip(&tmp) {
             f.uplift = v.clamp(-2., 3.);
         }
-        if myr >= change && vigor > 0. {
+        if !feedback {
+            mantle.sink.fill(0.);
+        }
+        mantle.advance(dt, t.history.age_myr, heat_mult);
+        t.history.mantle = mantle.ledger;
+        t.history.activity = mantle.activity;
+        if myr >= change {
+            heat = mantle.activity;
+            vigor = activity * heat;
+            t.spin_per_myr = (SPEED * vigor / t.phys.radius_km).min(0.018);
+            // Area-averaged basal shear drives changes of the Euler poles.
+            let mut torque = [V::default(); 256];
+            let mut weight = [0.; 256];
+            for (i, &point) in g.p.iter().enumerate() {
+                let id = t.plate[i] as usize;
+                let a = f64::from(g.area[i]);
+                torque[id] = torque[id] + point.cross(mantle.basal[owner[i]]) * a;
+                weight[id] += a;
+            }
+            for (id, p) in t.plates.iter_mut().enumerate() {
+                if weight[id] == 0. || vigor == 0. || !drive {
+                    continue;
+                }
+                let basal = torque[id] * (1. / (weight[id] * 18.));
+                let shear = basal - p.omega * 0.16;
+                t.history.torque += shear.len() * weight[id];
+                p.omega = p.omega + shear * 0.18;
+            }
             traction.balance(g, &t.plate, &mut t.plates);
             transport.invalidate();
-            change += 100.;
+            change += 50.;
         }
         if myr >= next_change && vigor > 0. {
             cycle += 1;
@@ -580,6 +671,9 @@ fn tectonics(w: &World, t: &mut Planet) {
             for (f, &label) in rock.iter().zip(&t.plate) {
                 area[label as usize] += 1;
                 land[label as usize] += usize::from(f.continent());
+            }
+            for i in 0..coarse {
+                insulation[t.plate[i] as usize] += mantle.anomaly[i].max(0.) * 4. / coarse as f64;
             }
             let mut joined = [false; 256];
             let old = t.plates.clone();
@@ -652,6 +746,7 @@ fn tectonics(w: &World, t: &mut Planet) {
             contact.fill(0.);
             transport.invalidate();
         }
+        let thermal = |i: usize| mantle.anomaly[owner[i]] * 1800.;
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
@@ -674,7 +769,8 @@ fn tectonics(w: &World, t: &mut Planet) {
                 }
                 t.stress[i] = f.stress;
                 t.slab[i] = f.slab as f32;
-                t.shield[i] = (volcanic[i] * heat).min(1.) as f32;
+                t.shield[i] =
+                    (volcanic[i] * heat * (1. + mantle.anomaly[owner[i]] * 2.)).min(1.) as f32;
                 // Airy compensation of transported buoyant crust. Ridges
                 // cool and deepen, while thickened roots support ranges.
                 // Reduce the buoyancy of deep roots as denser lower crust
@@ -685,6 +781,7 @@ fn tectonics(w: &World, t: &mut Planet) {
                 let continent = sat(f.root / 25.);
                 let airy = -2500. - f.subsidence() * (1. - continent) + (root - 7.) * 125.;
                 t.z[i] = ((airy
+                    + thermal(i)
                     + f.base * 1900.
                     + texture[i]
                     + f.uplift * 740.
@@ -734,7 +831,33 @@ fn tectonics(w: &World, t: &mut Planet) {
             }
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1]);
+        }
+        // Coarse relief and catchments evolve even when no frames are
+        // recorded. Restrict on coincident k=3 sites, never the camera.
+        for (i, h) in heights.iter_mut().enumerate() {
+            let f = rock[i];
+            *h = (-2500. - f.subsidence() * (1. - sat(f.root / 25.))
+                + f.root.min(56.) * 125.
+                + f.base * 1900.
+                + f.uplift * 1115.
+                - f.slab * 2.5
+                + thermal(i)) as f32;
+        }
+        surface.advance(
+            w,
+            &t.phys,
+            mantle.mesh(),
+            &heights,
+            t.reservoir.unwrap(),
+            duration - myr + dt,
+            duration - myr,
+            &mut t.history,
+            &mut t.recent,
+        );
+        if capture || tick == steps {
             if let Some(send) = t.observer {
+                t.thermal = mantle.texture();
+                t.environment = mantle.surface(&surface);
                 let mut data = Vec::with_capacity(n * 6);
                 for i in 0..n {
                     data.extend((libm::roundf(t.z[i]) as i16).to_le_bytes());
@@ -755,6 +878,25 @@ fn tectonics(w: &World, t: &mut Planet) {
             }
         }
         if tick == steps {
+            // Map the dynamic ice trajectory onto high-resolution response
+            // fields relative to the present. Retain the raw mass as well.
+            if let Some(last) = t.recent.last().copied() {
+                let max = t.recent.iter().map(|p| p.frozen_m3).fold(0., f64::max);
+                for record in &mut t.recent {
+                    record.ice = if w.get("climate.glacial_intensity") == 0. {
+                        0.
+                    } else {
+                        ((record.frozen_m3 - last.frozen_m3) / (max - last.frozen_m3).max(1.))
+                            .clamp(0., 1.)
+                    };
+                }
+            }
+            t.regional_history = std::mem::take(&mut surface.archive);
+            t.inheritance[..coarse].copy_from_slice(&surface.inheritance());
+            for i in coarse..n {
+                let [a, b] = t.mesh.parents[i];
+                t.inheritance[i] = 0.5 * (t.inheritance[a as usize] + t.inheritance[b as usize]);
+            }
             break;
         }
         tick = (tick + stride).min(steps);
@@ -830,8 +972,10 @@ fn climate(w: &World, t: &mut Planet) {
     let n = g.p.len();
     let c = &t.phys;
     let tilt = c.season_factor;
-    let glacial =
-        w.get("climate.glacial_intensity") * (0.7 + tilt * 0.25 + w.get("orbit.eccentricity") * 3.);
+    let peak = t.recent.iter().map(|p| p.ice).fold(0., f64::max);
+    let glacial = if t.recent.is_empty() { 1. } else { peak }
+        * w.get("climate.glacial_intensity")
+        * (0.7 + tilt * 0.25 + w.get("orbit.eccentricity") * 3.);
     t.lowstand = 0.;
     let mut up = vec![[0f32; 6]; n];
     let mut mid = vec![0; n];
@@ -1059,8 +1203,26 @@ fn drainage(w: &World, t: &mut Planet) {
             let (a, b) = (a as usize, b as usize);
             macro_rules! interp{($($f:ident),*)=>{$(t.$f.push((t.$f[a]+t.$f[b])*0.5);)*}}
             interp!(
-                z, rain, temp, summer, winter, ice, velocity, wind, stress, slab, thickness, cloud,
-                lgm_rain, lgm_cloud, mid, jet, vapor, shield, arc
+                z,
+                rain,
+                temp,
+                summer,
+                winter,
+                ice,
+                velocity,
+                wind,
+                stress,
+                slab,
+                thickness,
+                cloud,
+                lgm_rain,
+                lgm_cloud,
+                mid,
+                jet,
+                vapor,
+                shield,
+                arc,
+                inheritance
             );
             let mid = t.z.len() - 1;
             let stress = (t.stress[a].len() + t.stress[b].len()).min(4.);
@@ -1710,4 +1872,69 @@ fn ash_follows_wind() {
         .min_by(|&a, &b| flow.dot(g.p[a]).total_cmp(&flow.dot(g.p[b])))
         .unwrap();
     assert!(ash[down] > ash[up] + 0.01)
+}
+
+#[test]
+fn shared_clock_feedback() {
+    let w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+    let run = |slabs, flow| {
+        let mut p = Planet::new(&w, true);
+        integrate(&w, &mut p, slabs, flow);
+        p
+    };
+    let p = run(true, true);
+    let no_slabs = run(false, true);
+    let no_drag = run(true, false);
+    assert_eq!(p.regional_history.len(), 642 * p.recent.len());
+    assert!(p
+        .regional_history
+        .iter()
+        .all(|v| v.iter().all(|x| x.is_finite() && *x >= 0.)));
+    assert!(
+        p.regional_history.as_chunks::<642>().0.first().unwrap()
+            != p.regional_history.as_chunks::<642>().0.last().unwrap()
+    );
+    assert!(p
+        .recent
+        .iter()
+        .all(|v| v.ice >= 0. && v.ice <= 1. && v.frozen_m3 <= p.water.total_m3));
+    println!(
+        "of {} labels, {} changed without cold return, {} changed without drag",
+        p.plate.len(),
+        p.plate
+            .iter()
+            .zip(&no_slabs.plate)
+            .filter(|(a, b)| a != b)
+            .count(),
+        p.plate
+            .iter()
+            .zip(&no_drag.plate)
+            .filter(|(a, b)| a != b)
+            .count()
+    );
+    let h = &p.history;
+    println!("{h:?}");
+    assert_eq!(h.age_myr, 4540.);
+    assert_eq!(w.clock().origin, 100.);
+    assert_eq!(w.clock().solid, 4440.);
+    assert!(h.mantle.steps >= 908 && h.surface_steps >= 18000);
+    assert!(h.torque > 0. && h.mantle.slabs > 0. && h.mantle.impacts > 0.);
+    assert_eq!(no_slabs.history.mantle.slabs, 0.);
+    assert_eq!(no_drag.history.torque, 0.);
+    assert_ne!(h.mantle.heat, no_slabs.history.mantle.heat);
+    assert_ne!(p.plate, no_slabs.plate);
+    assert_ne!(p.plate, no_drag.plate);
+    assert!(h.mantle.max_relative_error < 1e-9 && h.water_residual < 1e-9);
+    assert!(h.rock_m3 > 0. && (h.rock_m3 / h.deposited_m3 - 1.).abs() < 1e-9);
+    assert!(h.cover > 0. && h.runoff_m3_s > 0.);
+    assert_eq!(p.recent.first().unwrap().before_yr, 1e6);
+    assert_eq!(p.recent.last().unwrap().before_yr, 0.);
+    assert!(p.recent.windows(2).all(|a| a[0].before_yr > a[1].before_yr));
+    let peaks = p
+        .recent
+        .windows(3)
+        .filter(|a| a[1].ice > a[0].ice && a[1].ice >= a[2].ice && a[1].ice > 0.35)
+        .count();
+    println!("{peaks} resolved glacial peaks");
+    assert!(peaks > 1);
 }

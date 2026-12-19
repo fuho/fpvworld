@@ -36,12 +36,12 @@ try {
     if (i === 1) {
       await p.locator("#time").fill("0.04");
       await shot("formation");
-      await p.locator("#time").fill("2");
+      await p.locator("#time").fill("1.98");
     }
     if (i === 3) {
       await p.locator("#time").fill("3.01");
       await shot("watershed-early");
-      await p.locator("#time").fill("4");
+      await p.locator("#time").fill("3.98");
     }
     if (i === 1) {
       for (const [k, name] of [
@@ -62,12 +62,12 @@ try {
     }
   }
   await p.click("#views button:first-child");
-  await p.fill("#center_lat", "22.5595422");
-  await p.fill("#center_lon", "-48.4234437");
+  await p.fill("#center_lat", "30.0375748");
+  await p.fill("#center_lon", "-84.4046292");
   await p.locator("#center_lon").blur();
   await p.waitForSelector('[data-ready="6"]');
   assert.equal(await p.inputValue("#relief"), "1");
-  assert.match(await p.innerText("#location"), /22\.560/);
+  assert.match(await p.innerText("#location"), /30\.038/);
   await shot("banks");
   await p.click("#water");
   await shot("bed");

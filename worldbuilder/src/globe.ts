@@ -1,4 +1,4 @@
-import { Section, cutShader } from "./section";
+import { Section, cutShader, mantleShader } from "./section";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -31,7 +31,7 @@ void main(){
   plateColor=mix(palette(eraA.z),palette(eraB.z),timeMix);
   #endif
   #ifdef REFINED
-  if(geologic==0.){rock.x=hydro.x;climate.w=hydro.x>0.?hydro.z:0.;}
+  rock.x=mix(hydro.x,rock.x,geologic); if(geologic==0.){climate.w=hydro.x>0.?hydro.z:0.;}
   #endif
   lakeDepth=0.;
   c=climate;c.z=mix(advances.x,advances.y,iceMix);h=humidity;w=weather;
@@ -51,7 +51,8 @@ varying vec3 plateColor;varying float lakeDepth;
 uniform int pass,layer;
 uniform bool grid,cut,ghost,water,dryWorld;
 uniform vec4 impact;
-uniform float shock;
+uniform float shock,timeMix;
+uniform sampler2D climateA,climateB;
 uniform float molten,ice,coolingC,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
 ${cutShader}
@@ -68,13 +69,18 @@ void main(){
     col=mix(vec3(.29,.11,.08),vec3(.99,.48,.21),rock.y/68.);
     gl_FragColor=vec4(col*light,opacity*.72);return;
  }
- float humid=mix(h.x,h.y,ice);
+ vec4 past=vec4(0.);
+ if(geologic>0.){
+   vec2 uv=vec2(.5+atan(-n.z,n.x)/6.2831853,.5+asin(clamp(n.y,-1.,1.))/3.14159265);
+   past=mix(texture2D(climateA,uv),texture2D(climateB,uv),timeMix);
+ }
+ float humid=mix(mix(h.x,h.y,ice),past.a,geologic);
  if(pass>=3 && pass<=5){
     float z=float(pass-3);
     vec3 warp=n.yzx*9.+vec3(clock*.002+z*.016,0.,z*.02);
     float bands=fb(warp+fb(n*8.)*.9);
     float cells=fb(n*52.+bands*3.+z*.23);
-    float vapor=pass==3?min(h.w*.2,.36):pass==4?humid:humid*.57;
+    float vapor=pass==3?min(mix(h.w,past.a,geologic)*.2,.36):pass==4?humid:humid*.57;
     float alphaCloud=smoothstep(.56,.99,cells*.55+bands*.42+vapor*.31);
     gl_FragColor=vec4(mix(vec3(.65,.75,.81),vec3(1.),cells)*light,alphaCloud*clouds*.82);return;
  }
@@ -94,10 +100,11 @@ void main(){
  float sea=lowstand;
  float depth=max(sea-z,0.);
  float temp=c.x+mix(w.x-c.x,c.x-w.y,step(season,0.))*season*sign(n.y)-ice*coolingC;
- if(geologic>0.)temp=meanTemp+(.30-n.y*n.y)*thermalGradient-max(z,0.)*lapse;
- float rain=mix(c.y,h.z,ice);
+ temp=mix(temp,meanTemp+(.30-n.y*n.y)*thermalGradient-max(z,0.)*lapse,geologic);
+ float rain=mix(mix(c.y,h.z,ice),past.r*2500.,geologic);
+ float sheet=mix(c.z,past.b*3200.,geologic);
  float moisture=clamp(rain/1730.+detail*.37,0.,1.);
- float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+c.z*.002*(1.-geologic));
+ float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+sheet*.002);
  if(dryWorld)frost=0.;
  if(pass==1 || pass==6){
     if(pass==6)depth=lakeDepth;
@@ -121,6 +128,7 @@ void main(){
     vec3 wet=mix(vec3(.34,.45,.21),vec3(.055,.25,.16),smoothstep(.2,.94,moisture));
     col=mix(dry,wet,smoothstep(.04,.49,moisture));
     float mountain=smoothstep(.20,1.,z/2900.+detail*.93);
+    col=mix(col,mix(dry,wet,past.g),.65*geologic);
     col=mix(col,vec3(.47,.425,.36),mountain);
     col*=.78+detail*.46+large*.41;
     col=mix(col,vec3(.89,.94,.95),frost);
@@ -133,7 +141,7 @@ void main(){
     if(layer==3)col=mix(vec3(.1,.18,.27),vec3(1.,.63,.32),smoothstep(5.,58.,rock.y));
     if(layer==4)col=mix(mix(vec3(.75,.49,.21),vec3(.16,.71,.60),smoothstep(0.,1000.,rain)),vec3(.09,.23,.75),smoothstep(1000.,3700.,rain));
     if(layer==5)col=mix(vec3(.04,.15,.39),vec3(.99,.4,.16),smoothstep(-24.,38.,temp));
-    if(layer==6)col=mix(col,vec3(.47,.92,1.),smoothstep(0.,1200.,c.z));
+    if(layer==6)col=mix(col,vec3(.47,.92,1.),smoothstep(0.,1200.,sheet));
     if(water && !dryWorld && layer>=2 && layer<=6 && z<sea)col=mix(col,vec3(.04,.18,.36),.23*solid);
     if(layer==8){
        vec3 basalt=mix(vec3(1.,.34,.12),vec3(.11,.77,.71),smoothstep(0.,75.,rock.z));
@@ -164,7 +172,30 @@ void main(){
  gl_FragColor=vec4(col,alpha);
 }`;
 
+function volume() {
+  const data = new Uint8Array(32 * 16 * 11).fill(128);
+  const texture = new T.Data3DTexture(data, 32, 16, 11);
+  texture.format = T.RedFormat;
+  texture.minFilter = texture.magFilter = T.LinearFilter;
+  texture.wrapS = T.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+function environment() {
+  const texture = new T.DataTexture(new Uint8Array(32 * 16 * 4), 32, 16);
+  texture.minFilter = texture.magFilter = T.LinearFilter;
+  texture.wrapS = T.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
 type Budget = {
+  environment: Uint8Array;
+  cover: number;
+  runoff: number;
+  mantle: Uint8Array;
+  formation?: number[][];
+  rms: number;
+  heat: number;
   poles: number[][];
   spin_per_myr: number;
   continental_km3: number;
@@ -189,6 +220,12 @@ export class Globe {
   genesis = -1;
   surface = new T.BufferGeometry();
   u = uniforms({
+    climateA: environment(),
+    climateB: environment(),
+    thermalA: volume(),
+    thermalB: volume(),
+    outerCore: 0.54,
+    thermalMix: 0,
     timeMix: 0,
     ice: 0,
     coolingC: 0,
@@ -226,6 +263,34 @@ export class Globe {
   });
   shells: T.Mesh<T.BufferGeometry, T.ShaderMaterial>[] = [];
   frames: { year: number; data: Uint8Array; budget: Budget }[] = [];
+  beforeYears = 0;
+  recent: { before_yr: number; ice: number; rain: number; cover: number }[] =
+    [];
+  history?: {
+    age_myr: number;
+    surface_steps: number;
+    activity: number;
+    mantle: { steps: number; max_relative_error: number };
+  };
+  iceAt(years: number) {
+    const list = this.recent;
+    if (!list.length) return 0;
+    let lo = 0,
+      hi = list.length - 1;
+    while (hi - lo > 1) {
+      const mid = (hi + lo) >> 1;
+      if (list[mid].before_yr > years) lo = mid;
+      else hi = mid;
+    }
+    const a = list[lo],
+      b = list[hi];
+    const f = T.MathUtils.clamp(
+      (a.before_yr - years) / Math.max(1e-8, a.before_yr - b.before_yr),
+      0,
+      1,
+    );
+    return a.ice + (b.ice - a.ice) * f;
+  }
   budgets: Budget[] = [];
   previewSea = 0;
   // Interpolate the reservoirs with the same time weight as the mesh.
@@ -249,9 +314,20 @@ export class Globe {
       : (year - this.frames[i].year) /
         Math.max(1e-8, this.frames[j].year - this.frames[i].year);
     const mix = (
-      k: Exclude<keyof Budget, "poles" | "spin_per_myr" | "continental_km3">,
+      k: Exclude<
+        keyof Budget,
+        | "formation"
+        | "mantle"
+        | "environment"
+        | "poles"
+        | "spin_per_myr"
+        | "continental_km3"
+      >,
     ) => a[k] + (b[k] - a[k]) * f;
     return {
+      speed: climate ? 0 : mix("rms"),
+      cover: climate ? 0 : mix("cover"),
+      runoff: climate ? 0 : mix("runoff"),
       mean: climate ? 0 : mix("mean_temp_c"),
       flux: climate ? 0 : mix("flux"),
       coverage: mix("coverage"),
@@ -338,6 +414,8 @@ export class Globe {
     if (d.points.length) {
       this.constants = constants;
       this.points = d.points;
+      this.u.outerCore.value = constants.outer_core;
+      this.recent = [];
       this.frames = [];
       this.budgets = [];
       this.u.dryWorld.value = d.budget.total_m3 === 0;
@@ -386,6 +464,8 @@ export class Globe {
       this.u.transition.value = constants.transition_km / constants.radius_km;
       this.buildInterior();
     }
+    d.budget.environment = new Uint8Array(d.budget.environment);
+    d.budget.mantle = new Uint8Array(d.budget.mantle);
     this.frames.push(d);
   }
   setClimate(d: any, c: any) {
@@ -395,6 +475,8 @@ export class Globe {
     this.weather = d.climate;
     this.climateReady = true;
     this.budgets = d.budgets;
+    this.recent = d.recent;
+    this.history = d.history;
     this.u.dryWorld.value = d.budgets[0]?.total_m3 === 0;
     this.cycle = d.cycle;
     this.prevIce = -1;
@@ -664,7 +746,32 @@ export class Globe {
       this.genesis +
       "-" +
       this.u.layer.value;
+    const u = this.u;
+    const formation = a.budget.formation;
+    const start = this.genesis * ((formation?.length ?? 1) - 1);
+    u.thermalMix.value = pre ? start % 1 : u.timeMix.value;
     if (key === this.last) return;
+    for (const [texture, frame] of [
+      [u.climateA.value, a],
+      [u.climateB.value, b],
+    ] as const) {
+      texture.image.data.set(frame.budget.environment);
+      texture.needsUpdate = true;
+    }
+    if (this.mode) {
+      const upload = (map: T.Data3DTexture, bytes: ArrayLike<number>) => {
+        (map.image.data as Uint8Array).set(bytes);
+        map.needsUpdate = true;
+      };
+      upload(
+        u.thermalA.value,
+        pre && formation ? formation[Math.floor(start)] : a.budget.mantle,
+      );
+      upload(
+        u.thermalB.value,
+        pre && formation ? formation[Math.ceil(start)] : b.budget.mantle,
+      );
+    }
     this.last = key;
     if (pre) this.accretion();
     for (const [name, frame] of [
@@ -794,6 +901,10 @@ export class Globe {
           "molten",
           "timeMix",
           "plumePhase",
+          "thermalA",
+          "thermalB",
+          "thermalMix",
+          "outerCore",
         ])
           shader.uniforms[key] = this.u[key];
         if (pipe) {
@@ -819,6 +930,7 @@ export class Globe {
             ? "uniform float plumePhase; varying float heightAlong;\n"
             : "") +
           cutShader +
+          mantleShader +
           shader.fragmentShader
             .replace(
               "#include <clipping_planes_fragment>",
@@ -831,7 +943,7 @@ export class Globe {
                   `float front=pow(.5+.5*cos(6.2831853*(heightAlong-plumePhase)),6.);
             outgoingLight=mix(outgoingLight*.63,vec3(1.,.96,.55),front);
             diffuseColor.a*=molten>=0.?0.:.45+.55*front;`
-                : `if(molten>=0. && length(localPt)>.62){
+                : `outgoingLight=mantleColor(localPt,outgoingLight);if(molten>=0. && length(localPt)>.62){
               float d=distance(normalize(localPt),impact.xyz)/max(.001,impact.w);
               outgoingLight+=vec3(.63,.39,.09)*(molten+shock*exp(-d*d));
             }`) + "\n#include <opaque_fragment>",
@@ -1014,10 +1126,18 @@ export class Globe {
       x.molten.value = -1;
       x.shock.value = 0;
     }
-    x.geologic.value = step === 1 && (t < 1 || this.genesis >= 0) ? 1 : 0;
-    x.ice.value = weather ? 1 - t : 0;
+    x.geologic.value =
+      this.genesis >= 0 || !this.climateReady
+        ? 1
+        : T.MathUtils.smoothstep(this.beforeYears, 1e6, 6e6);
+    x.ice.value = weather
+      ? 1 - t
+      : this.beforeYears <= 1e6
+        ? this.iceAt(this.beforeYears)
+        : 0;
     x.lowstand.value =
-      this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
+      this.previewSea +
+      (x.ice.value > 0 ? (this.budget(2, 1 - x.ice.value)?.level ?? 0) : 0);
     x.cut.value = this.mode === 2;
     x.wideCut.value = this.section.wide;
     x.clouds.value = this.clouds
@@ -1093,7 +1213,10 @@ export class Globe {
         ).opacity = this.opacity[4 - i];
     }
     const before = this.last;
-    this.setTime(weather ? 1 : t);
+    const span = (this.frames.at(-1)?.year ?? 0) * 1e6;
+    this.setTime(
+      weather && span ? Math.max(0, 1 - this.beforeYears / span) : t,
+    );
     if (x.cut.value)
       this.section.update(
         this.surface,

@@ -21,8 +21,8 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(server.resolvedUrls.local[0]);
-  await page.waitForSelector('[data-ready="1"]', { timeout: 60000 });
-  assert.equal(await page.title(), "WorldBuilder V6.2.1");
+  await page.waitForSelector('[data-ready="1"]', { timeout: 150000 });
+  assert.equal(await page.title(), "WorldBuilder V7.0.0");
   const inbox = page.getByRole("button", { name: "Observatory", exact: true });
   await page.click("#layers");
   await page.click("#map1");

@@ -12,7 +12,7 @@ const p = await b.newPage({
   viewport: { width: 1366, height: 850 },
   reducedMotion: "reduce",
 });
-p.setDefaultTimeout(45000);
+p.setDefaultTimeout(150000);
 const errors = [];
 p.on("console", (m) => {
   if (m.type() === "error") {
@@ -109,7 +109,9 @@ try {
     const { full } = window.wb;
     return full.strikes[0].at / (full.cooling.length - 1);
   });
-  const originCursor = (x) => -Math.log10(1 - 0.9 * x);
+  const { clock } = await import("../src/clock.ts");
+  const axis = clock(4.54);
+  const originCursor = (x) => axis.position(axis.age - 1e8 * x);
   await seek(originCursor(impact - 0.001));
   assert.match(await p.innerText("#impactStatus"), /^0 \/ 28 impacts/);
   const eventStats = () =>
@@ -126,7 +128,7 @@ try {
   const firstHit = await eventStats();
   assert.ok(firstHit[0] === 1 && firstHit[1] < 0 && firstHit[2] > 0.9);
   await shot("strike");
-  await seek(0.9);
+  await seek(originCursor(0.96));
   assert.ok((await eventStats())[0] > 20);
   await seek(originCursor(impact + 0.001));
   assert.deepEqual(await eventStats(), firstHit);
@@ -138,7 +140,7 @@ try {
   await seek(0.12);
   await shot("hot");
   const bare = await pixels();
-  assert.match(await p.innerText("#now"), /Myr/);
+  assert.match(await p.innerText("#now"), /Gyr/);
   await click("layers");
   await click("grid");
   await shot("grid");
@@ -173,12 +175,12 @@ try {
     const a = full.surface.getAttribute("eraB");
     return Array.from({ length: a.count }, (_, i) => [a.getZ(i), a.getX(i)]);
   });
-  await seek(1 - Math.log10(1 - (0.9 * 1000) / 1200));
+  await seek(axis.position(axis.solid - 1e9));
   await p.waitForFunction(
     () =>
       Math.abs(
         Number(document.querySelector("#viewport").dataset.decoded) -
-          1000 / 1200,
+          1000 / 4440,
       ) < 1e-5,
   );
   const motion = await p.evaluate(async (ids) => {
@@ -228,7 +230,7 @@ try {
   await click("layers");
   await click("map0");
   await click("layers");
-  await seek(2);
+  await seek(1.95);
   await click("cutaway");
   await shot("cut");
   assert.ok(await p.isChecked("#followCut"));
@@ -329,15 +331,20 @@ try {
   const mantleState = () =>
     p.evaluate(() => {
       const { full } = window.wb;
-      return [full.u.plumePhase.value, full.conduits.map((c) => c.a.toArray())];
+      return [
+        full.u.plumePhase.value,
+        full.conduits.map((c) => c.a.toArray()),
+        Array.from(full.u.thermalA.value.image.data),
+      ];
     });
   const mantle = await mantleState();
   assert.ok(mantle[1].length > 0);
   await seek(1.6);
   assert.notDeepEqual((await mantleState())[1], mantle[1]);
+  assert.notDeepEqual((await mantleState())[2], mantle[2]);
   await seek(1.3);
   assert.deepEqual(await mantleState(), mantle);
-  await seek(2);
+  await seek(1.95);
   await click("surface");
   await p.click('[data-step="2"]');
   await p.waitForSelector('[data-ready="2"]');
@@ -359,17 +366,31 @@ try {
   assert.ok(await p.locator("#wind").evaluate((e) => e.indeterminate));
   assert.equal(await p.locator("#layer :checked").count(), 1);
   await click("layers");
-  for (const [age, ice] of [
-    [0.001, 0],
-    [0.79, 1],
-    [1, 0],
+  const records = await p.evaluate(() => window.wb.full.recent);
+  assert.ok(records.length >= 1000);
+  assert.equal(records.at(-1).before_yr, 0);
+  const peaks = records.filter(
+    (r, i) =>
+      r.ice > 0.35 &&
+      r.ice > records[i - 1]?.ice &&
+      r.ice >= records[i + 1]?.ice,
+  );
+  console.log("Ice peaks in final Myr", peaks.length);
+  assert.ok(peaks.length > 1);
+  await p.uncheck("#autoScale");
+  for (const { before_yr, ice } of [
+    peaks[0],
+    peaks.at(-1),
+    records.at(-1),
+    peaks[0],
   ]) {
-    await seek(2 - Math.log10(1 - 0.9 * age));
-    const value = await p.evaluate(async () => window.wb.full.u.ice.value);
+    await seek(axis.position(before_yr));
+    const value = await p.evaluate(() => window.wb.full.u.ice.value);
     assert.ok(
       Math.abs(value - ice) < 0.002,
-      "glacial phase " + age + " got " + value,
+      "glacial phase at " + before_yr + " got " + value,
     );
+    assert.equal(await p.getAttribute("#viewport", "data-ready"), "2");
   }
   const cooling = () => p.evaluate(() => window.wb.full.u.coolingC.value);
   const c = await cooling();
@@ -382,6 +403,7 @@ try {
   );
   await seek(2 - Math.log10(1 - 0.9 * 0.79));
   assert.equal(await cooling(), 0);
+  assert.equal(await p.evaluate(() => window.wb.full.u.ice.value), 0);
   await click("layers");
   await p.setViewportSize({ width: 390, height: 844 });
   await shot("phone");

@@ -51,18 +51,20 @@ try {
   await page.keyboard.press("w");
   assert.equal(await page.getAttribute("#water", "aria-pressed"), "false");
   await page.keyboard.press("w");
-  await range("#time", 1 - Math.log10(1 - 0.9 * 0.5));
+  await range("#time", 1.25);
+  const age =
+    Number(await page.getAttribute("#viewport", "data-age-years")) / 1e9;
   await page.click("#lock");
   await ready(1);
   const recipe = JSON.parse(await save("#save"));
   assert.equal(recipe.schema_version, 3);
-  assert.equal(recipe.overrides["tectonics.age_myr"], 600);
-  const fixture = JSON.parse(readFileSync("examples/check.json"));
-  await page.setInputFiles("#file", "examples/check.json");
+  assert.equal(recipe.overrides["planet.age_gyr"], age);
+  const fixture = JSON.parse(readFileSync("examples/check-land.json"));
+  await page.setInputFiles("#file", "examples/check-land.json");
   await page.waitForFunction(
     () =>
-      document.querySelector("#time")?.value === "2" &&
-      document.querySelector("#labels")?.innerText.includes("1200"),
+      document.querySelector("#time")?.value === "7" &&
+      document.querySelector("#labels")?.innerText.includes("4.44 Gyr"),
   );
   await ready(1);
   await go(2);
@@ -84,7 +86,10 @@ try {
   for (const key of ["center_lat", "center_lon"]) {
     await page.fill("#" + key, String(fixture.extract[key]));
     await page.locator("#" + key).blur();
-    assert.equal(Number(await page.inputValue("#" + key)), fixture.extract[key]);
+    assert.equal(
+      Number(await page.inputValue("#" + key)),
+      fixture.extract[key],
+    );
   }
   assert.ok(+(await go(3)).history >= 9);
   assert.equal(await page.locator("#timeline").isVisible(), true);
@@ -108,7 +113,7 @@ try {
   await page.click("#whole");
   await ready(6);
   assert.match(await page.innerText("#scale"), /Strip preview/);
-  await page.setInputFiles("#file", "examples/check.json");
+  await page.setInputFiles("#file", "examples/check-land.json");
   await ready(1);
   await go(6);
   await page.click("#bake");
@@ -119,7 +124,7 @@ try {
   assert.equal(manifest.frame.grid_h, 64);
   execFileSync(
     "target/release/planet-cli",
-    ["examples/check.json", dir + "/native"],
+    ["examples/check-land.json", dir + "/native"],
     { stdio: "inherit" },
   );
   for (const name of Object.keys(manifest.blake3))

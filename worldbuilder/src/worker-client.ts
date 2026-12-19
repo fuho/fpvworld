@@ -13,7 +13,7 @@ import {
 import { input, text, round, steps } from "./ui/common";
 import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
-import { time, stop } from "./timeline";
+import { time, stop, setDate } from "./timeline";
 
 import { restoreReplay } from "./review";
 import { EpochStore } from "./archive";
@@ -21,7 +21,7 @@ let archive: EpochStore | undefined;
 export function flushHistory() {
   if (app.liveHistory) {
     app.liveHistory = false;
-    app.t = 1;
+    setDate(0);
   }
   if (archive) {
     full.archive = archive;
@@ -155,20 +155,20 @@ export function connect(coarse: boolean) {
         full.addFrame(d, app.info.constants);
         if (!app.playing && !app.replay) {
           app.liveHistory = true;
-          app.t = Math.min(
-            1,
-            d.year / Math.max(1e-9, value("tectonics.age_myr")),
-          );
+          setDate(Math.max(0, value("tectonics.age_myr") - d.year) * 1e6);
           time();
         }
       } else if (full.climateReady || app.incoming.length) app.incoming.push(d);
       else full.addFrame(d, app.info.constants);
       if (!coarse && app.step < 3)
         progress(
-          "Plate history   " +
-            Math.round(d.year) +
+          "Planet age   " +
+            Math.round(
+              d.year +
+                (value("planet.age_gyr") * 1000 - value("tectonics.age_myr")),
+            ) +
             " / " +
-            value("tectonics.age_myr") +
+            Math.round(value("planet.age_gyr") * 1000) +
             " Myr",
         );
     }
@@ -242,7 +242,7 @@ export function connect(coarse: boolean) {
         app.step === 1
           ? full.frames.length
           : app.step === 2
-            ? 12
+            ? full.recent.length
             : app.frames.length,
       );
       time();

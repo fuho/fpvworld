@@ -1,4 +1,4 @@
-# WorldBuilder V6.2.1
+# WorldBuilder V7.0.0
 
 Continue development in `~/Repos/oc_html_fpv_sim-v6a/worldbuilder`. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
 
@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-Open [WorldBuilder V6.2.1](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
+Open [WorldBuilder V7.0.0](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
 
 - The first launch builds missing WASM. Run `npm run wasm` after Rust edits and reload the page. A cached matching wasm-bindgen from wasm-pack also works.
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
@@ -26,9 +26,11 @@ Open [WorldBuilder V6.2.1](http://127.0.0.1:4527/). Vite binds to loopback and f
 
 Use **Observatory** in the header to search or group reports, open investigations and compare a saved view. **Debug** captures a new report. The local service reuses the existing SQLite database and images. A different browser origin has separate preferences and caches. Static hosting lacks the local API.
 
-Replay uses the current model with the saved descriptor, camera and layer. Old reports can have a different stage key and landscape. The original image stays available for comparison. To test the original geography independently run `npm run test:reference` with the snapshot commit available locally. This builds the preserved 5.6 source in a temporary directory under target and runs all 14 original geographic controls. Run `cargo test --release -p planet-export --test current` to check the 6.2 Atlas channel and receiving lake geometry on the #38 seed. See [the geographic regression results](VERIFICATION.md#geographic-regressions) for the controls that fail with the new model.
+Replay uses the current model with the saved descriptor, camera and layer. Old reports can have a different stage key and landscape. The original image stays available for comparison. To test the original geography independently run `npm run test:reference` with the snapshot commit available locally. This builds the preserved 5.6 source in a temporary directory under target and runs all 14 original geographic controls. Run `cargo test --release -p planet-export --test current` to check the V7 Atlas channel and receiving lake geometry on the #38 seed. See [the geographic regression results](VERIFICATION.md#geographic-regressions) for the controls that fail with the new model.
 
 ## Inspect the original 5.6 locations
+
+The replay links here and in the 5.5 section require the historical local Observatory workspace. On a fresh workspace use the examples and current tests instead.
 
 Compare the [two types of shoreline](http://127.0.0.1:4527/?replay=32), [oblique coast](http://127.0.0.1:4527/?replay=36) and [lake outlet chain](http://127.0.0.1:4527/?replay=38). From Weather & rivers, zoom and rotate, visit Continental, then use Previous to return to the saved globe view. The [5.6 verification record](docs/terrain-5.6/README.md) includes native cross sections, browser determinism checks and remaining limits.
 
@@ -42,16 +44,16 @@ Open the [diagonal river](http://127.0.0.1:4527/?example=diagonal), [sloping ben
 
 ## Try a controlled experiment
 
-Use **Open** to load one of the files below. The four linked presets follow the 6.2 Atlas channel at 22.5595334° N, 48.4234342° W. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
+Use **Open** to load one of the files below. The four linked presets follow the V7 Atlas channel at 30.037566° N, 84.4046197° W. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
 
 | Recipe | What to inspect |
 | --- | --- |
 | [River](examples/river.json) | Go to Local extract. Open Layers and compare soil moisture with biomass. A wet channel can support less terrestrial cover than its banks. |
 | [Bare river](examples/bare-river.json) | Same starting conditions with plant establishment at zero. Compare humus, sediment and the cutaway after the same 100,000 years. |
 | [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
-| [Long history](examples/long-history.json) | Scrub back 4,540 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
+| [Long history](examples/long-history.json) | Scrub back 10,000 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
 
-The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 6.2 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-6.2` and the browser uses a separate `worldbuilder-v6/` directory. The examples describe hypothetical worlds and simplified processes.
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 7.0 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-7.0` and the browser uses a separate `worldbuilder-v7/` directory. The examples describe hypothetical worlds and simplified processes.
 
 ## Seed, duration and water
 
@@ -59,17 +61,17 @@ Enter a **World seed** and press **Enter** or **Apply** to rebuild with the curr
 
 **Early luminosity** controls a linear change from the star's assumed initial output to its present output. The cursor readout in step 1 shows the annual mean irradiance and reference temperature at a past age. Time earlier than formation holds the initial value. Set 100% to hold luminosity constant. A flux override fixes every era. The temperature override bypasses radiative warming. Equilibrium assumes a uniform albedo. The CO₂ weathering control offsets some of the radiative change. Set it to zero to hold the greenhouse contribution fixed. The stellar lifetime estimate assumes a coeval main-sequence star.
 
-**Planet age** accepts 0–30 billion years. It controls core cooling, mantle activity and the luminosity ramp. **Plate history** sets the independent tectonic simulation span. The slider covers 0–20,000 Myr. For a longer run, type a value in the number field. The input guard is 1,000,000 Myr. A full history takes one step per 5 Myr and retains up to 256 geological keyframes (100 at the 1,200 Myr default). Long durations increase calculation time and reduce the temporal resolution of playback. These are exploratory simulations, especially for ages beyond those of real planets.
+**Planet age** sets the shared clock, normally 4.54 billion years. For Atlas the first 100 Myr include cooling and seeded impacts. The mantle evolves through formation and the following 4,440 Myr of plate motion. Older recipes with an explicit plate duration use that solid interval plus formation time. Edit planet age to clear the old duration. The control accepts 0–30 billion years. At full resolution the solver takes plate steps of at most 5 Myr and retains up to 256 geological keyframes (100 on Atlas). Very young and very old planets are extrapolations.
 
 Under **Minor parameters** in Planet, adjust disk composition, impact, tides, bombardment and radiogenic heat. These derive initial ocean coverage, mantle heat, rotation, tilt and core iron. Editing one of the five pins it even at its nominal value. Double-click its slider to return to the derived value.
 
-**Initial ocean coverage** sets the starting supply before freezing. Basin shape, surface temperature and elevation determine how much liquid remains. Hover over the ocean, sea level and frozen readouts to inspect volumes. Scrub step 1 for geological change and step 2 for glacial retreat. The UI shows sea level relative to the present. The manifest includes the present water budget and 12 glacial states with `level_m` measured from the model’s fixed rock reference. Raster elevations are relative to the present sea surface.
+**Initial ocean coverage** sets the starting supply before freezing. Basin shape, surface temperature and elevation determine how much liquid remains. Hover over the ocean, sea level and frozen readouts to inspect volumes. Scrub step 1 for geological change and step 2 for ice advances and retreats. The UI shows sea level relative to the present. The manifest includes the present water budget and the recent climate trajectory and 12 glacial response states with `level_m` measured from the model’s fixed rock reference. Raster elevations are relative to the present sea surface.
 
 The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/m³, glacier ice at 917 kg/m³ and settled snow at 300 kg/m³. Volumes in the budget are liquid equivalents. Grounded ice and snow draw from a fixed inventory and melting returns the same mass. Floating ice is treated as displaced water. The calculation estimates equilibrium at the sampled ages. Atmospheric moisture, groundwater, lakes and rivers are modeled separately from this global inventory.
 
-The 6.2.1 workbook retains the 6.2 export model. Origin shows individual impacts, the count so far and the global melt fraction. Change the world seed for different times and locations. Use **Late bombardment** to set the number of smaller events and the giant impact controls to change the largest event. Scrub or rotate the surface to see impacts on the far side. In **Interior**, play the Plates interval to see the moving slabs and illustrated plume pulses. The standalone shell experiment is independent of these graphics.
+Change the seed to change impact times and locations. Use **Late bombardment** to set the number of smaller events and the giant impact controls to change the largest event. Impacts heat the same mantle that subsequently drives plate motion. In **Interior** and **Cutaway**, look for blue and gold anomalies around the dark mantle. Slab cooling changes mantle flow, and flow changes plate rotation. Bright plume pulses are illustrative.
 
-See [One planet, many time scales](WORLD_CLOCK.md) for the timeline gaps, implementation choices and a proposal for a shared clock.
+See [One planetary clock](WORLD_CLOCK.md) for the schedule, what each scale resolves and how to reproduce the coupling checks.
 
 ## Follow moving crust
 
@@ -84,20 +86,21 @@ cargo run --release -p planet-solvers --example drift -- atlas 1 1000
 
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square over a simulated river near 22.560° N, 48.423° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens with a 1 km square over a simulated river near 30.038° N, 84.405° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
-1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** sets the elapsed tectonic age and regenerates downstream results. This keeps the configured present stellar output and planet age, so the regenerated climate can differ from the historical frame.
+1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** changes the planet age and recomputes from formation. It keeps the configured present stellar output, so the regenerated climate can differ from the historical frame.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Layers → Drainage & salt basins** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.
 3. **Continental** shows watershed evolution from the initial relief through runoff routing, evaporation and incision. Place the next focus on the terrain.
 4. **Regional** shows the evolution of valleys, ice and coasts. Choose a smaller region for the next stage.
 5. **Mesoscale** shows channel carving and erosion. Drag the square corners to resize the local extract. Drag the round handle to rotate it, or enter a heading. The map and export use the same footprint.
 6. **Local extract** shows soil, water and biomass. Edit the dimensions and spacing in metres. Large areas start with a reduced preview. Zoom into a small area and pause to solve it at local detail. **Full strip** returns to the complete footprint. **Bake full model** computes the detailed terrain. **Export bundle** always uses the entire requested extent and output spacing, including while zoomed in.
 
-The timeline stays at the bottom of every tab. **Play** from the opening view starts with the magma ocean. From a later map it starts with that map or resumes the current cursor. Use Space to pause, select a speed or drag across the markers. Each segment uses a logarithmic scale with more space near its end. Click a marker to jump. The camera follows your focus and holds while missing data loads. A complete run ends with ecology and a seasonal colour cycle. The stage clocks describe different processes with overlapping time spans. Their durations cannot be added to compute planet age.
+The timeline stays at the bottom of every tab. **Play** starts from formation on the opening view. Use Space to pause, select a speed or drag across markers. The time scale varies smoothly. Hover over the date to see years elapsed and years remaining. With **Auto zoom** enabled, the camera follows the selection to finer scales, holding while missing data loads. Turn it off to remain at the current resolution for available dates. A tab change preserves the date when possible. A finer view with a shorter record starts at its oldest available date.
 
-- **Origin** counts elapsed time for up to 100 Myr. The crust and plate maps preview the first tectonic state. Formation blends into this relief as the planet cools. **Plates** counts down to today over **Plate history**, 1,200 Myr by default. These clocks can be billions of years apart.
+- **Origin** runs into **Plates** at the same date and with the same mantle. The solid surface blends into the first plate reconstruction. Crust and plate maps during formation preview the initial labels.
 - Select **Layers → Plates & subduction** to see motion arrows and the sampled mean speed. On **Seafloor age**, look for orange ridges, turquoise flanks and older blue basins. Gray marks thick crust, including submerged shelves. Scrub the same interval on **Crust thickness** to see buoyant material accumulate at collisions. **Tectonic activity** scales motion and boundary forces.
-- **Ice** is one prescribed 100,000-year advance and retreat with the maximum 21,000 years ago. **Weather & rivers → Ice maximum** scales its strength. Tilt and eccentricity affect the forcing. These controls do not set the number or timing of cycles.
+- **Ice** magnifies the final million years. The blue trace shows grounded ice above today's baseline. Tilt, eccentricity, orbital year, temperature and moisture influence the history. Change **Orbital ice response** to adjust the cooling anomaly. Deep time uses averaged orbital forcing.
+- **Basins**, **Valleys**, **Floods** and **Life** magnify recent history. These processes overlap. Camera-driven refinement uses dated climate and the present drainage network. Individual frames can be interpolated or reconstructed. Site readings and exports use the final solve.
 
 Use **Previous** and **Next** beneath the selection to switch steps. The 625, 80 and 10 km windows have fixed dimensions. The local footprint can be resized in Mesoscale or edited numerically in Local extract. **Jump to** opens and scrolls to a parameter section. Select its chevron to fold it. Reset arrows light up when a value changes. A physics override resets to automatic calculation.
 

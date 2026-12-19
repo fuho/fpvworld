@@ -122,9 +122,13 @@ impl Globe {
             .map(|&x| x as usize)
     }
     pub fn locate(&self, p: V) -> ([usize; 3], [f64; 3]) {
+        self.locate_level(p, self.levels.len() - 1)
+    }
+    /// Sample a retained coarse field with the same parent triangulation.
+    pub fn locate_level(&self, p: V, k: usize) -> ([usize; 3], [f64; 3]) {
         let mut id = 0;
         let mut result = ([0; 3], [0.; 3]);
-        for (level, tris) in self.levels.iter().enumerate() {
+        for (level, tris) in self.levels.iter().take(k + 1).enumerate() {
             let start = id * 4;
             let mut best = f64::NEG_INFINITY;
             for (j, &tri) in

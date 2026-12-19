@@ -97,6 +97,7 @@ pub struct Climate {
 }
 pub type Observer = fn(u8, usize, &TileData);
 pub struct TileData {
+    pub recent: Vec<crate::history::ClimatePoint>,
     pub observer: Option<Observer>,
     pub id: TileId,
     pub n: usize,
@@ -658,6 +659,7 @@ impl Cache {
             slot
         } else {
             TileData {
+                recent: vec![],
                 observer,
                 id,
                 n,
@@ -683,6 +685,31 @@ impl Cache {
                 guide: vec![0.; len],
             }
         };
+        // Spatial downscaling uses the planet-fixed tile centre. Sample
+        // synchronised k=3 moisture, vegetation and ice independently of
+        // the requested raster or order in which the user visits tiles.
+        tile.recent.clone_from(&p.recent);
+        if !tile.recent.is_empty() {
+            let (idx, weights) = p.mesh.locate_level(p.cube.world(id.point(0.5, 0.5)), 3);
+            let sites = p.regional_history.len() / tile.recent.len();
+            for (record, cells) in tile
+                .recent
+                .iter_mut()
+                .zip(p.regional_history.chunks_exact(sites))
+            {
+                let at = |k: usize| {
+                    (0..3)
+                        .map(|i| weights[i] * f64::from(cells[idx[i]][k]))
+                        .sum::<f64>()
+                        .max(0.)
+                };
+                record.rain = 0.25 * record.rain + 0.75 * at(0);
+                record.cover = at(1);
+                // Keep the large-scale temperature signal below the
+                // snowline and use local ice for high-latitude persistence.
+                record.ice *= 0.85 + 0.15 * (at(2) / 500.).min(1.);
+            }
+        }
         let min_q = [0., 0., 0., 55., 5., 0.45][stage as usize];
         // A resolved meso river can be wider than the entire fine tile.
         // Keep its cross-section and water surface, even when the centre
@@ -871,7 +898,9 @@ impl Cache {
                     (value.height().max(0.) - at(&p.z).max(0.)) * 0.0065 * p.phys.gravity_g as f32;
                 if stage <= 3 && value.height() > 0. {
                     value.v[M] = (climate.rain / 1800.).clamp(0., 1.);
-                    value.v[BIO] = value.v[M] * ((climate.temp + 5.) / 20.).clamp(0., 1.);
+                    value.v[BIO] = value.v[M]
+                        * ((climate.temp + 5.) / 20.).clamp(0., 1.)
+                        * (0.8 + 0.2 * at(&p.inheritance));
                 }
                 *out = (value, climate, anchor, q, lake, receiving)
             }

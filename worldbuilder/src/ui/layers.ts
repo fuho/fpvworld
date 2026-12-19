@@ -72,7 +72,7 @@ export function views() {
   }
   if (app.step === 1 && app.mode === 1) {
     pane.innerHTML =
-      "<small>Interior</small><p>Scrub Plates to see subduction and plume motion. Plumes illustrate the eruption cycle.</p>";
+      "<small>Interior</small><p>Gold and blue show mantle warmer and cooler than its surroundings at the same depth. Plumes illustrate eruption cycles.</p>";
     [
       "Atmosphere & clouds",
       "Oceans & crust",
@@ -141,6 +141,8 @@ export function views() {
               "#fff2b5",
               round(c.inner_core * c.radius_km, 0) + " km",
             ],
+            ["Cool mantle", "#2061ac", ""],
+            ["Hot mantle", "#ffcb41", ""],
             ["Slabs", "#379aff", ""],
             ["Plumes", "#ffb33e", ""],
           ]
@@ -422,7 +424,7 @@ export function layers() {
     fill(input("season"));
     pop.insertAdjacentHTML(
       "beforeend",
-      "<p>One 100 kyr ice cycle. Maximum ice at 21 kyr before present. Adjust Ice maximum in the climate controls to change its strength.</p>",
+      "<p>The blue trace shows changing ice volume. Turn off Auto zoom to stay on the globe through the last million years. The drainage network shows the present.</p>",
     );
   }
   if (app.step >= 3) {

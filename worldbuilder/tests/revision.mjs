@@ -39,10 +39,8 @@ try {
   await p.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   await ready(1);
   await hints();
-  assert.equal(
-    await p.getAttribute('[id="tectonics.age_myr"]', "max"),
-    "20000",
-  );
+  assert.equal(await p.locator('[id="tectonics.age_myr"]').count(), 0);
+  assert.equal(await p.inputValue('[id="planet.age_gyr"]'), "4.54");
   await p.fill("#seed", "ten-billion");
   await p.click("#applySeed");
   await ready(1);
@@ -69,8 +67,8 @@ try {
   console.log("Drag finished");
   await p.click("#reset");
   await ready(1);
-  const age = p.getByLabel("Plate history value");
-  await age.fill("10000");
+  const age = p.getByLabel("Planet age value");
+  await age.fill("10");
   await age.blur();
   await p.waitForSelector("#progress:visible");
   const start = Date.now();
@@ -85,10 +83,11 @@ try {
     .evaluate((el) => [+el.dataset.archive, +el.dataset.resident]);
   console.log("OPFS, resident geological bytes", bytes);
   assert.ok(bytes[1] > 0 && bytes[1] < 120000000);
-  for (const pos of [0.15, 0.86, 0.32, 1]) {
+  const axis = (await import("../src/clock.ts")).clock(10);
+  for (const pos of [0.15, 0.86, 0.32, 0.9998]) {
     await p
       .locator("#time")
-      .fill(String(+(1 - Math.log10(1 - 0.9 * pos)).toFixed(7)));
+      .fill(String(+axis.position(axis.solid * (1 - pos)).toFixed(7)));
     await p.waitForFunction(
       (x) =>
         Math.abs(+document.getElementById("viewport").dataset.decoded - x) <
@@ -96,7 +95,7 @@ try {
       pos,
     );
   }
-  assert.equal((await save()).overrides["tectonics.age_myr"], 10000);
+  assert.equal((await save()).overrides["planet.age_gyr"], 10);
   await screenshot("ten-gyr");
   const water = async () => p.getAttribute("#budget", "title");
   const now = await water();
@@ -108,6 +107,7 @@ try {
   await p.click('[data-step="2"]');
   await ready(2);
   await hints();
+  await p.click("#rail .resetValue");
   const present = await water();
   await p
     .locator("#time")
@@ -137,7 +137,7 @@ try {
   await p.setViewportSize({ width: 390, height: 844 });
   await screenshot("seed-mobile");
   assert.ok(await p.isVisible(".brand span"));
-  assert.equal(await p.innerText(".brand span"), "V6.2.1");
+  assert.equal(await p.innerText(".brand span"), "V7.0.0");
   assert.ok(
     await p.evaluate(
       () => document.querySelector("header").scrollWidth <= innerWidth,

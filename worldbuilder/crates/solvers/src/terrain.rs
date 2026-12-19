@@ -317,13 +317,20 @@ fn directions(t: &mut TileData, f: &Flow, cutoff: f32) {
 }
 
 fn watershed(w: &World, t: &mut TileData) {
+    // Integrated climate over the continental refinement window.
+    let present = crate::history::sample(&t.recent, 0.);
+    let wet = (0..20)
+        .map(|i| crate::history::sample(&t.recent, 2500. + i as f64 * 5000.).rain)
+        .sum::<f64>()
+        / 20.;
+    let runoff = ((wet + 0.01) / (present.rain + 0.01)).clamp(0.5, 1.5) as f32;
     let bias = w.get("watershed.bias") as f32;
     let evaporation = w.get("watershed.evaporation") as f32;
     for i in t.inside() {
         let [u, v] = t.climate[i].wind;
         let (x, y, _) = t.slope(i);
         t.climate[i].rain *=
-            (1. + (u * x + v * y) * 2. / sqrtf(t.metric(i).area as f32)).clamp(0.35, 2.);
+            runoff * (1. + (u * x + v * y) * 2. / sqrtf(t.metric(i).area as f32)).clamp(0.35, 2.);
         t.guide[i] *= bias;
     }
     let f = route(t, 0., w.solver(5) == ALTERNATES[5]);
@@ -509,6 +516,18 @@ fn regional(w: &World, t: &mut TileData) {
     let uplift = w.get("regional.uplift") as f32;
     let waves = w.get("regional.wave_energy") as f32;
     let lowstand = w.get("regional.lowstand") as f32;
+    // The local relief inherits accumulated ice carving. Its recent
+    // evolution uses the dated retreat / advance, including non-monotone
+    // changes. The original maximum is only a scale for the response.
+    let record =
+        |k: usize| crate::history::sample(&t.recent, 10000. * (1. - k as f64 / 12.)).ice as f32;
+    let track: [f32; 13] = std::array::from_fn(record);
+    let dated = !t.recent.is_empty();
+    if dated {
+        for h in &mut ice {
+            *h *= track[0];
+        }
+    }
     for pass in 0..4 {
         let mut next = ice.clone();
         for i in t.inside() {
@@ -532,13 +551,23 @@ fn regional(w: &World, t: &mut TileData) {
                 next[i] = (next[i] - t.climate[i].temp * 0.25).max(0.);
             }
         }
+        if dated {
+            for i in t.inside() {
+                next[i] = (next[i] + (track[pass + 1] - track[pass]) * t.climate[i].ice).max(0.);
+            }
+        }
         quarry(t, &next, &slide, strength);
         ice = next;
         for i in t.inside() {
             t.values[B][i] += uplift * (t.z(i) / 1400.).clamp(0., 2.) * 1.6;
             slide[i] = 0.;
             if t.z(i) < 0. {
-                t.values[WATER][i] = (t.low - t.z(i)).max(0.);
+                let sea = if dated {
+                    track[pass + 1] * t.low
+                } else {
+                    t.low
+                };
+                t.values[WATER][i] = (sea - t.z(i)).max(0.);
             }
         }
         if let Some(send) = t.observer {
@@ -552,6 +581,11 @@ fn regional(w: &World, t: &mut TileData) {
     );
     let mut load = vec![0.; n * n];
     for (phase, sea) in [t.low, 0.].into_iter().enumerate() {
+        let sea = if dated {
+            t.low * track[phase * 4 + 4]
+        } else {
+            sea
+        };
         let duration = if phase == 0 { lowstand } else { 1. - lowstand };
         let f = route(t, sea, false);
         for iter in 0..4 {
@@ -577,7 +611,9 @@ fn regional(w: &World, t: &mut TileData) {
                     load[i] += cut as f64 * t.metric(i).area;
                 }
             }
-            let datum = if phase == 0 {
+            let datum = if dated {
+                t.low * track[phase * 4 + 5 + iter]
+            } else if phase == 0 {
                 sea
             } else {
                 t.low * (3 - iter) as f32 / 4.
@@ -618,6 +654,8 @@ fn regional(w: &World, t: &mut TileData) {
 }
 fn meso(w: &World, t: &mut TileData) {
     let freq = w.get("meso.catastrophe_freq");
+    let present = crate::history::sample(&t.recent, 0.);
+    let start = crate::history::sample(&t.recent, 1000.);
     let hydraulics = w.get("meso.hydraulics") as f32;
     let dune = w.get("meso.wind") as f32;
     let s = w.rng(4, &t.id.key());
@@ -631,7 +669,13 @@ fn meso(w: &World, t: &mut TileData) {
     for i in t.inside() {
         let c = t.climate[i];
         let slope = t.slope(i).2;
-        t.values[BIO][i] = clamp(c.rain / 1100.) * clamp((c.temp + 6.) / 19.) * clamp(1. - slope);
+        t.values[BIO][i] = (if t.recent.is_empty() {
+            1.
+        } else {
+            0.78 + 0.22 * start.cover as f32
+        }) * clamp(c.rain / 1100.)
+            * clamp((c.temp + 6.) / 19.)
+            * clamp(1. - slope);
         t.values[FLOW][i] = t.guide[i];
         t.values[WATER][i] =
             t.values[WATER][i].max((libm::log1pf(t.guide[i]) * 0.35 - 0.18).max(0.));
@@ -664,13 +708,17 @@ fn meso(w: &World, t: &mut TileData) {
         }
     }
     let angle = w.get("meso.talus_angle_deg") as f32;
-    for pass in 0..if t.preview {
+    let passes = if t.preview {
         3
     } else if w.solver(7) == ALTERNATES[7] {
         18
     } else {
         12
-    } {
+    };
+    for pass in 0..passes {
+        let age = 1000. * (1. - (pass as f64 + 0.5) / passes as f64);
+        let weather = crate::history::sample(&t.recent, age);
+        let rain_scale = ((weather.rain + 0.01) / (present.rain + 0.01)).clamp(0.35, 2.) as f32;
         let mut water = t.values[WATER].clone();
         let mut sediment = load.clone();
         let mut soil = t.values[S].clone();
@@ -686,7 +734,7 @@ fn meso(w: &World, t: &mut TileData) {
             let inflow = blend * t.guide[i].min(500.) * 0.00012;
             sediment[i] += inflow * (0.01 + t.values[S][i].min(2.) * 0.02);
             let input = if pass == 1 { flood } else { 1. };
-            let rainfall = 0.002 * (t.climate[i].rain / 1000.).clamp(0., 4.);
+            let rainfall = 0.002 * rain_scale * (t.climate[i].rain / 1000.).clamp(0., 4.);
             let h = t.values[WATER][i] + inflow + rainfall + (t.guide[i] * input * 0.0004).min(0.5);
             let mut sum = 0.;
             let neighbors = [i - 1, i + 1, i - n, i + n];
@@ -1127,7 +1175,8 @@ fn detail(w: &World, t: &mut TileData) {
     let n = t.side;
     let layers = n * n;
     let epochs = (w.get("detail.epoch_count") as usize).min(if t.preview { 5 } else { 200 });
-    let dt = w.get("detail.ecology_sim_years") as f32 / epochs as f32;
+    let years = w.get("detail.ecology_sim_years").min(w.clock().solid * 1e6) as f32;
+    let dt = years / epochs as f32;
     let alpha = w.get("detail.erosion_ecology_ratio") as f32;
     let armor = w.get("detail.root_armor_strength") as f32;
     let wash = w.get("detail.fertility_wash_rate") as f32;
@@ -1170,7 +1219,12 @@ fn detail(w: &World, t: &mut TileData) {
     let supply = t.values[WATER].clone();
     let mut next_water = vec![0.; layers];
     let mut transport = vec![0.; layers];
-    let years = w.get("detail.ecology_sim_years") as f32;
+    let present = crate::history::sample(&t.recent, 0.);
+    let cooling = (6.
+        * w.get("climate.glacial_intensity")
+        * (0.7
+            + 0.25 * planet_core::Physics::new(w).season_factor
+            + 3. * w.get("orbit.eccentricity"))) as f32;
     // A fixed representative runoff event per 4 kyr of ecology, bounded for
     // long histories. Epoch subdivision changes the coupling, not event count.
     let pulses = libm::ceilf(years / 4000.).min(64.) as usize;
@@ -1195,6 +1249,8 @@ fn detail(w: &World, t: &mut TileData) {
         } else {
             dt * (e + 1) as f32
         };
+        let past = crate::history::sample(&t.recent, (years - (start + end) * 0.5) as f64);
+        let precipitation = ((past.rain + 0.01) / (present.rain + 0.01)).clamp(0.35, 2.) as f32;
         let duration = dt / 4000.;
         let diff = 0.45 * (1.2 / t.dx).powi(2);
         let substeps = libm::ceilf(duration * diff / 0.8).clamp(1., 64.) as usize;
@@ -1218,7 +1274,7 @@ fn detail(w: &World, t: &mut TileData) {
                         continue;
                     }
                     let rock = t.material(i);
-                    let rain = clamp(t.climate[i].rain / 1300.);
+                    let rain = clamp(precipitation * t.climate[i].rain / 1300.);
                     let recharge = recharge_rate * rain * rock.permeability as f32;
                     let avg = (wt[i - 1] + wt[i + 1] + wt[i - n] + wt[i + n]) * 0.25;
                     *out =
@@ -1265,7 +1321,9 @@ fn detail(w: &World, t: &mut TileData) {
                 }
                 let met = t.metric(i);
                 let (gx, gy, slope) = t.slope(i);
-                let c = t.climate[i];
+                let mut c = t.climate[i];
+                c.rain *= precipitation;
+                c.temp -= cooling * past.ice as f32;
                 let rock = t.material(i);
                 let north = gx * met.north[0] as f32 + gy * met.north[1] as f32;
                 let exposure = if daily {
@@ -1588,6 +1646,7 @@ mod fixtures {
             ty: 8192,
         };
         let mut tile = TileData {
+            recent: vec![],
             observer: None,
             id,
             n: n - 32,

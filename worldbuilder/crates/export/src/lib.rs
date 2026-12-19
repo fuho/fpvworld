@@ -126,7 +126,11 @@ impl Engine {
             // histories. Compare the early forcing as well.
             if self.completed >= 2
                 && updated.epoch(&w, 1_000_000.) == self.planet.phys.epoch(&self.world, 1_000_000.)
+                && self.world.get("orbit.eccentricity") == w.get("orbit.eccentricity")
+                && self.world.get("climate.glacial_intensity") == w.get("climate.glacial_intensity")
                 && self.world.get("orbit.axial_tilt_deg") == w.get("orbit.axial_tilt_deg")
+                && self.planet.phys.year_days == updated.year_days
+                && self.planet.phys.thermal_gradient == updated.thermal_gradient
                 && self.planet.phys.mean_temp_c == updated.mean_temp_c
                 && self.planet.phys.flux == updated.flux
                 && self.planet.preview == preview
@@ -140,8 +144,24 @@ impl Engine {
                 let n = t.mesh.p.len();
                 macro_rules! trim{($($f:ident),*)=>{$(t.$f.truncate(n);)*}}
                 trim!(
-                    z, thickness, stress, slab, plate, fold, temp, summer, winter, wind, mid, jet,
-                    rain, cloud, vapor, lgm_rain, lgm_cloud
+                    z,
+                    thickness,
+                    stress,
+                    slab,
+                    plate,
+                    fold,
+                    temp,
+                    summer,
+                    winter,
+                    wind,
+                    mid,
+                    jet,
+                    rain,
+                    cloud,
+                    vapor,
+                    lgm_rain,
+                    lgm_cloud,
+                    inheritance
                 );
                 t.ice = vec![0.; n];
                 t.velocity = vec![0.; n];
@@ -370,7 +390,7 @@ impl Engine {
         let corners = [[-1., 1.], [1., 1.], [1., -1.], [-1., -1.]]
             .map(|[x, y]| f.north(x * f.width / 2., y * f.height / 2.));
         let vec = |V(x, y, z)| [x, y, z];
-        json!({"model_revision":"6.2","biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
+        json!({"model_revision":"7.0","clock_myr":self.world.clock(),"history":self.planet.history,"late_climate":self.planet.recent,"biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
     }
 }
 pub struct Stats {

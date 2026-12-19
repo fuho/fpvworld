@@ -1758,3 +1758,8 @@ button.resetValue:disabled {
     width: min(340px, calc(100% - 14px));
   }
 }
+
+#clockPanel { display:grid; justify-items:center; gap:4px; }
+#clockPanel label { font-size:11px; display:flex; align-items:center; gap:4px; color:var(--dim); cursor:pointer; }
+#clockPanel input { margin:0; accent-color:var(--mint); }
+@media(max-width:680px){ #clockPanel #now {width:auto; font-size:10px;} #clockPanel label {font-size:10px;} }

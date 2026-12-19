@@ -31,7 +31,7 @@ fn basin(z: &[f32], area: &[f32], level: f64) -> (f64, f64) {
 
 // The derivative of displaced volume is wetted area. The convex
 // volume curve makes each Newton step an upper bound on the root.
-fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f64) {
+pub(crate) fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f64) {
     if target <= 0. {
         return (z.iter().copied().fold(f32::INFINITY, f32::min) as f64, 0.);
     }

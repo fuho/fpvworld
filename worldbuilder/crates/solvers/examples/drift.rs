@@ -93,7 +93,7 @@ fn main() {
     let duration = args
         .next()
         .map(|v| v.parse::<f64>().unwrap())
-        .unwrap_or(1200.);
+        .unwrap_or(4440.);
     let mut w=World::parse(&format!(
         r#"{{"master_seed":"atlas","schema_version":3,"overrides":{{"tectonics.vigor":{activity},"tectonics.age_myr":{duration}}}}}"#
     )).unwrap();

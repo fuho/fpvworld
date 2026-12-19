@@ -1,3 +1,4 @@
+import { clock, stamp } from "./clock";
 import { refreshReset } from "./reset";
 import { $ } from "./view";
 import { app, full, view } from "./state/workbook";
@@ -7,12 +8,16 @@ import { fill } from "./ui/panels";
 
 export function displayBudget() {
   const box = $("budget");
+  full.beforeYears = app.before;
+  const recent = app.before <= 1e6 && full.budgets.length > 0;
   const b =
     app.step <= 2 && full.genesis < 0
-      ? full.budget(app.step, modelTime())
+      ? recent
+        ? full.budget(2, 1 - full.iceAt(app.before))
+        : full.budget(app.step, modelTime())
       : undefined;
   box.hidden = !b;
-  const early = app.step === 1 && app.t < 1 && b;
+  const early = app.step === 1 && app.before > 0 && !recent && b;
   $("pastEnergy").hidden = !early;
   if (early) {
     full.u.meanTemp.value = early.mean;
@@ -21,7 +26,9 @@ export function displayBudget() {
       Math.round(early.flux).toLocaleString("en-US") +
         " W/m² · " +
         round(early.mean, 1) +
-        " °C",
+        " °C · Mantle " +
+        round(early.speed, 1) +
+        " mm/yr",
     );
   } else if (app.info)
     full.u.meanTemp.value =
@@ -50,12 +57,6 @@ export function displayBudget() {
     Math.round(b.total / 1e9).toLocaleString();
 }
 
-// One segment per change of process. Spend more of each segment near
-// its recent end, while retaining the actual model fraction for locking.
-const position = (t: number) => -Math.log10(1 - 0.9 * t);
-const fraction = (x: number) => Math.min(1, Math.max(0, (1 - 10 ** -x) / 0.9));
-const era = () => (full.genesis >= 0 ? 0 : app.step);
-const cursor = () => era() + position(full.genesis >= 0 ? full.genesis : app.t);
 let flight = 0,
   crossing = false;
 const names = [
@@ -67,99 +68,125 @@ const names = [
   "Floods",
   "Life",
 ];
-const seasons = ["Winter", "Spring", "Summer", "Autumn"];
+const era = () => (full.genesis >= 0 ? 0 : app.step);
+export const axis = () =>
+  clock(
+    value("planet.age_gyr") || (app.params.length ? 0 : 4.54),
+    app.world.overrides["tectonics.age_myr"],
+  );
+export function setDate(before: number) {
+  const c = axis();
+  app.before = Math.max(0, Math.min(before, c.age));
+  full.genesis =
+    app.before > c.solid ? (c.age - app.before) / (c.age - c.solid) : -1;
+}
 export function modelTime() {
   if (app.liveHistory && app.step === 1) return 1;
-  // Advance from modern ice to the LGM at 21 ka, then retreat. Both
-  // directions use the same solved ice fields at equal forcing.
-  if (app.step === 2)
-    return Math.min(1, app.t < 0.79 ? 1 - app.t / 0.79 : (app.t - 0.79) / 0.21);
-  if (app.step === 6) return Math.min(1, app.t / 0.9);
-  return app.t;
+  const c = axis();
+  const t = app.before;
+  if (app.step === 1) return c.solid ? Math.max(0, 1 - t / c.solid) : 1;
+  if (app.step === 2) return 1 - full.iceAt(t);
+  const years =
+    app.step === 6
+      ? Math.min(c.solid, value("detail.ecology_sim_years"))
+      : c.marks[app.step];
+  return years ? Math.max(0, 1 - t / years) : 1;
 }
 function labels() {
-  const root = $("labels");
-  const values = [
-    Math.min(100, 1000 * value("planet.age_gyr")) + " Myr",
-    value("tectonics.age_myr") + " Myr",
-    "100 kyr",
-    "10 kyr",
-    "10 kyr",
-    "1 kyr",
-    value("detail.ecology_sim_years") + " yr",
-  ];
-  if (root.dataset.signature !== values.join()) {
-    root.dataset.signature = values.join();
+  const root = $("labels"),
+    c = axis();
+  const signature = c.marks.join();
+  if (root.dataset.signature !== signature) {
+    root.dataset.signature = signature;
     root.replaceChildren(
       ...names.map((name, i) => {
-        const el = document.createElement("button");
-        el.title = "Jump to " + name + " · " + values[i];
-        el.innerHTML = name + "<span>" + values[i] + "</span>";
-        el.onclick = () => seek(i + 1e-7);
-        return el;
+        const b = document.createElement("button");
+        b.title =
+          name +
+          " · " +
+          stamp(c.marks[i]) +
+          " before present · " +
+          stamp(c.age - c.marks[i]) +
+          " since formation";
+        b.innerHTML =
+          name +
+          "<span>" +
+          (i === 0 ? "Formation" : "−" + stamp(c.marks[i])) +
+          "</span>";
+        b.onclick = () => seek(i);
+        return b;
       }),
     );
   }
-  if (root.dataset.era !== String(era())) {
-    root.dataset.era = String(era());
+  const active = Math.min(6, Math.floor(c.position(app.before)));
+  if (root.dataset.era !== String(active)) {
+    root.dataset.era = String(active);
     Array.from(root.children).forEach((el, i) =>
-      el.classList.toggle("current", era() === i),
+      el.classList.toggle("current", active === i),
     );
   }
-}
-function readout() {
-  if (era() === 0)
-    return (
-      round(full.genesis * Math.min(100, 1000 * value("planet.age_gyr")), 1) +
-      " Myr"
-    );
-  if (app.step === 6)
-    return app.t >= 0.9 && app.t < 1
-      ? seasons[Math.min(3, Math.floor((app.t - 0.9) * 40))]
-      : round(modelTime() * value("detail.ecology_sim_years"), 1) + " yr";
-  const elapsed = round(
-    (1 - app.t) * [0, value("tectonics.age_myr"), 100, 10, 10, 1][app.step],
-    3,
-  );
-  return !elapsed
-    ? "Present"
-    : "−" + elapsed + (app.step === 1 ? " Myr" : " kyr");
 }
 export function time() {
   labels();
   displayBudget();
-  const read = readout();
-  $("now").title =
-    app.step === 2
-      ? (app.t === 1
-          ? "Present ice"
-          : app.t < 0.79
-            ? "Ice advance"
-            : "Ice retreat") + " · 100 kyr cycle · maximum 21 kyr ago"
-      : app.step === 1
-        ? full.genesis >= 0
-          ? "Accretion · elapsed time since formation started"
-          : "Plate history · time before present"
-        : "Time in this stage";
+  const c = axis(),
+    x = c.position(app.before);
+  const read = app.before > 0 ? "−" + stamp(app.before) : "Present";
+  const elapsed = c.age - app.before;
+  const info =
+    stamp(elapsed) +
+    " since formation · " +
+    stamp(app.before) +
+    " before present";
+  const recent = app.step > 2 ? " · Local refinement of the recent record" : "";
+  const tick = $("ticks");
+  if (
+    full.recent.length > 1 &&
+    tick.dataset.key !== app.orbitKey &&
+    full.climateReady
+  ) {
+    tick.dataset.key = app.orbitKey;
+    // The thin profile shows changes in grounded ice at the same dates as
+    // the scrubber. Uniform pixel sampling avoids vertical lines near today.
+    const trace = Array.from({ length: 601 }, (_, i) => {
+      const x = 2 + i / 120;
+      return (
+        (x * 100).toFixed(2) + "," + (9 - 9 * full.iceAt(c.date(x))).toFixed(2)
+      );
+    }).join(" ");
+    tick.innerHTML =
+      '<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 700 10" preserveAspectRatio="none"><polyline points="' +
+      trace +
+      '" stroke="#8bd4ff" fill="none" stroke-width="1.25"/></svg>';
+    tick.title =
+      "Grounded ice above the present baseline · final million years";
+  }
+  $("now").title = info + recent;
   const handoff = $("handoff");
   handoff.hidden = app.step === 1;
   text(
     "handoff",
     app.step === 6 ? "↺  Formation" : "Next · " + names[app.step + 1],
   );
-  text("now", crossing ? "Next · " + names[app.step + 1] : read);
+  text("now", read);
   const el = input("time");
-  el.value = String(cursor());
-  el.setAttribute("aria-valuetext", names[era()] + " · " + read);
+  el.value = String(x);
+  el.setAttribute("aria-valuetext", names[era()] + " · " + info);
+  el.title = info;
   fill(el);
   refreshReset(el);
-  $("viewport").dataset.era = String(era());
+  const viewport = $("viewport");
+  viewport.dataset.era = String(era());
+  viewport.dataset.beforeYears = String(app.before);
+  viewport.dataset.ageYears = String(elapsed);
   $<HTMLButtonElement>("lock").disabled =
-    app.playing || full.genesis >= 0 || app.t === 1 || !$("progress").hidden;
+    app.playing || full.genesis >= 0 || !app.before || !$("progress").hidden;
   view.terrain.u.season.value =
-    app.step === 6 && app.t >= 0.9
-      ? Math.sin((app.t - 0.9) * 20 * Math.PI - Math.PI / 2) *
-        Math.sin((app.t - 0.9) * 10 * Math.PI)
+    app.step === 6
+      ? Math.sin(
+          (-2 * Math.PI * app.before * 365.25) /
+            (app.info?.constants.year_days ?? 365.25),
+        )
       : 0;
 }
 export function stop() {
@@ -173,39 +200,33 @@ export function stop() {
   icons();
   $("play").setAttribute("aria-label", "Play");
 }
-function setPosition(x: number) {
-  const next = x <= 1 ? 1 : Math.min(6, Math.ceil(x) - 1);
-  const pre = x < 1;
-  const t = pre ? 0 : fraction(x - next);
-  if (next !== app.step) go(next, false, t);
-  full.genesis = pre ? fraction(x) : -1;
-  app.t = t;
-  app.redraw = true;
-  time();
+function stageAt(x: number) {
+  const follow = Math.max(1, Math.min(6, Math.floor(x)));
+  if (input("autoScale").checked) return follow;
+  const oldest =
+    app.step === 1
+      ? axis().age
+      : app.step === 6
+        ? value("detail.ecology_sim_years")
+        : axis().marks[app.step];
+  return axis().date(x) <= oldest ? app.step : follow;
 }
 function seek(x: number) {
   if (app.playing) stop();
-  setPosition(x);
-}
-async function advance() {
-  if (era() === 0) {
-    full.genesis = -1;
-    app.t = 0;
-    return;
-  }
-  if (app.step === 6) {
-    stop();
-    app.redraw = true;
-    return;
-  }
-  const ticket = ++flight,
-    next = app.step + 1;
-  crossing = true;
+  const next = stageAt(x);
+  const before = axis().date(x);
+  if (next !== app.step) go(next, false, before);
+  setDate(before);
+  app.redraw = true;
   time();
+}
+async function advance(next: number, before: number) {
+  const ticket = ++flight;
+  crossing = true;
   const ok = await view.align(next, modelTime());
   if (ticket !== flight) return;
   crossing = false;
-  if (ok && app.playing) go(next, true, 0);
+  if (ok && app.playing) go(next, true, before);
   else stop();
 }
 export function draw(ms: number) {
@@ -214,14 +235,22 @@ export function draw(ms: number) {
     !crossing &&
     $("viewport").dataset.ready === String(app.step)
   ) {
-    const delta =
-      (Math.min(ms - app.stamp, 100) * +input("speed").value) / 12000;
-    const value = full.genesis >= 0 ? full.genesis : app.t;
-    const t = fraction(position(value) + delta);
-    if (full.genesis >= 0) full.genesis = t;
-    else app.t = t;
-    if (t >= 1) void advance();
-    time();
+    const c = axis(),
+      delta =
+        (Math.max(0, Math.min(ms - app.stamp, 100)) * +input("speed").value) /
+        12000;
+    const x = Math.min(7, c.position(app.before) + delta);
+    const next = stageAt(x);
+    if (next !== app.step && !(app.step === 6 && x >= 3))
+      void advance(next, c.date(x));
+    else {
+      setDate(c.date(x));
+      if (x === 7) {
+        stop();
+        app.redraw = true;
+      }
+      time();
+    }
   }
   app.stamp = ms;
   if (!crossing && (app.redraw || app.playing || app.step !== 1 || view.drag)) {
@@ -231,29 +260,31 @@ export function draw(ms: number) {
   requestAnimationFrame(draw);
 }
 export function bindTimeline() {
-  $("handoff").onclick = () => seek(app.step === 6 ? 0 : app.step + 1.0000001);
+  $("handoff").onclick = () => seek(app.step === 6 ? 0 : app.step + 1);
   $("play").onclick = () => {
     if (app.playing) {
       stop();
       time();
       return;
     }
-    if (app.t >= 1) {
-      if (app.step === 1) full.genesis = 0;
-      app.t = 0;
+    if (!app.before) {
+      const c = axis();
+      setDate(
+        app.step === 6
+          ? Math.min(c.solid, value("detail.ecology_sim_years"))
+          : c.marks[app.step === 1 ? 0 : app.step],
+      );
     }
     app.playing = true;
     $("play").innerHTML = icon("pause");
-    $("play").setAttribute("aria-label", "Pause");
     icons();
+    $("play").setAttribute("aria-label", "Pause");
     time();
   };
   input("time").oninput = () => seek(+input("time").value);
   $("lock").onclick = () => {
-    app.world.overrides["tectonics.age_myr"] = round(
-      value("tectonics.age_myr") * app.t,
-      3,
-    );
+    app.world.overrides["planet.age_gyr"] = (axis().age - app.before) / 1e9;
+    delete app.world.overrides["tectonics.age_myr"];
     invalidate(1);
     go(1);
   };

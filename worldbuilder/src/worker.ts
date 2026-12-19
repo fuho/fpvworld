@@ -89,7 +89,7 @@ const disk = async () => {
   try {
     return await (
       await navigator.storage.getDirectory()
-    ).getDirectoryHandle("worldbuilder-v6", { create: true });
+    ).getDirectoryHandle("worldbuilder-v7", { create: true });
   } catch {
     return null;
   }
@@ -210,6 +210,7 @@ async function run(d: any) {
         cycle,
         winds,
         lowstand,
+        ...JSON.parse(studio.recent()),
         budgets: JSON.parse(studio.info()).cycle,
       },
       [

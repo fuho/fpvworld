@@ -27,7 +27,7 @@ export class EpochStore {
     try {
       const dir = await (
         await navigator.storage.getDirectory()
-      ).getDirectoryHandle("worldbuilder-v6", { create: true });
+      ).getDirectoryHandle("worldbuilder-v7", { create: true });
       const handle = await dir.getFileHandle(this.key + "-history", {
         create: true,
       });

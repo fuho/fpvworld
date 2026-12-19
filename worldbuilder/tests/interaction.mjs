@@ -39,7 +39,7 @@ try {
     () =>
       document
         .querySelector("#message")
-        .textContent.startsWith("Plate history") &&
+        .textContent.startsWith("Planet age") &&
       Number(document.querySelector("#time").value) > 1 &&
       Number(document.querySelector("#time").value) < 2,
   );
@@ -51,7 +51,7 @@ try {
     first,
   );
   await ready(1);
-  assert.equal(await sample(), 2);
+  assert.equal(await sample(), 7);
   console.log("Streamed seed change");
   await page.click("#section-star");
   assert.equal(await page.isVisible('[id="star.mass_solar"]'), false);

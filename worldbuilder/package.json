@@ -1,6 +1,6 @@
 {
   "name": "worldbuilder",
-  "version": "6.2.1",
+  "version": "7.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,6 +23,7 @@
     "test:interaction": "node tests/interaction.mjs",
     "test:shore": "node tests/shore.mjs",
     "test:navigation": "node tests/navigation.mjs",
+    "test:clock": "node tests/clock.mjs",
     "test:creation": "node tests/creation.mjs",
     "test:viewport": "node tests/viewport.mjs",
     "test:visual": "node tests/visual.mjs"

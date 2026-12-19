@@ -1,39 +1,41 @@
-# One planet, many time scales
+# One planetary clock in V7
 
-Design proposal for review, written alongside 6.2.1. The live workbook still plays seven process windows. The [mantle experiment](crates/solvers/examples/mantle.rs) runs separately.
+The default Atlas history spans **4,540 million years**. The first 100 million years include cooling, seeded impacts and mantle flow. The resulting shell and crust seed the following 4,440 million years without a skipped interval. The globe, regional views and terrain all use years before the same present.
 
-## The gap in Atlas
+## Reading the timeline
 
-Take the defaults literally. Atlas is 4,540 Myr old. Origin describes ages 0–100 Myr. Its last sample would be 4,440 Myr before present. Plates starts 1,200 Myr before present. **3,240 Myr have no intervening simulation.** The current renderer blends two surfaces across that gap. The next four windows all end at the present. The last window starts counting up from zero again.
+The markers change time magnification and suggest which scale to inspect. Here are the defaults.
 
-| Window | What 6.2.1 actually does | What a shared clock would show |
-|---|---|---|
-| Origin | 12 cooling samples, impacts, derived composition and spin. The cooled impact relief and weakness seed the first plate state. | An early interval on the planet clock. As melt decreases, exchange heat and material with a growing lithosphere. |
-| Plates | Rotate columns, evaluate contacts and uplift, solve reservoirs at saved ages. | Continue evolving throughout the solid planet's history. Change the step to limit travel per step. |
-| Ice | Run a prescribed advance and retreat through 12 reservoir states with a maximum at 21 ka. | Respond repeatedly to insolation, atmosphere, elevation and available moisture. Carry ice forward between steps. |
-| Basins and Valleys | Two terrain refinement passes. The two 10 kyr labels are illustrative. | Two resolutions of drainage and sediment transport over the same dates. |
-| Floods | A 1 kyr illustration of a set of runoff and slope events. | Resolve storms and landslides with short steps inside the basin history. |
-| Life | A configurable integration duration, then seasonal display. | Vegetation, soil, water, fire and sediment evolve during the selected interval. Life here means local ecology, not the emergence of life. |
+| Bookmark | Planet age | Time left to present | What to inspect |
+|---|---:|---:|---|
+| Origin | 0 | 4.54 Gyr | Melt, impacts, mantle heat |
+| Plates | 100 Myr | 4.44 Gyr | Continental drift, subduction, thermal anomalies |
+| Ice | 4,539 Myr | 1 Myr | Repeated ice advances, ocean drawdown and melt |
+| Basins | 4,539.9 Myr | 100 kyr | Catchments and inherited river paths |
+| Valleys | 4,539.99 Myr | 10 kyr | Glacial erosion and coasts |
+| Floods | 4,539.999 Myr | 1 kyr | Runoff events and sediment transport |
+| Life | 4,539.9999 Myr | 100 yr | Recent local ecology and seasonal response |
 
-These processes can overlap whenever their prerequisites exist. A molten surface cannot host the same rivers and soil as a temperate continent. A global five-million-year update need not include a separate computation for every storm. The [National Academies overview](https://www.nationalacademies.org/read/25761/chapter/3) describes the range of interacting Earth-system scales. [A coupled landscape model](https://www.nature.com/articles/s41467-022-31903-2) illustrates the use of changing tectonics, rainfall and sea level to drive erosion, deposition and routing.
+**Life** is a magnified view of recent change. Vegetation has already been evolving for much of the simulated history. The fine ecological integration normally covers 100,000 years. To watch it from the start, open **Local extract**, reset to the present and press Play. Uncheck **Auto zoom** to scrub without moving to finer scales. The blue profile plots grounded ice above the present baseline. Hover over the date to see both ways of measuring time.
 
-## What is binding and what can change
+## How data travel between scales
 
-| Source | Decision | Recommendation |
-|---|---|---|
-| Explicit project invariants | Determinism across engines, conserved reservoirs and active-core budgets, the same answer at a coordinate across extracts, spacing-independent vectors, bounded memory and exports, disclosed approximations | Keep. Add a heat budget before feeding mantle results into production. |
-| Locked V6 configuration | k=7 tectonic records, k=8 visual and drainage mesh, fixed planetary cube orientation, old descriptors readable | A lower-resolution interior can coexist with these choices. Version any change to generated geography. |
-| [V6-12](../docs/worldbuilder-v6-spec.md) | Persistent logarithmic timeline, continuous playback, reversible seeking, process markers and handoffs | Keep the controls. Markers can focus on a process and change time magnification without resetting the date. |
-| Implementation choices | Separate clocks, one ice excursion, fixed post-formation heat proxy, a fixed eruption interval, terrain passes that mostly communicate in one direction | Revisit. The 100 Myr and 1,200 Myr defaults and 21 ka maximum do not establish physical laws. |
-| Implementation choices | The visible region determines where to spend extra computation | Keep for detail. Camera motion must never decide the planet's future. |
+1. Use the same age for the stellar ramp and the cooling planet. Split early thermal steps around impacts. Keep crater relief, weaknesses and the resulting heat field at the start of plate transport.
+2. Advect rock, calculate convergence and subduction, apply cold return, solve for mantle flow and transport heat. Average basal shear over each plate to change its rotation. Send the resulting moving relief to the global surface model.
+3. At intermediate dates evolve moisture, ice, runoff, soil, vegetation, erosion and deposits on a coarse grid. Use mean rates for short events in deep time. Resolve the last million years more finely. Save climate and surface history independently of camera position.
+4. Calculate dated boundary forcing for finer planet-fixed tiles. Refine the present catchment and channel network at higher resolution. Distribute local rainfall, ice and ecological changes over the relevant window. Use shared parent terrain, receiver conditions and deterministic replay when changing extracts.
 
-## Proposed integration sequence
+The global solution covers the full duration. Detail is bounded in time and space. Local views use approximations to historical conditions and cannot recover every old valley, flood or upstream boundary. See [model decisions](DECISIONS.md) and [measured checks](VERIFICATION.md).
 
-1. **One date.** Store time since formation, with a second display for time before present. One versioned world state includes reservoir masses, mantle temperature, crust, surface elevation, ice, drainage and long-lived soil and vegetation fields. Preserve an explicit experimental mode for replaying a time span longer than the planet age. Label unsolved gaps.
-2. **Different steps.** Advance the global shell and plates in bounded increments. Climate, ice, discharge, erosion and sediment exchange run on shorter steps or use integrated rates over the same interval. A collision, opening seaway or large ice change can split the next interval. Average short events into mass and energy transfers for the next slow update.
-3. **First two-way experiment.** Return cold slab anomalies and lithospheric heat loss to the mantle. Use the resulting flow and temperature to change basal traction, thermal support, melt and rifting. Replace the overlapping slab-pull proxy to avoid counting the same force twice. Compare prescribed, one-way and two-way runs at identical seeds. Require bounded heat error, speed distributions, response lag and a resolution study before selecting a default.
-4. **Zoom through history.** A detailed patch needs a series of boundary conditions, including temperature, precipitation, sediment and inflow from upstream catchments. Restore a dated checkpoint and replay into finer, planet-fixed tiles with shared edges and upstream support. A single modern heightmap cannot reconstruct buried channels or glacial erosion.
-5. **Preserve local invariance.** Global feedback comes from a deterministic planet-wide calculation or a physically chosen refinement schedule shared by every run. Viewer-requested extra detail remains local. Where refinement does feed back, replace the parent flux by the area- and time-integrated child flux at synchronization points. Never add both. Test the same site visited in opposite orders, at different zooms, headings and output spacings.
-6. **Keep the UI honest.** Seeking a date should show all available layers for that date. Keep the date fixed while changing layers or scale. Clearly label averaged forcing, interpolated fields, unsolved intervals and local calculations still in progress. Store sparse checkpoints and deterministic events rather than every intermediate state.
+## Tenets
 
-A useful acceptance case is a mountain range rising under a wet wind. At a single date, a new rain shadow should alter the glacier and river catchments. Eroded rock must appear in storage or leave the domain. The local valley should inherit that history regardless of whether the user visited it earlier.
+- Keep reproducible seeds, cross-engine parity, material and water budgets, coordinate invariance, spacing-independent vector output and bounded memory. Track heat exchanges and numerical remapping separately.
+- Retain the k=7 tectonic mesh, k=8 visual and drainage mesh and fixed planetary cube orientation. Use a smaller 3D shell and surface grid for long histories.
+- Discovering a place must never alter the planet's future. Additional viewer-driven refinement stays local. A future globally scheduled refinement could return area- and time-integrated fluxes by replacing the corresponding coarse flux at synchronization points.
+- Marker names and count, numerical timestep limits, orbital bands, cooling law and rheology remain revisable. The end of formation is currently a prescribed model boundary. The population of glacial peaks is an outcome of the recent model.
+
+## Reproducible checks
+
+Run `npm run test:clock` for date inversion and continuous rates. Run `cargo test --release -p planet-solvers shared_clock_feedback -- --nocapture` to compare the same world with cold return or basal drag disabled. In **Interior** or **Cutaway**, blue and gold identify different thermal anomalies at the same depth. Reverse seek to check that they follow the physical date.
+
+The original references on [interacting Earth-system scales](https://www.nationalacademies.org/read/25761/chapter/3) and [coupled landscape evolution](https://www.nature.com/articles/s41467-022-31903-2) motivated the design. This implementation uses reduced physics.

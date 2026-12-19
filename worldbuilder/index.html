@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>WorldBuilder V6.2.1</title>
+    <title>WorldBuilder V7.0.0</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -21,7 +21,7 @@
           <path
             d="M5 18q3-6 10-7t10-4M7 25q3-8 12-9t11-4M11 29q3-6 11-7t9-4M18 31q2-4 9-5"
           /></svg
-        >WorldBuilder <span>V6.2.1</span>
+        >WorldBuilder <span>V7.0.0</span>
       </div>
       <div class="seed">
         <i data-lucide="fingerprint"></i><label for="seed">World seed</label
@@ -236,11 +236,11 @@
               min="0"
               max="7"
               step="0.0000001"
-              value="2"
+              value="7"
             />
             <div id="labels"></div>
           </div>
-          <div id="now"></div>
+          <div id="clockPanel"><div id="now"></div><label title="Follow the timeline into finer views. Uncheck to keep this scale across available dates."><input type="checkbox" checked id="autoScale" title="Automatically change scale at timeline markers">Auto zoom</label></div>
           <button
             id="handoff"
             hidden

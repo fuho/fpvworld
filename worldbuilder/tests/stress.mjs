@@ -26,9 +26,9 @@ try {
   await page.click('[data-step="5"]');
   await page.waitForSelector('[data-ready="5"]');
   for (const [k, v] of Object.entries({
-    // Keep the 6.1 stress fixture independent of the interactive river preset.
-    center_lat: 21.9977109,
-    center_lon: -49.1371855,
+    // Retain the offshore fixture and exercise the new V7 floodplain by default.
+    center_lat: process.env.WB_OFFSHORE ? 21.9977109 : 30.037566,
+    center_lon: process.env.WB_OFFSHORE ? -49.1371855 : -84.4046197,
     width_m: 3000,
     height_m: 10000,
     heading_deg: 37.5,

@@ -38,7 +38,7 @@ const fields: Record<string, string> = {
   "override.star_radius":
     "Stellar radius in solar radii. Influences the star’s color temperature.",
   "planet.age_gyr":
-    "Age in billions of years. Controls core cooling and mantle activity. Plate history sets the simulation span independently.",
+    "Total age since formation in billions of years. Sets the shared clock for cooling, crustal motion and surface processes.",
   "planet.mass_earth":
     "Planet mass in Earth masses. Changes gravity, radius and terrain spacing.",
   "planet.ocean_frac":
@@ -73,7 +73,7 @@ const fields: Record<string, string> = {
   "tectonics.age_myr":
     "Millions of years of plate motion. 10,000 Myr = 10 billion years. Type up to 1,000,000 Myr. Longer runs take proportionally longer.",
   "climate.glacial_intensity":
-    "Strength of the single 100 kyr cycle. Tilt and eccentricity also affect the maximum at 21 kyr before present.",
+    "Response to orbital forcing. Ice accumulates and melts with a lag that varies with temperature and precipitation.",
   "regional.erosion_k": "Controls how quickly rivers cut through bedrock.",
   "meso.strata_contrast":
     "Strength of local relief from differences between rock layers.",
@@ -130,7 +130,7 @@ const actions: Record<string, string> = {
   cancel: "Stop the active calculation.",
   speed: "Change playback speed without changing the simulated duration.",
   time: "Drag to scrub through the simulated history.",
-  lock: "Use the elapsed plate history as the new present and regenerate later steps.",
+  lock: "Set planet age to the selected date and recompute from formation.",
   bake: "Run all requested epochs on the detailed terrain for the whole extract.",
   layer: "Choose which physical field colors the surface.",
   grid: "Show longitude and latitude lines.",

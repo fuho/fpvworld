@@ -40,8 +40,9 @@ try {
   assert.equal(await p.isVisible("#retry"), false);
   assert.match(await p.innerText("#origins"), /1,361/);
   await p.locator("#time").fill("1");
-  assert.match(await p.innerText("#pastEnergy"), /1,253/);
-  await p.locator("#time").fill("2");
+  assert.match(await p.innerText("#pastEnergy"), /962/);
+  await p.locator("#time").fill("1.9");
+  await p.click("#rail .resetValue");
   assert.equal(await p.isVisible("#pastEnergy"), false);
   const spacing = await p.locator(".resolution").allTextContents();
   assert.equal(spacing.length, 6);

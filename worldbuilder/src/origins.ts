@@ -31,8 +31,7 @@ export function origins(
     warnings.push(
       "Planet age exceeds the estimated main sequence. Try a lower stellar mass.",
     );
-  if (value("tectonics.age_myr") > 1000 * value("planet.age_gyr"))
-    warnings.push("Plate history begins before formation.");
+
   if (c.mean_temp_c < -40 || c.mean_temp_c > 65)
     warnings.push(
       "Extreme temperature. The water and vegetation models assume Earth-like conditions.",
@@ -75,6 +74,6 @@ export function origins(
     <span>Equilibrium</span><b>${fmt(c.equilibrium_c)} °C</b>
     <span>Star</span><b>${fmt(c.star_temp_k)} K · ${fmt(c.luminosity)} L☉</b>
     <span>Main sequence</span><b>~${fmt(c.main_sequence_gyr)} Gyr</b>
-    <span>Mantle activity</span><b>${fmt(c.mantle_activity)}×</b>
+    <span>Reference heat</span><b>${fmt(c.mantle_activity)}×</b>
   </div>${warnings.map((s) => '<p class="caution">' + s + "</p>").join("")}`;
 }

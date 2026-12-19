@@ -134,10 +134,9 @@ export function slider(p: Param, root: HTMLElement) {
     '">';
   root.append(el);
   const [num, range] = el.querySelectorAll("input");
-  if (p.key === "tectonics.age_myr") {
-    num.max = "1000000";
-    range.max = String(Math.max(v, p.max));
-    range.step = "any";
+  if (p.key === "planet.age_gyr") {
+    // A locked date can fall between the ordinary slider ticks.
+    range.step = num.step = "any";
     range.value = String(v);
   }
   const hint = paramHint(p.key, p.label);
@@ -146,14 +145,19 @@ export function slider(p: Param, root: HTMLElement) {
   let heights: Float32Array | undefined;
   function refresh() {
     refreshReset(range);
-    num.value = String(round(+range.value * factor, 5));
+    num.value =
+      p.key === "planet.age_gyr"
+        ? String(round(+range.value, 9))
+        : String(round(+range.value * factor, 5));
     num.style.width = Math.max(3, num.value.length + 0.4) + "ch";
     fill(range);
   }
   function edit() {
-    if (p.key === "tectonics.age_myr" && app.drag)
-      range.value = String(Math.round(+range.value));
+    if (p.key === "planet.age_gyr" && app.drag)
+      range.value = String(round(+range.value, 2));
     const x = +range.value;
+    if (p.key === "planet.age_gyr")
+      delete app.world.overrides["tectonics.age_myr"];
     if (p.key === "planet.ocean_frac" && heights && app.drag) {
       const sea = (v: number) =>
         heights![Math.round(v * (heights!.length - 1))];
@@ -182,8 +186,6 @@ export function slider(p: Param, root: HTMLElement) {
       refresh();
       return;
     }
-    if (p.key === "tectonics.age_myr")
-      range.max = String(Math.max(p.max, Math.min(+num.max, +num.value)));
     range.value = String(+num.value / factor);
     edit();
   };
@@ -195,7 +197,8 @@ export function slider(p: Param, root: HTMLElement) {
       : round(p.default * factor, 5) + p.unit,
     p.label,
     () => {
-      if (p.key === "tectonics.age_myr") range.max = String(p.max);
+      if (p.key === "planet.age_gyr")
+        delete app.world.overrides["tectonics.age_myr"];
       range.value = String(app.info?.derived?.[p.key] ?? p.default);
       delete app.world.overrides[p.key];
       if (special) {
@@ -206,7 +209,10 @@ export function slider(p: Param, root: HTMLElement) {
       refresh();
       change();
     },
-    () => p.key in app.world.overrides,
+    () =>
+      p.key in app.world.overrides ||
+      (p.key === "planet.age_gyr" &&
+        "tectonics.age_myr" in app.world.overrides),
   );
   if (special) {
     cb.type = "checkbox";

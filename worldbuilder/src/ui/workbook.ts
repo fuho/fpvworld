@@ -53,7 +53,7 @@ export function render() {
     [
       "",
       "Play through Plates to follow moving crust. In Layers, compare plate motion and seafloor age.",
-      "Ice advances to a maximum 21 kyr ago, then retreats. Click the globe to choose a 625 km watershed.",
+      "Explore repeated advances and retreats over the last million years. Click the globe to choose a 625 km watershed.",
       "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
       "Drag the gold corners to resize the local map. Drag the round handle to rotate it.",
@@ -111,16 +111,12 @@ export function render() {
       $("jump").append(b);
     }
   }
-  const list = app.params.filter((p) => scope(p) === app.step);
+  const list = app.params.filter(
+    (p) => p.key !== "tectonics.age_myr" && scope(p) === app.step,
+  );
   for (const tier of [0, 1, 2]) {
     let root = $("controls");
-    const subset = list
-      .filter((p) => p.tier === tier)
-      .sort(
-        (a, b) =>
-          Number(b.key === "tectonics.age_myr") -
-          Number(a.key === "tectonics.age_myr"),
-      );
+    const subset = list.filter((p) => p.tier === tier);
     if (tier === 1 && !subset.length) continue;
     if (tier) {
       const drawer = document.createElement("details");

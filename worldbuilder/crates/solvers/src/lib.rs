@@ -1,6 +1,8 @@
 mod craters;
 pub mod flood;
 pub mod global;
+pub mod history;
+pub mod mantle;
 pub mod preplanet;
 pub mod water;
 pub use global::*;

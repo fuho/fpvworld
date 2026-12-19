@@ -3,7 +3,7 @@ import { World, Param } from "./history";
 
 export const view = new View(),
   full = view.globe;
-export const origin = { center_lat: 22.5595334, center_lon: -48.4234342 };
+export const origin = { center_lat: 30.037566, center_lon: -84.4046197 };
 export const histories = new Map<string, any[]>();
 export const cacheKey = () => JSON.stringify([app.stageKey, app.selectedArea]);
 class WorkbookState {
@@ -26,7 +26,7 @@ class WorkbookState {
     solvers: {},
   };
   step = 1;
-  t = 1;
+  before = 0;
   playing = false;
   stamp = 0;
   job = 0;

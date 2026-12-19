@@ -159,6 +159,15 @@ pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
     let mut meta = serde_json::to_value(t.water).unwrap();
     meta["spin_per_myr"] = t.spin_per_myr.into();
     meta["continental_km3"] = t.continental_km3.into();
+    meta["environment"] = serde_json::json!(&t.environment);
+    meta["cover"] = t.history.cover.into();
+    meta["runoff"] = t.history.runoff_m3_s.into();
+    meta["mantle"] = serde_json::json!(&t.thermal);
+    meta["heat"] = t.history.mantle.heat.into();
+    meta["rms"] = t.history.mantle.rms_mm_yr.into();
+    if year == 0. {
+        meta["formation"] = serde_json::json!(&t.cooling_layers);
+    }
     meta["flux"] = t.epoch[0].into();
     meta["mean_temp_c"] = t.epoch[1].into();
     // Express the instantaneous Euler poles in the same basis as the globe.

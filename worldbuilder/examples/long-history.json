@@ -2,12 +2,12 @@
   "schema_version": 2,
   "master_seed": "atlas",
   "overrides": {
-    "tectonics.age_myr": 4540,
+    "planet.age_gyr": 10,
     "star.early_fraction": 0.7
   },
   "extract": {
-    "center_lat": 22.5595334,
-    "center_lon": -48.4234342,
+    "center_lat": 30.037566,
+    "center_lon": -84.4046197,
     "width_m": 1000,
     "height_m": 1000,
     "heading_deg": 0,

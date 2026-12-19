@@ -565,8 +565,8 @@ params!(
         1,
         0,
         "tectonics.age_myr",
-        "Plate history",
-        1200.,
+        "Solid history",
+        4440.,
         0.0,
         20000.0,
         1.,
@@ -576,7 +576,7 @@ params!(
         1,
         0,
         "climate.glacial_intensity",
-        "Ice maximum",
+        "Orbital ice response",
         1.,
         0.0,
         6.0,
@@ -854,6 +854,13 @@ pub const DERIVED: [&str; 5] = [
     "orbit.rotation_period_hr",
     "planet.mantle_heat_mult",
 ];
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Clock {
+    pub age: f64,
+    pub origin: f64,
+    pub solid: f64,
+}
+
 impl World {
     // Earth-normalized mass balance and angular momentum proxies. No derived
     // value reads another, so even a nominal-valued pin stays independent.
@@ -960,7 +967,34 @@ impl World {
             .map(String::as_str)
             .unwrap_or(IDS[index])
     }
+    /// Legacy explicit solid durations select an experimental endpoint.
+    /// One clock drives the stellar forcing, cooling, motion and local replay.
+    pub fn clock(&self) -> Clock {
+        let age = self
+            .overrides
+            .get("planet.age_gyr")
+            .copied()
+            .unwrap_or(4.54)
+            * 1000.;
+        let origin = age.min(100.);
+        let solid = self
+            .overrides
+            .get("tectonics.age_myr")
+            .copied()
+            .unwrap_or(age - origin);
+        Clock {
+            origin,
+            solid,
+            age: origin + solid,
+        }
+    }
     pub fn get(&self, k: &str) -> f64 {
+        if k == "tectonics.age_myr" {
+            return self.clock().solid;
+        }
+        if k == "planet.age_gyr" {
+            return self.clock().age / 1000.;
+        }
         if let Some(i) = DERIVED.iter().position(|&key| k == key) {
             return self
                 .overrides
@@ -986,7 +1020,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-6.2")
+        h.update(b"worldbuilder-7.0")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {
@@ -1319,4 +1353,20 @@ fn canonical_ladder() {
         assert!(globe / dx <= 4.5);
         assert_eq!(level, 1)
     }
+}
+
+#[test]
+fn continuous_history_covers_age_and_legacy_endpoints() {
+    let mut w = World::parse(r#"{"schema_version":2,"master_seed":"clock"}"#).unwrap();
+    for age in [0., 0.02, 0.1, 0.15, 4.54, 10., 30.] {
+        w.overrides.insert("planet.age_gyr".into(), age);
+        let c = w.clock();
+        assert_eq!(c.age, age * 1000.);
+        assert_eq!(c.origin + c.solid, c.age);
+        assert!(c.origin <= 100. && c.solid >= 0.);
+        assert_eq!(w.get("tectonics.age_myr"), c.solid);
+    }
+    w.overrides.insert("tectonics.age_myr".into(), 1200.);
+    assert_eq!(w.clock().age, 1300.);
+    assert_eq!(w.get("planet.age_gyr"), 1.3);
 }

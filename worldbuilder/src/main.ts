@@ -8,7 +8,15 @@ import { site, riverSite } from "./site";
 import { fill, scope } from "./ui/panels";
 import { checkpoint, bindHistory } from "./state/history";
 import { run, connect, bindWorkerClient } from "./worker-client";
-import { stop, draw, bindTimeline, modelTime, time } from "./timeline";
+import {
+  stop,
+  draw,
+  bindTimeline,
+  modelTime,
+  time,
+  setDate,
+  axis,
+} from "./timeline";
 import { render } from "./ui/workbook";
 import { hints } from "./hints";
 
@@ -32,7 +40,18 @@ view.home();
 bindWorkerClient();
 bindTimeline();
 bindHistory();
-export function value(key: string) {
+export function value(key: string): number {
+  if (key === "planet.age_gyr" && "tectonics.age_myr" in app.world.overrides)
+    return (
+      (Math.min((app.world.overrides[key] ?? 4.54) * 1000, 100) +
+        app.world.overrides["tectonics.age_myr"]) /
+      1000
+    );
+  if (key === "tectonics.age_myr")
+    return (
+      app.world.overrides[key] ??
+      Math.max(0, value("planet.age_gyr") * 1000 - 100)
+    );
   return (
     app.world.overrides[key] ??
     app.info?.derived?.[key] ??
@@ -234,8 +253,18 @@ export async function navigate(next: number) {
   stop();
   clearTimeout(app.zoomTimer);
   const from = app.step;
-  if ((await view.align(next, modelTime())) && app.step === from)
-    go(next, true);
+  if ((await view.align(next, modelTime())) && app.step === from) {
+    const oldest =
+      next === 1
+        ? axis().age
+        : next === 6
+          ? value("detail.ecology_sim_years")
+          : axis().marks[next];
+    const target = Math.min(oldest, app.before);
+    if (target < app.before)
+      notice("Moved to the earliest available date at this resolution.");
+    go(next, true, target);
+  }
 }
 export function go(next: number, aligned = false, cursor?: number) {
   if (!aligned) view.interrupt();
@@ -250,7 +279,7 @@ export function go(next: number, aligned = false, cursor?: number) {
   app.redraw = true;
   const returning = aligned && next === 2 && app.step > 2;
   app.step = view.step = next;
-  app.t = cursor ?? 1;
+  setDate(cursor ?? 0);
   app.mode = app.layer = 0;
   view.cut = false;
   full.setMode(0, view.camera);
@@ -433,11 +462,11 @@ resetFor(
   () => {
     stop();
     full.genesis = -1;
-    app.t = 1;
+    setDate(0);
     app.redraw = true;
     time();
   },
-  () => app.t !== 1 || full.genesis >= 0,
+  () => app.before > 0,
 );
 startReview();
 hints();

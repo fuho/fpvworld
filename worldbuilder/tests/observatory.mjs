@@ -27,7 +27,7 @@ const p = await browser.newPage({
   reducedMotion: "reduce",
 });
 const errors = [];
-p.setDefaultTimeout(25000);
+p.setDefaultTimeout(150000);
 p.on("pageerror", (err) => {
   errors.push(err.message);
   console.error(err);
@@ -68,7 +68,7 @@ try {
   await p.mouse.up();
   await p.waitForSelector("#posted", { timeout: 5000 });
   const r = await get("1/report");
-  assert.equal(r.model, "6.2");
+  assert.equal(r.model, "7.0");
   assert.equal(r.layerName, "Crust thickness");
   assert.ok(Math.abs(r.display.opening - 64.73561) < 0.0001);
   assert.equal(r.display.cutFrame.length, 2);
@@ -162,7 +162,7 @@ try {
   assert.ok((await get("1")).events.at(-1).image);
   await p.getByText("Explore", { exact: true }).click();
   await p.click('[data-step="3"]');
-  await p.waitForSelector('[data-ready="3"]', { timeout: 60000 });
+  await p.waitForSelector('[data-ready="3"]', { timeout: 150000 });
   await p.getByRole("button", { name: "Observatory", exact: true }).click();
   await p.click('#obsItems [data-show="3"]');
   await p.click("#obsCollect");
@@ -171,7 +171,7 @@ try {
   await p.waitForSelector("#posted");
   assert.deepEqual((await get("3")).members, [1, 2, 4]);
   await p.goto(base + "?replay=4");
-  await p.waitForSelector("#comparison[data-ready]", { timeout: 60000 });
+  await p.waitForSelector("#comparison[data-ready]", { timeout: 150000 });
   assert.equal(await p.getAttribute("#viewport", "data-ready"), "3");
   console.log(await p.getAttribute("#comparison", "data-result"));
   // Synthetic 5.6 report. Remove the new timeline fields and keep the
@@ -180,6 +180,7 @@ try {
   legacy.model = "5.6";
   legacy.world.schema_version = 2;
   legacy.stageKey = "legacy-stage";
+  delete legacy.beforeYears;
   delete legacy.cursor;
   delete legacy.genesis;
   for (const key of [
@@ -194,7 +195,7 @@ try {
     delete legacy.display[key];
   const old = await post("", { report: legacy });
   await p.goto(base + "?replay=" + old.id);
-  await p.waitForSelector("#comparison[data-ready]", { timeout: 60000 });
+  await p.waitForSelector("#comparison[data-ready]", { timeout: 150000 });
   assert.match(
     await p.getAttribute("#comparison", "data-result"),
     /Stage key changed/,
