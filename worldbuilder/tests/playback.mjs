@@ -101,7 +101,7 @@ try {
     viewport: { width: 1280, height: 840 },
   });
   page.setDefaultTimeout(120000);
-  await page.goto("http://127.0.0.1:4525/");
+  await page.goto("http://127.0.0.1:4527/");
   await page.waitForSelector('[data-ready="1"]');
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -120,6 +120,7 @@ try {
       const click = (id) => document.getElementById(id).click();
       const frame = () =>
         new Promise((resolve) => requestAnimationFrame(resolve));
+      window.__wbTelemetry.reset();
       click("play");
       await frame();
       const start = performance.now();
@@ -138,6 +139,7 @@ try {
       click("water");
       return {
         fps,
+        gpu: window.__wbTelemetry.summary(),
         toggleHandlerMs: ms,
         frameIntervalMs: performance.now() - before,
       };

@@ -9,11 +9,11 @@ pub struct Impacts {
     minimum: f64,
 }
 impl Impacts {
-    pub fn new(seed: u64, dx: f64, pressure: f64, wet: f64) -> Self {
+    pub fn new(seed: u64, dx: f64, pressure: f64, wet: f64, flux: f64) -> Self {
         Self {
             seed,
             size: dx * 96.,
-            rate: 0.78 * exp(-2.2 * pressure - 9. * wet),
+            rate: flux * 0.78 * exp(-2.2 * pressure - 9. * wet),
             minimum: pressure * 2200.,
         }
     }
@@ -57,11 +57,13 @@ fn profile(x: f64, complex: bool) -> f64 {
 fn shielding_and_rims() {
     assert!(profile(0., true) > profile(0.4, true));
     assert!(profile(1., false) > profile(1.3, false) && profile(1.3, false) > 0.);
-    let dry = Impacts::new(8, 20., 0.01, 0.);
-    let wet = Impacts::new(8, 20., 1., 0.71);
+    let dry = Impacts::new(8, 20., 0.01, 0., 1.);
+    let quiet = Impacts::new(8, 20., 0.01, 0., 0.);
+    let wet = Impacts::new(8, 20., 1., 0.71, 1.);
     let mut range = [0f32; 2];
     for i in 0..50000 {
         let p = V::geo(14. + i as f64 * 0.00029, i as f64 * 0.0006) * 6371000.;
+        assert_eq!(quiet.relief(p), 0.);
         let z = dry.relief(p);
         range = [range[0].min(z), range[1].max(z)];
         assert_eq!(wet.relief(p), 0.);

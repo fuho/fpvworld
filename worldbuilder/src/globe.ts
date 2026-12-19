@@ -1,3 +1,6 @@
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import * as T from "three";
 import { noise, uniforms, release } from "./shared";
 
@@ -10,6 +13,7 @@ uniform float timeMix,ice,transition,lowstand,iceMix;
 uniform int pass;
 varying vec3 p;
 varying vec4 rock,c,h,w;
+varying float lakeDepth;
 void main(){
   #ifdef REFINED
   vec4 eraA=lookupPair(eraAMap),eraB=lookupPair(eraBMap),climate=lookupPair(climateMap),humidity=lookupPair(humidityMap),weather=lookupPair(weatherMap);
@@ -19,6 +23,7 @@ void main(){
   #ifdef REFINED
   if(geologic==0.){rock.x=hydro.x;climate.w=hydro.x>0.?hydro.z:0.;}
   #endif
+  lakeDepth=0.;
   c=climate;c.z=mix(advances.x,advances.y,iceMix);h=humidity;w=weather;
   p=position;
   float r=1.;
@@ -32,6 +37,7 @@ const fs =
   `
 varying vec3 p;
 varying vec4 rock,c,h,w;
+varying float lakeDepth;
 uniform int pass,layer;
 uniform bool grid,cut,ghost,water,dryWorld;
 uniform float molten,ice,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
@@ -50,7 +56,7 @@ void main(){
     gl_FragColor=vec4(col*light,opacity*.72);return;
  }
  float humid=mix(h.x,h.y,ice);
- if(pass>=3){
+ if(pass>=3 && pass<=5){
     float z=float(pass-3);
     vec3 warp=n.yzx*9.+vec3(clock*.002+z*.016,0.,z*.02);
     float bands=fb(warp+fb(n*8.)*.9);
@@ -76,10 +82,13 @@ void main(){
  float moisture=clamp(rain/1730.+detail*.37,0.,1.);
  float frost=smoothstep(0.,1.,clamp((-temp+detail*9.)*.052,0.,1.)+c.z*.002*(1.-geologic));
  if(dryWorld)frost=0.;
- if(pass==1){
-    float lake=(1.-geologic)*c.w-5.;
-    if(depth<=0. && lake<=0.)discard;
-    if(depth<=0.)depth=lake*3.+350.;
+ if(pass==1 || pass==6){
+    if(pass==6)depth=lakeDepth;
+    if(depth<=0.)discard;
+    if(pass==6 && layer==7){
+      gl_FragColor=vec4(mix(vec3(.15,.55,.88),vec3(1.,.52,.16),w.w),1.);
+      return;
+    }
     vec3 shelf=mix(vec3(.12,.58,.61),vec3(.055,.32,.49),smoothstep(.0,320.,depth));
     col=mix(vec3(.018,.079,.17),shelf,exp(-depth*.00054));
     col+=.045*detail+vec3(.013,.029,.045)*large;
@@ -87,7 +96,9 @@ void main(){
     float spec=pow(max(0.,dot(reflect(-L,N),normalize(mat3(viewMatrix)*eye))),31.);
     col+=tint*spec*(.16+.27*rough)+vec3(.04,.1,.17)*pow(rim,3.);
     col=mix(col,vec3(.73,.88,.92),smoothstep(12.,29.,-temp+detail*13.));
-    if(depth<20.)col+=.05;
+    // Shallow bottom light decays with depth. A discrete 20 m cutoff
+    // drew an extra polygonal contour inside the simulated shoreline.
+    col+=.065*exp(-depth/20.);
  }else{
     vec3 dry=mix(vec3(.47,.40,.27),vec3(.88,.71,.46),smoothstep(-2.,28.,temp));
     vec3 wet=mix(vec3(.34,.45,.21),vec3(.055,.25,.16),smoothstep(.2,.94,moisture));
@@ -212,6 +223,7 @@ export class Globe {
   air = new T.Group();
   rivers = new T.Group();
   drainage = new T.Group();
+  lakes = new T.Group();
   nodes: Float32Array = new Float32Array();
   walls = new T.Group();
   slabs = new T.Group();
@@ -234,6 +246,7 @@ export class Globe {
       this.air,
       this.rivers,
       this.drainage,
+      this.lakes,
       this.walls,
       this.slabs,
     );
@@ -273,6 +286,8 @@ export class Globe {
       this.constants = constants;
       this.points = d.points;
       this.frames = [];
+      this.budgets = [];
+      this.u.dryWorld.value = d.budget.total_m3 === 0;
       this.plumes = d.plumes;
       this.weather = undefined;
       this.climateReady = false;
@@ -282,6 +297,7 @@ export class Globe {
         shell.material.defines = {};
         shell.material.needsUpdate = true;
       });
+      release(this.lakes);
       this.surface.dispose();
       this.surface = new T.BufferGeometry();
       this.shells.forEach((m) => (m.geometry = this.surface));
@@ -339,6 +355,44 @@ export class Globe {
         );
       attr.needsUpdate = true;
     }
+    release(this.lakes);
+    if (d.lakes.length) {
+      // Only shoreline triangles and wetted interiors travel to the GPU.
+      // Interpolate signed head, then intersect with the actual zero contour.
+      const grid = new T.BufferGeometry();
+      grid.setIndex(new T.BufferAttribute(d.lakeIndices, 1));
+      const data = new T.InterleavedBuffer(d.lakes, 8);
+      grid.setAttribute(
+        "position",
+        new T.InterleavedBufferAttribute(data, 3, 0),
+      );
+      grid.setAttribute("head", new T.InterleavedBufferAttribute(data, 1, 3));
+      grid.setAttribute("air", new T.InterleavedBufferAttribute(data, 4, 4));
+      const lakes = new T.Mesh(
+        grid,
+        new T.ShaderMaterial({
+          uniforms: { ...this.u, pass: { value: 6 }, opacity: { value: 1 } },
+          vertexShader: `attribute float head;
+          varying float lakeDepth;
+          varying vec3 p;
+          varying vec4 rock,c,h,w;
+          attribute vec4 air;
+          void main(){
+            p=position;
+            lakeDepth=head;
+            rock=h=vec4(0.);
+            c=vec4(air.x,0.,0.,0.);
+            w=vec4(air.yz,0.,air.w);
+            // Occlude the submerged endpoints of the symbolic reach lines.
+            gl_Position=projectionMatrix*modelViewMatrix*vec4(position*1.0008,1.);
+          }`,
+          fragmentShader: fs,
+          transparent: true,
+        }),
+      );
+      lakes.renderOrder = 7;
+      this.lakes.add(lakes);
+    }
     release(this.drainage);
     this.nodes = d.nodes;
     if (this.nodes.length) {
@@ -382,8 +436,7 @@ export class Globe {
           vec3 col=mix(vec3(.13,.25,.24),vec3(.85,.73,.52),smoothstep(0.,3200.,h.x));
           col*=1.+relief;
           if(water && !dryWorld){
-            col=mix(col,vec3(.12,.87,.96),smoothstep(2.,7.,h.y));
-            col=mix(col,mix(vec3(.15,.55,.88),vec3(1.,.52,.16),smoothstep(.4,.8,h.w)),smoothstep(2.,60.,h.z));
+
             if(h.x<lowstand)col=mix(vec3(.07,.34,.49),vec3(.025,.085,.17),smoothstep(0.,4200.,lowstand-h.x));
           }
           gl_FragColor=vec4(col,1.);
@@ -394,29 +447,33 @@ export class Globe {
     }
     release(this.rivers);
     release(this.air);
-    const paths: number[] = [],
-      gusts: number[] = [],
+    const gusts: number[] = [],
       phases: number[] = [],
       rain: number[] = [];
-    for (let i = 0; i < d.rivers.length; i += 4)
-      paths.push(
-        d.rivers[i] * 1.0006,
-        d.rivers[i + 1] * 1.0006,
-        d.rivers[i + 2] * 1.0006,
+    // Symbolize subpixel channels by discharge. Never interpolate flow
+    // across a whole drainage triangle, which paints false parallel banks.
+    const bins: number[][] = [[], [], [], []];
+    for (let i = 0; i < d.rivers.length; i += 8) {
+      const q = d.rivers[i + 3];
+      const path = bins[q < 2500 ? 0 : q < 6000 ? 1 : q < 15000 ? 2 : 3];
+      for (const k of [0, 4])
+        for (let c = 0; c < 3; c++) path.push(d.rivers[i + k + c] * 1.0006);
+    }
+    bins.forEach((path, i) => {
+      if (!path.length) return;
+      const flow = new LineSegments2(
+        new LineSegmentsGeometry().setPositions(path),
+        new LineMaterial({
+          color: 0x63def5,
+          linewidth: [1.2, 1.85, 2.65, 3.8][i],
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        }),
       );
-    const line = new T.BufferGeometry();
-    line.setAttribute("position", new T.Float32BufferAttribute(paths, 3));
-    const flow = new T.LineSegments(
-      line,
-      new T.LineBasicMaterial({
-        color: 0x63c6e7,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      }),
-    );
-    flow.renderOrder = 8;
-    this.rivers.add(flow);
+      flow.renderOrder = 8;
+      this.rivers.add(flow);
+    });
     for (let band = 0; band < 3; band++) {
       gusts.length = 0;
       phases.length = 0;
@@ -850,6 +907,8 @@ export class Globe {
     this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
     this.drainage.visible =
       weather && x.layer.value === 7 && this.nodes.length > 0;
+    this.lakes.visible =
+      x.geologic.value === 0 && x.water.value && !x.dryWorld.value;
     this.air.visible = weather && !this.drainage.visible;
     this.air.children.forEach(
       (v, i) =>

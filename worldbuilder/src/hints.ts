@@ -169,6 +169,14 @@ const steps = [
 function describe(el: HTMLElement) {
   const name = el.textContent?.trim() || el.getAttribute("aria-label") || "";
   if (el.closest(".slider")) return;
+  if (el.closest("#observatory,#report,#comparison")) {
+    el.title ||=
+      el.getAttribute("aria-label") ||
+      el.getAttribute("placeholder") ||
+      (el.matches("input") ? el.parentElement?.textContent?.trim() : name) ||
+      "Select case";
+    return;
+  }
   const action = actions[el.id] ?? actions[name];
   if (action) el.title = action;
   else if (el.dataset.step) el.title = steps[+el.dataset.step];
@@ -195,6 +203,7 @@ function describe(el: HTMLElement) {
     el.parentElement.title = el.title;
 }
 export function hints() {
+  dwell();
   const controls = "button, input:not([type=file]), select, summary";
   document.querySelectorAll<HTMLElement>(controls).forEach(describe);
   // Dynamic views and drawers replace their controls. Only visit inserted
@@ -213,5 +222,55 @@ export function hints() {
     subtree: true,
     attributes: true,
     attributeFilter: ["aria-label"],
+  });
+}
+
+// Resolve on dwell so live readouts and dynamically replaced controls
+// describe the current frame, including truncated and icon-only labels.
+function dwell() {
+  const hint = document.createElement("div");
+  hint.id = "hint";
+  hint.hidden = true;
+  hint.setAttribute("role", "tooltip");
+  document.body.append(hint);
+  let timer = 0;
+  function hide() {
+    clearTimeout(timer);
+    hint.hidden = true;
+  }
+  for (const event of [
+    "pointerdown",
+    "pointerout",
+    "keydown",
+    "scroll",
+    "blur",
+  ])
+    window.addEventListener(event, hide, true);
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse" || e.buttons) return;
+    const el = (e.target as Element).closest<HTMLElement>(
+      "[title],label,button,summary,select,.entry,.metric,.value,small,h1,#guide,#outputInfo,#site,#mesh,#bottom>*,#legend,#now,#labels span,.dataRows>*,.orbit-readout,.brand,#message",
+    );
+    if (!el) return;
+    hide();
+    timer = window.setTimeout(() => {
+      if (!el.isConnected || !el.matches(":hover")) return;
+      const msg =
+        el.title ||
+        el.querySelector<HTMLInputElement>("input")?.title ||
+        el.getAttribute("aria-label") ||
+        el.innerText;
+      if (!msg) return;
+      hint.textContent = msg.trim();
+      hint.hidden = false;
+      const box = el.getBoundingClientRect();
+      hint.style.left =
+        Math.max(6, Math.min(box.left, innerWidth - hint.offsetWidth - 6)) +
+        "px";
+      hint.style.top =
+        (box.bottom + hint.offsetHeight + 10 < innerHeight
+          ? box.bottom + 6
+          : Math.max(5, box.top - hint.offsetHeight - 6)) + "px";
+    }, 520);
   });
 }

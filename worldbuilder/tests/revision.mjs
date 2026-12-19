@@ -36,7 +36,7 @@ async function save() {
   return JSON.parse(readFileSync(await dl.path(), "utf8"));
 }
 try {
-  await p.goto("http://127.0.0.1:4525/");
+  await p.goto("http://127.0.0.1:4527/");
   await ready(1);
   await hints();
   assert.equal(
@@ -136,6 +136,8 @@ try {
   }
   await p.setViewportSize({ width: 390, height: 844 });
   await screenshot("seed-mobile");
+  assert.ok(await p.isVisible(".brand span"));
+  assert.equal(await p.innerText(".brand span"), "V6.1");
   assert.ok(
     await p.evaluate(
       () => document.querySelector("header").scrollWidth <= innerWidth,

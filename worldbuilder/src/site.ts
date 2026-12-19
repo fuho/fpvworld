@@ -143,3 +143,59 @@ export function riverSite(view: View): Place | undefined {
   }
   return result;
 }
+
+// Include a few nearby model samples, independent of screen shading and
+// camera zoom. The local display array holds the final solved epoch.
+export function inspectPoint(view: View, p: Place) {
+  const { step, globe, terrain } = view;
+  if (step === 1) {
+    const i = nearest(globe.points, 3, p) / 3;
+    const a = globe.surface.getAttribute("eraA"),
+      b = globe.surface.getAttribute("eraB");
+    if (i < 0 || !a || !b) return;
+    const t = globe.u.timeMix.value;
+    return {
+      mesh: "plate",
+      cell: i,
+      elevation_m: rounded(a.getX(i) * (1 - t) + b.getX(i) * t),
+      plate: (t < 0.5 ? a : b).getZ(i),
+    };
+  }
+  if (step === 2) {
+    const i = nearest(globe.nodes, 7, p);
+    if (i < 0) return;
+    return {
+      mesh: "present drainage",
+      cell: i / 7,
+      elevation_m: rounded(globe.nodes[i + 3]),
+      flow_m3s: rounded(globe.nodes[i + 4], 2),
+      lake_m: rounded(globe.nodes[i + 5]),
+    };
+  }
+  const { domain: d, w, h, data } = terrain;
+  if (!d || !w) return;
+  const delta = view.local(geo(p.center_lat, p.center_lon));
+  const angle = (d.heading_deg * Math.PI) / 180;
+  const x = Math.floor(
+    (0.5 +
+      (delta.x * Math.cos(angle) + delta.y * Math.sin(angle)) / d.width_m) *
+      w,
+  );
+  const y = Math.floor(
+    (0.5 +
+      (delta.y * Math.cos(angle) - delta.x * Math.sin(angle)) / d.height_m) *
+      h,
+  );
+  if (x < 0 || y < 0 || x >= w || y >= h) return;
+  const k = (y * w + x) * 16;
+  return {
+    mesh: "final display",
+    x,
+    y,
+    elevation_m: rounded(data[k + 15]),
+    water_m: rounded(data[k + 3], 3),
+    flow_m3s: rounded(data[k + 4], 2),
+    moisture: rounded(data[k + 6], 3),
+    biomass: rounded(data[k + 9], 3),
+  };
+}

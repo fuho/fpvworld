@@ -234,7 +234,7 @@ impl Vectors {
                             axis(k.2),
                             axis(k.1),
                         ))));
-                        reach.width += 3.7 * libm::sqrt(water.q as f64);
+                        reach.width += planet_solvers::wetted_width(water.q) as f64;
                         reach.q = reach.q.max(water.q);
                         reach.depth = reach.depth.max(water.depth);
                     }
@@ -262,7 +262,7 @@ impl Vectors {
                         || u16::from_le_bytes([b[8], b[9]]) >= f16::from_f32(0.08).to_bits()
                     {
                         let sample = Sample::unpack(b);
-                        if sample.height() > 0. {
+                        if sample.height() > 0. || sample.v[FLOW] >= 0.45 {
                             let uv = frame.project(frame.cube.world(
                                 id.point((x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64),
                             ));

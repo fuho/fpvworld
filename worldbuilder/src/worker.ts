@@ -188,6 +188,8 @@ async function run(d: any) {
     const parents = studio.parents(),
       formation = studio.formation(),
       cooling = studio.cooling();
+    const lakes = studio.lake_mesh(),
+      lakeIndices = studio.lake_indices();
     const cycle = studio.ice_cycle(),
       winds = studio.winds(),
       lowstand = studio.lowstand();
@@ -198,6 +200,8 @@ async function run(d: any) {
         parents,
         formation,
         cooling,
+        lakes,
+        lakeIndices,
         nodes,
         indices,
         rivers,
@@ -211,6 +215,8 @@ async function run(d: any) {
         parents.buffer,
         formation.buffer,
         cooling.buffer,
+        lakes.buffer,
+        lakeIndices.buffer,
         rivers.buffer,
         cycle.buffer,
         winds.buffer,

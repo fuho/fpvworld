@@ -50,6 +50,7 @@ export function restoreEdit(from: string[], to: string[]) {
   to.push(currentEdit);
   currentEdit = from.pop()!;
   [app.world, view.focus] = JSON.parse(currentEdit);
+  view.forgetWeather();
   view.extract = app.world.extract;
   input("seed").value = app.world.master_seed;
   full.previewSea = 0;

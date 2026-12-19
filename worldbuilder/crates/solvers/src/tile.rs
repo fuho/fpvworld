@@ -5,15 +5,37 @@ use planet_math::*;
 use planet_topology::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+pub(crate) fn relief(seed: u64, pt: V, freq: f64, hardness: f32) -> f32 {
+    let rough = fbm(seed, pt * (freq / 22.), 3) as f32;
+    let ridge_noise = noise(seed ^ 32, pt * (freq / 17.)) as f32;
+    let ridge = 0.24 - libm::sqrtf(ridge_noise * ridge_noise + 0.008);
+    rough + ridge * (1.3 - hardness)
+}
+pub(crate) fn amplitude(z: f32) -> f32 {
+    0.46 + (z.abs() / 2600.).min(1.3)
+}
 pub const B: usize = 0;
 pub const S: usize = 1;
 pub const H: usize = 2;
 pub const WATER: usize = 3;
 pub const FLOW: usize = 4;
+/// Empirical hydraulic geometry, with discharge in m³/s and width in metres.
+pub fn wetted_width(q: f32) -> f32 {
+    5. * libm::sqrtf(q)
+}
 pub const TABLE: usize = 5;
 pub const M: usize = 6;
 pub const F: usize = 7;
 pub const SUN: usize = 8;
+// Sunlight is first computed in Local. Before then its two bytes carry a
+// discrete half-float receiving level or terminal Q, never a water-table depth.
+// Encode as a normalized u16 to preserve the existing 30-byte cache layout.
+fn pack_reach(v: f32) -> f32 {
+    f16::from_f32(v.clamp(0., 65504.)).to_bits() as f32 / 65535.
+}
+fn unpack_reach(v: f32) -> f32 {
+    f16::from_bits((v * 65535. + 0.5) as u16).to_f32()
+}
 pub const BIO: usize = 9;
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
@@ -91,6 +113,8 @@ pub struct TileData {
     pub weights: Vec<[u8; 4]>,
     pub flags: Vec<u8>,
     pub anchor: Vec<f32>,
+    pub lake_level: Vec<f32>,
+    pub receiving_level: Vec<f32>,
     pub guide: Vec<f32>,
 }
 impl TileData {
@@ -130,13 +154,32 @@ pub fn cubic(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
     (b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a))))
         .clamp(b.min(c), b.max(c))
 }
-pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> Sample {
+pub fn interpolate(x: f64, y: f64, read: impl FnMut(i32, i32) -> Sample) -> Sample {
+    interpolate_stage(x, y, 5, read)
+}
+pub fn interpolate_stage(
+    x: f64,
+    y: f64,
+    stage: u8,
+    mut read: impl FnMut(i32, i32) -> Sample,
+) -> Sample {
     let (i, j) = (libm::floor(x) as i32, libm::floor(y) as i32);
     let (u, v) = ((x - i as f64) as f32, (y - j as f64) as f32);
     let mut result = Sample::default();
+    let mut marine = false;
     let mut rows = [[0.; 10]; 4];
     for (k, row) in rows.iter_mut().enumerate() {
-        let p = [-1, 0, 1, 2].map(|d| read(i + d, j + k as i32 - 1));
+        let mut p = [-1, 0, 1, 2].map(|d| read(i + d, j + k as i32 - 1));
+        // Reconstruct the zero-datum column from the interpolated bed.
+        // Interpolating sea depth independently floods dry coastal slopes.
+        for cell in &mut p {
+            let z = cell.height();
+            if z < 0. && cell.v[WATER] > 0. {
+                marine = true;
+                let excess = cell.v[WATER] + z;
+                cell.v[WATER] = if excess > -z * 0.001 { excess } else { 0. };
+            }
+        }
         if k == 1 + (v >= 0.5) as usize {
             result = p[1 + (u >= 0.5) as usize];
         }
@@ -144,6 +187,14 @@ pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> 
             *out = cubic(p[0].v[l], p[1].v[l], p[2].v[l], p[3].v[l], u)
         }
     }
+    // Only intermediate guided cells carry a hydraulic boundary. Keep
+    // this discrete value separate from both groundwater and terminal Q.
+    let floor =
+        if stage < 5 && result.weights[3] == 2 && result.v[FLOW] > 0. && result.v[WATER] > 0. {
+            unpack_reach(result.v[SUN])
+        } else {
+            0.
+        };
     for (l, out) in result.v.iter_mut().enumerate() {
         *out = cubic(rows[0][l], rows[1][l], rows[2][l], rows[3][l], v);
         if l != B {
@@ -152,6 +203,15 @@ pub fn interpolate(x: f64, y: f64, mut read: impl FnMut(i32, i32) -> Sample) -> 
         if l >= M {
             *out = out.min(1.)
         }
+    }
+    if stage < 5 {
+        result.v[SUN] = 0.;
+    }
+    if marine {
+        result.v[WATER] += (-result.height()).max(0.);
+    }
+    if floor > 0. && result.v[WATER] > 0. {
+        result.v[WATER] = result.v[WATER].max(floor - result.height());
     }
     result
 }
@@ -174,85 +234,191 @@ pub fn thin_pixel(p: [bool; 8], pass: usize) -> bool {
     };
     !keep
 }
-fn centerlines(parent: &mut [Sample], n: usize, threshold: f32) {
-    let mut remove = Vec::new();
-    for pass in 0..4 {
-        for y in 1..n - 1 {
-            for i in y * n + 1..(y + 1) * n - 1 {
-                if parent[i].v[FLOW] < threshold {
-                    continue;
-                }
-                let around = [
-                    i - n,
-                    i - n + 1,
-                    i + 1,
-                    i + n + 1,
-                    i + n,
-                    i + n - 1,
-                    i - 1,
-                    i - n - 1,
-                ];
-                let p = around.map(|j| parent[j].v[FLOW] >= threshold);
-                if thin_pixel(p, pass) {
-                    remove.push(i);
-                }
-            }
+// Intermediate tiles have no biome weights. Use those four bytes for
+// reach geometry until Local replaces them with its own habitat weights.
+// Kind 1 is a routed receiver, kind 2 a subcell point on an inherited reach.
+// This keeps the disk and WASM stride unchanged.
+pub(crate) fn reach_direction(x: usize, u: usize, y: usize, v: usize) -> [u8; 4] {
+    [
+        0,
+        0,
+        ((x as isize - u as isize) + 3 * (y as isize - v as isize) + 4) as u8,
+        1,
+    ]
+}
+fn reach_point(dx: f64, dy: f64) -> [u8; 4] {
+    let pack = |x: f64| libm::round(x * 128.).clamp(-127., 127.) as i8 as u8;
+    [pack(dx), pack(dy), 0, 2]
+}
+pub(crate) fn reach_offset(code: [u8; 4]) -> (f64, f64) {
+    if code[3] != 2 {
+        return (0., 0.);
+    }
+    (code[0] as i8 as f64 / 128., code[1] as i8 as f64 / 128.)
+}
+// Parent windows may straddle a cube edge. Express the packed direction
+// or displacement in the child face's basis before connecting neighbours.
+fn rotate_reach(code: [u8; 4], from: u8, to: u8) -> [u8; 4] {
+    if from == to {
+        return code;
+    }
+    match code[3] {
+        1 => {
+            let [x, y] = rotate(
+                from,
+                to,
+                [(code[2] % 3) as f64 - 1., (code[2] / 3) as f64 - 1.],
+            );
+            reach_direction((1. + x) as usize, 1, (1. + y) as usize, 1)
         }
-        for i in remove.drain(..) {
-            parent[i].v[FLOW] = 0.;
+        2 => {
+            let (x, y) = reach_offset(code);
+            let [u, v] = rotate(from, to, [x, y]);
+            reach_point(u, v)
+        }
+        _ => code,
+    }
+}
+#[test]
+fn reach_round_trip_across_cube_edges() {
+    for (f, faces) in ADJ.iter().enumerate() {
+        for &g in faces {
+            for c in [reach_direction(0, 1, 2, 1), reach_point(-0.25, 0.625)] {
+                assert_eq!(rotate_reach(rotate_reach(c, f as u8, g), g, f as u8), c);
+            }
         }
     }
 }
-
+// Project directed links and subcell points without thinning their endpoints.
 // Distance to a discharge segment. Include all eight directions once, with
 // a radial kernel for lone headwaters and segments ending at an ocean.
+#[cfg(test)]
 fn channel_at(parent: &[Sample], stride: i32, u: f64, v: f64, min_q: f32, scale: f64) -> f32 {
+    project_channel(parent, stride, u, v, min_q, scale).0
+}
+fn project_channel(
+    parent: &[Sample],
+    stride: i32,
+    u: f64,
+    v: f64,
+    min_q: f32,
+    scale: f64,
+) -> (f32, [u8; 4], f32) {
+    let mut level = 0.;
+    let mut point = [0; 4];
     let mut best = 0.;
     let mut d2 = (0.80 / scale) * (0.80 / scale);
     let col = libm::floor(u) as i32;
     let row = libm::floor(v) as i32;
-    for y in row - 1..=row + 1 {
-        for x in col - 1..=col + 1 {
+    for y in row - 2..=row + 2 {
+        for x in col - 2..=col + 2 {
+            if x < 1 || y < 1 || x >= stride - 1 || y >= stride - 1 {
+                continue;
+            }
             let i = y * stride + x;
             let a = parent[i as usize].v[FLOW];
             if a < min_q {
                 continue;
             }
-            let dx = u - x as f64;
-            let dy = v - y as f64;
+            let code = parent[i as usize].weights;
+            let (ox, oy) = reach_offset(code);
+            let dx = u - (x as f64 + ox);
+            let dy = v - (y as f64 + oy);
             let dist = dx * dx + dy * dy;
             if dist < d2 {
                 d2 = dist;
                 best = a;
+                level = unpack_reach(parent[i as usize].v[SUN]);
+                point = reach_point(-dx * scale, -dy * scale);
             }
             for (sx, sy) in [(1, 0), (0, 1), (1, 1), (-1, 1)] {
                 let b = parent[(i + sx + sy * stride) as usize].v[FLOW];
                 if b < min_q {
                     continue;
                 }
+                let end = parent[(i + sx + sy * stride) as usize].weights;
+                let direction = sx + sy * 3;
+                let explicit = (code[3] == 1 && code[2] as i32 == 4 + direction)
+                    || (end[3] == 1 && end[2] as i32 == 4 - direction);
+                if code[3] == 1 && end[3] == 1 && !explicit {
+                    continue;
+                }
                 // A right-angle turn already has two connected reaches.
                 // Adding the diagonal as a third creates triangular islands
                 // which are then magnified at the next level of detail.
-                if sx != 0
+                if !explicit
+                    && sx != 0
                     && sy != 0
                     && (parent[(i + sx) as usize].v[FLOW] >= min_q
                         || parent[(i + sy * stride) as usize].v[FLOW] >= min_q)
                 {
                     continue;
                 }
-                let f =
-                    ((dx * sx as f64 + dy * sy as f64) / (sx * sx + sy * sy) as f64).clamp(0., 1.);
-                let du = dx - f * sx as f64;
-                let dv = dy - f * sy as f64;
+                let (ex, ey) = reach_offset(end);
+                let (vx, vy) = (sx as f64 + ex - ox, sy as f64 + ey - oy);
+                let f = ((dx * vx + dy * vy) / (vx * vx + vy * vy).max(1e-12)).clamp(0., 1.);
+                let du = dx - f * vx;
+                let dv = dy - f * vy;
                 let d = du * du + dv * dv;
                 if d < d2 {
                     d2 = d;
                     best = a + (b - a) * f as f32;
+                    // Stage is a boundary condition. Never average two
+                    // different reservoirs at a junction.
+                    level = unpack_reach(
+                        parent[if f < 0.5 { i } else { i + sx + sy * stride } as usize].v[SUN],
+                    );
+                    point = reach_point(-du * scale, -dv * scale);
                 }
             }
         }
     }
-    best
+    (best, point, level)
+}
+// Sample receiver edges on the same cubed-sphere lattice as the terrain,
+// including the apron. Neighbouring tiles see the same river at the seam.
+fn trunk_flow(p: &Planet, id: TileId, n: usize, apron: usize) -> Vec<(f32, [u8; 4], f32)> {
+    let side = n + 2 * apron;
+    let mut field = vec![(0f32, [0; 4], 0.); side * side];
+    let [normal, east, north] = basis(id.face).map(|v| p.cube.world(v));
+    let size = (1 << id.level) as f64;
+    let center = p.cube.world(id.point(0.5, 0.5));
+    let radius =
+        (1.6 * side as f64 / (size * n as f64) + if p.preview { 0.08 } else { 0.01 }).min(2.);
+    let project = |v: V| {
+        let d = v.dot(normal);
+        let coord = |axis: V, tile: u32| {
+            let a = libm::atan(v.dot(axis) / d) / std::f64::consts::FRAC_PI_4;
+            ((a + 1.) * 0.5 * size - tile as f64) * n as f64 + apron as f64 - 0.5
+        };
+        (coord(east, id.tx), coord(north, id.ty))
+    };
+    for &(a, b, q, level) in &p.reaches {
+        if a.dot(center) < 1. - radius * radius * 0.5 || a.dot(normal) <= 0. || b.dot(normal) <= 0.
+        {
+            continue;
+        }
+        let (x, y) = project(a);
+        let (u, v) = project(b);
+        let (dx, dy) = (u - x, v - y);
+        let len = (dx * dx + dy * dy).max(1e-15);
+        let bounds =
+            |a: f64, b: f64| ((a.min(b) - 1.) as usize)..(((a.max(b) + 2.) as usize).min(side));
+        for row in bounds(y, v) {
+            for col in bounds(x, u) {
+                let (ex, ey) = (col as f64 - x, row as f64 - y);
+                let along = ((ex * dx + ey * dy) / len).clamp(0., 1.);
+                let (du, dv) = (ex - along * dx, ey - along * dy);
+                if du * du + dv * dv <= 0.75 * 0.75 {
+                    let cell = &mut field[row * side + col];
+                    if q > cell.0 {
+                        *cell = (q, reach_point(-du, -dv), level);
+                    }
+                }
+            }
+        }
+    }
+    field
 }
 pub type Packed = Arc<Vec<u8>>;
 #[derive(Default)]
@@ -363,12 +529,20 @@ impl Cache {
                 _ => 64.,
             }) as usize
             / (512 / n);
+        // Continental runoff also needs a full catchment on the other
+        // side of every tile edge, even when local erosion uses a small apron.
+        let a = match stage {
+            2 => n * 3 / 8 + 1,
+            // Shared receiving windows need both sides of a crossing.
+            3 => n / 4 + 8,
+            _ => a,
+        };
         let side = n + 2 * a;
         let len = side * side;
         let r = p.phys.radius_km * 1000.;
         let center = id.oriented_metric(0.5, 0.5, r, n, p.cube);
         let dx = libm::sqrt(center.area) as f32;
-        let per_cell = stage == 2
+        let per_cell = stage <= 3
             || [0., 1.].into_iter().any(|u| {
                 [0., 1.]
                     .into_iter()
@@ -425,7 +599,9 @@ impl Cache {
                 tiles.insert(addr, self.tile(w, p, pass, addr));
             }
             for (addr, off) in window {
-                parent.push(Sample::unpack(&tiles[&addr][off..]));
+                let mut s = Sample::unpack(&tiles[&addr][off..]);
+                s.weights = rotate_reach(s.weights, addr.face, id.face);
+                parent.push(s);
             }
             if stage >= 4 && parent.iter().all(|v| v.height() < p.lowstand as f32 - 80.) {
                 // Separable cubic filtering needs only the one height channel.
@@ -502,13 +678,41 @@ impl Cache {
                 weights: vec![[0; 4]; len],
                 flags: vec![0; len],
                 anchor: vec![0.; len],
+                lake_level: vec![0.; len],
+                receiving_level: vec![0.; len],
                 guide: vec![0.; len],
             }
         };
         let min_q = [0., 0., 0., 55., 5., 0.45][stage as usize];
-        if stage >= 4 {
-            centerlines(&mut parent, span as usize, min_q);
+        // A resolved meso river can be wider than the entire fine tile.
+        // Keep its cross-section and water surface, even when the centre
+        // is beyond the apron. Only unresolved streams need re-incision.
+        let resolved_q = (3. * wavelength * scale / wetted_width(1.) as f64).powi(2) as f32;
+        let mut network = parent.clone();
+        // Receiver links and projected centre points are geometry already.
+        // Transfer their flux even through the submerged end of a reach.
+        // Bank discharge is a section reading, never a new channel.
+        if !parent.is_empty() {
+            for s in &mut network {
+                match s.weights[3] {
+                    1 | 2 => {
+                        if s.v[SUN] > 0. && s.v[FLOW] == 0. {
+                            s.v[FLOW] = unpack_reach(s.v[SUN]);
+                            s.v[SUN] = 0.;
+                        }
+                    }
+                    _ => s.v[FLOW] = 0.,
+                }
+            }
         }
+        if stage == 5 {
+            for s in &mut network {
+                if s.v[FLOW] >= resolved_q || s.weights[3] != 2 {
+                    s.v[FLOW] = 0.;
+                }
+            }
+        }
+
         let [_, east, north] = basis(id.face).map(|v| p.cube.world(v));
         let floor = w.get("meso.river_noise_floor") as f32;
         let refinement = w.get("watershed.refinement") as f32;
@@ -518,8 +722,10 @@ impl Cache {
             wavelength,
             w.get("atmo.surface_pressure_bar"),
             w.get("planet.ocean_frac"),
+            w.get("origins.bombardment"),
         );
-        let mut init = vec![(Sample::default(), Climate::default(), 0., 0.); len];
+        let trunks = (stage == 2).then(|| trunk_flow(p, id, n, a));
+        let mut init = vec![(Sample::default(), Climate::default(), 0., 0., 0., 0.); len];
         rows(&mut init, side, |y, row| {
             for (x, out) in row.iter_mut().enumerate() {
                 let pt = p.cube.world(id.point(pos(x), pos(y)));
@@ -548,23 +754,45 @@ impl Cache {
                 };
                 let mut value = Sample::default();
                 let mut q;
-                if parent.is_empty() {
-                    value.v[B] = at(&p.z);
-                    value.v[WATER] = (at(&p.lake) - 125.).max(0.);
-                    q = at(&p.q);
+                let mut receiving = 0.;
+                if stage == 2 {
+                    value.v[B] = if parent.is_empty() {
+                        p.elevation(pt, idx)
+                    } else {
+                        let pad = (a as f64 / scale) as i32 + 4;
+                        let uv = |x| pos(x) * n as f64 / scale - 0.5 + pad as f64;
+                        interpolate_stage(uv(x), uv(y), 2, |i, j| parent[(j * span + i) as usize])
+                            .height()
+                    };
+
+                    (q, value.weights, receiving) = trunks.as_ref().unwrap()[y * side + x];
                 } else {
                     let pad = (a as f64 / scale) as i32 + if stage >= 4 { 8 } else { 4 };
                     let uv = |x| pos(x) * n as f64 / scale - 0.5 + pad as f64;
-                    value = interpolate(uv(x), uv(y), |i, j| parent[(j * span + i) as usize]);
+                    value = interpolate_stage(uv(x), uv(y), stage - 1, |i, j| {
+                        parent[(j * span + i) as usize]
+                    });
                     q = value.v[FLOW];
-                    if stage >= 3 {
+                    value.weights = [0; 4];
+                    if stage == 5 && q >= resolved_q && value.v[WATER] > 0. {
+                        // Keep discharge for the readout, but don't burn the
+                        // same profile into each bank as a new centreline.
+                        q = 0.;
+                    } else {
                         // Interpolate the surface, never the channel footprint.
                         // Project the warped query onto the parent network in
                         // lattice coordinates. Width is reapplied in metres.
                         let warp = pt * (freq / (scale * 2.7));
-                        let u = uv(x) + noise(seed ^ 73, warp) * 0.63;
-                        let v = uv(y) + noise(seed ^ 84, warp) * 0.63;
-                        let guide = channel_at(&parent, span, u, v, min_q, scale);
+                        // Keep the path anchored at its shore crossing. A displacement
+                        // of half a parent cell can leave an inlet on dry ground.
+                        let bend = 0.63
+                            * (value.height().max(0.) as f64 / (wavelength * scale * 0.15)).min(1.);
+                        let u = uv(x) + noise(seed ^ 73, warp) * bend;
+                        let v = uv(y) + noise(seed ^ 84, warp) * bend;
+                        let (guide, point, level) =
+                            project_channel(&network, span, u, v, min_q, scale);
+                        value.weights = point;
+                        receiving = level;
                         if value.height() > 0. && (q > min_q * 0.025 || value.v[WATER] < 3.) {
                             value.v[WATER] = 0.;
                         }
@@ -576,27 +804,24 @@ impl Cache {
                 // Keep the shortest octave above the Nyquist limit, including
                 // where cubed-sphere cells are foreshortened. Fine-scale
                 // relief has a smaller slope budget than the inherited hills.
-                let rough = fbm(seed, pt * (freq / 22.), 3) as f32;
-                let ridge_noise = noise(seed ^ 32, pt * (freq / 17.)) as f32;
-                let ridge = 0.24 - libm::sqrtf(ridge_noise * ridge_noise + 0.008);
                 let hardness = strata((climate.fold + anchor) as f64, province).k as f32;
                 let mask = q / (q + if stage == 2 { 2500. } else { 18. });
                 let amp = match stage {
-                    2 => (if visible { 0.24 } else { 0.095 }) * refinement,
-                    3 => 0.23,
-                    4 => 0.165 * libm::sqrtf(contrast),
-                    _ => 0.11,
+                    2 => (if visible { 0.18 } else { 0.025 }) * refinement,
+                    3 => 0.16,
+                    4 => 0.11 * libm::sqrtf(contrast),
+                    _ => 0.07,
                 } * (0.46 + (anchor.abs() / 2600.).min(1.3));
                 let burn = if stage >= 4 {
                     libm::log1pf(q) * 0.008
                 } else {
-                    mask * if stage == 2 && visible { 0.18 } else { 0.037 }
+                    mask * if stage == 2 && visible { 0.032 } else { 0.037 }
                 };
                 value.v[B] += wavelength as f32
                     * (amp
-                        * (rough + ridge * (1.3 - hardness))
+                        * relief(seed, pt, freq, hardness)
                         * (1. - mask * (1. - if stage >= 4 { floor } else { 0.7 }))
-                        - burn);
+                        - burn * (anchor.max(0.) / wavelength as f32 * 8.).min(1.));
                 // Resistant spurs below the structural tier. Use the same
                 // world phase on both sides of any tile seam.
                 if stage == 4 {
@@ -604,7 +829,7 @@ impl Cache {
                     value.v[B] += wavelength as f32
                         * spur
                         * (1. - mask)
-                        * 0.84
+                        * 0.34
                         * (1.3 - 0.42 * hardness)
                         * libm::sqrtf(contrast);
                 }
@@ -630,6 +855,16 @@ impl Cache {
                         .max(0.)
                         .min(value.v[WATER] * 1.3)
                 };
+                let mut lake = 0.;
+                if let Some(storage) = p.storage(idx, weights).filter(|s| s.margin > 0.) {
+                    // Preserve storage across *each* refinement. Interpolated
+                    // sediment contributes to bed height as well as bedrock.
+                    value.v[B] -= (value.height() - storage.ceiling).max(0.);
+                    if value.height() > 0. && value.height() < storage.level {
+                        lake = storage.level;
+                        value.v[WATER] = lake - value.height();
+                    }
+                }
                 // Parent temperatures already include the globe's lapse rate.
                 // Apply only relief gained or lost during refinement.
                 climate.temp -=
@@ -638,14 +873,22 @@ impl Cache {
                     value.v[M] = (climate.rain / 1800.).clamp(0., 1.);
                     value.v[BIO] = value.v[M] * ((climate.temp + 5.) / 20.).clamp(0., 1.);
                 }
-                *out = (value, climate, anchor, q)
+                *out = (value, climate, anchor, q, lake, receiving)
             }
         });
-        for (i, (s, c, h, q)) in init.into_iter().enumerate() {
+        let mut resolved = Vec::new();
+
+        for (i, (s, c, h, q, lake, receiving)) in init.into_iter().enumerate() {
+            tile.lake_level[i] = lake;
+            tile.receiving_level[i] = receiving;
+            if stage == 5 && lake == 0. && q == 0. && s.v[FLOW] >= resolved_q && s.v[WATER] > 0. {
+                resolved.push((i, s.height() + s.v[WATER], s.v[FLOW]));
+            }
             for k in 0..10 {
                 tile.values[k][i] = s.v[k]
             }
             tile.flags[i] = s.flags;
+            tile.weights[i] = s.weights;
             tile.climate[i] = c;
             tile.anchor[i] = h;
             tile.guide[i] = q;
@@ -713,6 +956,66 @@ impl Cache {
         }
         if stage == 4 {
             crate::terrain::phreatic(&mut tile);
+        }
+        for i in tile.inside() {
+            let level = tile.lake_level[i];
+            if level == 0. {
+                continue;
+            }
+            let depth = level - tile.z(i);
+            if depth > 0. {
+                tile.values[WATER][i] = depth;
+                tile.values[FLOW][i] = 0.;
+                // Keep the subcell endpoint of an inlet or spill. It is
+                // private geometry, never a new channel across the lake.
+                if tile.guide[i] == 0. {
+                    tile.weights[i] = [0; 4];
+                }
+            }
+        }
+        if stage == 5 {
+            for (i, level, flow) in resolved {
+                let depth = level - tile.z(i);
+                if depth > 0. {
+                    // Prescribed river stage is an open boundary. Excess returns to the reach.
+                    tile.values[WATER][i] = depth;
+                    tile.values[FLOW][i] = flow;
+                }
+            }
+            let tolerance = w.get("detail.flood_tolerance_m") as f32;
+            // Channel incision can inundate previously dry ground after the last epoch.
+            for i in tile.inside() {
+                if tile.z(i) < 0. || tile.values[WATER][i] >= tolerance {
+                    tile.values[BIO][i] = 0.;
+                }
+            }
+        }
+        // The sunlight slot is private until Local. On active guides
+        // (positive FLOW) carry the receiving level. At submerged endpoints
+        // (zero FLOW) carry the guide flux for the next projection.
+        if stage < 5 {
+            for i in tile.inside() {
+                tile.values[SUN][i] = if tile.values[FLOW][i] > 0. {
+                    pack_reach(tile.receiving_level[i])
+                } else {
+                    0.
+                };
+                if tile.lake_level[i] > 0. && tile.values[WATER][i] > 0. && tile.guide[i] > 0. {
+                    tile.values[SUN][i] = pack_reach(tile.guide[i]);
+                } else if tile.z(i) < 0. && tile.weights[i][3] != 0 {
+                    let flux = if tile.weights[i][3] == 2 {
+                        tile.guide[i]
+                    } else {
+                        tile.values[FLOW][i]
+                    };
+                    if flux > 0.
+                        && tile.values[WATER][i] > crate::terrain::mouth_depth(flux, tile.gravity)
+                    {
+                        tile.values[SUN][i] = pack_reach(flux);
+                        tile.values[FLOW][i] = 0.;
+                    }
+                }
+            }
         }
         if p.water.total_m3 == 0. {
             // No liquid sources or standing water on an air-dry planet.
@@ -810,22 +1113,62 @@ fn no_shortcut_across_channel_bend() {
 }
 
 #[test]
-fn broad_discharge_has_one_centerline() {
-    let n = 20;
-    let mut parent = vec![Sample::default(); n * n];
-    for y in 0..n {
-        for x in 8..11 {
-            parent[y * n + x].v[FLOW] = 30.;
-        }
+fn projected_stair_and_parallel_receivers() {
+    let mut p = vec![Sample::default(); 49];
+    for i in [16, 17, 24] {
+        p[i].v[FLOW] = 50.;
     }
-    centerlines(&mut parent, n, 5.);
-    for y in 4..n - 4 {
-        assert_eq!(
-            parent[y * n..(y + 1) * n]
-                .iter()
-                .filter(|p| p.v[FLOW] >= 5.)
-                .count(),
-            1
-        );
+    p[17].weights = reach_point(-0.5, 0.5);
+    assert_eq!(channel_at(&p, 7, 2.5, 2.5, 5., 8.), 50.);
+    assert_eq!(channel_at(&p, 7, 3., 2., 5., 8.), 0.);
+    for i in [16, 17, 23, 24] {
+        p[i].v[FLOW] = 50.;
+        p[i].weights = reach_direction(2, 2, 3, 2);
+    }
+    assert_eq!(channel_at(&p, 7, 2.5, 2., 5., 8.), 0.);
+    assert_eq!(channel_at(&p, 7, 2., 2.5, 5., 8.), 50.);
+}
+#[test]
+fn trunk_discharge_crosses_the_same_tile_edge_as_the_globe() {
+    let world = World::parse(r#"{"schema_version":2,"master_seed":"flow"}"#).unwrap();
+    let mut planet = Planet::new(&world, true);
+    let left = TileId {
+        face: 0,
+        level: 4,
+        tx: 7,
+        ty: 8,
+    };
+    let right = TileId { tx: 8, ..left };
+    planet
+        .reaches
+        .push((left.point(0.92, 0.5), right.point(0.08, 0.5), 2800., 75.));
+    for (id, col) in [(left, 67), (right, 4)] {
+        let field = trunk_flow(&planet, id, 64, 4);
+        for row in [35, 36] {
+            assert_eq!(field[row * 72 + col].0, 2800.);
+            assert_eq!(field[row * 72 + col].2, 75.);
+        }
+        assert_eq!(field[30 * 72 + col].0, 0.);
+    }
+}
+
+#[test]
+fn hydraulic_metadata_survives_cache_without_overwriting_groundwater() {
+    for (input, stored) in [
+        (-1., 0.),
+        (0., 0.),
+        (4.625, 4.625),
+        (25914., 25920.),
+        (90000., 65504.),
+    ] {
+        let mut sample = Sample::default();
+        sample.v[TABLE] = 7.125;
+        sample.v[SUN] = pack_reach(input);
+        let mut bytes = Vec::new();
+        sample.pack(&mut bytes);
+        assert_eq!(bytes.len(), 30);
+        let decoded = Sample::unpack(&bytes);
+        assert_eq!(decoded.v[TABLE], 7.125);
+        assert_eq!(unpack_reach(decoded.v[SUN]), stored);
     }
 }

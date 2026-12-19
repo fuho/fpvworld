@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 const server = await preview({
-  preview: { host: "127.0.0.1", port: 4526, strictPort: true },
+  preview: { host: "127.0.0.1", port: 4528, strictPort: true },
 });
 const browser = await chromium.launch({
   args:
@@ -21,11 +21,14 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") console.error(m.text());
   });
-  await page.goto("http://127.0.0.1:4526/");
+  await page.goto("http://127.0.0.1:4528/");
   await page.waitForSelector('[data-ready="1"]');
   await page.click('[data-step="5"]');
   await page.waitForSelector('[data-ready="5"]');
   for (const [k, v] of Object.entries({
+    // Keep the 6.1 stress fixture independent of the interactive river preset.
+    center_lat: 21.9977109,
+    center_lon: -49.1371855,
     width_m: 3000,
     height_m: 10000,
     heading_deg: 37.5,

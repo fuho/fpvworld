@@ -16,7 +16,7 @@ p.on("console", (m) => {
 });
 p.setDefaultTimeout(120000);
 const start = Date.now();
-await p.goto("http://127.0.0.1:4525/");
+await p.goto("http://127.0.0.1:4527/");
 async function shot(name) {
   await p.waitForTimeout(600);
   await p.screenshot({ path: "artifacts/" + name + ".png", timeout: 10000 });
@@ -62,12 +62,12 @@ try {
     }
   }
   await p.click("#views button:first-child");
-  await p.fill("#center_lat", "21.7630689");
-  await p.fill("#center_lon", "-49.3134942");
+  await p.fill("#center_lat", "22.1973061");
+  await p.fill("#center_lon", "-48.6612192");
   await p.locator("#center_lon").blur();
   await p.waitForSelector('[data-ready="6"]');
   assert.equal(await p.inputValue("#relief"), "1");
-  assert.match(await p.innerText("#location"), /21.763/);
+  assert.match(await p.innerText("#location"), /22\.197/);
   await shot("banks");
   await p.click("#water");
   await shot("bed");

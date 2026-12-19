@@ -1,0 +1,192 @@
+import { strict as assert } from "node:assert";
+import { mkdtempSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import { store } from "../observatory/server.mjs";
+
+const root = mkdtempSync(join(tmpdir(), "observatory-test-"));
+process.env.WB_OBSERVATORY_DIR = root;
+mkdirSync("artifacts", { recursive: true });
+const server = await createServer({
+  server: { port: 0, strictPort: false },
+  cacheDir: join(root, "vite"),
+});
+await server.listen();
+const base = server.resolvedUrls.local[0],
+  url = base + "api/observatory/";
+const browser = await chromium.launch({
+  args:
+    process.platform === "darwin"
+      ? ["--use-angle=metal", "--enable-gpu"]
+      : ["--enable-unsafe-swiftshader"],
+});
+const p = await browser.newPage({
+  viewport: { width: 1366, height: 850 },
+  reducedMotion: "reduce",
+});
+const errors = [];
+p.setDefaultTimeout(25000);
+p.on("pageerror", (err) => {
+  errors.push(err.message);
+  console.error(err);
+});
+p.on("console", (msg) => {
+  if (msg.type() === "error") console.error(msg.text());
+});
+const get = async (path = "") => (await fetch(url + path)).json();
+async function post(path, data, status = 200) {
+  const res = await fetch(url + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const result = await res.json();
+  assert.equal(res.status, status, JSON.stringify(result).slice(0, 200));
+  return result;
+}
+try {
+  assert.equal(
+    (await fetch(url, { headers: { Origin: "https://example.com" } })).status,
+    403,
+  );
+  await post("", { report: {} }, 400);
+  await p.goto(base);
+  await p.waitForSelector('[data-ready="1"]');
+  await p.click("#wand");
+  await p.mouse.move(640, 400);
+  await p.mouse.down();
+  await p.mouse.move(800, 520, { steps: 6 });
+  await p.mouse.up();
+  await p.waitForSelector("#posted", { timeout: 5000 });
+  const r = await get("1/report");
+  assert.equal(r.model, "6.1");
+  assert.equal(r.world.schema_version, 3);
+  assert.ok(
+    r.samples.some((s) => s.mesh === "plate" && Number.isFinite(s.plate)),
+  );
+  assert.ok(r.cleanImage.length > 2000 && r.image !== r.cleanImage);
+  assert.equal((await post("", { report: r })).id, 1);
+  await p.fill("#report textarea", "Compare this shape with the next seed");
+  await p.click("#obsSend");
+  await p.waitForFunction(
+    () => document.querySelector("#report textarea").value === "",
+  );
+  await p.click("#posted");
+  await p
+    .locator("#obsThread")
+    .getByText("Compare this shape with the next seed", { exact: true })
+    .waitFor();
+  await post("1", { author: "Codex", body: "Looking for repeated geometry." });
+  await p
+    .getByText("Looking for repeated geometry.", { exact: true })
+    .waitFor();
+  await post("", {
+    report: {
+      ...r,
+      world: { ...r.world, master_seed: "other" },
+      stageKey: "other",
+      notes: "Another example",
+    },
+  });
+  await p.waitForSelector('[data-choose="2"]');
+  await p.check('[data-choose="1"]');
+  await p.check('[data-choose="2"]');
+  await p.click("#obsGroup");
+  await p.fill("#obsName", "Mesh boundaries");
+  await p.fill("#obsHypothesis", "Compare stages");
+  await p.click("#obsCreate button");
+  await p.waitForSelector("#obsMembers");
+  await p.screenshot({ path: "artifacts/obs-group.png" });
+  assert.deepEqual((await get("3")).members, [1, 2]);
+  await p.fill("#obsBody", "Collect more examples.");
+  await p.click("#obsReply button.primary");
+  await p.getByText("Collect more examples.", { exact: true }).waitFor();
+  await post("3", { members: [1, 3] }, 400);
+  assert.deepEqual((await get("3")).members, [1, 2]);
+  await post("3", { status: "Resolved" }, 400);
+  await post("3", {
+    author: "Codex",
+    review: true,
+    revision: "test-build",
+    body: "Review both coastlines",
+  });
+  for (const id of ["1", "2"]) assert.equal((await get(id)).status, "Verify");
+  await post("1", { author: "Codex", status: "Resolved" }, 400);
+  await p.click('#obsItems [data-show="1"]');
+  await p.waitForSelector("#obsLink");
+  await p.click("#obsResolve");
+  await p.waitForFunction(
+    () => document.querySelector("#obsResolve")?.textContent === "Reopen",
+  );
+  await post("2", { status: "Resolved" });
+  await post("3", { status: "Resolved" });
+  await post("1", { status: "Regression" });
+  assert.equal((await get("3")).status, "Reopened");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.screenshot({ path: "artifacts/obs-mobile.png" });
+  assert.ok(
+    await p.evaluate(
+      () => document.querySelector("header").scrollWidth <= innerWidth,
+    ),
+  );
+  await p.setViewportSize({ width: 1280, height: 820 });
+  await p.goto(base + "?replay=1");
+  await p.waitForSelector("#comparison[data-ready]");
+  const result = await p.getAttribute("#comparison", "data-result");
+  console.log(result);
+  assert.match(result, /Stage key matched/);
+  await p.screenshot({ path: "artifacts/obs-replay.png" });
+  await p.selectOption("#comparison select", "Difference");
+  await p.waitForSelector("#diff");
+  await p.getByText("Attach current", { exact: true }).click();
+  await p.waitForFunction(() =>
+    document.querySelector("#comparison p").innerText.includes("attached"),
+  );
+  assert.ok((await get("1")).events.at(-1).image);
+  await p.getByText("Explore", { exact: true }).click();
+  await p.click('[data-step="3"]');
+  await p.waitForSelector('[data-ready="3"]', { timeout: 60000 });
+  await p.getByRole("button", { name: "Observatory", exact: true }).click();
+  await p.click('#obsItems [data-show="3"]');
+  await p.click("#obsCollect");
+  assert.equal(await p.inputValue("#collect"), "3");
+  await p.mouse.click(650, 375);
+  await p.waitForSelector("#posted");
+  assert.deepEqual((await get("3")).members, [1, 2, 4]);
+  await p.goto(base + "?replay=4");
+  await p.waitForSelector("#comparison[data-ready]", { timeout: 60000 });
+  assert.equal(await p.getAttribute("#viewport", "data-ready"), "3");
+  console.log(await p.getAttribute("#comparison", "data-result"));
+  // Synthetic 5.6 report. Remove the new timeline fields and keep the
+  // old stage key and original image intact on a cross-version replay.
+  const legacy = structuredClone(r);
+  legacy.model = "5.6";
+  legacy.world.schema_version = 2;
+  legacy.stageKey = "legacy-stage";
+  delete legacy.cursor;
+  delete legacy.genesis;
+  const old = await post("", { report: legacy });
+  await p.goto(base + "?replay=" + old.id);
+  await p.waitForSelector("#comparison[data-ready]", { timeout: 60000 });
+  assert.match(
+    await p.getAttribute("#comparison", "data-result"),
+    /Stage key changed/,
+  );
+  const saved = await get(old.id + "/report");
+  assert.equal(saved.world.schema_version, 2);
+  assert.equal(saved.cleanImage, legacy.cleanImage);
+  assert.deepEqual(errors, []);
+} catch (e) {
+  await p.screenshot({ path: "artifacts/obs-fail.png" });
+  throw e;
+} finally {
+  await browser.close();
+  await server.close();
+}
+const db = store(root);
+assert.equal(db.detail(3).status, "Reopened");
+assert.equal(db.list().length, 5);
+db.close();
+console.log("Observatory checks passed");

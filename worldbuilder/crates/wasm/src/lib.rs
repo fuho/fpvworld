@@ -8,6 +8,7 @@ pub use wasm_bindgen_rayon::init_thread_pool;
 #[wasm_bindgen]
 pub struct Studio {
     engine: Engine,
+    lake_indices: Vec<u32>,
     stats: Stats,
     planes: Vec<Vec<u8>>,
     digest: blake3::Hasher,
@@ -21,6 +22,7 @@ impl Studio {
         engine.cache.persist = true;
         Ok(Self {
             engine,
+            lake_indices: vec![],
             stats: Stats::default(),
             planes: vec![],
             digest: blake3::Hasher::new(),
@@ -112,6 +114,14 @@ impl Studio {
     }
     // Publish the refined receiver mesh separately. Geological history and
     // atmospheric transport remain on the parent grid.
+    pub fn lake_mesh(&mut self) -> Vec<f32> {
+        let (vertices, indices) = self.engine.planet.lake_mesh(&self.engine.world);
+        self.lake_indices = indices;
+        vertices
+    }
+    pub fn lake_indices(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.lake_indices)
+    }
     pub fn drainage_nodes(&self) -> Vec<f32> {
         let t = &self.engine.planet;
         let mut out = Vec::with_capacity(t.z.len() * 7);
@@ -146,21 +156,10 @@ impl Studio {
     pub fn rivers(&self) -> Vec<f32> {
         let t = &self.engine.planet;
         let mut data = vec![];
-        for (i, &j) in t.receiver.iter().enumerate() {
-            if i == j || t.q[i] < 1100. || t.z[i] <= 0. {
-                continue;
-            }
-            // A quadratic span runs between the midpoints of successive
-            // receiver edges. Tributaries therefore meet at the same vertex.
-            let (a, b, c) = (t.mesh.p[i], t.mesh.p[j], t.mesh.p[t.receiver[j]]);
-            let start = (a + b) * 0.5;
-            let end = (b + c) * 0.5;
-            for k in 0..3 {
-                for u in [k as f64 / 3., (k + 1) as f64 / 3.] {
-                    let p =
-                        (start * ((1. - u) * (1. - u)) + b * (2. * u * (1. - u)) + end * (u * u))
-                            .unit();
-                    data.extend([p.0 as f32, p.2 as f32, -p.1 as f32, t.q[i]]);
+        for &(a, b, q, _) in &t.reaches {
+            if q >= 1100. {
+                for p in [a, b] {
+                    data.extend([p.0 as f32, p.2 as f32, -p.1 as f32, q]);
                 }
             }
         }
@@ -195,9 +194,18 @@ impl Studio {
         Ok(data)
     }
     pub fn artifact_key(&self, stage: u8) -> String {
-        self.engine
-            .world
-            .key(stage, self.engine.planet.preview, None)
+        let w = &self.engine.world;
+        let key = w.key(stage, self.engine.planet.preview, None);
+        if stage != 1 {
+            return key;
+        }
+        // The visible globe now includes the Continental relief used for
+        // lake banks. Keep this dependency out of the geology cache key.
+        let mut hash = blake3::Hasher::new();
+        hash.update(key.as_bytes());
+        hash.update(&w.rng(2, &[]).to_le_bytes());
+        hash.update(&w.get("watershed.refinement").to_le_bytes());
+        hash.finalize().to_hex().to_string()
     }
     pub fn interactive(&mut self, on: bool) {
         self.engine.cache.interactive = on;

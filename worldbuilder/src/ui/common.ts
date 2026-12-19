@@ -1,6 +1,8 @@
 import {
   createIcons,
   Fingerprint,
+  Inbox,
+  WandSparkles,
   Dices,
   FolderOpen,
   Save,
@@ -37,6 +39,8 @@ export const icons = () =>
   createIcons({
     icons: {
       Fingerprint,
+      Inbox,
+      WandSparkles,
       Dices,
       FolderOpen,
       Save,

@@ -1,0 +1,110 @@
+//! A flowing Atlas reach on the rotated 6.1 grid, independent of legacy report coordinates.
+use planet_core::World;
+use planet_export::Engine;
+use planet_solvers::{FLOW, WATER};
+#[test]
+fn connected_local_river_at_two_spacings() {
+    let mut world = World::parse(include_str!("../../../examples/river.json")).unwrap();
+    world.extract.width_m = 256.;
+    world.extract.height_m = 256.;
+    let mut engine = Engine::new(world, false);
+    for _ in 0..4 {
+        engine.advance();
+    }
+    for n in [64, 256] {
+        let samples = engine.stripe(5, n, n, 0, n);
+        let center = n * n / 2 + n / 2;
+        let wet = |i: usize| samples[i].v[WATER] > 0.1 && samples[i].v[FLOW] > 100.;
+        let mut stack = vec![center];
+        let mut seen = vec![false; n * n];
+        let mut edges = [false; 4];
+        let mut connected = 0;
+        while let Some(i) = stack.pop() {
+            if seen[i] || !wet(i) {
+                continue;
+            }
+            seen[i] = true;
+            connected += 1;
+            for (edge, next) in [
+                (i % n == 0, i.wrapping_sub(1)),
+                (i % n == n - 1, i + 1),
+                (i < n, i.wrapping_sub(n)),
+                (i >= n * n - n, i + n),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if next.0 {
+                    edges[edge] = true;
+                } else {
+                    stack.push(next.1);
+                }
+            }
+        }
+        let count = (0..n * n).filter(|&i| wet(i)).count();
+        println!(
+            "{n} samples/side: connected {connected}/{count}, edges {edges:?}, center {:?}",
+            samples[center].v
+        );
+        assert!(wet(center) && edges.into_iter().filter(|hit| *hit).count() >= 2);
+        assert!(count < n * n && connected * 100 >= count * 99);
+    }
+}
+
+// Use the original #38 seed and ocean control. Select all actual storage
+// transitions on the new globe instead of assuming a particular vertex ID.
+#[test]
+fn river_geometry_respects_receiving_lakes() {
+    use planet_math::V;
+    use std::collections::BTreeMap;
+    let world=World::parse(r#"{"schema_version":2,"master_seed":"55153f910514e59c","overrides":{"planet.ocean_frac":0.4}}"#).unwrap();
+    let mut engine = Engine::new(world, false);
+    for _ in 0..4 {
+        engine.advance();
+    }
+    let p = &engine.planet;
+    let vertex = |v: V| [v.0.to_bits(), v.1.to_bits(), v.2.to_bits()];
+    let inland = |i: usize| p.z[i] > 0. && p.lake[i] > 0.;
+    let head = |i: usize| p.z[i] + p.lake[i];
+    let storage: BTreeMap<_, _> = p
+        .mesh
+        .p
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| inland(*i))
+        .map(|(i, &point)| (vertex(point), i))
+        .collect();
+    let (mut inlets, mut spills, mut internal) = (0, 0, 0);
+    let mut starts = BTreeMap::new();
+    let (arcs, remainder) = p.reaches.as_chunks::<10>();
+    assert!(remainder.is_empty());
+    for arc in arcs {
+        for pair in arc.windows(2) {
+            assert_eq!(pair[0].1, pair[1].0);
+            assert_eq!(pair[0].2, pair[1].2);
+            assert_eq!(pair[0].3, pair[1].3);
+        }
+        let a = vertex(arc[0].0);
+        let b = vertex(arc[9].1);
+        assert!(starts.insert(a, b).is_none());
+        if let Some(&j) = storage.get(&b) {
+            assert_eq!(arc[0].3, head(j));
+            inlets += 1;
+        }
+        if let Some(&i) = storage.get(&a) {
+            let j = p.receiver[i];
+            assert!(!p.salt[i] && i != j);
+            assert!(!inland(j) || head(i) - head(j) >= 0.002);
+            spills += 1;
+        }
+    }
+    for (&key, &i) in &storage {
+        let j = p.receiver[i];
+        if i != j && inland(j) && (head(i) - head(j)).abs() < 0.001 {
+            assert!(!starts.contains_key(&key));
+            internal += 1;
+        }
+    }
+    println!("Lake transitions: {inlets} inlets, {spills} spills, {internal} submerged links");
+    assert!(inlets > 0 && spills > 0 && internal > 0);
+}

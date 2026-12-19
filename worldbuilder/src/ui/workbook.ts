@@ -1,3 +1,5 @@
+import { refreshReset, resetFor } from "../reset";
+import { input } from "./common";
 import { $, format } from "../view";
 import { app, view } from "../state/workbook";
 import { text, titles, steps, icon, icons } from "./common";
@@ -15,7 +17,34 @@ import { run } from "../worker-client";
 import { displayBudget, time } from "../timeline";
 import { views, layers } from "./layers";
 
+const folded = new Map<string, boolean>();
+function folds() {
+  const controls = $("controls");
+  for (const heading of controls.querySelectorAll<HTMLElement>(
+    ":scope > .group",
+  )) {
+    const drawer = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.className = "group";
+    summary.id = heading.id;
+    summary.append(...heading.childNodes);
+    drawer.append(summary);
+    heading.replaceWith(drawer);
+    while (
+      drawer.nextElementSibling &&
+      !drawer.nextElementSibling.matches(".group,details")
+    )
+      drawer.append(drawer.nextElementSibling);
+    drawer.open = true;
+  }
+  controls.querySelectorAll("details").forEach((drawer, i) => {
+    const id = app.step + "-" + i;
+    if (folded.has(id)) drawer.open = !folded.get(id);
+    drawer.ontoggle = () => folded.set(id, !drawer.open);
+  });
+}
 export function render() {
+  refreshReset(input("seed"));
   $("compression").hidden = app.step !== 6;
   $("origins").hidden = app.step !== 1;
   $("sitePanel").hidden = app.step === 1;
@@ -27,7 +56,7 @@ export function render() {
       "Trace rain to rivers. Click the globe to choose a 625 km watershed.",
       "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
-      "Follow the channel, then drag the dot to rotate your local extract.",
+      "Drag the gold corners to resize the local map. Drag the round handle to rotate it.",
       "Test plant growth against flooding and soil loss. Export always uses the whole footprint.",
     ][app.step],
   );
@@ -60,7 +89,7 @@ export function render() {
   $("controls").replaceChildren();
   if (app.step > 1) focusFields();
   else {
-    $("controls").innerHTML = '<div id="jump"></div>';
+    $("controls").innerHTML = '<div id="jump"><small>Jump to</small></div>';
     for (const [k, label] of [
       ["star", "Orbit"],
       ["planet", "Planet"],
@@ -72,15 +101,15 @@ export function render() {
       b.onclick = () => {
         const section = $("section-" + k);
         if (!section) return;
+        (section.parentElement as HTMLDetailsElement).open = true;
+        $("jump")
+          .querySelectorAll("button")
+          .forEach((other) => other.classList.toggle("active", other === b));
         section.scrollIntoView({ block: "start" });
         section.focus({ preventScroll: true });
       };
       $("jump").append(b);
     }
-    $("jump").insertAdjacentHTML(
-      "beforeend",
-      '<span id="jumpEnergy" title="Estimated mean surface temperature"></span>',
-    );
   }
   const list = app.params.filter((p) => scope(p) === app.step);
   for (const tier of [0, 1, 2]) {
@@ -153,10 +182,15 @@ export function render() {
         sel.value = app.world.solvers[k] ?? app.info.ids[i];
         sel.disabled = !app.info.alternates[i];
         sel.onchange = () => {
-          app.world.solvers[k] = sel.value;
+          if (sel.value === app.info.ids[i]) delete app.world.solvers[k];
+          else app.world.solvers[k] = sel.value;
           change();
         };
-        root.append(sel);
+        const label = document.createElement("label");
+        label.textContent = k.replaceAll("_", " ");
+        label.append(sel);
+        root.append(label);
+        if (!sel.disabled) resetFor(sel, app.info.ids[i], k);
       }
     }
   }
@@ -179,6 +213,14 @@ export function render() {
     outputInfo();
   }
 
+  folds();
+  $("previousFrame").title = "Previous · " + steps[app.step - 1];
+  $("nextFrame").title =
+    "Open " + steps[app.step + 1] + " at the selected footprint";
+  $("frameSize").title =
+    app.step === 5
+      ? "Drag corners to resize the map and the round handle to rotate."
+      : "Drag the rectangle to move the map.";
   $("lock").hidden = app.step !== 1;
   displayBudget();
   text(
@@ -186,7 +228,7 @@ export function render() {
     app.step === 1
       ? "Drag to orbit  ·  Scroll to zoom"
       : app.step === 5
-        ? "Drag the box to move  ·  Drag the dot to rotate"
+        ? "Corners resize  ·  Circle rotates"
         : app.step === 6
           ? "Drag to orbit  ·  Scroll to zoom"
           : "Click to place focus  ·  Drag to orbit",

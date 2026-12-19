@@ -15,9 +15,14 @@ import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
 import { time, stop } from "./timeline";
 
+import { restoreReplay } from "./review";
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
 export function flushHistory() {
+  if (app.liveHistory) {
+    app.liveHistory = false;
+    app.t = 1;
+  }
   if (archive) {
     full.archive = archive;
     archive.finish();
@@ -42,6 +47,8 @@ export function connect(coarse: boolean) {
     app.worker = undefined;
     app.waitingImport = false;
     app.incoming = [];
+    app.liveHistory = false;
+    app.replay = undefined;
     stop();
     view.interrupt();
     $("retry").hidden = false;
@@ -67,6 +74,8 @@ export function connect(coarse: boolean) {
       stop();
       view.interrupt();
       app.incoming = [];
+      app.liveHistory = false;
+      app.replay = undefined;
       full.previewSea = 0;
       if (!coarse && !app.waitingImport) $("retry").hidden = false;
       notice(d.message);
@@ -84,8 +93,9 @@ export function connect(coarse: boolean) {
         };
         input("seed").value = app.world.master_seed;
         setFocus();
+        if (app.replay) view.focus = structuredClone(app.replay.focus);
         invalidate(1);
-        go(1);
+        go(app.replay?.step ?? 1);
         return;
       }
       if (!coarse) app.stageKey = d.info.stageKey;
@@ -129,11 +139,22 @@ export function connect(coarse: boolean) {
         archive = new EpochStore(app.info.key, () => {
           app.redraw = true;
         });
-        if (!full.climateReady) full.archive = archive;
+        app.orbitKey = app.info.key;
+        if (!full.climateReady || app.step === 1) full.archive = archive;
       }
       archive?.append(d);
       // Never replay intermediate histories over an already visible world.
-      if (full.climateReady || app.incoming.length) app.incoming.push(d);
+      if (app.step === 1) {
+        full.addFrame(d, app.info.constants);
+        if (!app.playing && !app.replay) {
+          app.liveHistory = true;
+          app.t = Math.min(
+            1,
+            d.year / Math.max(1e-9, value("tectonics.age_myr")),
+          );
+          time();
+        }
+      } else if (full.climateReady || app.incoming.length) app.incoming.push(d);
       else full.addFrame(d, app.info.constants);
       if (!coarse && app.step < 3)
         progress(
@@ -199,7 +220,7 @@ export function connect(coarse: boolean) {
     }
     if (d.type === "download") {
       $("viewport").dataset.windowLoads = JSON.stringify(d.windowLoads);
-      download(d.blob, "worldbuilder-v6.zip");
+      download(d.blob, "worldbuilder.zip");
       notice("World bundle ready");
     }
     if (d.type === "done" && !coarse) {
@@ -221,6 +242,11 @@ export function connect(coarse: boolean) {
       time();
       stats();
       refreshSite();
+      if (app.replay) {
+        const r = app.replay;
+        app.replay = undefined;
+        restoreReplay(r);
+      }
     }
   };
   return w;
@@ -231,6 +257,7 @@ export function run(coarse = false, exporting = false) {
   if (!coarse) {
     clearTimeout(app.pending);
     app.waitingImport = false;
+    app.liveHistory = false;
     $("retry").hidden = true;
     app.redraw = true;
     if (!exporting) app.frames = [];

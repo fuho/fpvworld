@@ -1,0 +1,418 @@
+#issueCount {
+  font: 11px var(--mono);
+  color: var(--mint);
+}
+#issues {
+  padding: 0 7px;
+  gap: 5px;
+}
+#observatory {
+  color: var(--text);
+  background: #121c28;
+  border: 1px solid #354557;
+  padding: 0;
+  width: min(980px, 96vw);
+  height: min(830px, 94dvh);
+  max-width: none;
+  max-height: none;
+  border-radius: 15px;
+  box-shadow: 0 24px 80px #0007;
+}
+#observatory[open] {
+  display: flex;
+  flex-direction: column;
+}
+#observatory::backdrop {
+  background: #050910aa;
+  backdrop-filter: blur(5px);
+}
+.obs-main {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.obs-head,
+.obs-row,
+.obs-entry,
+.obs-tags {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.obs-head {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.obs-head strong {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.obs-head span {
+  font-size: 11px;
+  color: var(--dim);
+}
+#obsClose {
+  margin-left: auto;
+  font-size: 20px;
+}
+#obsError {
+  color: #ffd18a;
+  background: #30281c;
+  padding: 10px 18px;
+}
+#obsList {
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  gap: 12px;
+  background: #0d151f;
+  min-height: 0;
+}
+#obsItems {
+  overflow: auto;
+  flex: 1;
+}
+.obs-entry {
+  align-items: flex-start;
+  padding: 11px 9px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 6px;
+}
+.obs-entry.chosen {
+  background: #1c3339;
+}
+.obs-entry:hover {
+  background: #1d2b39;
+}
+.obs-entry > span {
+  color: var(--mint);
+}
+.obs-entry input {
+  margin: 2px 0;
+  accent-color: var(--mint);
+}
+#observatory .obs-entry button,
+#observatory .obs-evidence button {
+  display: grid;
+  text-align: left;
+  white-space: normal;
+  gap: 6px;
+  height: auto;
+  padding: 0;
+  width: 100%;
+  justify-content: stretch;
+  background: none;
+}
+.obs-entry b {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.obs-entry button span {
+  font-size: 11px;
+  color: var(--dim);
+}
+#obsDetail {
+  padding: 22px 27px 40px;
+  overflow: auto;
+}
+#observatory h2 {
+  font-size: 21px;
+  line-height: 1.3;
+  letter-spacing: -0.35px;
+  margin: 12px 0;
+}
+#observatory h3 {
+  margin: 25px 0 10px;
+  font-size: 14px;
+}
+#observatory small {
+  font-size: 10px;
+  letter-spacing: 0.65px;
+}
+#observatory p,
+#observatory code {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #b9cad8;
+  white-space: pre-wrap;
+  margin: 7px 0;
+}
+#observatory button,
+#observatory p,
+#observatory b,
+#observatory h2,
+#observatory code {
+  overflow-wrap: anywhere;
+}
+#observatory form {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+#observatory form > button {
+  justify-self: start;
+}
+#observatory input:not([type="checkbox"]),
+#observatory select,
+#observatory textarea,
+#comparison select {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 9px;
+  border: 1px solid #344555;
+  background: #101a25;
+  color: #eee;
+  border-radius: 6px;
+  width: 100%;
+  text-align: left;
+}
+#observatory textarea {
+  resize: vertical;
+}
+#observatory a,
+#observatory button.obs-link {
+  display: inline-block;
+  color: var(--mint);
+  font-size: 13px;
+  text-decoration: none;
+  padding: 7px 0;
+}
+#observatory a:hover {
+  text-decoration: underline;
+}
+#observatory .obs-link {
+  display: block;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+}
+#observatory button:not(.primary):not(.obs-link) {
+  color: #cfdee8;
+}
+#obsDetail > .obs-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+#obsDetail select {
+  width: auto;
+  max-width: 100%;
+}
+#obsDetail a.obs-action {
+  padding: 9px 14px;
+  background: #24403f;
+  border-radius: 6px;
+}
+#obsDetail .obs-photo {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  background: #090f17;
+  border-radius: 8px;
+}
+#obsDetail a:has(.obs-photo) {
+  width: 100%;
+}
+.obs-tags {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.obs-tags span {
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #a4c4da;
+  background: #213349;
+}
+#obsEdit {
+  margin: 8px 0;
+  border: 0;
+  padding: 0;
+}
+#obsEdit summary {
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+#obsThread article {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+#obsThread p {
+  margin-bottom: 0;
+  color: #e3ebf2;
+}
+.obs-evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 10px;
+}
+.obs-evidence article {
+  background: #0c151f;
+  border-radius: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.obs-evidence img {
+  width: 100%;
+  height: 142px;
+  object-fit: contain;
+  background: #060a11;
+}
+#obsDetail .obs-evidence p {
+  font-size: 12px;
+}
+#obsDetail .obs-common {
+  color: var(--mint);
+}
+#obsBack {
+  display: none;
+}
+#report label,
+#report #posted {
+  font-size: 12px;
+  color: #93d9c9;
+  pointer-events: auto;
+  display: block;
+  margin: 8px 0;
+}
+#report #posted {
+  padding: 0;
+  height: auto;
+}
+#report #obsSend {
+  width: 100%;
+  background: #234139;
+  color: var(--mint);
+  margin-bottom: 6px;
+}
+#report:not(.captured) #obsSend {
+  display: none;
+}
+#comparison {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  background: #0a111b;
+  padding: 16px;
+}
+#comparison .obs-row {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+#comparison select {
+  width: auto;
+}
+#comparison .compare-frame {
+  position: relative;
+  justify-self: center;
+  align-self: center;
+  max-height: 100%;
+  max-width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.compare-frame > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#comparison input {
+  width: min(300px, 65vw);
+  margin: 0;
+}
+#comparison p {
+  text-align: center;
+  font-size: 13px;
+  color: #b9cad8;
+  margin: 0;
+}
+@media (max-width: 1000px) {
+  .files span {
+    display: none;
+  }
+}
+@media (min-width: 840px) {
+  #issues span {
+    display: inline;
+  }
+}
+@media (max-width: 720px) {
+  #issues {
+    padding: 0 3px;
+  }
+  #issues span {
+    display: none;
+  }
+  #observatory .obs-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #observatory.reading #obsList,
+  #observatory:not(.reading) #obsDetail {
+    display: none;
+  }
+  #obsBack {
+    display: block;
+    padding-left: 0;
+    margin-bottom: 12px;
+  }
+  #obsDetail {
+    padding: 14px;
+  }
+}
+
+#report #collect {
+  font-size: 12px;
+  text-align: left;
+  width: 100%;
+  pointer-events: auto;
+  padding: 6px;
+}
+#comparison .primary,
+#observatory #obsCollect {
+  flex: none;
+}
+#comparison #divider {
+  width: 2px;
+  background: #d7f5f6;
+  box-shadow: 0 0 4px #132131;
+}
+.compare-frame {
+  touch-action: none;
+  user-select: none;
+  cursor: ew-resize;
+}
+.compare-frame img {
+  pointer-events: none;
+}
+#observatory .obs-evidence:has(article:only-child) img {
+  height: 215px;
+}
+#observatory .obs-evidence:has(article:only-child) article {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 14px;
+  align-items: center;
+}
+#observatory .obs-evidence:has(article:only-child) button {
+  grid-row: span 2;
+}
+#observatory .obs-evidence:has(article:only-child) a {
+  align-self: start;
+  text-align: center;
+}
+@media (max-width: 720px) {
+  #observatory .obs-evidence:has(article:only-child) article {
+    display: block;
+  }
+  #report {
+    max-height: calc(100% - 24px);
+    overflow: auto;
+  }
+}

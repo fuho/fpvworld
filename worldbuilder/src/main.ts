@@ -1,3 +1,6 @@
+import { refreshReset, resetFor } from "./reset";
+import { startReview, loadReview } from "./review";
+import { outputInfo } from "./ui/panels";
 import { app, view, full } from "./state/workbook";
 import { text, round, input } from "./ui/common";
 import { $, Place, format, pointInArea } from "./view";
@@ -5,7 +8,7 @@ import { site, riverSite } from "./site";
 import { fill, scope } from "./ui/panels";
 import { checkpoint, bindHistory } from "./state/history";
 import { run, connect, bindWorkerClient } from "./worker-client";
-import { stop, draw, bindTimeline, modelTime } from "./timeline";
+import { stop, draw, bindTimeline, modelTime, time } from "./timeline";
 import { render } from "./ui/workbook";
 import { hints } from "./hints";
 
@@ -17,6 +20,7 @@ export function notice(message: string) {
 }
 view.notice = notice;
 export function setFocus() {
+  view.forgetWeather();
   view.focus = Array.from({ length: 7 }, () => ({
     center_lat: app.world.extract.center_lat,
     center_lon: app.world.extract.center_lon,
@@ -49,7 +53,10 @@ export function place(p: Place, heading?: number) {
   }
   if (heading !== undefined) app.world.extract.heading_deg = round(heading, 1);
   for (const [k, v] of Object.entries(app.world.extract))
-    if ($(k)) input(k).value = String(v);
+    if ($(k)) {
+      input(k).value = String(v);
+      refreshReset(input(k));
+    }
   invalidate(app.step + 1);
   clearTimeout(siteTimer);
   siteTimer = window.setTimeout(refreshSite, 90);
@@ -93,10 +100,31 @@ $("findRiver").onclick = () => {
   refreshSite();
 };
 view.onSelect = place;
+view.onResize = (width, height) => {
+  const e = app.world.extract;
+  const unit = e.output_resolution_m;
+  const limit = Math.min(65536, Math.floor(2e6 / unit));
+  const pixels = (m: number) =>
+    Math.min(limit, Math.max(1, Math.round(m / unit)));
+  let cols = pixels(width),
+    rows = pixels(height);
+  if (cols * rows > 32e6) {
+    const factor = Math.sqrt(32e6 / (cols * rows));
+    cols = Math.floor(cols * factor);
+    rows = Math.floor(rows * factor);
+  }
+  e.width_m = cols * unit;
+  e.height_m = rows * unit;
+  place(e);
+  outputInfo();
+};
+$("previousFrame").onclick = () => navigate(app.step - 1);
+$("nextFrame").onclick = () => navigate(app.step + 1);
 view.onSlice = (v) => {
   if ($("slice")) {
     input("slice").value = String(v);
     fill(input("slice"));
+    refreshReset(input("slice"));
   }
 };
 export function invalidate(from: number) {
@@ -211,6 +239,7 @@ export function go(next: number, aligned = false, cursor?: number) {
   if (cursor === undefined) stop();
   full.genesis = -1;
   app.redraw = true;
+  const returning = aligned && next === 2 && app.step > 2;
   app.step = view.step = next;
   app.t = cursor ?? 1;
   app.mode = app.layer = 0;
@@ -227,7 +256,12 @@ export function go(next: number, aligned = false, cursor?: number) {
     view.terrain.domain = null;
   }
 
-  view.home();
+  view.home(returning);
+  if (app.replay && app.step === 6) {
+    app.baked = !!app.replay.baked;
+    app.zoomArea = app.replay.zoomArea;
+    $("whole").hidden = !app.zoomArea;
+  }
   render();
   $("scroll").scrollTop = 0;
   run();
@@ -237,15 +271,21 @@ export function setLayersOpen(open: boolean) {
   $("layers").setAttribute("aria-expanded", String(open));
 }
 $("layers").onclick = () => setLayersOpen($("popover").hidden);
-view.canvas.addEventListener("pointerdown", () => {
-  setLayersOpen(false);
-  document.querySelector("aside")!.classList.remove("show");
-});
+$("viewport").addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.target !== view.canvas) return;
+    setLayersOpen(false);
+    document.querySelector("aside")!.classList.remove("show");
+  },
+  true,
+);
 $("water").onclick = () => {
   $("water").classList.toggle("on", (view.water = !view.water));
   $("water").setAttribute("aria-pressed", String(view.water));
 };
 document.onkeydown = (e) => {
+  if ($("comparison") || document.querySelector("dialog[open]")) return;
   const target = e.target as Element;
   if (
     (e.metaKey || e.ctrlKey) &&
@@ -310,6 +350,8 @@ export function applySeed() {
     return;
   }
   input("seed").value = app.world.master_seed = seed;
+  view.forgetWeather();
+  refreshReset(input("seed"));
   delete app.world.seed_override;
   invalidate(1);
   go(1);
@@ -317,7 +359,10 @@ export function applySeed() {
 $("applySeed").onclick = applySeed;
 input("seed").onkeydown = (e) => {
   if (e.key === "Enter") applySeed();
-  if (e.key === "Escape") input("seed").value = app.world.master_seed;
+  if (e.key === "Escape") {
+    input("seed").value = app.world.master_seed;
+    refreshReset(input("seed"));
+  }
 };
 $("random").onclick = () => {
   input("seed").value = crypto
@@ -341,7 +386,7 @@ $("save").onclick = () => {
     );
   download(
     new Blob([JSON.stringify(recipe, null, 2)], { type: "application/json" }),
-    "worldbuilder-v5.json",
+    "worldbuilder.json",
   );
 };
 $("open").onclick = () => input("file").click();
@@ -369,7 +414,26 @@ view.controls.addEventListener("change", () => (app.redraw = true));
 for (const event of ["click", "input", "resize", "keydown", "pointerup"])
   window.addEventListener(event, () => (app.redraw = true));
 new ResizeObserver(() => (app.redraw = true)).observe(view.canvas);
+resetFor(input("seed"), "atlas", "seed", () => {
+  input("seed").value = "atlas";
+  applySeed();
+});
+resetFor(input("speed"), "1", "playback speed");
+resetFor(
+  input("time"),
+  "present",
+  "timeline",
+  () => {
+    stop();
+    full.genesis = -1;
+    app.t = 1;
+    app.redraw = true;
+    time();
+  },
+  () => app.t !== 1 || full.genesis >= 0,
+);
+startReview();
 hints();
 render();
-run();
+loadReview();
 requestAnimationFrame(draw);

@@ -3,10 +3,13 @@ import { World, Param } from "./history";
 
 export const view = new View(),
   full = view.globe;
-export const origin = { center_lat: 21.9900915, center_lon: -49.1389802 };
+export const origin = { center_lat: 22.1972973, center_lon: -48.6612097 };
 export const histories = new Map<string, any[]>();
 export const cacheKey = () => JSON.stringify([app.stageKey, app.selectedArea]);
 class WorkbookState {
+  liveHistory = false;
+  replay?: any;
+  orbitKey = "";
   redraw = true;
   incoming: any[] = [];
   world: World = {

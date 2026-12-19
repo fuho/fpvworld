@@ -1,0 +1,191 @@
+import diagonal from "../examples/diagonal.json";
+import bend from "../examples/bend.json";
+import junction from "../examples/junction.json";
+import { api, observatory } from "./observatory";
+import { compare } from "./comparison";
+import { refreshReset } from "./reset";
+import { debugWand } from "./debug";
+import { app, view, full } from "./state/workbook";
+import { $ } from "./view";
+import { time, modelTime } from "./timeline";
+import { views, layers } from "./ui/layers";
+import { input, icons, steps } from "./ui/common";
+import { setLayersOpen, value, download, go, notice, progress } from "./main";
+import { connect, run } from "./worker-client";
+const replayId = Number(new URLSearchParams(location.search).get("replay"));
+export function restoreReplay(r: any) {
+  const step = app.step;
+  const c = view.camera,
+    d = r.display;
+  c.position.fromArray(r.camera.position);
+  c.up.fromArray(r.camera.up);
+  c.fov = r.camera.fov;
+  c.updateProjectionMatrix();
+  view.controls.target.fromArray(r.camera.target);
+  view.controls.update();
+  c.updateMatrixWorld();
+  const mode = (app.mode = r.mode);
+  const layer = (app.layer = r.layer);
+  // Legacy reports saved the actual ice/terrain fraction. New captures
+  // also carry the seven-era cursor, including the direction of ice travel.
+  app.t =
+    r.cursor ??
+    (step === 2 ? 0.79 + 0.21 * r.t : step === 6 && r.t < 1 ? 0.9 * r.t : r.t);
+  full.genesis = r.genesis ?? -1;
+  view.water = d.water;
+  view.cut = d.cut;
+  view.slice = d.slice;
+  view.terrain.relief = d.relief;
+  full.u.grid.value = d.grid;
+  full.u.ghost.value = view.terrain.u.ghost.value = d.ghost;
+  full.clouds = d.clouds;
+  full.wind = d.wind;
+  full.windLayer = d.windLayer;
+  full.rain = d.rain;
+  full.u.season.value = d.season;
+  full.opacity = d.opacity.slice();
+  full.setMode(step === 1 ? mode : 0, c);
+  (step <= 2 ? full : view.terrain).u.layer.value = layer;
+  $("water").classList.toggle("on", view.water);
+  $("water").setAttribute("aria-pressed", String(view.water));
+  input("speed").value = String(r.speed);
+  refreshReset(input("speed"));
+  views();
+  layers();
+  icons();
+  time();
+  setLayersOpen(!!r.interface?.layersOpen);
+  $("controls")
+    .querySelectorAll("details")
+    .forEach(
+      (section, i) =>
+        (section.open = r.interface?.sections[i]?.open ?? section.open),
+    );
+  $("scroll").scrollTop = r.interface?.scroll ?? 0;
+  void compare(view, replayId, r, app.stageKey);
+}
+export function startReview() {
+  const openIssues = observatory();
+  debugWand(
+    view,
+    () => {
+      const {
+        world,
+        step,
+        mode,
+        layer,
+        playing,
+        zoomArea,
+        baked,
+        liveHistory,
+        params,
+        info,
+        stageKey,
+        orbitKey,
+        selectedArea,
+      } = app;
+      const t = modelTime();
+      return {
+        cursor: app.t,
+        genesis: full.genesis,
+        world,
+        focus: view.focus,
+        step,
+        stage: steps[step],
+        mode,
+        layer,
+        t,
+        playing,
+        speed: +input("speed").value,
+        zoomArea,
+        baked,
+        liveHistory,
+        clock: view.lastClock,
+        selection: view.polygon.map((p) => p.toArray()),
+        site: step >= 2 ? $("site").innerText : undefined,
+        budget: step <= 2 ? full.budget(step, liveHistory ? 1 : t) : undefined,
+        interface: {
+          scroll: $("scroll").scrollTop,
+          layersOpen: !$("popover").hidden,
+          sections: [...$("controls").querySelectorAll("details")].map((d) => ({
+            name: d.querySelector("summary")?.textContent,
+            open: d.open,
+          })),
+        },
+        parameters: Object.fromEntries(
+          params.map((p) => [p.key, value(p.key)]),
+        ),
+        solvers:
+          info &&
+          Object.fromEntries(
+            info.names.map((name: string, i: number) => [
+              name,
+              world.solvers[name] ?? info.ids[i],
+            ]),
+          ),
+        constants: info?.constants,
+        stageKey,
+        orbitKey,
+        calculation: $("message").textContent,
+        worker: { ...$("viewport").dataset },
+        camera: {
+          position: view.camera.position.toArray(),
+          up: view.camera.up.toArray(),
+          target: view.controls.target.toArray(),
+          fov: view.camera.fov,
+        },
+        display: {
+          water: view.water,
+          cut: view.cut,
+          slice: view.slice,
+          relief: view.terrain.relief,
+          grid: full.u.grid.value,
+          ghost: full.u.ghost.value,
+          clouds: full.clouds,
+          wind: full.wind,
+          windLayer: full.windLayer,
+          rain: full.rain,
+          season: full.u.season.value,
+          opacity: full.opacity,
+        },
+        domain: step > 2 ? selectedArea : undefined,
+      };
+    },
+    download,
+    openIssues,
+  );
+}
+export function loadReview() {
+  // Named test recipes are separate from the immutable report replays.
+  const sample = new Map([
+    ["diagonal", diagonal],
+    ["bend", bend],
+    ["junction", junction],
+  ]).get(new URLSearchParams(location.search).get("example") ?? "");
+  if (replayId > 0 && Number.isSafeInteger(replayId)) {
+    progress("Loading report #" + replayId);
+    api(replayId + "/report")
+      .then((r) => {
+        app.replay = r;
+        app.waitingImport = true;
+        (app.worker ??= connect(false)).postMessage({
+          job: ++app.job,
+          world: r.world,
+          validate: true,
+          single: location.search.includes("single"),
+          preview: false,
+        });
+      })
+      .catch((e) => {
+        notice(String(e));
+        run();
+      });
+  } else if (sample) {
+    app.world = { ...structuredClone(sample), schema_version: 3, solvers: {} };
+    input("seed").value = app.world.master_seed;
+    view.extract = app.world.extract;
+    view.focus = Array.from({ length: 7 }, () => ({ ...app.world.extract }));
+    app.baked = true;
+    go(6);
+  } else run();
+}

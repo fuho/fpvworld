@@ -25,6 +25,7 @@ impl<T> StageSolver<T> for Pass<T> {
         (self.solve)(w, t)
     }
 }
+mod lakes;
 mod terrain;
 pub mod tile;
 pub use tile::*;

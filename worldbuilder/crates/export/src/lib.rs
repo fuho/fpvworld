@@ -250,7 +250,7 @@ impl Engine {
             for x in 0..width {
                 let p = frame.pixel(x as f64, y as f64, width, height);
                 let (id, u, v) = frame.cube.at(p, level);
-                let s = sample_cube(frame.cube.local(p), id, u, v, n, |addr, ix, iy| {
+                let s = sample_cube(frame.cube.local(p), id, u, v, (n, stage), |addr, ix, iy| {
                     let data = tiles.entry(addr).or_insert_with(|| {
                         fifo.push_back(addr);
                         let buf = self.cache.tile(&self.world, &self.planet, stage, addr);
@@ -370,7 +370,7 @@ impl Engine {
         let corners = [[-1., 1.], [1., 1.], [1., -1.], [-1., -1.]]
             .map(|[x, y]| f.north(x * f.width / 2., y * f.height / 2.));
         let vec = |V(x, y, z)| [x, y, z];
-        json!({"model_revision":"6.0","biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
+        json!({"model_revision":"6.1","biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
     }
 }
 pub struct Stats {
@@ -565,13 +565,13 @@ fn sample_cube(
     id: TileId,
     u: f64,
     v: f64,
-    n: i32,
+    (n, stage): (i32, u8),
     mut get: impl FnMut(TileId, i32, i32) -> Sample,
 ) -> Sample {
     let size = (1u32 << id.level) as f64;
     let nf = n as f64;
     let mut chart = |id: TileId, u: f64, v: f64| {
-        interpolate(u * nf - 0.5, v * nf - 0.5, |i, j| {
+        interpolate_stage(u * nf - 0.5, v * nf - 0.5, stage, |i, j| {
             if i >= 0 && i < n && j >= 0 && j < n {
                 return get(id, i, j);
             }
@@ -669,7 +669,7 @@ fn fuzz_cube_edges_and_corners() {
         for p in samples {
             let mut sample = |q: V| {
                 let (id, x, y) = rot.at(rot.world(q), t.phys.levels[0]);
-                sample_cube(q, id, x, y, 128, |id, x, y| {
+                sample_cube(q, id, x, y, (128, 2), |id, x, y| {
                     let buf = e.cache.tile(&e.world, t, 2, id);
                     Sample::unpack(&buf[((y * 128 + x) * 30) as usize..])
                 })

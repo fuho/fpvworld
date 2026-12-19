@@ -12,7 +12,7 @@ execFileSync(
   { stdio: "inherit" },
 );
 const native = JSON.parse(readFileSync(dir + "/native/manifest.json"));
-for (const engine of [chromium, webkit, firefox]) {
+for (const engine of [firefox, chromium, webkit]) {
   console.log("Launching", engine.name());
   const local =
     engine === firefox
@@ -43,15 +43,16 @@ for (const engine of [chromium, webkit, firefox]) {
           body: "<!doctype html><title>WorldBuilder parity</title>",
         }),
       );
-      await page.goto("http://127.0.0.1:4525/engine-check");
+      await page.goto("http://127.0.0.1:4527/engine-check");
       console.log(
         engine.name(),
         single,
         "isolated",
         await page.evaluate(() => crossOriginIsolated),
       );
+      const start = performance.now();
       const result = await page.evaluate(
-        async ({ world, single }) => {
+        async ({ world, single, timeout }) => {
           const worker = new Worker("/src/worker.ts?worker_file&type=module", {
             type: "module",
           });
@@ -59,7 +60,7 @@ for (const engine of [chromium, webkit, firefox]) {
             return await new Promise((resolve, reject) => {
               const timer = setTimeout(
                 () => reject(new Error("Export timeout")),
-                240000,
+                timeout,
               );
               worker.onerror = (e) => reject(new Error(e.message));
               worker.onmessage = async ({ data }) => {
@@ -86,7 +87,8 @@ for (const engine of [chromium, webkit, firefox]) {
             worker.terminate();
           }
         },
-        { world, single },
+        // This is a correctness watchdog. Performance has its own strip and stress gates.
+        { world, single, timeout: engine === firefox ? 600000 : 240000 },
       );
       const files = unzipSync(Buffer.from(result.zip, "base64"));
       const manifest = JSON.parse(strFromU8(files["manifest.json"]));
@@ -106,6 +108,8 @@ for (const engine of [chromium, webkit, firefox]) {
         single ? "single" : "auto",
         result.threads,
         "threads passed",
+        Math.round(performance.now() - start),
+        "ms",
       );
       await page.close();
     }

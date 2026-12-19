@@ -1,3 +1,4 @@
+import { resetFor, refreshReset } from "../reset";
 import { app, full, view } from "../state/workbook";
 import { displayBudget } from "../timeline";
 import { round, text, icon, steps } from "./common";
@@ -30,6 +31,7 @@ export function stats() {
     const m = cells[i];
     tag.textContent =
       "≈ " + (m >= 1000 ? round(m / 1000, 1) + " km" : round(m, 1) + " m");
+    tag.textContent += " / cell";
     if (i + 1 === app.step) $("counter").dataset.cell = tag.textContent;
     tag.title =
       [
@@ -143,6 +145,7 @@ export function slider(p: Param, root: HTMLElement) {
   let startOcean = v;
   let heights: Float32Array | undefined;
   function refresh() {
+    refreshReset(range);
     num.value = String(round(+range.value * factor, 5));
     num.style.width = Math.max(3, num.value.length + 0.4) + "ch";
     fill(range);
@@ -184,19 +187,28 @@ export function slider(p: Param, root: HTMLElement) {
     range.value = String(+num.value / factor);
     edit();
   };
-  range.ondblclick = () => {
-    if (p.key in (app.info?.derived ?? {})) {
+  const cb = document.createElement("input");
+  resetFor(
+    range,
+    special || p.key in (app.info?.derived ?? {})
+      ? "automatic"
+      : round(p.default * factor, 5) + p.unit,
+    p.label,
+    () => {
+      if (p.key === "tectonics.age_myr") range.max = String(p.max);
+      range.value = String(app.info?.derived?.[p.key] ?? p.default);
       delete app.world.overrides[p.key];
-      range.value = String(app.info.derived[p.key]);
+      if (special) {
+        cb.checked = false;
+        range.disabled = num.disabled = true;
+      }
+      full.previewSea = 0;
       refresh();
       change();
-      return;
-    }
-    range.value = String(p.default);
-    edit();
-  };
+    },
+    () => p.key in app.world.overrides,
+  );
   if (special) {
-    const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.title = "Override " + p.label;
     cb.checked = p.key in app.world.overrides;
@@ -207,6 +219,8 @@ export function slider(p: Param, root: HTMLElement) {
       if (cb.checked) edit();
       else {
         delete app.world.overrides[p.key];
+        range.value = String(p.default);
+        refresh();
         change();
       }
     };
@@ -257,6 +271,7 @@ export function outputInfo() {
         " m cells"
       : "Bake full model";
 }
+const defaultArea = { ...app.world.extract };
 export function focusFields() {
   const target = app.step === 6 ? app.world.extract : view.target();
   const html =
@@ -343,5 +358,10 @@ export function focusFields() {
       outputInfo();
       if (app.step === 6) change();
     };
+    resetFor(
+      field,
+      defaultArea[field.id as keyof Area],
+      field.parentElement!.textContent!.trim(),
+    );
   }
 }

@@ -3,6 +3,8 @@ import { $ } from "../view";
 import { icon, icons, round, text, input, check } from "./common";
 import { fill } from "./panels";
 
+import { resetFor, refreshReset } from "../reset";
+const opacityDefaults = [...full.opacity];
 export function views() {
   const options =
     app.step === 1
@@ -77,6 +79,11 @@ export function views() {
     fill(control);
     el.append(control);
     pane.append(el);
+    resetFor(
+      control,
+      id === "slice" ? 0.72 : opacityDefaults[+id.slice(-1)],
+      label,
+    );
   }
   if (app.step === 1 && app.mode === 1)
     [
@@ -173,7 +180,7 @@ export function layers() {
               "Dry → 1,000 → 3,700 mm/yr",
               "Cold −24 → Warm 38 °C",
               "Ice · cyan at 1,200 m",
-              "Cyan flow · Blue lakes · Amber salt basins",
+              "Cyan rivers ≥1,100 m³/s · Thicker lines carry more flow · Blue lakes · Amber salt basins",
             ]
           : [
               "",
@@ -236,10 +243,13 @@ export function layers() {
       full.clouds = full.wind = app.layer === 0;
       input("wind").checked = full.wind;
       input("clouds").checked = full.clouds;
+      refreshReset(input("wind"));
+      refreshReset(input("clouds"));
       views();
       icons();
     }
   };
+  resetFor(input("layer"), "0", "map layer");
   function toggle(
     id: string,
     label: string,
@@ -257,6 +267,7 @@ export function layers() {
         "</label>",
     );
     input(id).onchange = () => change(check(id));
+    resetFor(input(id), ["clouds", "wind", "ghost"].includes(id), label);
   }
   if (app.step < 3) {
     toggle(
@@ -274,6 +285,7 @@ export function layers() {
       '<select id="windLayer" aria-label="Wind layer"><option value="0">Surface · 0–2 km</option><option value="1">Clouds · 2–7 km</option><option value="2">Jets · 7–14 km</option></select>',
     );
     input("windLayer").value = String(full.windLayer);
+    resetFor(input("windLayer"), "0", "wind layer");
     input("windLayer").onchange = () =>
       (full.windLayer = +input("windLayer").value);
     toggle("rain", "Rain", full.rain, (v) => (full.rain = v));
@@ -283,6 +295,7 @@ export function layers() {
         full.u.season.value +
         '"></label>',
     );
+    resetFor(input("season"), 0, "season");
     input("season").oninput = () => {
       full.u.season.value = +input("season").value;
       fill(input("season"));
@@ -296,6 +309,7 @@ export function layers() {
         view.terrain.relief +
         '"></label>',
     );
+    resetFor(input("relief"), 1, "vertical exaggeration");
     input("relief").oninput = () => {
       view.terrain.relief = +input("relief").value;
       fill(input("relief"));

@@ -1,3 +1,4 @@
+import { refreshReset } from "./reset";
 import { $ } from "./view";
 import { app, full, view } from "./state/workbook";
 import { text, round, input, icon, icons } from "./ui/common";
@@ -64,6 +65,7 @@ const names = [
 ];
 const seasons = ["Winter", "Spring", "Summer", "Autumn"];
 export function modelTime() {
+  if (app.liveHistory && app.step === 1) return 1;
   // Advance from modern ice to the LGM at 21 ka, then retreat. Both
   // directions use the same solved ice fields at equal forcing.
   if (app.step === 2)
@@ -133,6 +135,7 @@ export function time() {
   el.value = String(cursor());
   el.setAttribute("aria-valuetext", names[era()] + " · " + read);
   fill(el);
+  refreshReset(el);
   $("viewport").dataset.era = String(era());
   $<HTMLButtonElement>("lock").disabled =
     app.playing || full.genesis >= 0 || app.t === 1 || !$("progress").hidden;

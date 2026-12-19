@@ -1,9 +1,15 @@
 {
-  "name": "worldbuilder-v5",
+  "name": "worldbuilder",
+  "version": "6.1.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "issues": "node observatory/cli.mjs",
+    "test:preview": "node tests/preview.mjs",
+    "test:observatory": "node tests/observatory.mjs",
     "dev": "vite",
+    "preview": "vite preview",
+    "test:reference": "bash tests/reference.sh",
     "build": "npm run wasm && tsc --noEmit && vite build",
     "wasm": "bash build-wasm.sh",
     "test": "cargo test --workspace",
@@ -14,6 +20,9 @@
     "test:playback": "node tests/playback.mjs",
     "test:stress": "node tests/stress.mjs",
     "test:revision": "node tests/revision.mjs",
+    "test:interaction": "node tests/interaction.mjs",
+    "test:shore": "node tests/shore.mjs",
+    "test:navigation": "node tests/navigation.mjs",
     "test:creation": "node tests/creation.mjs",
     "test:visual": "node tests/visual.mjs"
   },

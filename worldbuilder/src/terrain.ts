@@ -116,8 +116,13 @@ void main(){
             float facet=resolved*sin(bedding*6.283185)*.22;
             vec3 normal=normalize(vec3(-hill.x,1.,-hill.y)+exposed*vec3(fine*.075,facet,rock*.12));
             float sky=horizon(vec2(1,0),z.x)+horizon(vec2(-1,0),z.x)+horizon(vec2(0,1),z.x)+horizon(vec2(0,-1),z.x);
-            float ao=.32+.68*exp(-.205*sky);
+            sky+=horizon(vec2(1,1),z.x)+horizon(vec2(-1,1),z.x)+horizon(vec2(1,-1),z.x)+horizon(vec2(-1,-1),z.x);
+            float ao=.32+.68*exp(-.11*sky);
             float key=max(0.,dot(normal,normalize(vec3(-.84,.56,.27))));
+            vec3 skyFill=vec3(.40,.47,.55)*(.75+.25*normal.y);
+            vec3 bounce=vec3(.22,.16,.11)*max(0.,dot(normal,normalize(vec3(.72,-.15,-.34))))*(1.-ao*.45);
+            vec3 sunlight=vec3(1.12,1.05,.94)*key;
+            col*=(skyFill+sunlight+bounce)/max(.01,.45+1.10*key);
             light=(.45+1.10*key)*ao;
             vec3 cliff=mix(vec3(.39,.326,.27),vec3(.83,.729,.59),.42+.3*rock+.17*sin(3.14*bedding)*resolved);
             col=mix(col,cliff*(1.-seam*.45),exposed);

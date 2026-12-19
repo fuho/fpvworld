@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>WorldBuilder V6</title>
+    <title>WorldBuilder V6.1</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -21,7 +21,7 @@
           <path
             d="M5 18q3-6 10-7t10-4M7 25q3-8 12-9t11-4M11 29q3-6 11-7t9-4M18 31q2-4 9-5"
           /></svg
-        >WorldBuilder <span>V6</span>
+        >WorldBuilder <span>V6.1</span>
       </div>
       <div class="seed">
         <i data-lucide="fingerprint"></i><label for="seed">World seed</label
@@ -36,6 +36,9 @@
         ><button id="applySeed">Apply</button>
       </div>
       <div class="files">
+        <button id="issues" aria-label="Observatory" title="Observatory · Reports and investigations">
+          <i data-lucide="inbox"></i><span>Observatory</span><b id="issueCount"></b>
+        </button>
         <button id="open" title="Open descriptor">
           <i data-lucide="folder-open"></i><span>Open</span></button
         ><button id="save" title="Save descriptor">
@@ -66,6 +69,7 @@
           </div>
           <h1></h1>
           <p id="guide"></p>
+          <div id="controls"></div>
           <div id="stats"></div>
           <div id="budget" hidden></div>
           <div id="origins" hidden></div>
@@ -82,7 +86,6 @@
             <div id="site"></div>
             <div id="mesh"></div>
           </div>
-          <div id="controls"></div>
           <label id="compression" hidden><input type="checkbox" id="compress" title="Stream raster files through Deflate level 1"> Compress ZIP with Deflate</label>
         </div>
         <footer>
@@ -97,10 +100,24 @@
           <svg id="overlay" xmlns="http://www.w3.org/2000/svg">
             <polygon id="box" />
             <path id="arm" />
-            <circle id="handle" r="6" />
+            <g id="corners">
+              <rect />
+              <rect />
+              <rect />
+              <rect />
+            </g>
+            <circle id="handle" r="9" />
+            <path id="turn" d="M4 0a4 4 0 1 1-1-3 M3 -6v4h-4" />
             <path id="sectionLine" />
             <circle id="sectionGrip" r="7" />
           </svg>
+          <div id="frameNav" hidden>
+            <button id="previousFrame" title="Previous creation step">
+              ← Previous
+            </button>
+            <span id="frameSize"></span>
+            <button id="nextFrame" title="Open the selected map">Next →</button>
+          </div>
           <div id="tools">
             <button id="panel" title="Parameters">
               <i data-lucide="panel-left"></i>
@@ -108,6 +125,14 @@
             <div class="switch" id="views"></div>
             <button id="whole" hidden>Full strip</button>
             <div class="flex"></div>
+            <button
+              id="wand"
+              aria-label="Debug wand"
+              aria-pressed="false"
+              title="Debug wand · Draw on the map and copy a reproducible report"
+            >
+              <i data-lucide="wand-sparkles"></i><span>Debug</span>
+            </button>
             <button
               id="water"
               aria-pressed="true"

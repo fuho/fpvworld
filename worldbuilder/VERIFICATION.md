@@ -1,3 +1,79 @@
+# WorldBuilder 6.1 verification
+
+## Consolidation and replay
+
+The 5.6 snapshot at 6105c91 contains 104 source, documentation and fixture files. All 71 paths added or changed since a94ca4f have counterparts under `worldbuilder/`. This is a file inventory. The model changes below preclude a claim of behavioral equivalence. Prior 6.0 and 5.x records below have their own inputs, ports and cache versions.
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `npm run build` passed. 64 regular tests passed. The 14 full geography tests were also run separately on both revisions. The builds still warn about experimental WASM atomics and a large Vite chunk.
+- `tests/observatory.mjs` ran against temporary SQLite and image storage. The group, collection, notes, status, reopening, attachment, comparison and persistence checks passed. Globe and Continental had matching keys and 0.00% of pixels over the 24/255 threshold. A synthetic schema 2 report with model 5.6 and no 6.1 timeline fields replayed with a changed key and preserved the stored descriptor and clean original. The first run was interrupted by Vite discovering an extracted archive. Dev watching now excludes artifacts and target. The test did not inspect any private reports.
+- `tests/navigation.mjs` measured zero maximum corner displacement on return to Weather with both motion preferences. `tests/interaction.mjs`, `tests/creation.mjs`, `tests/revision.mjs`, `tests/browser.mjs`, `tests/shore.mjs` and `tests/visual.mjs` passed, including independent one- and six-thread lake and Continental arrays. The checks were run across integration builds. The final mobile version badge has a separate revision assertion.
+- `tests/preview.mjs` opens the production build on 4528 with isolated storage. The first manual check caught a clipped header at 1,051 px. After correcting the breakpoints, all 17 widths from 320 to 1,440 px fit with the version and Observatory button visible. The test also opens the empty inbox.
+- `tests/playback.mjs` passed all seven handoffs, reverse seeks and pause. On Chromium using ANGLE Metal on an Apple M5 Max, WebGL draw time p50/p95 in ms from steps 1 to 6 was 3.691/6.598, 6.058/11.348, 8.176/14.310, 8.428/13.868, 8.245/14.269 and 9.318/13.352. Compositor water, orbit, ecology and tectonics rates were 60.08, 60.04, 60.42 and 59.93 fps. These are separate from physical input latency.
+
+## Native and WASM parity
+
+`npm run test:engines` passed on `examples/check.json`. All six files, including the compact manifest, were byte-identical to the release CLI in each browser and mode. The automatic path asserted exactly six threads and used Deflate. The BLAKE3 of manifest.json was `78b0c98cf1e1466ae928c71779797098ec5729ef6030a85ff9f1cca066d7550a` across four native outputs. The parity fixture has empty hydrology geometry. Vector spacing is separately exercised by `vectors_are_independent_of_raster_spacing`.
+
+| Playwright engine | Single-thread export | Six-thread export |
+|---|---:|---:|
+| Chromium 149 | 27.507 s | 19.169 s |
+| WebKit 26.5 | 25.208 s | 17.118 s |
+| Firefox 151 | 312.089 s | 201.997 s |
+
+Two Firefox runs timed out at the original 240 s watchdog. Increasing only the Firefox watchdog to 600 s allowed the complete byte and thread checks to finish. A separate six-thread Firefox run matched in 203.631 s. These times include cold worker startup, solve, download and comparison. Firefox performance remains a limitation.
+
+## Geographic regressions
+
+The unmodified 5.6 `continuity`, `shore` and `terrain` suites passed 6/6, 3/3 and 5/5 on the snapshot. `npm run test:reference` reproduces this using Git objects. On 6.1 use the following command to see all failures, including the original assertions.
+
+```sh
+cargo test --release -p planet-export --test shore --test terrain --test continuity --no-fail-fast -- --ignored --nocapture --test-threads=2
+```
+
+**Only 2/14 passed at the old locations on 6.1** (`lake` and `ridge`). Changing the global fields and rotating the local grid invalidate assumptions about coast, river and tile locations. That does not explain away all measured differences.
+
+- `beach`, `mouths_and_ecology` and `nested_inlet` lacked their original receiving ocean. `tributaries` found no wet samples in the first marked region. `regional_crossing` did not visit the two old tile IDs. `shared_spill` found a dry cell. `diagonal` found a dry first column.
+- `lake_outlet` missed the fixed 4.643 m level at cell 108935. `wave_scarp` found a bed 148.613 m above sea level. `valley_turns` found 11 controls instead of 10 and one refined turn of 67.99°.
+- `junction` found full wet overlap but up to 12.320 m of depth disagreement between the strip and bake. `burn_control` restored 7,689 of 420,424 depleted dry pixels when fire was disabled. The original thresholds remain in place. These two discrepancies need further investigation before using quick previews to measure depth or attributing bare ground to fire.
+
+`crates/export/tests/current.rs` tests a new 256 m square at 22.1972973° N, 48.6612097° W. All 1,911 qualifying wet cells at 4 m and 30,593 at 1 m were connected to the centre, reached three sides and carried over 100 m³/s. This is one channel. Using the full 655,362-cell grid for the #38 seed and ocean control, the second test checked all constructed river arcs. It verified 1,718 inlets against receiving levels, 1,101 spill starts and 45,816 internal lake links without exposed river starts. This tests global geometry independently of the original camera location. Independent unit checks cover lake inlets, shore, sediment, tributary geometry, groundwater packing, water, active columns, local invariance and vector spacing.
+
+## Measurements
+
+Individual local observations, with some workloads running concurrently. Historical 5.2 numbers are from the records below.
+
+| Workload | 5.2 | 6.1 |
+|---|---:|---:|
+| 10 Gyr history | 10.86 s, 100 frames | 12.920 s and 13.355 s, 256 frames |
+| 10 × 1 km strip after parent | 1.01 s | 1.211 s |
+| Stage 5 fertility edit | 0.98 s | 1.178 s |
+| 30M stored ZIP | 85.2 s, 1,050,065,087 B | 96.439 s, 1,050,006,709 B |
+| WASM linear bytes at completion | 1,025,245,184 | 1,034,747,904 |
+
+The strip parent took 24.748 s. The first 10 Gyr run recorded 55,826,142 archive bytes and 2,949,156 resident geological bytes. This is not a whole-app 120 MB result. `tests/stress.mjs` used 21.9977109° N, 49.1371855° W, 3 × 10 km at 1 m, 37.5°. This was the initial 6.1 default and is pinned in the test after re-centering the UI. Deflate took 112.453 s for 564,895,488 B. Both ZIPs passed integrity checks and matched on the three raster hashes. Both reported 102 window loads against 597 cold and the same linear memory. This excludes JS, GPU and browser storage. Peak process memory and other 32M shapes are unverified.
+
+`target/release/examples/inspect --fixed` at 21.6919004° N, 49.2137032° W, 512² pixels, using the roughness definition below.
+
+| Stage | Median | p95 | p99 | Maximum | Variance m² |
+|---|---:|---:|---:|---:|---:|
+| 2 | 0.0012065 | 0.00535165 | 0.0110018 | 0.069264 | 73014.444208 |
+| 3 | 0.00179375 | 0.0063933595 | 0.008779688 | 0.02131875 | 8939.615334 |
+| 4 | 0.000971875 | 0.002834375 | 0.003778125 | 0.007496875 | 500.051667 |
+| 5 | 0.0013125 | 0.00428125 | 0.0059375 | 0.04084375 | 3.403809 |
+
+The separate moving-channel run had local median 0.0024375, maximum 0.420625 and variance 14.274710 m². Its outlier remains large. `python3 tests/experiments.py` completed all eight recipes. The river family moved together to follow the new channel. Comparing it with older recipe locations cannot isolate model changes.
+
+| Recipe | Pixels | Mean biomass | Mean humus m | Mean height m |
+|---|---:|---:|---:|---:|
+| bare-river | 62500 | 0.000000 | 0.000000 | 677.569321 |
+| bend | 1629342 | 0.219564 | 0.088318 | 469.724018 |
+| check | 4096 | 0.647425 | 0.418281 | 897.642959 |
+| diagonal | 1629342 | 0.000424 | 0.000216 | 919.356156 |
+| junction | 2890000 | 0.000000 | 0.000000 | 278.819873 |
+| long-history | 62500 | 0.000000 | 0.000000 | -2025.274656 |
+| river | 62500 | 0.583320 | 0.344030 | 677.913341 |
+| tilted-river | 62500 | 0.091607 | 0.068345 | 678.754424 |
+
 # WorldBuilder V6 verification
 
 Commands and baseline observations follow the V6 results. Timing varies with machine load. The old measurements are historical unless labelled rerun.
@@ -252,3 +328,13 @@ The large export check validates the manifest dimensions, heading, archive size 
 - Hydraulic transport, coastal change, subsurface flow and hazards use local approximations. The tests cover selected channels, rainfall, soil and mass budgets, and repeatability across one border. They do not prove that every independently generated edge agrees to 0.00001 or that every river is wet and downhill across all tile and cube-face boundaries. Vector extraction groups wet cells into reaches and can split complex networks.
 - Stages execute in dependency order. Independent cells and rows use parallel work where enabled. Graph traversal and ordered reductions remain serial. Some staging buffers are copied between WASM, the worker and Three.js. Origin-private disk caching is opportunistic and depends on storage availability.
 - Full output uses canonical tiles. The strip preview uses coarser cells and fewer epochs. The viewer samples the terrain for display, so the ZIP is the source for pixel-level comparisons. The 2-million-cell estimate applies to the tested default apron and strip configuration.
+
+## Imported historical verification from the 5.6 working tree
+
+## Terrain 5.4
+
+The [5.4 verification record](docs/terrain-5.4/README.md) includes the measured changes, direct test links, solver limitations, saved frames and SHA-256 fingerprints. Run `cargo test --release -p planet-export --test terrain -- --ignored --nocapture` for the five full-resolution controls. All five passed alongside 45 regular Rust tests, Clippy, the browser build, workbook and strip checks. The three-engine parity run preceded the final cube-edge rotation and junction mixing changes. Chromium export parity passed again on the final build.
+
+## Terrain regression baseline
+
+The [5.3 investigation record](docs/terrain-5.3/README.md) links ten Observatory reports to solver measurements, diagnostic figures and the proposed repair order. The [reproduction guide](docs/terrain-5.3/reproduce.md) includes an independent native check of river geometry, tile overlap, water depth and wildfire. These measurements capture known defects for comparison with future revisions.
