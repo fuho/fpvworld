@@ -26,6 +26,8 @@ Open [WorldBuilder V7.0.0](http://127.0.0.1:4527/). Vite binds to loopback and f
 
 Use **Observatory** in the header to search or group reports, open investigations and compare a saved view. **Debug** captures a new report. The local service reuses the existing SQLite database and images. A different browser origin has separate preferences and caches. Static hosting lacks the local API.
 
+**Replay & compare** shows the evolving globe during reconstruction. Local reports start with the planet centered on the selected area and switch to the saved terrain camera as tiles arrive. The preview targets up to four updates per second. It holds the last map while the solver computes dependencies or has no new visible data. The comparison opens when the final map and saved date are available.
+
 Replay uses the current model with the saved descriptor, camera and layer. Old reports can have a different stage key and landscape. The original image stays available for comparison. To test the original geography independently run `npm run test:reference` with the snapshot commit available locally. This builds the preserved 5.6 source in a temporary directory under target and runs all 14 original geographic controls. Run `cargo test --release -p planet-export --test current` to check the V7 Atlas channel and receiving lake geometry on the #38 seed. See [the geographic regression results](VERIFICATION.md#geographic-regressions) for the controls that fail with the new model.
 
 ## Inspect the original 5.6 locations

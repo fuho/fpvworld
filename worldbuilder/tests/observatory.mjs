@@ -46,6 +46,69 @@ async function post(path, data, status = 200) {
   assert.equal(res.status, status, JSON.stringify(result).slice(0, 200));
   return result;
 }
+// Check the actual framebuffer while the report is still computing. This
+// page loads the same Vite module as the app, including its HMR query.
+async function replayWithUpdates(id, local = false) {
+  await p.goto(base + "?replay=" + id);
+  await p.evaluate(async () => {
+    const source = performance
+      .getEntriesByType("resource")
+      .find((e) => new URL(e.name).pathname === "/src/state/workbook.ts");
+    const { view, app } = await import(source.name);
+    const log = (window.replayFrames = {
+      dates: [],
+      times: [],
+      samples: [],
+      tiles: 0,
+    });
+    const ctx = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true });
+    ctx.canvas.width = 64;
+    ctx.canvas.height = 48;
+    const draw = view.drawHistory.bind(view);
+    view.drawHistory = (...args) => {
+      draw(...args);
+      if (!app.replay || document.querySelector("#comparison")) return;
+      log.dates.push(app.before);
+      log.times.push(performance.now());
+      if (log.samples.length < 10) {
+        ctx.drawImage(view.canvas, 0, 0, 64, 48);
+        log.samples.push(ctx.canvas.toDataURL());
+      }
+    };
+    const show = view.terrain.show.bind(view.terrain);
+    view.terrain.show = (data, ...args) => {
+      if (data.w <= 128 && app.replay) log.tiles++;
+      return show(data, ...args);
+    };
+  });
+  await p.waitForSelector("#comparison[data-ready]", { timeout: 150000 });
+  const { dates, times, distinct, tiles } = await p.evaluate(() => {
+    const { samples, ...rest } = window.replayFrames;
+    return { ...rest, distinct: new Set(samples).size };
+  });
+  assert.ok(
+    times.length >= 5 && distinct >= 3,
+    "Expected changing live globe frames",
+  );
+  assert.ok(
+    dates.at(-1) < dates[0] && dates.every((d, i) => !i || d <= dates[i - 1]),
+  );
+  const rate = ((times.length - 1) * 1000) / (times.at(-1) - times[0]);
+  console.log(
+    "Replay",
+    id,
+    times.length,
+    "globe frames",
+    rate.toFixed(2),
+    "Hz",
+    tiles,
+    "terrain previews",
+  );
+  assert.ok(rate <= 4.25);
+  if (local) assert.ok(tiles > 0);
+}
 try {
   assert.equal(
     (await fetch(url, { headers: { Origin: "https://example.com" } })).status,
@@ -143,8 +206,7 @@ try {
     ),
   );
   await p.setViewportSize({ width: 1280, height: 820 });
-  await p.goto(base + "?replay=1");
-  await p.waitForSelector("#comparison[data-ready]");
+  await replayWithUpdates(1);
   const result = await p.getAttribute("#comparison", "data-result");
   console.log(result);
   assert.match(result, /Stage key matched/);
@@ -170,8 +232,7 @@ try {
   await p.mouse.click(650, 375);
   await p.waitForSelector("#posted");
   assert.deepEqual((await get("3")).members, [1, 2, 4]);
-  await p.goto(base + "?replay=4");
-  await p.waitForSelector("#comparison[data-ready]", { timeout: 150000 });
+  await replayWithUpdates(4, true);
   assert.equal(await p.getAttribute("#viewport", "data-ready"), "3");
   console.log(await p.getAttribute("#comparison", "data-result"));
   // Synthetic 5.6 report. Remove the new timeline fields and keep the

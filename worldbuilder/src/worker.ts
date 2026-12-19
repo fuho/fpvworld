@@ -8,10 +8,11 @@ let job = 0,
   busy = false,
   latest: any;
 let lastFrame = 0,
+  frameInterval = 140,
   index = 0;
 let previous: Uint8Array | undefined;
 Object.assign(globalThis, {
-  frameDue: () => performance.now() - lastFrame > 140,
+  frameDue: () => performance.now() - lastFrame >= frameInterval,
   tileFrame: (
     stage: number,
     step: number,
@@ -133,6 +134,8 @@ async function persist() {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function run(d: any) {
   job = d.job;
+  lastFrame = -Infinity;
+  frameInterval = d.reconstructing ? 250 : 140;
   const wasm = await (moduleReady ??= boot(!d.preview && !d.single));
   const model = structuredClone(d.world);
   if (d.domain) model.extract = d.domain;
@@ -247,7 +250,7 @@ async function run(d: any) {
     if (!d.preview && !strip) await restore(stage, w, h, 0, h);
     const replay =
       !d.preview && !d.histories?.includes(JSON.stringify([info.stageKey, e]));
-    const vertices = studio.view(stage, w, h, replay);
+    const vertices = studio.view(stage, w, h, replay, !!d.reconstructing);
     send(
       "terrain",
       {

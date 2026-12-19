@@ -108,3 +108,23 @@ fn river_geometry_respects_receiving_lakes() {
     println!("Lake transitions: {inlets} inlets, {spills} spills, {internal} submerged links");
     assert!(inlets > 0 && spills > 0 && internal > 0);
 }
+
+#[test]
+fn parent_previews_preserve_terrain() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static FRAMES: AtomicUsize = AtomicUsize::new(0);
+    let mut world = World::parse(include_str!("../../../examples/river.json")).unwrap();
+    world.overrides.insert("planet.age_gyr".into(), 0.25);
+    let mut engine = Engine::new(world, true);
+    for _ in 0..4 {
+        engine.advance();
+    }
+    let expected = engine.view(3, 32, 32);
+    engine.cache = Default::default();
+    engine.cache.parent_observer = Some(|_, _, _| {
+        FRAMES.fetch_add(1, Ordering::Relaxed);
+    });
+    let observed = engine.view(3, 32, 32);
+    assert!(FRAMES.load(Ordering::Relaxed) > 0);
+    assert_eq!(expected, observed);
+}

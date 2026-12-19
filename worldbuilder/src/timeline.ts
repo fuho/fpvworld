@@ -229,6 +229,8 @@ async function advance(next: number, before: number) {
   if (ok && app.playing) go(next, true, before);
   else stop();
 }
+let previewJob = -1;
+let nextPreview = 0;
 export function draw(ms: number) {
   if (
     app.playing &&
@@ -253,7 +255,20 @@ export function draw(ms: number) {
     }
   }
   app.stamp = ms;
-  if (!crossing && (app.redraw || app.playing || app.step !== 1 || view.drag)) {
+  if (app.replay && app.liveHistory) {
+    // Always archive every epoch. Only upload the newest complete mesh to
+    // the GPU at each display interval. No callbacks survive cancel/retry.
+    if (app.redraw && (previewJob !== app.job || ms >= nextPreview)) {
+      app.redraw = false;
+      previewJob = app.job;
+      nextPreview = ms + 250;
+      time();
+      view.drawHistory(ms / 1000, app.step > 2 ? app.selectedArea : undefined);
+    }
+  } else if (
+    !crossing &&
+    (app.redraw || app.playing || app.step !== 1 || view.drag)
+  ) {
     app.redraw = false;
     view.draw(modelTime(), ms / 1000);
   }

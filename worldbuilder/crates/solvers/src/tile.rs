@@ -429,6 +429,9 @@ pub struct Cache {
     pub replay: Option<(u8, std::collections::BTreeSet<TileId>)>,
     pub interactive: bool,
     pub observer: Option<Observer>,
+    // Optional live-only previews of intermediate parent levels. Never
+    // use these to build a playback track for the requested resolution.
+    pub parent_observer: Option<Observer>,
     scratch: Option<TileData>,
     entries: std::collections::HashMap<String, Entry>,
     oldest: Option<String>,
@@ -552,7 +555,11 @@ impl Cache {
         let pos = |x: usize| (x as f64 - a as f64 + 0.5) / n as f64;
         let seed = w.rng(stage, &[id.level as u32]);
         let visible = stage == 5 || id.level == p.phys.levels[stage as usize - 2];
-        let observer = self.observer.filter(|_| visible);
+        let observer = if visible {
+            self.observer
+        } else {
+            self.parent_observer
+        };
         // Noise coordinates must never use a tile-center metric. Even tiny scale
         // changes cause a different phase on a neighboring tile.
         let wavelength = r * std::f64::consts::FRAC_PI_2 / (n << id.level) as f64;

@@ -178,6 +178,7 @@ impl Studio {
         width: usize,
         height: usize,
         replay: bool,
+        preview_parents: bool,
     ) -> Result<Vec<f32>, String> {
         if !(2..=5).contains(&stage) || width.max(height) > 2048 {
             return Err("Invalid preview".into());
@@ -193,6 +194,9 @@ impl Studio {
         if !self.engine.planet.preview {
             if replay {
                 self.engine.cache.replay = Some((stage, Default::default()))
+            }
+            if preview_parents {
+                self.engine.cache.parent_observer = Some(progress::observe_parent);
             }
             progress::begin(&mut self.engine, width, height, stage)
         }

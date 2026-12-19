@@ -730,6 +730,26 @@ export class View {
         limit,
       ) + "px";
   }
+  // A local camera is measured in tile widths. Keep that saved pose intact
+  // while the global solve is the only available source of observations.
+  private historyCamera = this.camera.clone();
+  drawHistory(clock: number, area?: Area) {
+    const camera = area ? this.historyCamera : this.camera;
+    if (area) {
+      camera.aspect = this.camera.aspect;
+      camera.updateProjectionMatrix();
+      camera.position
+        .copy(point(area))
+        .multiplyScalar(3.28 / Math.min(1, camera.aspect));
+      camera.lookAt(0, 0, 0);
+    }
+    this.lastClock = clock;
+    this.globe.group.visible = this.stars.visible = true;
+    this.terrain.group.visible = false;
+    this.globe.u.water.value = this.water;
+    this.globe.update(clock, 1, 1);
+    this.renderWithTelemetry(camera);
+  }
   lastClock = 0;
   draw(t: number, clock: number) {
     this.lastClock = clock;
@@ -841,17 +861,17 @@ export class View {
       gl.deleteQuery(q);
     }
   }
-  renderWithTelemetry() {
+  renderWithTelemetry(camera = this.camera) {
     const ext = this.gpuExt;
     if (!ext) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, camera);
       return;
     }
     this.pollGpuTelemetry();
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     const q = this.gpuPending.length < 8 ? gl.createQuery() : null;
     if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, camera);
     if (q) {
       gl.endQuery(ext.TIME_ELAPSED_EXT);
       this.gpuPending.push(q);

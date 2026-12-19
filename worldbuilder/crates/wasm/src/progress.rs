@@ -18,7 +18,7 @@ struct Snapshot {
     w: usize,
     h: usize,
     vertices: Vec<f32>,
-    level: Vec<u8>,
+    level: Vec<(u8, u8)>,
     target: u8,
     indices: Vec<(usize, usize)>,
     history: Vec<Vec<f32>>,
@@ -51,13 +51,14 @@ pub fn begin(engine: &mut Engine, width: usize, height: usize, target: u8) {
             w,
             h,
             vertices,
-            level: vec![0; w * h],
+            level: vec![(0, 0); w * h],
         })
     });
     engine.cache.observer = Some(observe);
 }
 pub fn end(engine: &mut Engine) {
     engine.cache.observer = None;
+    engine.cache.parent_observer = None;
     engine.cache.replay = None;
     ACTIVE.with(|a| {
         if let Some(s) = a.borrow_mut().take() {
@@ -77,12 +78,21 @@ pub fn end(engine: &mut Engine) {
     });
 }
 fn observe(stage: u8, step: usize, t: &TileData) {
+    publish(stage, step, t, true);
+}
+pub fn observe_parent(stage: u8, step: usize, t: &TileData) {
+    publish(stage, step, t, false);
+}
+fn publish(stage: u8, step: usize, t: &TileData, record: bool) {
     let emit = due();
+    if !record && !emit {
+        return;
+    }
 
     ACTIVE.with(|a| {
         let mut active = a.borrow_mut();
         let Some(s) = active.as_mut() else { return };
-        if stage == s.target && stage >= 2 {
+        if record && stage == s.target && stage >= 2 {
             if step == 0 {
                 s.indices.clear();
                 for i in 0..s.w * s.h {
@@ -126,7 +136,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
         }
         let mut visible = false;
         for (i, pixel) in s.vertices.as_chunks_mut::<16>().0.iter_mut().enumerate() {
-            if s.level[i] > stage {
+            if s.level[i] > (stage, t.id.level) {
                 continue;
             }
             let pt = s.f.pixel((i % s.w) as f64, (i / s.w) as f64, s.w, s.h);
@@ -141,7 +151,7 @@ fn observe(stage: u8, step: usize, t: &TileData) {
             pixel[10] = val.rock as f32;
             pixel[11] = val.flags as f32;
             pixel[15] = val.height();
-            s.level[i] = stage;
+            s.level[i] = (stage, t.id.level);
             visible = true;
         }
         if visible && emit {

@@ -1,5 +1,16 @@
 # WorldBuilder 7.0 verification
 
+## Progressive Observatory replay
+
+**Replay & compare** streams computed geological states before the requested map is ready. The browser uploads the latest frame on a 250 ms cadence and archives every epoch. Regional and local reports use a separate globe camera aimed at the footprint. The saved terrain camera remains available when the first tile arrives. Observations from intermediate parent levels can update the preview but cannot overwrite finer samples or supply playback deltas. Only the completed result enters image comparison.
+
+- `npm run test:observatory` checks changes in sampled framebuffer pixels, decreasing time before present, the upper limit on update rate, terrain previews, saved cutaway settings, the final comparison and older report compatibility. The isolated suite passed. Its two new measurements ran concurrently with CPU-intensive tests and observed 2.70 and 1.71 updates/s, both with 100 globe frames. The second replay added 16 terrain previews.
+- Separate local Chromium measurements saw 3.90 updates/s for a 4.54 Gyr globe and 3.86 for a 10.36 Gyr weather report. On a 10.36 Gyr regional replay with parent previews enabled, there were 255 distinct globe samples at 3.04/s and 98 terrain previews over about 98 s before the full-resolution map. All three comparisons reported 0.00% of pixels with any channel changing by more than 24/255 at the display precision. This is a thresholded image check.
+- The limit is a maximum rate for new data. No images are invented between observations. Climate, routing, solving dependencies outside the viewport, and assembling the final geometry can leave the map unchanged. The replay still performs a full calculation. These tests do not establish a guaranteed frame rate or speedup.
+- `crates/export/tests/current.rs::parent_previews_preserve_terrain` compares a cold preview render with and without intermediate observations. The resulting 32 × 32 arrays match exactly. The reference workspaces used for the live tests were read only. The automated test creates its own temporary database.
+- A 3,543 × 6,653 m baked Local replay took about 272 s under concurrent load. It showed 256 distinct globe frames (2.15/s) and received 359 terrain previews before the final 477 × 896 display (2.43 terrain updates/s including the final render). The stage key matched and 0.00% of pixels exceeded the same threshold. An earlier attempt during a development rebuild hit the 320 s test timeout. No saved reports were changed.
+- Rust formatting, strict workspace Clippy and all 77 regular Rust tests passed. The 14 optional historical site checks remain separate as described below.
+
 ## One clock and feedback
 
 These are individual local runs with other builds and tests sharing the machine. Times depend on the seed, site, cache state and concurrent work. The earlier section on the standalone model is preserved below for historical context. See [the clock](WORLD_CLOCK.md) and [model limits](DECISIONS.md#volumetric-mantle).

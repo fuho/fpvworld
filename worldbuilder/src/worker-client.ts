@@ -15,7 +15,7 @@ import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
 import { time, stop, setDate } from "./timeline";
 
-import { restoreReplay } from "./review";
+import { positionReplay, restoreReplay } from "./review";
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
 export function flushHistory() {
@@ -110,6 +110,7 @@ export function connect(coarse: boolean) {
           0.25 * app.info.constants.season_factor +
           3 * value("orbit.eccentricity"));
       view.radius = app.info.constants.radius_km * 1000;
+      if (app.replay && !coarse) positionReplay(app.replay);
       if (cold) render();
       else if (!app.drag && app.step === 1)
         for (const [key, val] of Object.entries(d.info.derived)) {
@@ -147,22 +148,24 @@ export function connect(coarse: boolean) {
           app.redraw = true;
         });
         app.orbitKey = app.info.key;
-        if (!full.climateReady || app.step === 1) full.archive = archive;
+        if (!full.climateReady || app.step === 1 || app.replay)
+          full.archive = archive;
       }
       archive?.append(d);
-      // Never replay intermediate histories over an already visible world.
-      if (app.step === 1) {
+      // Replays start cold. Show the evolving world even for a regional
+      // request, then switch to its terrain as soon as the first tile lands.
+      if (app.step === 1 || app.replay) {
         full.addFrame(d, app.info.constants);
-        if (!app.playing && !app.replay) {
+        if (!app.playing) {
           app.liveHistory = true;
           setDate(Math.max(0, value("tectonics.age_myr") - d.year) * 1e6);
-          time();
+          if (!app.replay) time();
         }
       } else if (full.climateReady || app.incoming.length) app.incoming.push(d);
       else full.addFrame(d, app.info.constants);
-      if (!coarse && app.step < 3)
+      if (app.step < 3 || app.replay)
         progress(
-          "Planet age   " +
+          (app.replay ? "Rebuilding planet · " : "Planet age   ") +
             Math.round(
               d.year +
                 (value("planet.age_gyr") * 1000 - value("tectonics.age_myr")),
@@ -185,6 +188,7 @@ export function connect(coarse: boolean) {
         return;
       }
       if (app.step > 2 && !coarse && d.stage <= app.step - 1 && !view.cover) {
+        if (app.replay && app.liveHistory) flushHistory();
         view.terrain.show(d, app.selectedArea, []);
         progress(
           [
@@ -200,6 +204,7 @@ export function connect(coarse: boolean) {
     }
     if (d.type === "terrain") {
       if (!coarse) {
+        if (app.replay && app.liveHistory) flushHistory();
         const key = cacheKey();
         if (histories.has(key)) app.frames = histories.get(key)!;
         else if (app.frames.length) {
@@ -284,6 +289,7 @@ export function run(coarse = false, exporting = false) {
   w.postMessage({
     job: id,
     world: app.world,
+    reconstructing: !!app.replay,
     stage: exporting ? 5 : modelStage,
     drainage: app.step === 2,
     single: location.search.includes("single"),
@@ -300,6 +306,7 @@ export function bindWorkerClient() {
     stop();
     view.interrupt();
     app.incoming = [];
+    app.liveHistory = false;
     full.previewSea = 0;
     ++app.job;
     app.worker?.terminate();

@@ -1,5 +1,9 @@
 # WorldBuilder 7.0 decisions
 
+## Observatory reconstruction
+
+The report list reads local records. Opening a replay starts a fresh worker and the normal deterministic solution. The live preview follows the latest computed age, even for reports saved at an earlier date. The exact saved layer, mode, date and camera are restored together for the completed comparison. A local camera cannot frame a sphere in the same units, so a separate camera centers the planet on the requested area until terrain becomes available. The map can change scale abruptly at that transition. The display rate limits redraws, leaving every geological keyframe available for scrubbing. Intermediate parent levels are sampled for live terrain only. They are excluded from the playback track and final export.
+
 ## Clock, compatibility and scheduling
 
 The clock in `crates/core/src/lib.rs` is measured in Myr since formation. Dates in the browser and the recent forcing archive use years before present for precision near zero. The first 100 Myr, or the whole age on younger worlds, describe formation. V7 runs the shell through this interval, splitting steps at cooling samples and seeded impacts. The solid model starts with this exact thermal state, crater relief and weaknesses. A molten world has no earlier resolved rivers, atmospheric escape, water condensation or living ecosystems. The 100 Myr solidification cutoff and the formation relief blend are still approximations.

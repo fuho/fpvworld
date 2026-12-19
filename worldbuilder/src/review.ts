@@ -13,10 +13,15 @@ import { input, icons, steps } from "./ui/common";
 import { setLayersOpen, value, download, go, notice, progress } from "./main";
 import { connect, run } from "./worker-client";
 const replayId = Number(new URLSearchParams(location.search).get("replay"));
-export function restoreReplay(r: any) {
-  const step = app.step;
-  const c = view.camera,
-    d = r.display;
+// Position the live reconstruction before the first frame arrives. The
+// comparison and saved date still require the complete simulation.
+export function positionReplay(r: any) {
+  const c = view.camera;
+  view.water = r.display.water;
+  $("water").classList.toggle("on", view.water);
+  $("water").setAttribute("aria-pressed", String(view.water));
+  full.u.grid.value = r.display.grid;
+  view.terrain.relief = r.display.relief;
   c.position.fromArray(r.camera.position);
   c.up.fromArray(r.camera.up);
   c.fov = r.camera.fov;
@@ -24,6 +29,12 @@ export function restoreReplay(r: any) {
   view.controls.target.fromArray(r.camera.target);
   view.controls.update();
   c.updateMatrixWorld();
+}
+export function restoreReplay(r: any) {
+  positionReplay(r);
+  const step = app.step;
+  const c = view.camera,
+    d = r.display;
   const mode = (app.mode = r.mode);
   const layer = (app.layer = r.layer);
   // Earlier reports stored a fraction of their selected solver pass.
@@ -45,11 +56,8 @@ export function restoreReplay(r: any) {
           ][step]),
   );
   input("autoScale").checked = r.autoScale ?? true;
-  view.water = d.water;
   view.cut = d.cut;
   view.slice = d.slice;
-  view.terrain.relief = d.relief;
-  full.u.grid.value = d.grid;
   full.u.ghost.value = view.terrain.u.ghost.value = d.ghost;
   full.clouds = d.clouds;
   full.wind = d.wind;
@@ -64,8 +72,6 @@ export function restoreReplay(r: any) {
   if (step === 1 && mode === 2 && Number.isFinite(d.opening))
     full.section.setOpening(d.opening);
   (step <= 2 ? full : view.terrain).u.layer.value = layer;
-  $("water").classList.toggle("on", view.water);
-  $("water").setAttribute("aria-pressed", String(view.water));
   input("speed").value = String(r.speed);
   refreshReset(input("speed"));
   views();
