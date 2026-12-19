@@ -92,7 +92,8 @@ export function startReview() {
   const openIssues = observatory();
   debugWand(
     view,
-    () => {
+    (camera) => {
+      if (app.visibleJob !== app.job || view.cover) return;
       const {
         world,
         step,
@@ -108,16 +109,30 @@ export function startReview() {
         orbitKey,
         selectedArea,
       } = app;
-      const t = modelTime();
+      // During a solve the newest displayed sample has texture coordinate
+      // 1 in an incomplete archive. Replay needs its full-history date.
+      const year = liveHistory ? full.frames.at(-1)?.year : undefined;
+      const solid = axis().solid;
+      const before =
+        year === undefined ? app.before : Math.max(0, solid - year * 1e6);
+      const t = year === undefined || !solid ? modelTime() : 1 - before / solid;
+      const globePreview = liveHistory && step !== 1;
+      const shownStep = globePreview ? 1 : step;
       return {
         autoScale: input("autoScale").checked,
-        beforeYears: app.before,
-        cursor: axis().position(app.before),
+        beforeYears: before,
+        cursor: axis().position(before),
+        frame: {
+          job: app.job,
+          yearMyr: year,
+          terrain: app.previewPass,
+          complete: $("viewport").dataset.ready === String(step),
+        },
         genesis: full.genesis,
         world,
         focus: view.focus,
-        step,
-        stage: steps[step],
+        step: shownStep,
+        stage: steps[shownStep],
         mode,
         layer,
         t,
@@ -129,7 +144,10 @@ export function startReview() {
         clock: view.lastClock,
         selection: view.polygon.map((p) => p.toArray()),
         site: step >= 2 ? $("site").innerText : undefined,
-        budget: step <= 2 ? full.budget(step, liveHistory ? 1 : t) : undefined,
+        budget:
+          shownStep <= 2
+            ? full.budget(shownStep, liveHistory ? 1 : t)
+            : undefined,
         interface: {
           scroll: $("scroll").scrollTop,
           layersOpen: !$("popover").hidden,
@@ -150,15 +168,16 @@ export function startReview() {
             ]),
           ),
         constants: info?.constants,
-        stageKey,
+        stageKey: globePreview ? info.globeKey : stageKey,
         orbitKey,
         calculation: $("message").textContent,
         worker: { ...$("viewport").dataset },
         camera: {
-          position: view.camera.position.toArray(),
-          up: view.camera.up.toArray(),
-          target: view.controls.target.toArray(),
-          fov: view.camera.fov,
+          position: camera.position.toArray(),
+          up: camera.up.toArray(),
+          target:
+            camera === view.camera ? view.controls.target.toArray() : [0, 0, 0],
+          fov: camera.fov,
         },
         display: {
           water: view.water,
@@ -183,7 +202,7 @@ export function startReview() {
           season: full.u.season.value,
           opacity: full.opacity,
         },
-        domain: step > 2 ? selectedArea : undefined,
+        domain: shownStep > 2 ? selectedArea : undefined,
       };
     },
     download,

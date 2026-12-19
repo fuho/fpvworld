@@ -3,7 +3,7 @@ import { World, Param } from "./history";
 
 export const view = new View(),
   full = view.globe;
-export const origin = { center_lat: 30.037566, center_lon: -84.4046197 };
+export const origin = { center_lat: -21.065832, center_lon: 127.9740277 };
 export const histories = new Map<string, any[]>();
 export const cacheKey = () => JSON.stringify([app.stageKey, app.selectedArea]);
 class WorkbookState {
@@ -30,6 +30,9 @@ class WorkbookState {
   playing = false;
   stamp = 0;
   job = 0;
+  // A submitted job owns no pixels until its data reaches the viewport.
+  visibleJob = -1;
+  previewPass?: { stage: number; step: number };
   pending = 0;
   drag = false;
   info: any;

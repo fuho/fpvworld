@@ -150,9 +150,11 @@ export async function compare(view: View, id: number, r: any, key: string) {
         ? ((100 * changed) / (diff.width * diff.height)).toFixed(2) +
           "% of pixels changed by >24/255 in any channel"
         : "Legacy capture includes ink and an unknown cloud time. Compare visually.",
-      r.calculation || r.viewport.transition
-        ? "Capture was in progress. Showing the completed solve."
-        : "",
+      r.frame?.yearMyr !== undefined
+        ? "Live globe frame replayed at its recorded planetary date."
+        : r.calculation || r.viewport.transition || r.frame?.terrain
+          ? "Captured during calculation. Comparing with the completed solve."
+          : "",
     ]
       .filter(Boolean)
       .join(" · ");

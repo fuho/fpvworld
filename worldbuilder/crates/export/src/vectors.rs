@@ -13,7 +13,7 @@ struct Span {
 #[derive(Default)]
 pub struct Vectors {
     seen: BTreeSet<TileId>,
-    rivers: BTreeMap<Node, Water>,
+    rivers: Channels,
     spans: BTreeMap<(u8, u32), Vec<Span>>,
     springs: BTreeMap<(u8, u32, u32), ([f64; 2], f32)>,
     size: u32,
@@ -87,6 +87,111 @@ struct Water {
     q: f32,
     depth: f32,
 }
+// Store only the flowing samples in 128-cell blocks, with one occupancy
+// bit per site during thinning. Large channels would otherwise require two
+// ordered tree nodes per wet pixel. Depth already comes from packed f16.
+#[derive(Default)]
+struct Channels(BTreeMap<Node, Vec<Site>>);
+struct Site {
+    z: f32,
+    q: f32,
+    depth: f16,
+    offset: u16,
+}
+type Mask = BTreeMap<Node, Box<[u128; 128]>>;
+fn block((f, y, x): Node) -> Node {
+    (f, y / 128, x / 128)
+}
+fn occupied(mask: &Mask, p: Node) -> bool {
+    mask.get(&block(p))
+        .is_some_and(|m| m[(p.1 % 128) as usize] & (1u128 << (p.2 % 128)) != 0)
+}
+impl Channels {
+    fn insert(&mut self, p: Node, s: Water) {
+        self.0.entry(block(p)).or_default().push(Site {
+            z: s.z,
+            q: s.q,
+            depth: f16::from_f32(s.depth),
+            offset: ((p.1 % 128) * 128 + p.2 % 128) as u16,
+        });
+    }
+    fn skeleton(&self, size: u32) -> BTreeMap<Node, Water> {
+        let mut wet = Mask::new();
+        for (&key, samples) in &self.0 {
+            let mut rows = Box::new([0u128; 128]);
+            for s in samples {
+                rows[(s.offset / 128) as usize] |= 1u128 << (s.offset % 128);
+            }
+            wet.insert(key, rows);
+        }
+        let mut trim = Vec::new();
+        loop {
+            let mut changed = false;
+            for pass in 0..2 {
+                for (&(f, by, bx), rows) in &wet {
+                    for (y, &row) in rows.iter().enumerate() {
+                        if row == 0 {
+                            continue;
+                        }
+                        // A full 3x3 neighbourhood can never be deleted.
+                        // Test side and corner samples against the true
+                        // surrounding blocks, including the next cube face.
+                        let mut candidates = row;
+                        if y != 0 && y != 127 {
+                            let full = rows[y - 1] & row & rows[y + 1];
+                            candidates &= !(full & (full << 1) & (full >> 1));
+                        }
+                        let mut remove = 0u128;
+                        while candidates != 0 {
+                            let x = candidates.trailing_zeros();
+                            candidates &= candidates - 1;
+                            let p = (f, by * 128 + y as u32, bx * 128 + x);
+                            let neighbours = ring(p, size).map(|k| {
+                                if block(k) == (f, by, bx) {
+                                    rows[(k.1 % 128) as usize] & (1u128 << (k.2 % 128)) != 0
+                                } else {
+                                    occupied(&wet, k)
+                                }
+                            });
+                            if thin_pixel(neighbours, pass) {
+                                remove |= 1u128 << x;
+                            }
+                        }
+                        if remove != 0 {
+                            trim.push(((f, by, bx), y, remove));
+                        }
+                    }
+                }
+                changed |= !trim.is_empty();
+                for (key, y, bits) in trim.drain(..) {
+                    wet.get_mut(&key).unwrap()[y] &= !bits;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut result = BTreeMap::new();
+        for (&key, samples) in &self.0 {
+            let rows = &wet[&key];
+            for s in samples {
+                let (y, x) = ((s.offset / 128) as u32, (s.offset % 128) as u32);
+                if rows[y as usize] & (1u128 << x) != 0 {
+                    result.insert(
+                        (key.0, key.1 * 128 + y, key.2 * 128 + x),
+                        Water {
+                            z: s.z,
+                            q: s.q,
+                            depth: s.depth.to_f32(),
+                        },
+                    );
+                }
+            }
+        }
+        result
+    }
+}
+
 // Neighbor order matches the Zhang-Suen test used to upsample channels.
 // Absolute face coordinates join tiles before thinning or tracing.
 fn ring((face, y, x): Node, n: u32) -> [Node; 8] {
@@ -168,32 +273,17 @@ impl Vectors {
     }
 
     fn trace(&self, f: &Frame, planet: &Planet, features: &mut Vec<Value>) {
-        let mut wet: BTreeSet<_> = self.rivers.keys().copied().collect();
-        loop {
-            let before = wet.len();
-            for pass in 0..2 {
-                let trim: Vec<_> = wet
-                    .iter()
-                    .copied()
-                    .filter(|&p| thin_pixel(ring(p, self.size).map(|k| wet.contains(&k)), pass))
-                    .collect();
-                for k in trim {
-                    wet.remove(&k);
-                }
-            }
-            if wet.len() == before {
-                break;
-            }
-        }
+        let wet = self.rivers.skeleton(self.size);
         let mut graph = BTreeMap::<Node, BTreeSet<Node>>::new();
-        for &p in &wet {
+        for &p in wet.keys() {
             let r = ring(p, self.size);
             for (i, &k) in r.iter().enumerate() {
                 // Suppress diagonal corner shortcuts on stair steps.
-                if i % 2 == 1 && (wet.contains(&r[i - 1]) || wet.contains(&r[(i + 1) % 8])) {
+                if i % 2 == 1 && (wet.contains_key(&r[i - 1]) || wet.contains_key(&r[(i + 1) % 8]))
+                {
                     continue;
                 }
-                if k != p && wet.contains(&k) {
+                if k != p && wet.contains_key(&k) {
                     graph.entry(p).or_default().insert(k);
                     graph.entry(k).or_default().insert(p);
                 }
@@ -221,13 +311,13 @@ impl Vectors {
                         line.push(k);
                         (prev, end) = (end, k);
                     }
-                    let (a, b) = (self.rivers[&start], self.rivers[&end]);
+                    let (a, b) = (wet[&start], wet[&end]);
                     if a.z < b.z || (a.z == b.z && a.q > b.q) {
                         line.reverse()
                     }
                     let mut reach = Reach::default();
                     for k in line {
-                        let water = self.rivers[&k];
+                        let water = wet[&k];
                         let axis = |i: u32| 2. * (i as f64 + 0.5) / self.size as f64 - 1.;
                         reach.center.push(f.project(f.cube.world(sphere(
                             k.0,
@@ -459,4 +549,53 @@ fn east_west_meander() {
     let coords = line["coordinates"].as_array().unwrap();
     assert!(coords.len() > 96);
     assert!(coords[0][0].as_f64() > coords.last().unwrap()[0].as_f64())
+}
+
+#[test]
+fn blocked_thinning_matches_scalar_at_seams() {
+    let n = 256;
+    let mut samples = Channels::default();
+    let mut wet = BTreeSet::new();
+    for f in 0..6 {
+        for y in 0..n {
+            for x in 0..n {
+                if (125..139).contains(&x)
+                    || (118..135).contains(&y)
+                    || x.min(y).min(n - 1 - x).min(n - 1 - y) < 3
+                {
+                    let p = (f, y, x);
+                    samples.insert(
+                        p,
+                        Water {
+                            z: y as f32,
+                            q: x as f32,
+                            depth: 0.25,
+                        },
+                    );
+                    wet.insert(p);
+                }
+            }
+        }
+    }
+    loop {
+        let old = wet.len();
+        for pass in 0..2 {
+            let trim: Vec<_> = wet
+                .iter()
+                .copied()
+                .filter(|&p| thin_pixel(ring(p, n).map(|k| wet.contains(&k)), pass))
+                .collect();
+            for p in trim {
+                wet.remove(&p);
+            }
+        }
+        if wet.len() == old {
+            break;
+        }
+    }
+    let output = samples.skeleton(n);
+    assert!(output.keys().eq(wet.iter()));
+    for ((_, y, x), s) in output {
+        assert_eq!((s.z, s.q, s.depth), (y as f32, x as f32, 0.25));
+    }
 }

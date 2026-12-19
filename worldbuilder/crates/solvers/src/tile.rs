@@ -6,7 +6,20 @@ use planet_topology::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) fn relief(seed: u64, pt: V, freq: f64, hardness: f32) -> f32 {
-    let rough = fbm(seed, pt * (freq / 22.), 3) as f32;
+    // Rotate successive octave lattices in world coordinates. Resampling
+    // a child tile must not change the phase or orientation of a ridge.
+    let rotate = |V(x, y, z): V| {
+        V(
+            2. * x - y + 2. * z,
+            2. * x + 2. * y - z,
+            -x + 2. * y + 2. * z,
+        ) * (1. / 3.)
+    };
+    let p = pt * (freq / 22.);
+    let q = rotate(p) * 2.07;
+    let rough = (noise(seed, p)
+        + 0.52 * noise(seed ^ 1, q)
+        + 0.2704 * noise(seed ^ 2, rotate(q) * 2.07)) as f32;
     let ridge_noise = noise(seed ^ 32, pt * (freq / 17.)) as f32;
     let ridge = 0.24 - libm::sqrtf(ridge_noise * ridge_noise + 0.008);
     rough + ridge * (1.3 - hardness)
@@ -162,8 +175,23 @@ pub fn interpolate_stage(
     x: f64,
     y: f64,
     stage: u8,
+    read: impl FnMut(i32, i32) -> Sample,
+) -> Sample {
+    reconstruct(x, y, stage, false, read)
+}
+
+// Relief transferred to the next broad solver uses a compact radial
+// kernel instead of independently clamping both axes. Preserve the
+// interpolated hydraulic surface without averaging discharge directions.
+fn reconstruct(
+    x: f64,
+    y: f64,
+    stage: u8,
+    basin: bool,
     mut read: impl FnMut(i32, i32) -> Sample,
 ) -> Sample {
+    let mut mass = 0.;
+    let mut height = 0.;
     let (i, j) = (libm::floor(x) as i32, libm::floor(y) as i32);
     let (u, v) = ((x - i as f64) as f32, (y - j as f64) as f32);
     let mut result = Sample::default();
@@ -179,6 +207,16 @@ pub fn interpolate_stage(
                 marine = true;
                 let excess = cell.v[WATER] + z;
                 cell.v[WATER] = if excess > -z * 0.001 { excess } else { 0. };
+            }
+        }
+        if basin {
+            for (l, cell) in p.iter().enumerate() {
+                let dx = l as f64 - 1. - u as f64;
+                let dy = k as f64 - 1. - v as f64;
+                let r = (1. - 0.25 * (dx * dx + dy * dy)).max(0.);
+                let weight = (r * r * r * r) * r;
+                mass += weight;
+                height += weight * cell.height() as f64;
             }
         }
         if k == 1 + (v >= 0.5) as usize {
@@ -207,6 +245,13 @@ pub fn interpolate_stage(
     }
     if stage < 5 {
         result.v[SUN] = 0.;
+    }
+    if basin {
+        let shift = (height / mass) as f32 - result.height();
+        result.v[B] += shift;
+        if !marine && result.v[WATER] > 0. {
+            result.v[WATER] = (result.v[WATER] - shift).max(0.);
+        }
     }
     if marine {
         result.v[WATER] += (-result.height()).max(0.);
@@ -471,7 +516,14 @@ impl Cache {
         if self.contains(&key) {
             return;
         }
-        while self.used + data.len() > 448 * 1024 * 1024 {
+        // Leave headroom for hydrology and output planes in a WASM
+        // linear heap even on glaciated, heavily inundated extracts.
+        let budget = if cfg!(target_arch = "wasm32") {
+            288
+        } else {
+            448
+        };
+        while self.used + data.len() > budget * 1024 * 1024 {
             let Some(first) = self.oldest.take() else {
                 break;
             };
@@ -795,15 +847,17 @@ impl Cache {
                     } else {
                         let pad = (a as f64 / scale) as i32 + 4;
                         let uv = |x| pos(x) * n as f64 / scale - 0.5 + pad as f64;
-                        interpolate_stage(uv(x), uv(y), 2, |i, j| parent[(j * span + i) as usize])
-                            .height()
+                        reconstruct(uv(x), uv(y), 2, true, |i, j| {
+                            parent[(j * span + i) as usize]
+                        })
+                        .height()
                     };
 
                     (q, value.weights, receiving) = trunks.as_ref().unwrap()[y * side + x];
                 } else {
                     let pad = (a as f64 / scale) as i32 + if stage >= 4 { 8 } else { 4 };
                     let uv = |x| pos(x) * n as f64 / scale - 0.5 + pad as f64;
-                    value = interpolate_stage(uv(x), uv(y), stage - 1, |i, j| {
+                    value = reconstruct(uv(x), uv(y), stage - 1, stage <= 3, |i, j| {
                         parent[(j * span + i) as usize]
                     });
                     q = value.v[FLOW];
@@ -891,9 +945,8 @@ impl Cache {
                 };
                 let mut lake = 0.;
                 if let Some(storage) = p.storage(idx, weights).filter(|s| s.margin > 0.) {
-                    // Preserve storage across *each* refinement. Interpolated
-                    // sediment contributes to bed height as well as bedrock.
-                    value.v[B] -= (value.height() - storage.ceiling).max(0.);
+                    let ground = value.height();
+                    value.v[B] += storage.bed(ground) - ground;
                     if value.height() > 0. && value.height() < storage.level {
                         lake = storage.level;
                         value.v[WATER] = lake - value.height();
@@ -1207,4 +1260,24 @@ fn hydraulic_metadata_survives_cache_without_overwriting_groundwater() {
         assert_eq!(decoded.v[TABLE], 7.125);
         assert_eq!(unpack_reach(decoded.v[SUN]), stored);
     }
+}
+
+#[test]
+fn coarse_basin_is_radial_and_bounded() {
+    let bed = |x, y| {
+        reconstruct(x, y, 2, true, |i, j| {
+            let mut s = Sample::default();
+            s.v[B] = if i == 0 && j == 0 { 50. } else { 100. };
+            s
+        })
+        .height()
+    };
+    let axis = bed(0.8, 0.);
+    let diagonal = bed(
+        0.8 * std::f64::consts::FRAC_1_SQRT_2,
+        0.8 * std::f64::consts::FRAC_1_SQRT_2,
+    );
+    assert!((axis - diagonal).abs() < 1.);
+    assert!(bed(0., 0.) >= 50. && bed(0., 0.) < axis && axis < 100.);
+    assert_eq!(bed(2., 0.), 100.);
 }

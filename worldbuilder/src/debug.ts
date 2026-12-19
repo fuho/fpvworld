@@ -6,10 +6,38 @@ import { Vector2 } from "three";
 
 export function debugWand(
   view: View,
-  state: () => object,
+  state: (camera: View["camera"]) =>
+    | {
+        step: number;
+        beforeYears: number;
+        frame: { job: number; complete: boolean };
+      }
+    | undefined,
   download: (b: Blob, n: string) => void,
   openIssues: (id: number) => void,
 ) {
+  // Save the descriptor when the renderer presents a frame, never when
+  // a pending worker request changes the controls. A navigation cover
+  // retains the last rendered view. Other unbound draws cannot be saved.
+  const camera = view.camera.clone();
+  let presented: ReturnType<typeof state>;
+  let layerName: string | null | undefined;
+  view.onPresented = (active) => {
+    const frame = state(active);
+    if (!frame) {
+      if (!view.cover) presented = undefined;
+      return;
+    }
+    camera.copy(active);
+    presented = structuredClone(frame);
+    layerName = document.querySelector(
+      "#layer input:checked + span",
+    )?.textContent;
+  };
+  const still = document.createElement("canvas");
+  const frozen = view.camera.clone();
+  let capture: typeof presented;
+  let header: object;
   const tool = $("wand");
   const paper = document.createElement("canvas");
   paper.id = "markup";
@@ -83,6 +111,8 @@ export function debugWand(
   let report: object | undefined;
   const json = () => JSON.stringify({ ...report, notes: notes.value });
   const reset = () => {
+    capture = undefined;
+    still.width = still.height = 0;
     report = undefined;
     collect.disabled = false;
     issue = 0;
@@ -139,6 +169,44 @@ export function debugWand(
   paper.onpointerdown = (e) => {
     if (e.button !== 0 || pointer !== -1) return;
     reset();
+    if (!presented) {
+      status.textContent =
+        "Waiting for the first map frame. Draw when the map appears.";
+      return;
+    }
+    // Freeze the photograph and its camera before the first stroke. The
+    // worker may finish several other epochs before pointerup.
+    capture = presented;
+    frozen.copy(camera);
+    if (!view.cover) view.renderer.render(view.scene, frozen);
+    const source = view.cover ?? view.canvas;
+    still.width = source.width;
+    still.height = source.height;
+    const photo = still.getContext("2d")!;
+    photo.drawImage(source, 0, 0);
+    header = {
+      cleanImage: cleanPreview(still),
+      layerName,
+      captured: new Date().toISOString(),
+      viewport: {
+        width: paper.width,
+        height: paper.height,
+        dpr: devicePixelRatio,
+        transition: !!view.cover,
+      },
+    };
+    ctx.fillStyle = "#08111c";
+    ctx.fillRect(0, 0, paper.width, paper.height);
+    ctx.drawImage(still, 0, 0, paper.width, paper.height);
+    if (view.polygon.length && !view.cover) {
+      ctx.beginPath();
+      for (const p of view.polygon) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#ffdd91";
+      ctx.stroke();
+    }
+    still.width = still.height = 0;
     pointer = e.pointerId;
     paper.setPointerCapture(pointer);
     points = [new Vector2(e.offsetX, e.offsetY)];
@@ -165,20 +233,16 @@ export function debugWand(
       ctx.stroke();
     }
     const { width, height } = paper;
-    // Read WebGL immediately after rendering, before the drawing buffer clears.
-    view.renderer.render(view.scene, view.camera);
-    ctx.globalCompositeOperation = "destination-over";
-    if (view.polygon.length && !view.cover) {
-      ctx.beginPath();
-      for (const p of view.polygon) ctx.lineTo(p.x, p.y);
-      ctx.closePath();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#ffdd91";
-      ctx.stroke();
-    }
-    ctx.drawImage(view.cover ?? view.canvas, 0, 0, width, height);
-    ctx.fillStyle = "#08111c";
-    ctx.fillRect(0, 0, width, height);
+    if (!capture) return;
+    const same =
+      presented?.frame.job === capture.frame.job &&
+      presented.beforeYears === capture.beforeYears &&
+      presented.step === capture.step &&
+      presented.frame.complete &&
+      capture.frame.complete &&
+      !view.cover;
+    const pick = (p: Vector2) =>
+      capture!.step <= 2 || same ? view.pick(p, frozen, capture!.step) : null;
     const preview = document.createElement("canvas");
     preview.width = Math.min(800, width);
     preview.height = Math.round((height * preview.width) / width);
@@ -188,15 +252,15 @@ export function debugWand(
     const highlight = points.map((p) => ({
       x: p.x,
       y: p.y,
-      location: view.cover ? null : view.pick(p),
+      location: pick(p),
     }));
     const samples = [];
-    if (!view.cover && $("viewport").dataset.ready === String(view.step)) {
+    if (same && $("viewport").dataset.ready === String(capture.step)) {
       const center = points
         .reduce((v, p) => v.add(p), new Vector2())
         .divideScalar(points.length);
       const locations = [
-        view.pick(center),
+        pick(center),
         ...highlight
           .filter((_, i) => i % Math.ceil(points.length / 6) === 0)
           .map((p) => p.location),
@@ -207,24 +271,15 @@ export function debugWand(
     }
     report = structuredClone({
       format: "WorldBuilderV5/debug-1",
-      model: "7.0",
+      model: "7.1",
       build: revision,
-      cleanImage: cleanPreview(view.cover ?? view.canvas),
-      layerName: document.querySelector("#layer input:checked + span")
-        ?.textContent,
+      ...header,
       environment: {
         browser: navigator.userAgent,
         cores: navigator.hardwareConcurrency,
         isolated: crossOriginIsolated,
       },
-      captured: new Date().toISOString(),
-      ...state(),
-      viewport: {
-        width,
-        height,
-        dpr: devicePixelRatio,
-        transition: !!view.cover,
-      },
+      ...capture,
       highlight,
       samples,
       image: preview.toDataURL("image/jpeg", 0.72),

@@ -164,6 +164,7 @@ async function run(d: any) {
   const done = studio.update(json, d.preview);
   studio.interactive(strip);
   const info = JSON.parse(studio.info());
+  info.globeKey = studio.artifact_key(1);
   info.stageKey = studio.artifact_key(d.stage ?? 1) + (strip ? "-strip" : "");
   send("info", { info });
   if (d.validate || (d.preview && d.stage === 1)) return;
@@ -327,6 +328,7 @@ async function bundle(e: any, compress: boolean) {
     file.push(new Uint8Array(), true);
     studio.finish_file();
   }
+  send("progress", { message: "Tracing hydrology vectors" });
   for (const [name, text] of [
     ["manifest.json", studio.manifest()],
     ["hydrology_vectors.geojson", studio.vectors()],

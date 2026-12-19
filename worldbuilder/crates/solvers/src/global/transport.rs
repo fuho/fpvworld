@@ -72,6 +72,7 @@ struct Deposit {
     id: u8,
 }
 pub struct Transport {
+    front: super::front::Front,
     map: Vec<Map>,
     dest: Vec<Deposit>,
     labels: Vec<u8>,
@@ -82,6 +83,7 @@ pub struct Transport {
 impl Transport {
     pub fn new(n: usize) -> Self {
         Self {
+            front: super::front::Front::new(n),
             map: vec![Map::default(); n],
             dest: vec![Deposit::default(); n],
             labels: vec![0; n],
@@ -133,6 +135,7 @@ impl Transport {
                 };
             }
         });
+        self.front.advance(g, labels, fields, &spins);
         self.dest.fill(Deposit::default());
         for (m, f) in self.map.iter().zip(fields.iter()) {
             let stress = spins[m.plate as usize].apply(f.stress);
@@ -189,6 +192,8 @@ impl Transport {
                 slab: d.rock.slab * inv,
             };
         }
+        self.front.resolve(&mut self.labels);
+        gaps.retain(|&i| self.labels[i] == 255);
         while !gaps.is_empty() {
             let mut found = Vec::new();
             gaps.retain(|&i| {

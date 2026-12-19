@@ -429,17 +429,17 @@ export class View {
   coords(e: PointerEvent) {
     return new T.Vector2(e.offsetX, e.offsetY);
   }
-  pick(v: T.Vector2) {
+  pick(v: T.Vector2, camera = this.camera, step = this.step) {
     const ray = new T.Raycaster();
     ray.setFromCamera(
       new T.Vector2(
         (v.x * 2) / this.canvas.clientWidth - 1,
         1 - (v.y * 2) / this.canvas.clientHeight,
       ),
-      this.camera,
+      camera,
     );
     const p = new T.Vector3();
-    if (this.step <= 2)
+    if (step <= 2)
       return ray.ray.intersectSphere(new T.Sphere(new T.Vector3(), 1), p)
         ? ll(p)
         : null;
@@ -749,7 +749,9 @@ export class View {
     this.globe.u.water.value = this.water;
     this.globe.update(clock, 1, 1);
     this.renderWithTelemetry(camera);
+    this.onPresented?.(camera);
   }
+  onPresented?: (camera: T.PerspectiveCamera) => void;
   lastClock = 0;
   draw(t: number, clock: number) {
     this.lastClock = clock;
@@ -802,6 +804,7 @@ export class View {
           (this.step === 6 ? this.extract.heading_deg : 0)) +
       "deg)";
     this.renderWithTelemetry();
+    this.onPresented?.(this.camera);
   }
   initGpuTelemetry() {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;

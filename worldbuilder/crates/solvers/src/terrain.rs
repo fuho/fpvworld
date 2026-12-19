@@ -386,17 +386,70 @@ fn quarry(t: &mut TileData, ice: &[f32], slide: &[f32], strength: f32) {
             .min_by(|&a, &b| ice[a].total_cmp(&ice[b]))
             .unwrap();
         let lateral = amount * 0.38 * clamp(1. - ice[side] / ice[i]);
-        till[side] += lateral;
+        let area = t.metric(i).area;
+        till[side] += lateral as f64 * area / t.metric(side).area;
         // Transport trapped beneath the ice to the edge of the resolved
         // flow path, spreading the load rather than stacking it in a pit.
         if j == i {
             j = side
         }
-        till[j] += amount - lateral;
+        till[j] += (amount - lateral) as f64 * area / t.metric(j).area;
     }
-    for i in 0..n * n {
-        t.values[B][i] -= cut[i];
-        t.values[S][i] += till[i]
+    if !till.iter().any(|&v| v > 0.) {
+        return;
+    }
+    for (b, erosion) in t.values[B].iter_mut().zip(cut) {
+        *b -= erosion;
+    }
+    spread_till(t, till);
+}
+
+// Many ice paths can terminate in the same cell. Transfer the fresh
+// deposit above a repose slope to lower neighbours simultaneously.
+// Volumes, rather than equal thicknesses, cross cell boundaries.
+fn spread_till(t: &mut TileData, mut loose: Vec<f64>) {
+    let n = t.side;
+    let mut next = vec![0.; n * n];
+    let dirs = offsets(n);
+    for _ in 0..12 {
+        next.copy_from_slice(&loose);
+        let mut moved = false;
+        for i in t.inside() {
+            // Preserve a thin basal drape against existing valley walls.
+            let mobile = loose[i] - 0.08 * t.dx as f64;
+            if mobile <= 1e-6 {
+                continue;
+            }
+            let z = t.z(i) as f64 + loose[i];
+            let mut flux = [0.; 8];
+            let mut total = 0.;
+            for (k, d) in dirs.iter().enumerate() {
+                let j = i.wrapping_add_signed(*d);
+                let reach = if k < 4 { 1. } else { std::f64::consts::SQRT_2 };
+                let excess = z - (t.z(j) as f64 + loose[j]) - 0.62 * t.dx as f64 * reach;
+                flux[k] = excess.max(0.) * 0.1;
+                total += flux[k];
+            }
+            if total < 1e-6 {
+                continue;
+            }
+            moved = true;
+            let share = (mobile / total).min(1.);
+            next[i] -= share * total;
+            for (k, d) in dirs.iter().enumerate() {
+                if flux[k] > 0. {
+                    let j = i.wrapping_add_signed(*d);
+                    next[j] += share * flux[k] * t.metric(i).area / t.metric(j).area;
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+        std::mem::swap(&mut loose, &mut next);
+    }
+    for (s, depth) in t.values[S].iter_mut().zip(loose) {
+        *s += depth as f32;
     }
 }
 
@@ -1680,6 +1733,25 @@ mod fixtures {
         tile.values[B].fill(32.);
         tile.values[S].fill(0.2);
         tile
+    }
+    #[test]
+    fn converging_glaciers_do_not_stack_a_spire() {
+        let mut t = field();
+        t.dx = 75.;
+        let n = t.side;
+        let i = (n * n + n) / 2;
+        let mut till = vec![0.; n * n];
+        till[i] = 900.;
+        t.metrics = vec![t.metrics[0]; n * n];
+        t.metrics[i].area *= 1.15;
+        let incoming = till[i] * t.metric(i).area;
+        spread_till(&mut t, till);
+        let stored: f64 = (0..n * n)
+            .map(|k| (t.values[S][k] - 0.2) as f64 * t.metric(k).area)
+            .sum();
+        assert!((stored / incoming - 1.).abs() < 2e-7);
+        assert!(t.values[S][i] < 160.);
+        assert!(t.values[S][i + 1] > 10.);
     }
     #[test]
     fn glacial_trough_and_moraine() {

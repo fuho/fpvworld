@@ -1,4 +1,84 @@
-# WorldBuilder 7.0 verification
+# WorldBuilder 7.1 verification
+
+## Geometry and capture checks
+
+The [design record](DECISIONS.md#observations-113-and-the-71-changes) explains the five fixes and remaining approximations. Case numbers in this section are from the December 19 V7 workspace. All older results below the V7.0 heading refer to other builds.
+
+### Lake walls and the coarse depression (#1–4)
+
+A controlled native run held the 7.0 tectonics, river network and cube rotation at `238bc51`. It compared the original lake and terrain routines, the new lake routine alone, then the new lake and terrain routines together. The diagnostic used a separate build, an empty terrain cache per variant and `Engine::stripe` on the same geographic windows. The production 7.1 planet has different tectonics. These controls isolate local changes that a fresh seed replay would obscure.
+
+The descriptor had seed `f1931832459cc147`, mass 1.5 Earths, age 10.36 Gyr, folding 2.09 and vigor 1.9. The north-up windows used the bounds of the annotations for #1, #2 and #4. #3 used an 80 km square at 2.2620693° S, 136.6287479° W. Steps are maximum absolute differences between horizontally adjacent heights. Wet area counts samples with depth above 0.1 m.
+
+| Report and sample grid | Quantity | Original | Lake only | Lake and terrain |
+|---|---|---:|---:|---:|
+| #1 Local 240 × 240 | Largest step | 32.80 m | 0.74 m | 1.03 m |
+| #2 Local 240 × 240 | Wet area | 56.57% | 100% | 100% |
+| #2 Local | Maximum water depth | 18.0 m | 18.0 m | 5.7 m |
+| #3 Regional 640 × 640 | Largest step | 225.01 m | 42.42 m | 39.75 m |
+| #3 Regional | Steps above 100 m | 253 | 0 | 0 |
+| #4 Regional 300 × 300 | Wet area | 16.74% | 16.74% | 1.90% |
+| #4 Regional | Maximum water depth | 51.8 m | 51.8 m | 15.6 m |
+
+![Fixed-geography lake and terrain comparison](docs/observatory-7.1.png)
+
+The table and image isolate bank and relief changes before redistribution of glacial debris. `bash tests/banks.sh baseline` checks the original artifacts. `bash tests/banks.sh banks` tests the lake rule with the original parent transfer. `bash tests/banks.sh relief` adds radial interpolation and rotated noise. `bash tests/banks.sh all` also adds the final debris changes. The script extracts the pinned source under `target/` and checks the #1 and #3 steps without touching a live workspace.
+
+The #3 channel remains elongated. The measured improvement concerns the bank discontinuity. The #2 crop becomes entirely submerged, and #4 loses much of its pool inside the annotation. The latter is evidence that changing parent relief changes local basin placement. The measurement alone cannot establish the true shoreline. `crates/solvers/src/lakes.rs::no_wall_at_storage_boundary` tests the taper and `tile.rs::coarse_basin_is_radial_and_bounded` tests direction and bounds.
+
+### Glacial deposit control
+
+The new Atlas default exposed piles of till in the initial 7.1 build. The first implementation of downslope transport also spread thin lateral moraines too far and failed `glacial_trough_and_moraine`. Keeping the basal layer fixed restored that check. `converging_glaciers_do_not_stack_a_spire` starts with a 900 m deposit on a cell with 15% extra area. The remaining centre deposit is below 160 m and the relative error in stored volume is below 2 × 10⁻⁷.
+
+`cargo run --release -p planet-cli --example inspect -- --river` measured the absolute height deviation from the mean of four neighbours divided by sample spacing on nested 512 × 512 grids. In both runs the same reach selection led to identical sampling centres at Regional, Mesoscale and Local. The Local centre is about 60 m from the final workbook focus. Only the debris changes differ in the terrain calculation.
+
+| Stage | Median before → after | 95th percentile before → after | Maximum before → after |
+|---|---:|---:|---:|
+| Regional, 80 km | 0.284 → 0.081 | 1.444 → 0.244 | 23.647 → 0.623 |
+| Mesoscale, 10 km | 0.148 → 0.046 | 0.805 → 0.165 | 10.296 → 0.532 |
+| Local, 1 km | 0.040 → 0.027 | 0.181 → 0.078 | 1.537 → 0.423 |
+
+Local height variance fell from 19,356 to 353 m². This large reduction comes from a site with converging ice. It does not establish a general relief target. The test addresses numerical spikes and leaves several separate ponds visible. After correcting the deposit the previous sample centre lay on dry ground, so the final local river check was recentered about 14 m away on the same reach. The original checks on connected fraction and edge crossings are unchanged.
+
+### Rivers (#5)
+
+`cargo test --release -p planet-export --test current -- --nocapture` passed. On seed `55153f910514e59c` with ocean fraction 0.4, `river_geometry_respects_receiving_lakes` checked 893 inlets, 847 spills and 16,643 submerged transfers. Across 308 exposed sharp turns (raw angle above 50°, discharge at least 1,100 m³/s) the mean angle fell from 59.66° on the raw 7.1 receiver graph to 31.15° on the fitted 7.1 control path. This is a within-model comparison across that planet. The original annotation refers to an older planet.
+
+`connected_local_river_at_two_spacings` checked the new Atlas focus on a 256 m square. The main connected component included 1,357 of 1,357 flowing samples at 4 m and 21,704 of 21,705 at 1 m. Both touched the left, right and bottom edges. This check covers a particular reach. It cannot certify continuity everywhere.
+
+### Straight ocean ridges (#6–12)
+
+In the original investigation, the longest mesh-aligned portion of the marked pair in each case comprised 74/74, 98/108, 77/82, 77/96, 42/52, 55/98 and 104/151 crossings respectively. In #6 the 74 crossings remained fixed through 90 consecutive 5 Myr steps. The ridge extended about 2,349 km with 4.2 km RMS departure from a great circle. This was visible with water hidden. Disabling splitting and disabling the per-step majority filter separately still left 40.8% and 33.4% of Atlas crossings in long runs.
+
+`cargo run --release -p planet-cli --example contacts` counts crossings where adjacent vertices have different labels. It follows triangle pairs as long as the shared endpoint alternates, stopping at turns and junctions. The share counts each crossing once if included in a run of at least 20. Measurements use the final tectonic state.
+
+| Seed | Crossings 7.0 → 7.1 | Longest 7.0 → 7.1 | Share 7.0 → 7.1 | 7.1 splits / joins |
+|---|---:|---:|---:|---:|
+| atlas | 18,938 → 7,288 | 142 → 54 | 33.1% → 10.73% | 11 / 20 |
+| 7845a46961f63d53 (#12) | 20,011 → 3,857 | 112 → 65 | 30.4% → 16.18% | 10 / 22 |
+
+The total boundary count also drops substantially. Mergers and the changed rifting criterion affect the result. Long straight segments still exist. The synthetic test `global/front.rs::repeated_subcell_drift_moves_the_contact` isolates transport by imposing 30 identical small rotations and checking the final sides against a rigid rotation.
+
+### Capture while calculating (#13)
+
+`npm run test:observatory` used an isolated workspace. A stroke started at 135 Myr of the 4,440 Myr solid interval. The test let the solver advance and submitted a different seed before pointer-up. The saved frame retained Atlas, its matching stage key, the incomplete flag, the picked location and a lookback of 4,305,000,000 years. The two full replay checks produced 100 globe frames each at 3.16 and 2.84 updates/s, with 15 further terrain previews on the second. Both matched stage keys and showed 0.00% of pixels changing by more than 24/255 in any channel at the reported precision. Existing workspace reports were left intact. The inconsistent metadata and missing note in the original #13 prevent a reliable reconstruction of the intended feature.
+
+### Regression checks and cost
+
+These are individual measurements on an Apple M5 Max with multiple validation jobs sharing the host. Timing differences from previous versions mix changes in terrain, cache state and machine load. The old and new river sites have different wet areas.
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` passed. The 82 active tests include `invariant`, `vectors_are_independent_of_raster_spacing`, `total_budget_across_apron`, the spherical water and ice tests and the mantle feedback checks. The 14 optional tests tied to 5.6 geography remain outside the regular run. Their prior failures and coverage gaps are described below. This run makes no claim that they now pass.
+- `npm run build` passed both WASM builds, TypeScript and Vite. The final capture guard was followed by another TypeScript check and Vite production build. The atomics and large JS chunk warnings remain.
+- `tests/viewport.mjs` measured 152,418 plate ID changes and 57,570 land/water changes on 163,842 sites during the first billion years of solid history. The sampled formation handoff had zero mean RGB difference and the last million years had 15 ice peaks. `tests/navigation.mjs` found zero projected corner drift in either motion setting.
+- The initial 30M-pixel export timed out waiting for a download. An instrumented retry on that development build reached 1,436,286,976 bytes during raster generation and trapped with `RuntimeError: unreachable` after verification began. This proves an excessive heap size. The trap alone does not identify a particular failed allocation. After the glacial, cache and vector changes, `DEFLATE=1 npm run test:stress` passed at the final focus, about 14 m from that initial centre. `vectors::blocked_thinning_matches_scalar_at_seams` checks the new storage against the previous scalar thinning rule including block boundaries, face transitions and cube corners.
+- The compressed 3 × 10 km, 1 m, 37.5° stress run used six threads. Preview took 2.832 s. Export took 259.562 s and produced a 559,991,566-byte ZIP. The reported linear heap was 1,110,966,272 bytes, with 140 loads against 778 cold. The test read the manifest, checked dimensions and heading, ran `unzip -tq` and enforced the size and heap limits. The heap figure excludes JS allocations, browser buffers and GPU memory. Cross-engine byte comparisons use the small rotated fixture.
+- `npm run test:playback` passed forward playback through the seven bookmarks, pause and reverse seeks. Chromium’s displayed frame traces gave 56.86 fps for tectonics (95th percentile interval 50.0 ms), 60.19 for water, 60.05 for orbit and 60.18 for ecology. The WebGL timer extension on Metal reported 95th percentile draws of 8.87, 10.61, 15.24, 18.21, 27.34 and 14.12 ms on the six stages. These exclude waiting for new calculations and measure different work from compositor presentation.
+- `npm run test:strip` passed on the 10 × 1 km preview at 1 m requested spacing with six threads. The cold parent took 46.347 s. The first local pass took 1.510 s and the fertility edit took 1.517 s. Both produced ten frames. WASM memory was 813,957,120 bytes and parent miss counts remained unchanged.
+- The clock, viewport, interaction, Observatory, navigation, visual, browser, creation, shore, revision, production preview, playback, strip and compressed stress suites passed. Preview checked 17 widths from 320 to 1,440 px. The 10 Gyr revision run took 43.960 s for 256 frames, with 141,313,985 bytes archived and 2,949,156 decoded geological bytes resident. The displayed total of 2,053,899,035 km³ was identical in the four sampled states. The Rust tests check conservation at higher precision.
+- The four bank variants passed. An early baseline invocation reused the previous solver because Git archive restores older file timestamps. The script now refreshes the three solver timestamps inside its temporary tree. The baseline and lake-only cases were rerun separately and the final debris variant matched the relief-only column to the reported precision.
+- On the final build, `npm run test:engines` verified native CLI parity in Firefox 151.0, Chromium 149.0.7827.55 and WebKit 26.5. Each exported `examples/check-land.json` with both one thread and six threads. The test asserted the exact thread counts, deep equality of manifest data and BLAKE3 digests, and byte equality of the manifest, three binary payloads, hydrology GeoJSON and sparse volume JSON. It covers the 64 × 64 rotated land sample.
+
+## V7.0 historical measurements
 
 ## Progressive Observatory replay
 

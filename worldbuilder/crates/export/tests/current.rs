@@ -1,4 +1,4 @@
-//! A flowing Atlas reach on the rotated 7.0 grid, independent of legacy report coordinates.
+//! A flowing Atlas reach on the rotated 7.1 grid, independent of legacy report coordinates.
 use planet_core::World;
 use planet_export::Engine;
 use planet_solvers::{FLOW, WATER};
@@ -105,6 +105,57 @@ fn river_geometry_respects_receiving_lakes() {
             internal += 1;
         }
     }
+    // Compare the same consecutive links on the routed mesh and on
+    // the fitted, shared reach controls. Exclude submerged endpoints.
+    let site = |point: V| {
+        let (tri, w) = p.mesh.locate(point);
+        tri[(0..3).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap()]
+    };
+    let mut angles = Vec::new();
+    for arc in arcs {
+        let (a, b) = (arc[0].0, arc[9].1);
+        let Some(&next) = starts.get(&vertex(b)) else {
+            continue;
+        };
+        if arc[0].2 < 1100. {
+            continue;
+        }
+        let c = V(
+            f64::from_bits(next[0]),
+            f64::from_bits(next[1]),
+            f64::from_bits(next[2]),
+        );
+        let [i, j, k] = [a, b, c].map(site);
+        if p.receiver[i] != j
+            || p.receiver[j] != k
+            || [i, j, k].iter().any(|&v| p.z[v] <= 0. || inland(v))
+        {
+            continue;
+        }
+        let turn = |x: V, y: V, z: V| {
+            (y - x)
+                .unit()
+                .dot((z - y).unit())
+                .clamp(-1., 1.)
+                .acos()
+                .to_degrees()
+        };
+        let raw = turn(p.mesh.p[i], p.mesh.p[j], p.mesh.p[k]);
+        if raw > 50. {
+            angles.push((raw, turn(a, b, c)));
+        }
+    }
+    assert!(angles.len() > 20);
+    let sum = angles
+        .iter()
+        .fold((0., 0.), |(x, y), (a, b)| (x + a, y + b));
+    println!(
+        "Exposed bends {} mean {:.2}° -> {:.2}°",
+        angles.len(),
+        sum.0 / angles.len() as f64,
+        sum.1 / angles.len() as f64
+    );
+    assert!(sum.1 < sum.0 * 0.85);
     println!("Lake transitions: {inlets} inlets, {spills} spills, {internal} submerged links");
     assert!(inlets > 0 && spills > 0 && internal > 0);
 }

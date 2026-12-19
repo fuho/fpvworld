@@ -134,6 +134,9 @@ export function connect(coarse: boolean) {
       stats();
       return;
     }
+    if (d.type === "memory" && !coarse) {
+      $("viewport").dataset.memory = String(d.bytes);
+    }
     if (d.type === "progress") {
       if (!coarse) progress(d.message);
       return;
@@ -155,6 +158,7 @@ export function connect(coarse: boolean) {
       // Replays start cold. Show the evolving world even for a regional
       // request, then switch to its terrain as soon as the first tile lands.
       if (app.step === 1 || app.replay) {
+        app.visibleJob = d.job;
         full.addFrame(d, app.info.constants);
         if (!app.playing) {
           app.liveHistory = true;
@@ -189,6 +193,8 @@ export function connect(coarse: boolean) {
       }
       if (app.step > 2 && !coarse && d.stage <= app.step - 1 && !view.cover) {
         if (app.replay && app.liveHistory) flushHistory();
+        app.visibleJob = d.job;
+        app.previewPass = { stage: d.stage, step: d.step };
         view.terrain.show(d, app.selectedArea, []);
         progress(
           [
@@ -240,6 +246,9 @@ export function connect(coarse: boolean) {
       progress("");
       app.dirty = Math.max(app.dirty, app.step + 1);
       app.info = { ...schema, ...d.info };
+      app.visibleJob = d.job;
+      app.previewPass = undefined;
+      app.redraw = true;
       $("viewport").dataset.ready = String(app.step);
       $("viewport").dataset.threads = String(d.threads);
       $("viewport").dataset.memory = String(d.memory);
@@ -271,6 +280,7 @@ export function run(coarse = false, exporting = false) {
     app.liveHistory = false;
     $("retry").hidden = true;
     app.redraw = true;
+    app.previewPass = undefined;
     if (!exporting) app.frames = [];
     progress(
       exporting

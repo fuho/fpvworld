@@ -1,8 +1,10 @@
-# WorldBuilder V7.0.0
+# WorldBuilder V7.1.0
 
 Continue development in `~/Repos/oc_html_fpv_sim-v6a/worldbuilder`. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
 
 This directory contains a standalone Rust workspace and a Three.js workbook. It can run independently of the simulator at the repository root. Start all commands here.
+
+V7.1 tracks plate contacts between mesh cells, grades lake banks into refined terrain, fits shared river paths through valleys and reduces directional bias in inherited relief. Existing seeds can produce different continents. See the [five Observatory changes](DECISIONS.md#observations-113-and-the-71-changes) and [verification record](VERIFICATION.md#geometry-and-capture-checks).
 
 ## Run locally
 
@@ -16,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-Open [WorldBuilder V7.0.0](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
+Open [WorldBuilder V7.1.0](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
 
 - The first launch builds missing WASM. Run `npm run wasm` after Rust edits and reload the page. A cached matching wasm-bindgen from wasm-pack also works.
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
@@ -24,11 +26,11 @@ Open [WorldBuilder V7.0.0](http://127.0.0.1:4527/). Vite binds to loopback and f
 
 ## Observatory and older reports
 
-Use **Observatory** in the header to search or group reports, open investigations and compare a saved view. **Debug** captures a new report. The local service reuses the existing SQLite database and images. A different browser origin has separate preferences and caches. Static hosting lacks the local API.
+Use **Observatory** in the header to search or group reports, open investigations and compare a saved view. **Debug** captures a new report. The first stroke freezes the map, date and settings. The solver can continue while you draw. Select **Redraw** to capture a newer frame. A live geological capture records its planetary date even when the history is still loading. Partial terrain captures compare against the completed terrain. The local service reuses the existing SQLite database and images. A different browser origin has separate preferences and caches. Static hosting lacks the local API.
 
 **Replay & compare** shows the evolving globe during reconstruction. Local reports start with the planet centered on the selected area and switch to the saved terrain camera as tiles arrive. The preview targets up to four updates per second. It holds the last map while the solver computes dependencies or has no new visible data. The comparison opens when the final map and saved date are available.
 
-Replay uses the current model with the saved descriptor, camera and layer. Old reports can have a different stage key and landscape. The original image stays available for comparison. To test the original geography independently run `npm run test:reference` with the snapshot commit available locally. This builds the preserved 5.6 source in a temporary directory under target and runs all 14 original geographic controls. Run `cargo test --release -p planet-export --test current` to check the V7 Atlas channel and receiving lake geometry on the #38 seed. See [the geographic regression results](VERIFICATION.md#geographic-regressions) for the controls that fail with the new model.
+Replay uses the current model with the saved descriptor, camera and layer. Old reports can have a different stage key and landscape. The original image stays available for comparison. To test the original geography independently run `npm run test:reference` with the snapshot commit available locally. This builds the preserved 5.6 source in a temporary directory under target and runs all 14 original geographic controls. Run `cargo test --release -p planet-export --test current` to check the V7 Atlas channel and receiving lake geometry on the #38 seed. Run `bash tests/banks.sh` for the V7.1 bank regression against the 7.0 tectonic state. The script needs the original Git commit and creates its own temporary source tree under `target/`. See [the geographic regression results](VERIFICATION.md#geographic-regressions) for the controls that fail with the new model.
 
 ## Inspect the original 5.6 locations
 
@@ -46,7 +48,7 @@ Open the [diagonal river](http://127.0.0.1:4527/?example=diagonal), [sloping ben
 
 ## Try a controlled experiment
 
-Use **Open** to load one of the files below. The four linked presets follow the V7 Atlas channel at 30.037566° N, 84.4046197° W. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
+Use **Open** to load one of the files below. The four linked presets follow the V7 Atlas channel at 21.065832° S, 127.9740277° E. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
 
 | Recipe | What to inspect |
 | --- | --- |
@@ -55,7 +57,7 @@ Use **Open** to load one of the files below. The four linked presets follow the 
 | [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
 | [Long history](examples/long-history.json) | Scrub back 10,000 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
 
-The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 7.0 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-7.0` and the browser uses a separate `worldbuilder-v7/` directory. The examples describe hypothetical worlds and simplified processes.
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 7.1 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-7.1.0` and the browser uses a separate `worldbuilder-v7/` directory. The examples describe hypothetical worlds and simplified processes.
 
 ## Seed, duration and water
 
@@ -88,7 +90,7 @@ cargo run --release -p planet-solvers --example drift -- atlas 1 1000
 
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square over a simulated river near 30.038° N, 84.405° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens with a 1 km square over a simulated river near 21.066° S, 127.974° E. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
 1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** changes the planet age and recomputes from formation. It keeps the configured present stellar output, so the regenerated climate can differ from the historical frame.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Layers → Drainage & salt basins** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.

@@ -7,9 +7,20 @@ pub(crate) struct Lake {
     pub level: f32,
     pub margin: f32,
     pub salt: bool,
-    // Preserve a submerged corridor between adjacent flooded samples.
-    // Outside the corridor allow the refined relief to emerge as islands.
-    pub ceiling: f32,
+    depth: f32,
+    support: f32,
+}
+impl Lake {
+    // Honour the sampled lake floor on connected wet edges. Away from
+    // them release the bed continuously, with zero slope at the edge of
+    // support. In particular a dry bank never gets cut to a level plane.
+    pub fn bed(&self, ground: f32) -> f32 {
+        if self.support == 0. {
+            return ground;
+        }
+        let floor = self.level - self.depth;
+        ground - (ground - floor).max(0.) * self.support
+    }
 }
 
 impl Planet {
@@ -48,14 +59,17 @@ impl Planet {
         // Exclude the opposite dry edge. Limit extrapolation to a band
         // around the linear shoreline, allowing relief to recess the bank.
         let margin = depth - dry * dry * bank;
-        // Permit half the sampled depth to be lost to subgrid relief
-        // along wet edges. Relax the constraint continuously towards land.
-        let ceiling = stage - depth * 0.5 + dry * (bank + 120. * dry);
+        // Only a majority of compatible wet weight can constrain the
+        // floor. At a tie between different stages neither cuts the bed.
+        let weight = ((1. - 2. * dry).clamp(0., 1.) * (margin / depth.max(1e-6)).clamp(0., 1.))
+            .clamp(0., 1.);
+        let support = weight * weight * (3. - 2. * weight);
         Some(Lake {
             level: stage,
             margin,
             salt,
-            ceiling,
+            support,
+            depth,
         })
     }
 
@@ -100,7 +114,7 @@ impl Planet {
                         let relief = crate::tile::relief(seed, pt, freq, hard);
                         let bed = z + wavelength as f32
                             * (0.18 * refinement * crate::tile::amplitude(z) * relief);
-                        d = d.min(lake.level - bed.min(lake.ceiling));
+                        d = d.min(lake.level - lake.bed(bed));
                     }
                     let air = |field: &[f32]| {
                         (field[idx[0]] as f64 * w[0]
@@ -172,7 +186,7 @@ fn separate_stages_and_dry_banks() {
     p.lake[..3].copy_from_slice(&[20., 5., 0.]);
     let sample = |p: &Planet, w| p.storage([0, 1, 2], w).unwrap();
     let link = sample(&p, [0.25, 0.75, 0.]);
-    assert!(link.ceiling < link.level && link.level == 100.);
+    assert!(link.bed(500.) < link.level && link.level == 100.);
     assert!(sample(&p, [0.3, 0.3, 0.4]).margin < 0.);
     p.z[2] = 101.;
     assert!(sample(&p, [0.2, 0.2, 0.6]).margin > 0.);
@@ -198,4 +212,40 @@ fn globe_mesh_is_repeatable_and_indexed() {
     assert_eq!((vertices, indices), p.lake_mesh(&w));
     p.lake.fill(0.);
     assert_eq!(p.lake_mesh(&w), (vec![], vec![]));
+}
+
+#[test]
+fn no_wall_at_storage_boundary() {
+    let w = World::parse(r#"{"schema_version":3,"master_seed":"lake"}"#).unwrap();
+    let mut p = Planet::new(&w, true);
+    p.z[..3].copy_from_slice(&[1994.34, 1964.45, 2043.97]);
+    p.lake[..3].copy_from_slice(&[0.92, 30.81, 0.]);
+    let mut last = None::<f32>;
+    let mut crossed = false;
+    for step in 0..=10000 {
+        let x = step as f64 / 10000.;
+        let lake = p
+            .storage([0, 1, 2], [(1. - x) * 0.7, (1. - x) * 0.3, x])
+            .unwrap();
+        let bed = lake.bed(2233.);
+        if let Some(prev) = last {
+            assert!((bed - prev).abs() < 0.25);
+        }
+        if lake.margin <= 0. {
+            assert_eq!(bed, 2233.);
+            crossed = true;
+        }
+        if step == 0 {
+            assert!(bed < lake.level);
+        }
+        last = Some(bed);
+    }
+    assert!(crossed);
+    p.lake[1] += 10.;
+    for f in [0.499999, 0.500001] {
+        assert_eq!(
+            p.storage([0, 1, 2], [f, 1. - f, 0.]).unwrap().bed(2233.),
+            2233.
+        );
+    }
 }

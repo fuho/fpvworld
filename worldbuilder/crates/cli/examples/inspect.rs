@@ -8,6 +8,25 @@ fn main() {
         e.advance()
     }
     println!("Water {:?}, LGM {} m", e.planet.water, e.planet.lowstand);
+    if std::env::args().any(|a| a == "--river") {
+        let p = &e.planet;
+        let mut channels: Vec<_> = p
+            .reaches
+            .iter()
+            .filter(|(a, _, q, _)| {
+                let (idx, _) = p.mesh.locate(*a);
+                *q > 1200. && idx.iter().all(|&i| p.z[i] > 100. && p.lake[i] == 0.)
+            })
+            .collect();
+        channels.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let [lat, lon] = channels[channels.len() / 8].0.ll();
+        println!(
+            "Starting reach {lat} {lon}, Q {}",
+            channels[channels.len() / 8].2
+        );
+        e.world.extract.center_lat = lat;
+        e.world.extract.center_lon = lon;
+    }
     let fixed = std::env::args().any(|a| a == "--fixed");
     if fixed {
         e.world.extract.center_lat = 21.6919004;

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -131,7 +131,8 @@ try {
   await p.mouse.up();
   await p.waitForSelector("#posted", { timeout: 5000 });
   const r = await get("1/report");
-  assert.equal(r.model, "7.0");
+  assert.equal(r.model, "7.1");
+  assert.equal(r.frame.complete, true);
   assert.equal(r.layerName, "Crust thickness");
   assert.ok(Math.abs(r.display.opening - 64.73561) < 0.0001);
   assert.equal(r.display.cutFrame.length, 2);
@@ -264,6 +265,55 @@ try {
   const saved = await get(old.id + "/report");
   assert.equal(saved.world.schema_version, 2);
   assert.equal(saved.cleanImage, legacy.cleanImage);
+  // #13. Keep drawing while the solver advances and then submit a new
+  // world. An annotation must retain its first rendered frame and date.
+  await p.goto(base);
+  await p.evaluate(async () => {
+    const source = performance
+      .getEntriesByType("resource")
+      .find((e) => new URL(e.name).pathname === "/src/state/workbook.ts");
+    window.live = await import(source.name);
+  });
+  await p.waitForFunction(
+    () => window.live.app.liveHistory && window.live.full.frames.length > 3,
+  );
+  await p.click("#wand");
+  await p.uncheck("#autoPost");
+  await p.mouse.move(640, 425);
+  const started = await p.evaluate(() => window.live.full.frames.at(-1).year);
+  await p.mouse.down();
+  const after = await p.evaluate(() => window.live.full.frames.at(-1).year);
+  await p.waitForFunction(
+    (y) => window.live.full.frames.at(-1).year > y,
+    after,
+  );
+  await p.evaluate(() => {
+    const seed = document.querySelector("#seed");
+    seed.value = "replacement";
+    document.querySelector("#applySeed").click();
+  });
+  await p.mouse.move(710, 450, { steps: 4 });
+  await p.mouse.up();
+  const [file] = await Promise.all([
+    p.waitForEvent("download"),
+    p.click('#report button[title^="Save"]'),
+  ]);
+  const live = JSON.parse(readFileSync(await file.path(), "utf8"));
+  assert.equal(live.world.master_seed, "atlas");
+  assert.equal(live.stageKey, r.stageKey);
+  assert.equal(live.frame.complete, false);
+  assert.ok(live.frame.yearMyr > 0 && live.frame.yearMyr <= after);
+  assert.ok(live.frame.yearMyr < 4440);
+  assert.equal(live.beforeYears, (4440 - live.frame.yearMyr) * 1e6);
+  assert.ok(Math.abs(live.t - live.frame.yearMyr / 4440) < 1e-10);
+  assert.ok(live.highlight.some((h) => h.location));
+  console.log(
+    "Frozen report",
+    started,
+    live.frame.yearMyr,
+    after,
+    live.beforeYears,
+  );
   assert.deepEqual(errors, []);
 } catch (e) {
   await p.screenshot({ path: "artifacts/obs-fail.png" });

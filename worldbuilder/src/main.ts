@@ -222,6 +222,8 @@ view.onZoom = () => {
   }, 350);
 };
 export function change() {
+  // Retire the old job immediately, including the debounce interval.
+  ++app.job;
   delete $("viewport").dataset.ready;
   refreshSite();
   invalidate(app.step);

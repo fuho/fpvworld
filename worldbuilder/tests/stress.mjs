@@ -27,8 +27,8 @@ try {
   await page.waitForSelector('[data-ready="5"]');
   for (const [k, v] of Object.entries({
     // Retain the offshore fixture and exercise the new V7 floodplain by default.
-    center_lat: process.env.WB_OFFSHORE ? 21.9977109 : 30.037566,
-    center_lon: process.env.WB_OFFSHORE ? -49.1371855 : -84.4046197,
+    center_lat: process.env.WB_OFFSHORE ? 21.9977109 : -21.065832,
+    center_lon: process.env.WB_OFFSHORE ? -49.1371855 : 127.9740277,
     width_m: 3000,
     height_m: 10000,
     heading_deg: 37.5,
@@ -45,10 +45,18 @@ try {
     await page.innerText("#scale"),
   );
   start = performance.now();
-  const ticker = setInterval(
-    async () => console.log(await page.innerText("#message")),
-    10000,
-  );
+  // A worker can report a failed export without triggering pageerror.
+  // Show the reason even after the toast has faded.
+  const ticker = setInterval(async () => {
+    console.log(
+      await page.evaluate(
+        () =>
+          document.querySelector("#message").textContent ||
+          document.querySelector("#toast").textContent,
+      ),
+      await page.getAttribute("#viewport", "data-memory"),
+    );
+  }, 10000);
   try {
     const compressed = process.env.DEFLATE === "1";
     if (compressed) await page.check("#compress");
