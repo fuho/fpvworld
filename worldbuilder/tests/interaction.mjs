@@ -31,7 +31,7 @@ const center = async (sel) => {
   return [x + width / 2, y + height / 2];
 };
 try {
-  await page.goto("http://127.0.0.1:4527/");
+  await page.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   await ready(1);
   await page.fill("#seed", "interaction");
   await page.click("#applySeed");
@@ -92,6 +92,7 @@ try {
     await page.evaluate(() => navigator.clipboard.readText()),
   );
   assert.equal(capture.world.master_seed, "interaction");
+  assert.equal(capture.layerName, "Surface");
   assert.ok(capture.highlight.length > 3 && capture.highlight[1].location);
   assert.match(capture.image, /^data:image\/jpeg/);
   await page.fill("#report textarea", "Example note");

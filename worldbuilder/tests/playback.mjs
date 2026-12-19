@@ -101,7 +101,7 @@ try {
     viewport: { width: 1280, height: 840 },
   });
   page.setDefaultTimeout(120000);
-  await page.goto("http://127.0.0.1:4527/");
+  await page.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   await page.waitForSelector('[data-ready="1"]');
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));

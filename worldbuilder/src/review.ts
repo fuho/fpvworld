@@ -40,10 +40,15 @@ export function restoreReplay(r: any) {
   full.u.ghost.value = view.terrain.u.ghost.value = d.ghost;
   full.clouds = d.clouds;
   full.wind = d.wind;
-  full.windLayer = d.windLayer;
+  full.windBands = d.windBands ?? 1 << (d.windLayer ?? 0);
+  full.compareCoast = d.compareCoast ?? false;
+  full.vectors = d.vectors ?? true;
+  full.section.offsets.fromArray(d.planes ?? [0, 0, 0]);
+  full.section.strength.value = d.wallOpacity ?? 0.76;
   full.rain = d.rain;
   full.u.season.value = d.season;
   full.opacity = d.opacity.slice();
+  if (step === 1 && mode === 2) full.section.orient(c, d.cutAxes);
   full.setMode(step === 1 ? mode : 0, c);
   (step <= 2 ? full : view.terrain).u.layer.value = layer;
   $("water").classList.toggle("on", view.water);
@@ -143,7 +148,13 @@ export function startReview() {
           ghost: full.u.ghost.value,
           clouds: full.clouds,
           wind: full.wind,
-          windLayer: full.windLayer,
+          windBands: full.windBands,
+          windLayer: Math.max(0, Math.floor(Math.log2(full.windBands || 1))),
+          vectors: full.vectors,
+          compareCoast: full.compareCoast,
+          planes: full.section.offsets.toArray(),
+          cutAxes: full.section.axes.map((v) => v.toArray()),
+          wallOpacity: full.section.strength.value,
           rain: full.rain,
           season: full.u.season.value,
           opacity: full.opacity,

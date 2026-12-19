@@ -52,8 +52,8 @@ export function render() {
     "guide",
     [
       "",
-      "Set the star and orbit, then shape the crust. Scrub time to see the plates move.",
-      "Trace rain to rivers. Click the globe to choose a 625 km watershed.",
+      "Set the star and orbit, then shape the crust. Choose Plates in Layers to see motion arrows.",
+      "Ice advances to a maximum 21 kyr ago, then retreats. Click the globe to choose a 625 km watershed.",
       "Follow a trunk river or ridge. Place the 80 km frame to study glacial and coastal erosion.",
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
       "Drag the gold corners to resize the local map. Drag the round handle to rotate it.",

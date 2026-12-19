@@ -36,7 +36,7 @@ async function save() {
   return JSON.parse(readFileSync(await dl.path(), "utf8"));
 }
 try {
-  await p.goto("http://127.0.0.1:4527/");
+  await p.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   await ready(1);
   await hints();
   assert.equal(
@@ -48,9 +48,9 @@ try {
   await ready(1);
   assert.equal((await save()).master_seed, "ten-billion");
   console.log("Seed applied");
-  await p.click("#views button:nth-child(2)");
+  await p.click("#interior");
   await hints();
-  await p.click("#views button:first-child");
+  await p.click("#surface");
   const slider = p.locator('[id="planet.mass_earth"]');
   await slider.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const box = await slider.boundingBox();

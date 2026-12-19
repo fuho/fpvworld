@@ -54,6 +54,12 @@ try {
   await post("", { report: {} }, 400);
   await p.goto(base);
   await p.waitForSelector('[data-ready="1"]');
+  await p.click("#layers");
+  await p.click("#map3");
+  await p.click("#layers");
+  await p.click("#cutaway");
+  await p.fill("#plane0", "0.12");
+  await p.fill("#wallOpacity", "0.61");
   await p.click("#wand");
   await p.mouse.move(640, 400);
   await p.mouse.down();
@@ -62,6 +68,9 @@ try {
   await p.waitForSelector("#posted", { timeout: 5000 });
   const r = await get("1/report");
   assert.equal(r.model, "6.1");
+  assert.equal(r.layerName, "Crust thickness");
+  assert.deepEqual(r.display.planes, [0.12, 0, 0]);
+  assert.equal(r.display.cutAxes.length, 3);
   assert.equal(r.world.schema_version, 3);
   assert.ok(
     r.samples.some((s) => s.mesh === "plate" && Number.isFinite(s.plate)),
@@ -137,6 +146,9 @@ try {
   const result = await p.getAttribute("#comparison", "data-result");
   console.log(result);
   assert.match(result, /Stage key matched/);
+  assert.equal(await p.inputValue("#plane0"), "0.12");
+  assert.equal(await p.inputValue("#wallOpacity"), "0.61");
+  assert.ok(await p.isChecked("#map3"));
   await p.screenshot({ path: "artifacts/obs-replay.png" });
   await p.selectOption("#comparison select", "Difference");
   await p.waitForSelector("#diff");
@@ -167,6 +179,15 @@ try {
   legacy.stageKey = "legacy-stage";
   delete legacy.cursor;
   delete legacy.genesis;
+  for (const key of [
+    "cutAxes",
+    "planes",
+    "wallOpacity",
+    "windBands",
+    "vectors",
+    "compareCoast",
+  ])
+    delete legacy.display[key];
   const old = await post("", { report: legacy });
   await p.goto(base + "?replay=" + old.id);
   await p.waitForSelector("#comparison[data-ready]", { timeout: 60000 });

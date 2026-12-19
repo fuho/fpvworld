@@ -16,7 +16,7 @@ p.on("console", (m) => {
 });
 p.setDefaultTimeout(120000);
 const start = Date.now();
-await p.goto("http://127.0.0.1:4527/");
+await p.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
 async function shot(name) {
   await p.waitForTimeout(600);
   await p.screenshot({ path: "artifacts/" + name + ".png", timeout: 10000 });
@@ -49,7 +49,7 @@ try {
         [2, "wedge"],
         [0, "orbit"],
       ]) {
-        await p.locator("#views button").nth(k).click();
+        await p.click(["#surface", "#interior", "#cutaway"][k]);
         await shot(name);
       }
       await p.keyboard.press("w");

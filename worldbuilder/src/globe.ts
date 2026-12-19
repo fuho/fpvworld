@@ -1,3 +1,4 @@
+import { Section } from "./section";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -7,19 +8,29 @@ import { noise, uniforms, release } from "./shared";
 import { RefinedGlobe, vertexFetch } from "./refined";
 import type { EpochStore } from "./archive";
 const vs =
+  "vec3 palette(float id);\n" +
   vertexFetch +
   `
 uniform float timeMix,ice,transition,lowstand,iceMix;
+attribute float startingHeight;
 uniform int pass;
+vec3 palette(float id){return .51+.33*cos(6.28318*(vec3(.03,.34,.64)+id*.618));}
 varying vec3 p;
 varying vec4 rock,c,h,w;
-varying float lakeDepth;
+varying vec3 plateColor;varying float lakeDepth,firstHeight;
 void main(){
   #ifdef REFINED
   vec4 eraA=lookupPair(eraAMap),eraB=lookupPair(eraBMap),climate=lookupPair(climateMap),humidity=lookupPair(humidityMap),weather=lookupPair(weatherMap);
   vec2 advances=lookupPair(advancesMap).xy;
   #endif
   rock=mix(eraA,eraB,timeMix);
+  // Interpolate colors rather than treating integer plate IDs as a scalar.
+  firstHeight=startingHeight;
+  #ifdef REFINED
+  plateColor=mix(parentColors(eraAMap),parentColors(eraBMap),timeMix);
+  #else
+  plateColor=mix(palette(eraA.z),palette(eraB.z),timeMix);
+  #endif
   #ifdef REFINED
   if(geologic==0.){rock.x=hydro.x;climate.w=hydro.x>0.?hydro.z:0.;}
   #endif
@@ -37,15 +48,15 @@ const fs =
   `
 varying vec3 p;
 varying vec4 rock,c,h,w;
-varying float lakeDepth;
+varying vec3 plateColor;varying float lakeDepth,firstHeight;
 uniform int pass,layer;
-uniform bool grid,cut,ghost,water,dryWorld;
-uniform float molten,ice,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
+uniform bool startingCoast,grid,cut,ghost,water,dryWorld;
+uniform float molten,ice,coolingC,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
-uniform mat3 wedge;
+uniform mat3 wedge; uniform vec3 offsets; uniform float solid;
 void main(){
  vec3 n=normalize(p),eye=normalize(cameraPosition-p);
- if(cut && all(greaterThan(wedge*n,vec3(0.))))discard;
+ if(cut && all(greaterThan(wedge*n,offsets)))discard;
  vec3 L=normalize(vec3(-.57,.60,.68)),N=mat3(viewMatrix)*n;
  float sun=dot(N,L),rim=1.-max(0.,dot(n,eye));
  float light=.35+.77*smoothstep(-.4,.94,sun);
@@ -69,14 +80,18 @@ void main(){
  float rough=clamp(fwidth(z)*.001,0.,1.);
  float large=smoothstep(-2500.,2200.,z);
  float detail=rough-.35;
- if(molten>=0.){
-    float crust=smoothstep(-.2,.25,1.-molten+z*.00018-.45);
-    vec3 lava=mix(vec3(.86,.06,.008),vec3(1.,.80,.24),molten);
-    gl_FragColor=vec4(mix(lava,vec3(.16,.095,.07)*light,crust),1.);return;
+ vec3 accretion=vec3(0.);
+ if(pass==0 && layer==0 && molten>=0.){
+    // Illustrative cooling texture anchored to relief and melt, independent of wall time.
+    float cells=fb(n*7.+fb(n.zxy*4.+molten)*2.);
+    float fissure=fb(n*38.+cells*4.+molten);
+    float crust=smoothstep(.03,.36,.33-molten+z*.00014+.75*(cells-.5)+.46*(fissure-.5));
+    vec3 lava=mix(vec3(.88,.09,.006),vec3(1.,.82,.33),clamp(molten+.65*fissure-.25,0.,1.));
+    accretion=mix(lava,vec3(.25,.16,.13)*light*(.48+cells+detail),crust);
  }
  float sea=lowstand;
  float depth=max(sea-z,0.);
- float temp=c.x+mix(w.x-c.x,c.x-w.y,step(season,0.))*season*sign(n.y)-ice*6.;
+ float temp=c.x+mix(w.x-c.x,c.x-w.y,step(season,0.))*season*sign(n.y)-ice*coolingC;
  if(geologic>0.)temp=meanTemp+(.30-n.y*n.y)*thermalGradient-max(z,0.)*lapse;
  float rain=mix(c.y,h.z,ice);
  float moisture=clamp(rain/1730.+detail*.37,0.,1.);
@@ -108,32 +123,39 @@ void main(){
     col*=.78+detail*.46+large*.41;
     col=mix(col,vec3(.89,.94,.95),frost);
     if(z<sea)col=mix(vec3(.65,.55,.42),vec3(.17,.13,.125),smoothstep(0.,6000.,depth))+.15*detail;
-    if(layer==1)col=mix(mix(vec3(.19,.46,.32),vec3(.85,.65,.36),smoothstep(0.,1800.,z)),vec3(1.),smoothstep(1700.,4300.,z));
+    if(layer==1)col=z<sea?mix(vec3(.09,.15,.37),vec3(.21,.78,.85),exp(-depth/2500.)):mix(mix(vec3(.19,.46,.32),vec3(.85,.65,.36),smoothstep(0.,1800.,z)),vec3(1.),smoothstep(1700.,4300.,z));
     if(layer==2){
-       col=palette(rock.z*.618);
+       col=plateColor;
        if(rock.w>0.)col=mix(col,vec3(1.,.51,.19),min(1.,rock.w*2.));
     }
     if(layer==3)col=mix(vec3(.1,.18,.27),vec3(1.,.63,.32),smoothstep(5.,58.,rock.y));
     if(layer==4)col=mix(mix(vec3(.75,.49,.21),vec3(.16,.71,.60),smoothstep(0.,1000.,rain)),vec3(.09,.23,.75),smoothstep(1000.,3700.,rain));
     if(layer==5)col=mix(vec3(.04,.15,.39),vec3(.99,.4,.16),smoothstep(-24.,38.,temp));
     if(layer==6)col=mix(col,vec3(.47,.92,1.),smoothstep(0.,1200.,c.z));
+    if(water && !dryWorld && layer>=2 && layer<=6 && z<sea)col=mix(col,vec3(.04,.18,.36),.23*solid);
     if(ghost && !water)col=mix(col,vec3(.78,1.,.95),1.-smoothstep(.2,1.3,abs(z-sea)/max(fwidth(z),1.)));
     float hgt=rock.x*.00095;
     float rel=clamp((dFdx(hgt)*-.93+dFdy(hgt)*.82),-.31,.34);
     col*=1.+rel;
  }
+ if(pass==0 && layer==0 && molten>=0.)col=mix(accretion/max(light,.1),col,solid);
  if(grid){
     vec2 uv=vec2(atan(n.z,n.x),asin(n.y))*3.81971863;
     vec2 line=abs(fract(uv+.5)-.5)/max(fwidth(uv),vec2(.0001));
     col=mix(col,vec3(.76,.92,1.),.29*(1.-smoothstep(.15,.95,min(line.x,line.y))));
  }
  col*=light*tint;
+ if(startingCoast && pass<=1){
+    float px=abs(firstHeight)/max(fwidth(firstHeight),1.);
+    col=mix(col,vec3(1.,.78,.23),.93*(1.-smoothstep(.2,1.15,px)));
+ }
  col+=vec3(.155,.46,.78)*pow(rim,3.)*light;
  col+=vec3(.28,.65,.99)*pow(rim,13.);
  gl_FragColor=vec4(col,alpha);
 }`;
 
 type Budget = {
+  poles: number[][];
   mean_temp_c: number;
   flux: number;
   coverage: number;
@@ -154,10 +176,14 @@ export class Globe {
   u = uniforms({
     timeMix: 0,
     ice: 0,
+    coolingC: 0,
     iceMix: 0,
     lowstand: 0,
     dryWorld: false,
     molten: -1,
+    solid: 1,
+    startingCoast: false,
+    offsets: new T.Vector3(),
     eraAMap: null,
     eraBMap: null,
     climateMap: null,
@@ -204,7 +230,7 @@ export class Globe {
       ? x - i
       : (year - this.frames[i].year) /
         Math.max(1e-8, this.frames[j].year - this.frames[i].year);
-    const mix = (k: keyof Budget) => a[k] + (b[k] - a[k]) * f;
+    const mix = (k: Exclude<keyof Budget, "poles">) => a[k] + (b[k] - a[k]) * f;
     return {
       mean: climate ? 0 : mix("mean_temp_c"),
       flux: climate ? 0 : mix("flux"),
@@ -225,7 +251,11 @@ export class Globe {
   drainage = new T.Group();
   lakes = new T.Group();
   nodes: Float32Array = new Float32Array();
-  walls = new T.Group();
+  section = new Section();
+  motion = new T.Group();
+  vigor = 1;
+  vectors = true;
+  compareCoast = false;
   slabs = new T.Group();
   mode = 0;
   step = 1;
@@ -234,20 +264,23 @@ export class Globe {
   opacity = [0.1, 0.19, 0.28, 0.64];
   constants: any;
   wind = true;
-  windLayer = 0;
+  windBands = 1;
   clouds = true;
   rain = false;
   cycle = new Uint16Array();
   prevIce = -1;
-  axes: T.Vector3[] = [];
+
   constructor() {
+    this.u.wedge.value = this.section.basis;
+    this.u.offsets.value = this.section.offsets;
     this.group.add(
       this.interior,
       this.air,
       this.rivers,
       this.drainage,
       this.lakes,
-      this.walls,
+      this.section.walls,
+      this.motion,
       this.slabs,
     );
     for (let i = 0; i < 6; i++) {
@@ -290,6 +323,8 @@ export class Globe {
       this.u.dryWorld.value = d.budget.total_m3 === 0;
       this.plumes = d.plumes;
       this.weather = undefined;
+      this.cooling = new Float32Array();
+      this.formation = new Int16Array();
       this.climateReady = false;
       this.refined?.dispose();
       this.refined = undefined;
@@ -308,6 +343,10 @@ export class Globe {
           new Float32Array((this.points.length / 3) * 2),
           2,
         ),
+      );
+      this.surface.setAttribute(
+        "startingHeight",
+        new T.BufferAttribute(d.startingHeight, 1),
       );
       this.prevIce = -1;
       this.cycle = new Uint16Array();
@@ -373,13 +412,13 @@ export class Globe {
         new T.ShaderMaterial({
           uniforms: { ...this.u, pass: { value: 6 }, opacity: { value: 1 } },
           vertexShader: `attribute float head;
-          varying float lakeDepth;
+          varying vec3 plateColor;varying float lakeDepth,firstHeight;
           varying vec3 p;
           varying vec4 rock,c,h,w;
           attribute vec4 air;
           void main(){
             p=position;
-            lakeDepth=head;
+            plateColor=vec3(0.);lakeDepth=head;firstHeight=0.;
             rock=h=vec4(0.);
             c=vec4(air.x,0.,0.,0.);
             w=vec4(air.yz,0.,air.w);
@@ -425,12 +464,12 @@ export class Globe {
         grid,
         new T.ShaderMaterial({
           uniforms: this.u,
-          vertexShader: `attribute vec4 hydro; varying vec4 h;
+          vertexShader: `attribute vec4 hydro; varying vec4 h;varying vec3 loc;
         void main(){
-          h=vec4(hydro.x, log(1.+hydro.y),hydro.zw);
+          loc=position;h=vec4(hydro.x, log(1.+hydro.y),hydro.zw);
           gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
         }`,
-          fragmentShader: `varying vec4 h; uniform bool water,dryWorld; uniform float lowstand;
+          fragmentShader: `varying vec4 h;varying vec3 loc; uniform bool water,dryWorld,grid; uniform float lowstand;
         void main(){
           float relief = clamp((dFdx(h.x)-dFdy(h.x))*.001,-.28,.25);
           vec3 col=mix(vec3(.13,.25,.24),vec3(.85,.73,.52),smoothstep(0.,3200.,h.x));
@@ -438,6 +477,12 @@ export class Globe {
           if(water && !dryWorld){
 
             if(h.x<lowstand)col=mix(vec3(.07,.34,.49),vec3(.025,.085,.17),smoothstep(0.,4200.,lowstand-h.x));
+          }
+          if(grid){
+            vec3 n=normalize(loc);
+            vec2 uv=vec2(atan(n.z,n.x),asin(n.y))*3.81971863;
+            vec2 line=abs(fract(uv+.5)-.5)/max(fwidth(uv),vec2(.0001));
+            col=mix(col,vec3(.76,.92,1.),.29*(1.-smoothstep(.15,.95,min(line.x,line.y))));
           }
           gl_FragColor=vec4(col,1.);
         }`,
@@ -511,7 +556,7 @@ export class Globe {
           transparent: true,
           depthWrite: false,
           vertexShader: `attribute float phase;uniform float clock;varying float a;void main(){a=pow(fract(phase-clock*.64),3.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=1.65;}`,
-          fragmentShader: `varying float a;void main(){gl_FragColor=vec4(.79,.96,1.,a);}`,
+          fragmentShader: `varying float a;void main(){gl_FragColor=vec4(${[".72,.99,.97", "1.,.75,.28", ".85,.59,1."][band]},a);}`,
         }),
       );
       winds.renderOrder = 13;
@@ -559,7 +604,16 @@ export class Globe {
         this.archive.seek(Math.min(len - 1, high + 2));
     }
     this.u.timeMix.value = (age - a.year) / Math.max(0.00001, b.year - a.year);
-    const key = low + "-" + high + "-" + this.mode + "-" + this.genesis;
+    const key =
+      low +
+      "-" +
+      high +
+      "-" +
+      this.mode +
+      "-" +
+      this.genesis +
+      "-" +
+      this.u.layer.value;
     if (key === this.last) return;
     this.last = key;
     for (const [name, frame] of [
@@ -594,54 +648,73 @@ export class Globe {
       attr.needsUpdate = true;
       this.refined?.refresh(name);
     }
-    if (this.mode) {
-      this.curtains(a.data, b.data);
-      if (this.mode === 2) this.sampleWalls();
-    }
+    if (this.u.layer.value === 2 && !pre) this.arrows(b);
+    if (this.mode) this.curtains(a.data, b.data);
   }
-  setMode(mode: number, camera: T.Camera) {
+  setMode(mode: number, camera: T.Camera, axes?: number[][]) {
     this.mode = mode;
     this.last = "";
-    if (mode === 2) {
-      const dir = camera.position.clone().normalize(),
-        right = new T.Vector3(1, 0, 0).applyQuaternion(camera.quaternion),
-        up = new T.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-      const tilt = new T.Quaternion()
-        .setFromAxisAngle(up, 0.42)
-        .multiply(new T.Quaternion().setFromAxisAngle(right, -0.25));
-      this.axes = [0, 1, 2].map((i) =>
-        dir
-          .clone()
-          .addScaledVector(
-            right,
-            Math.SQRT2 * Math.cos((i * 2 * Math.PI) / 3 + 0.48),
-          )
-          .addScaledVector(
-            up,
-            Math.SQRT2 * Math.sin((i * 2 * Math.PI) / 3 + 0.48),
-          )
-          .normalize()
-          .applyQuaternion(tilt),
-      );
-      this.u.wedge.value.set(
-        ...(this.axes.flatMap((v) => v.toArray()) as [
-          number,
-          number,
-          number,
-          number,
-          number,
-          number,
-          number,
-          number,
-          number,
-        ]),
-      );
-      this.buildWalls();
+    if (mode === 2 && (axes || !this.section.axes.length))
+      this.section.orient(camera, axes);
+  }
+  // Sample the active label and its Euler pole. Arrow length represents
+  // 1,500 Myr of instantaneous tangent velocity, not a future position.
+  private arrows(frame: (typeof this.frames)[number]) {
+    release(this.motion);
+    if (!this.vigor || !frame.budget.poles) return;
+    const points: number[] = [];
+    for (let i = 0; i < this.points.length / 3; i += 397) {
+      const pole = frame.budget.poles[frame.data[6 * i + 3]];
+      if (!pole) continue;
+      const p = this.at(i),
+        v = new T.Vector3()
+          .fromArray(pole)
+          .cross(p)
+          .multiplyScalar(0.00023 * 300 * this.vigor);
+      if (v.length() < 0.006) continue;
+      const q = p.clone().add(v).normalize(),
+        side = p.clone().cross(v).multiplyScalar(0.19);
+      const base = q.clone().addScaledVector(v, -0.32);
+      for (const x of [p, q, q, base.clone().add(side), q, base.sub(side)])
+        points.push(...x.normalize().multiplyScalar(1.005).toArray());
     }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+    const lines = new T.LineSegments(
+      geometry,
+      new T.LineBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      }),
+    );
+    lines.renderOrder = 10;
+    this.motion.add(lines);
   }
   buildInterior() {
     release(this.interior);
     const c = this.constants;
+    // Clip the same solids and tubes used by Interior against the open octant.
+    const add = (mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>) => {
+      mesh.material.onBeforeCompile = (shader) => {
+        for (const key of ["cut", "wedge", "offsets"])
+          shader.uniforms[key] = this.u[key];
+        shader.vertexShader =
+          "varying vec3 localPt;\n" +
+          shader.vertexShader.replace(
+            "#include <begin_vertex>",
+            "#include <begin_vertex>\nlocalPt=position;",
+          );
+        shader.fragmentShader =
+          "varying vec3 localPt;uniform bool cut;uniform mat3 wedge;uniform vec3 offsets;\n" +
+          shader.fragmentShader.replace(
+            "#include <clipping_planes_fragment>",
+            "#include <clipping_planes_fragment>\nif(cut && all(greaterThan(wedge*localPt,offsets)))discard;",
+          );
+      };
+      this.interior.add(mesh);
+    };
     for (const [r, color] of [
       [c.inner_core, 0xffefac],
       [c.outer_core, 0xff8b26],
@@ -656,7 +729,7 @@ export class Globe {
         }),
       );
       m.renderOrder = this.interior.children.length + 1;
-      this.interior.add(m);
+      add(m);
     }
     for (let i = 0; i < this.plumes.length; i += 3) {
       const p = new T.Vector3().fromArray(this.plumes, i),
@@ -681,7 +754,7 @@ export class Globe {
           }),
         );
         m.renderOrder = 4;
-        this.interior.add(m);
+        add(m);
       }
     }
   }
@@ -787,112 +860,27 @@ export class Globe {
         side: T.DoubleSide,
         transparent: true,
         depthWrite: false,
-        vertexShader: `attribute vec4 slab;attribute vec3 dir;uniform float timeMix,transition;varying float a;void main(){float d=mix(slab.x,slab.y,timeMix)*slab.z*transition;a=slab.z;vec3 p=normalize(position+dir*d*(1.-d)*.55/slab.w)*(.99-d);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-        fragmentShader: `varying float a;void main(){gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
+        vertexShader: `attribute vec4 slab;attribute vec3 dir;uniform float timeMix,transition;varying float a;varying vec3 pt;void main(){float d=mix(slab.x,slab.y,timeMix)*slab.z*transition;a=slab.z;vec3 p=normalize(position+dir*d*(1.-d)*.55/slab.w)*(.99-d);pt=p;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+        fragmentShader: `varying vec3 pt;uniform bool cut;uniform mat3 wedge;uniform vec3 offsets;varying float a;void main(){if(cut && all(greaterThan(wedge*pt,offsets)))discard;gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
       }),
     );
     m.renderOrder = 5;
     this.slabs.add(m);
-  }
-  buildWalls() {
-    release(this.walls);
-    if (!this.points.length) return;
-    const c = this.constants;
-    for (let j = 0; j < 3; j++) {
-      const x = this.axes[j],
-        y = this.axes[(j + 1) % 3],
-        ids: number[] = [],
-        pos: number[] = [],
-        uv: number[] = [],
-        plume: number[] = [];
-      const n = 240;
-      for (let i = 0; i <= n; i++) {
-        const a = (i * Math.PI * 0.5) / n,
-          p = x
-            .clone()
-            .multiplyScalar(Math.cos(a))
-            .addScaledVector(y, Math.sin(a));
-        let best = -1,
-          id = 0,
-          h = 0;
-        for (let k = 0; k < this.points.length; k += 3) {
-          const dot =
-            p.x * this.points[k] +
-            p.y * this.points[k + 1] +
-            p.z * this.points[k + 2];
-          if (dot > best) {
-            best = dot;
-            id = k / 3;
-          }
-        }
-        for (let k = 0; k < this.plumes.length; k += 3)
-          h = Math.max(h, p.dot(new T.Vector3().fromArray(this.plumes, k)));
-        ids.push(id);
-        plume.push(h, h);
-        pos.push(0, 0, 0, ...p.toArray());
-        uv.push(a, 0, a, 1);
-      }
-      const g = new T.BufferGeometry();
-      g.userData.ids = ids;
-      const faces: number[] = [];
-      for (let i = 0; i < n * 2; i += 2)
-        faces.push(i, i + 1, i + 3, i, i + 3, i + 2);
-      // The central vertex is shared geometrically but has one radial UV per spoke.
-      g.setIndex(faces);
-      g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-      g.setAttribute("plume", new T.Float32BufferAttribute(plume, 1));
-      g.setAttribute(
-        "profile",
-        new T.Float32BufferAttribute(new Float32Array(ids.length * 8), 4),
-      );
-      const m = new T.Mesh(
-        g,
-        new T.ShaderMaterial({
-          uniforms: {
-            ...this.u,
-            wallLight: { value: [0.78, 1.08, 0.94][j] },
-            core: { value: new T.Vector2(c.inner_core, c.outer_core) },
-          },
-          side: T.DoubleSide,
-          vertexShader: `attribute float plume;attribute vec4 profile;varying vec4 f;uniform float timeMix;void main(){f=vec4(uv.y,mix(profile.xy,profile.zw,timeMix),plume);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-          fragmentShader: `varying vec4 f;uniform vec2 core;uniform float wallLight;uniform float transition;void main(){float r=f.x;vec3 col=mix(vec3(.74,.20,.095),vec3(.32,.08,.048),r);
-        if(r>1.-transition)col=vec3(.74,.31,.15);
-        col+=vec3(.5,.2,.05)*smoothstep(.994,1.,f.w);
-        if(r>1.-f.z*transition && f.z>0.)col=vec3(.12,.56,.88);
-        if(r>1.-f.y*.0009)col=vec3(.28,.195,.145);
-        if(r<core.y)col=vec3(1.,.53,.1)+.27*(1.-r/core.y);
-        if(r<core.x)col=vec3(1.,.94,.69);
-        col+=.15*exp(-abs(r-core.y)*160.)+.12*exp(-abs(r-core.x)*160.);
-        gl_FragColor=vec4(col*wallLight,1.);}`,
-        }),
-      );
-      this.walls.add(m);
-    }
-  }
-  sampleWalls() {
-    this.walls.children.forEach((w) => {
-      const g = (w as T.Mesh).geometry,
-        attr = g.getAttribute("profile"),
-        a = this.surface.getAttribute("eraA"),
-        b = this.surface.getAttribute("eraB");
-      g.userData.ids.forEach((id: number, i: number) => {
-        for (const k of [2 * i, 2 * i + 1])
-          attr.setXYZW(k, a.getY(id), a.getW(id), b.getY(id), b.getW(id));
-      });
-      attr.needsUpdate = true;
-    });
   }
   update(time: number, t: number, step: number) {
     const x = this.u,
       inside = this.mode === 1,
       weather = step === 2;
     x.clock.value = time;
+    x.solid.value =
+      this.genesis < 0 ? 1 : T.MathUtils.smoothstep(this.genesis, 0.38, 0.99);
     if (this.genesis < 0) x.molten.value = -1;
     x.geologic.value = step === 1 && (t < 1 || this.genesis >= 0) ? 1 : 0;
     x.ice.value = weather ? 1 - t : 0;
     x.lowstand.value =
       this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
+    x.startingCoast.value =
+      this.compareCoast && step === 1 && this.genesis < 0 && !x.dryWorld.value;
     x.cut.value = this.mode === 2;
     x.clouds.value = this.clouds
       ? inside
@@ -901,18 +889,25 @@ export class Globe {
           ? 0.58
           : 0.42
       : 0;
-    this.interior.visible = inside;
-    this.walls.visible = this.mode === 2;
-    this.slabs.visible = inside;
+    x.clouds.value *= x.solid.value;
+    this.interior.visible = this.slabs.visible = inside || x.cut.value;
+    this.section.walls.visible = x.cut.value;
+    this.motion.visible =
+      step === 1 &&
+      this.vectors &&
+      x.layer.value === 2 &&
+      !x.cut.value &&
+      this.genesis < 0;
     this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
     this.drainage.visible =
       weather && x.layer.value === 7 && this.nodes.length > 0;
     this.lakes.visible =
       x.geologic.value === 0 && x.water.value && !x.dryWorld.value;
-    this.air.visible = weather && !this.drainage.visible;
+    this.air.visible = weather;
     this.air.children.forEach(
       (v, i) =>
-        (v.visible = i === 3 ? this.rain : this.wind && i === this.windLayer),
+        (v.visible =
+          i === 3 ? this.rain : this.wind && !!(this.windBands & (1 << i))),
     );
     if (this.cycle.length) {
       const k = x.ice.value * 11,
@@ -936,18 +931,22 @@ export class Globe {
       m.visible =
         i === 0 ||
         (i === 1 &&
+          x.solid.value > 0 &&
           x.water.value &&
           (!x.dryWorld.value || !!this.previewSea)) ||
         (i === 2 && inside) ||
         ((weather ? i >= 3 : i === 4) &&
           !x.dryWorld.value &&
           x.clouds.value > 0 &&
-          this.mode !== 2 &&
           this.climateReady &&
           x.layer.value === 0);
-      if (this.drainage.visible || (this.genesis >= 0 && i !== 0))
+      if (
+        this.drainage.visible ||
+        (i === 1 && [2, 3, 4, 5, 6].includes(x.layer.value))
+      )
         m.visible = false;
-      m.material.uniforms.opacity.value = inside ? this.opacity[1] : 1;
+      m.material.uniforms.opacity.value =
+        (inside ? this.opacity[1] : 1) * (i === 1 ? x.solid.value : 1);
     });
     if (this.interior.children.length) {
       for (const i of [1, 2])
@@ -955,6 +954,14 @@ export class Globe {
           (this.interior.children[i] as T.Mesh).material as T.MeshBasicMaterial
         ).opacity = this.opacity[4 - i];
     }
+    const before = this.last;
     this.setTime(weather ? 1 : t);
+    if (x.cut.value)
+      this.section.update(
+        this.surface,
+        this.constants,
+        this.u,
+        before !== this.last,
+      );
   }
 }

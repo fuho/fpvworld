@@ -159,6 +159,13 @@ pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
     let mut meta = serde_json::to_value(t.water).unwrap();
     meta["flux"] = t.epoch[0].into();
     meta["mean_temp_c"] = t.epoch[1].into();
+    // Express the instantaneous Euler poles in the same basis as the globe.
+    // These are renderer observations only, never inputs to the solver.
+    meta["poles"] = serde_json::json!(t
+        .plates
+        .iter()
+        .map(|p| [p.omega.0 as f32, p.omega.2 as f32, -p.omega.1 as f32])
+        .collect::<Vec<_>>());
     let budget = meta.to_string();
     if year == 0. {
         let points: Vec<_> = t

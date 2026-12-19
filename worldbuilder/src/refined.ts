@@ -16,6 +16,15 @@ export class RefinedGlobe {
     this.geometry.setIndex(grid.index);
     this.geometry.setAttribute("position", grid.getAttribute("position"));
     this.geometry.setAttribute("hydro", hydro);
+    const start = coarse.getAttribute("startingHeight");
+    const initial = new Float32Array(count);
+    for (let i = 0; i < count; i++)
+      initial[i] =
+        0.5 * (start.getX(parents[2 * i]) + start.getX(parents[2 * i + 1]));
+    this.geometry.setAttribute(
+      "startingHeight",
+      new T.BufferAttribute(initial, 1),
+    );
     this.geometry.setAttribute(
       "parents",
       new T.BufferAttribute(Float32Array.from(parents), 2),
@@ -60,6 +69,10 @@ attribute vec2 parents;
 attribute vec4 hydro;
 uniform float geologic;
 uniform sampler2D eraAMap,eraBMap,climateMap,humidityMap,weatherMap,advancesMap;
+vec3 parentColors(sampler2D source){
+ ivec2 id=ivec2(parents);
+ return .5*(palette(texelFetch(source,ivec2(id.x%512,id.x/512),0).z)+palette(texelFetch(source,ivec2(id.y%512,id.y/512),0).z));
+}
 vec4 lookupPair(sampler2D source){
  ivec2 id=ivec2(parents);
  return .5*(texelFetch(source,ivec2(id.x%512,id.x/512),0)+texelFetch(source,ivec2(id.y%512,id.y/512),0));

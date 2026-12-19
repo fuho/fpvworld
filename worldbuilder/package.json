@@ -24,6 +24,7 @@
     "test:shore": "node tests/shore.mjs",
     "test:navigation": "node tests/navigation.mjs",
     "test:creation": "node tests/creation.mjs",
+    "test:viewport": "node tests/viewport.mjs",
     "test:visual": "node tests/visual.mjs"
   },
   "dependencies": {

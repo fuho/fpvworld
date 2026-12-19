@@ -210,7 +210,8 @@ export function debugWand(
       model: "6.1",
       build: revision,
       cleanImage: cleanPreview(view.cover ?? view.canvas),
-      layerName: $<HTMLSelectElement>("layer")?.selectedOptions[0]?.textContent,
+      layerName: document.querySelector("#layer input:checked + span")
+        ?.textContent,
       environment: {
         browser: navigator.userAgent,
         cores: navigator.hardwareConcurrency,

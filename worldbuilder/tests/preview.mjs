@@ -24,6 +24,9 @@ try {
   await page.waitForSelector('[data-ready="1"]', { timeout: 60000 });
   assert.equal(await page.title(), "WorldBuilder V6.1");
   const inbox = page.getByRole("button", { name: "Observatory", exact: true });
+  await page.click("#layers");
+  await page.click("#map1");
+  await page.click("#layers");
   for (const width of [
     1440, 1200, 1181, 1180, 1100, 1051, 1001, 1000, 980, 840, 768, 681, 680,
     440, 390, 360, 320,
@@ -34,6 +37,20 @@ try {
       .evaluate((node) => node.scrollWidth);
     console.log("Header width", width, "content", scroll);
     assert.ok(scroll <= width);
+    assert.ok(
+      await page.locator("#tools").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.left >= 0 &&
+          r.right <= innerWidth &&
+          el.scrollWidth <= el.clientWidth + 1 &&
+          Array.from(el.querySelectorAll("button")).every(
+            (b) => b.getBoundingClientRect().right <= r.right + 1,
+          )
+        );
+      }),
+      "toolbar at " + width,
+    );
     assert.ok(await page.isVisible(".brand span"));
     assert.ok(await inbox.isVisible());
     if (width >= 840) assert.ok(await page.isVisible("#issues span"));

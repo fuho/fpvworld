@@ -6,56 +6,35 @@ import { fill } from "./panels";
 import { resetFor, refreshReset } from "../reset";
 const opacityDefaults = [...full.opacity];
 export function views() {
-  const options =
-    app.step === 1
-      ? [
-          ["Surface", "earth"],
-          ["Interior", "shell"],
-          ["Cutaway", "slice"],
-        ]
-      : app.step === 2
-        ? [
-            ["Weather", "cloud-sun"],
-            ["Rivers", "waves"],
-          ]
-        : [
-            ["Terrain", "mountain"],
-            ["Cutaway", "slice"],
-          ];
-  $("views").innerHTML = options
-    .map(
-      ([label, i], k) =>
-        '<button class="' +
-        (app.mode === k ? "active" : "") +
-        '">' +
-        icon(i) +
-        label +
-        "</button>",
-    )
-    .join("");
-  $("views")
-    .querySelectorAll("button")
-    .forEach(
-      (b, i) =>
-        (b.onclick = () => {
-          app.mode = i;
-          if (app.step === 1) full.setMode(i, view.camera);
-          if (app.step === 2) {
-            full.clouds = full.wind = i === 0;
-            app.layer = i === 1 ? 7 : 0;
-            full.u.layer.value = app.layer;
-            layers();
-          }
-          view.cut = app.step >= 3 && app.mode === 1;
-          views();
-          icons();
-        }),
-    );
-  $("views")
-    .querySelectorAll("button")
-    .forEach((b, i) => b.setAttribute("aria-pressed", String(i === app.mode)));
+  const planet = app.step === 1,
+    sky = app.step === 2;
+  const section = planet ? app.mode === 2 : view.cut;
+  const interior = $("interior");
+  interior.hidden = !planet;
+  const select = (next: number) => {
+    app.mode = next;
+    if (planet) full.setMode(next, view.camera);
+    else view.cut = next === 1;
+    $("popover").hidden = true;
+    $("layers").setAttribute("aria-expanded", "false");
+    views();
+    icons();
+    app.redraw = true;
+  };
+  interior.setAttribute("aria-pressed", String(app.mode === 1 && planet));
+  interior.onclick = () => select(app.mode === 1 ? 0 : 1);
+  const group = $("views");
+  group.hidden = sky;
+  group.innerHTML = sky
+    ? ""
+    : `<button id="surface" aria-label="${planet ? "Surface" : "Terrain"}" aria-pressed="${planet ? app.mode !== 1 : true}" title="Return to the intact surface">${icon(planet ? "earth" : "mountain")}<span>${planet ? "Surface" : "Terrain"}</span></button>
+    <button id="cutaway" aria-label="Cutaway" aria-pressed="${section}" title="Cut away part of the surface">${icon("slice")}<span>Cutaway</span></button>`;
+  if (!sky) {
+    $("surface").onclick = () => select(0);
+    $("cutaway").onclick = () => select(section ? 0 : planet ? 2 : 1);
+  }
   const pane = $("inspect");
-  pane.hidden = app.mode === 0 || app.step === 2;
+  pane.hidden = sky || app.mode === 0;
   pane.innerHTML = "";
   function range(
     id: string,
@@ -67,11 +46,17 @@ export function views() {
     el.textContent = label;
     const control = document.createElement("input");
     control.type = "range";
-    control.min = id === "slice" ? ".06" : "0";
-    control.max = "1";
+    control.min = id.startsWith("plane")
+      ? "-.48"
+      : id === "slice"
+        ? ".06"
+        : "0";
+    control.max = id.startsWith("plane") ? ".48" : "1";
+    control.title = label;
     control.step = ".01";
     control.value = String(v);
     control.id = id;
+    control.setAttribute("aria-label", label);
     control.oninput = () => {
       fill(control);
       on(+control.value);
@@ -81,7 +66,13 @@ export function views() {
     pane.append(el);
     resetFor(
       control,
-      id === "slice" ? 0.72 : opacityDefaults[+id.slice(-1)],
+      id.startsWith("plane")
+        ? 0
+        : id === "wallOpacity"
+          ? 0.76
+          : id === "slice"
+            ? 0.72
+            : opacityDefaults[+id.slice(-1)],
       label,
     );
   }
@@ -94,30 +85,75 @@ export function views() {
     ].forEach((s, i) =>
       range("opacity" + i, s, full.opacity[i], (v) => (full.opacity[i] = v)),
     );
-  if (app.step === 1 && app.mode === 2 && app.info) {
-    const c = app.info.constants;
+  if (planet && section) {
+    const c = app.info?.constants;
     pane.innerHTML =
-      "<small>Interior profile</small>" +
-      [
-        ["Crust & roots", "#95654b", ""],
-        ["Transition", "#c4552d", round(c.transition_km, 0) + " km"],
-        ["Outer core", "#ff9c45", round(c.outer_core * c.radius_km, 0) + " km"],
-        ["Inner core", "#fff2b5", round(c.inner_core * c.radius_km, 0) + " km"],
-      ]
-        .map(
-          ([s, col, v]) =>
-            '<div class="row"><i style="background:' +
-            col +
-            ';height:8px;width:8px;border-radius:50%"></i>' +
-            s +
-            " " +
-            v +
-            "</div>",
-        )
-        .join("");
+      "<small>Cutaway</small><p>Drag any exposed face to push or pull it.</p>";
+    for (let i = 0; i < 3; i++)
+      range(
+        "plane" + i,
+        "Plane " + (i + 1),
+        full.section.offsets.getComponent(i),
+        (v) => full.section.shift(i, v),
+      );
+    range(
+      "wallOpacity",
+      "Section opacity",
+      full.section.strength.value,
+      (v) => (full.section.strength.value = v),
+    );
+    const reset = document.createElement("button");
+    reset.textContent = "Recenter cut";
+    reset.title = "Center all three planes on this view";
+    reset.onclick = () => {
+      full.section.offsets.set(0, 0, 0);
+      full.section.orient(view.camera);
+      views();
+    };
+    pane.append(reset);
+    if (c)
+      pane.insertAdjacentHTML(
+        "beforeend",
+        '<div class="profile">' +
+          [
+            ["Crust", "#95654b", ""],
+            ["Transition", "#e4673a", round(c.transition_km, 0) + " km"],
+            [
+              "Outer core",
+              "#ff9c45",
+              round(c.outer_core * c.radius_km, 0) + " km",
+            ],
+            [
+              "Inner core",
+              "#fff2b5",
+              round(c.inner_core * c.radius_km, 0) + " km",
+            ],
+            ["Slabs", "#379aff", ""],
+            ["Plumes", "#ffb33e", ""],
+          ]
+            .map(
+              ([label, color, measure]) =>
+                `<div><i style="background:${color}"></i>${label}<b>${measure}</b></div>`,
+            )
+            .join("") +
+          "</div>",
+      );
   }
   if (app.step >= 3 && view.cut)
     range("slice", "Section position", view.slice, (v) => (view.slice = v));
+  if (!pane.hidden && planet) {
+    const fold = document.createElement("button");
+    fold.id = "foldSection";
+    fold.title = "Show or hide section controls";
+    const expand = (v: boolean) => {
+      pane.classList.toggle("folded", !v);
+      fold.setAttribute("aria-expanded", String(v));
+      fold.textContent = v ? "Hide controls ↑" : "Section controls ↓";
+    };
+    fold.onclick = () => expand(pane.classList.contains("folded"));
+    expand(!matchMedia("(max-width:699px)").matches);
+    pane.prepend(fold);
+  }
 }
 export function layers() {
   const names =
@@ -225,31 +261,35 @@ export function layers() {
       );
     $("legend").classList.toggle("ramp", !!ramps[app.layer]);
   };
-  legend();
   const pop = $("popover");
   pop.innerHTML =
-    '<small>Map layer</small><select id="layer" aria-label="Map layer">' +
+    '<small>Map layer</small><div id="layer" role="radiogroup" aria-label="Map layer">' +
     names
-      .map((n, i) => '<option value="' + ids[i] + '">' + n + "</option>")
+      .map(
+        (n, i) =>
+          `<label class="mapChoice"><input name="field" id="map${ids[i]}" type="radio" value="${ids[i]}" title="${n}" ${ids[i] === app.layer ? "checked" : ""}><span>${n}</span></label>`,
+      )
       .join("") +
-    "</select>";
-  input("layer").value = String(app.layer);
-  input("layer").onchange = () => {
-    app.layer = +input("layer").value;
+    "</div>";
+  const apply = () => {
     legend();
     (app.step < 3 ? full : view.terrain).u.layer.value = app.layer;
-    if (app.step === 2) {
-      app.mode = app.layer === 7 ? 1 : 0;
-      full.clouds = full.wind = app.layer === 0;
-      input("wind").checked = full.wind;
-      input("clouds").checked = full.clouds;
-      refreshReset(input("wind"));
-      refreshReset(input("clouds"));
-      views();
-      icons();
-    }
+    $("layers").classList.toggle("mapped", app.layer !== 0);
+    $("layers").setAttribute(
+      "aria-label",
+      "Map layers · " + names[ids.indexOf(app.layer)],
+    );
+    $("layers").querySelector("span")!.textContent =
+      app.layer === 0 ? "Layers" : names[ids.indexOf(app.layer)];
+    app.redraw = true;
   };
-  resetFor(input("layer"), "0", "map layer");
+  $("layer").onchange = (event) => {
+    app.layer = Number((event.target as HTMLInputElement).value);
+    if (app.step === 2) app.mode = app.layer === 7 ? 1 : 0;
+    apply();
+  };
+  apply();
+  pop.insertAdjacentHTML("beforeend", "<small>Overlays</small>");
   function toggle(
     id: string,
     label: string,
@@ -267,7 +307,11 @@ export function layers() {
         "</label>",
     );
     input(id).onchange = () => change(check(id));
-    resetFor(input(id), ["clouds", "wind", "ghost"].includes(id), label);
+    resetFor(
+      input(id),
+      ["clouds", "wind", "ghost", "vectors"].includes(id),
+      label,
+    );
   }
   if (app.step < 3) {
     toggle(
@@ -276,18 +320,60 @@ export function layers() {
       full.u.grid.value,
       (v) => (full.u.grid.value = v),
     );
-    toggle("clouds", "Cloud layers", full.clouds, (v) => (full.clouds = v));
+    toggle(
+      "clouds",
+      "Clouds · Surface map",
+      full.clouds,
+      (v) => (full.clouds = v),
+    );
   }
-  if (app.step === 2) {
-    toggle("wind", "Wind streamlines", full.wind, (v) => (full.wind = v));
+  if (app.step === 1) {
+    toggle(
+      "vectors",
+      "Motion arrows · Plates map",
+      full.vectors,
+      (v) => (full.vectors = v),
+    );
+    toggle(
+      "coast",
+      "Starting shoreline · gold during Plates",
+      full.compareCoast,
+      (v) => (full.compareCoast = v),
+    );
+    input("coast").title =
+      "Compare the first tectonic coastline with the displayed epoch during Plates.";
+    input("vectors").title =
+      "On the Plates map, arrows show the direction and relative speed at the current epoch.";
     pop.insertAdjacentHTML(
       "beforeend",
-      '<select id="windLayer" aria-label="Wind layer"><option value="0">Surface · 0–2 km</option><option value="1">Clouds · 2–7 km</option><option value="2">Jets · 7–14 km</option></select>',
+      "<p>Origin shows elapsed time. Plates shows time before today. The two simulations can be billions of years apart. The plate and crust maps preview the first tectonic state during Origin.</p>",
     );
-    input("windLayer").value = String(full.windLayer);
-    resetFor(input("windLayer"), "0", "wind layer");
-    input("windLayer").onchange = () =>
-      (full.windLayer = +input("windLayer").value);
+  }
+  if (app.step === 2) {
+    pop.insertAdjacentHTML(
+      "beforeend",
+      `<fieldset id="windBands"><legend><label><input id="wind" type="checkbox" title="Toggle all wind altitudes"> Wind streamlines</label></legend>
+      ${["Surface · 0–2 km", "Clouds · 2–7 km", "Jets · 7–14 km"].map((n, i) => `<label><input type="checkbox" id="wind${i}" title="${n}"><i style="background:${["#b8fcf7", "#ffbf47", "#d997ff"][i]}"></i>${n}</label>`).join("")}</fieldset>`,
+    );
+    const sync = () => {
+      const active = full.wind ? full.windBands : 0;
+      input("wind").checked = active === 7;
+      input("wind").indeterminate = active > 0 && active !== 7;
+      for (let i = 0; i < 3; i++)
+        input("wind" + i).checked = !!(active & (1 << i));
+    };
+    input("wind").onchange = () => {
+      full.wind = input("wind").checked;
+      full.windBands = full.wind ? 7 : 0;
+      sync();
+    };
+    for (let i = 0; i < 3; i++)
+      input("wind" + i).onchange = () => {
+        full.windBands = (full.wind ? full.windBands : 0) ^ (1 << i);
+        full.wind = full.windBands !== 0;
+        sync();
+      };
+    sync();
     toggle("rain", "Rain", full.rain, (v) => (full.rain = v));
     pop.insertAdjacentHTML(
       "beforeend",
@@ -301,6 +387,10 @@ export function layers() {
       fill(input("season"));
     };
     fill(input("season"));
+    pop.insertAdjacentHTML(
+      "beforeend",
+      "<p>One 100 kyr ice cycle. Maximum ice at 21 kyr before present. Adjust Ice maximum in the climate controls to change its strength.</p>",
+    );
   }
   if (app.step >= 3) {
     pop.insertAdjacentHTML(
@@ -320,7 +410,7 @@ export function layers() {
     };
     fill(input("relief"));
   }
-  toggle("ghost", "Ghost shoreline", full.u.ghost.value, (v) => {
+  toggle("ghost", "Ghost shoreline · Water off", full.u.ghost.value, (v) => {
     full.u.ghost.value = view.terrain.u.ghost.value = v;
   });
 }

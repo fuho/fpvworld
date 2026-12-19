@@ -23,7 +23,11 @@ export function displayBudget() {
         round(early.mean, 1) +
         " °C",
     );
-  } else if (app.info) full.u.meanTemp.value = app.info.constants.mean_temp_c;
+  } else if (app.info)
+    full.u.meanTemp.value =
+      full.genesis >= 0
+        ? (full.frames[0]?.budget.mean_temp_c ?? app.info.constants.mean_temp_c)
+        : app.info.constants.mean_temp_c;
   if (!b) return;
   const html =
     "<span>Ocean <b>" +
@@ -76,7 +80,7 @@ export function modelTime() {
 function labels() {
   const root = $("labels");
   const values = [
-    Math.min(0.1, value("planet.age_gyr")) + " Gyr",
+    Math.min(100, 1000 * value("planet.age_gyr")) + " Myr",
     value("tectonics.age_myr") + " Myr",
     "100 kyr",
     "10 kyr",
@@ -106,7 +110,8 @@ function labels() {
 function readout() {
   if (era() === 0)
     return (
-      round(full.genesis * Math.min(0.1, value("planet.age_gyr")), 3) + " Gyr"
+      round(full.genesis * Math.min(100, 1000 * value("planet.age_gyr")), 1) +
+      " Myr"
     );
   if (app.step === 6)
     return app.t >= 0.9 && app.t < 1
@@ -124,6 +129,18 @@ export function time() {
   labels();
   displayBudget();
   const read = readout();
+  $("now").title =
+    app.step === 2
+      ? (app.t === 1
+          ? "Present ice"
+          : app.t < 0.79
+            ? "Ice advance"
+            : "Ice retreat") + " · 100 kyr cycle · maximum 21 kyr ago"
+      : app.step === 1
+        ? full.genesis >= 0
+          ? "Accretion · elapsed time since formation started"
+          : "Plate history · time before present"
+        : "Time in this stage";
   const handoff = $("handoff");
   handoff.hidden = app.step === 1;
   text(

@@ -44,9 +44,10 @@ const save = async (selector) => {
   return readFileSync(await download.path());
 };
 try {
-  await page.goto("http://127.0.0.1:4527/");
+  await page.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   assert.equal((await ready(1)).history, "100");
-  for (const n of [1, 2, 0]) await page.locator("#views button").nth(n).click();
+  for (const id of ["interior", "cutaway", "surface"])
+    await page.click("#" + id);
   await page.keyboard.press("w");
   assert.equal(await page.getAttribute("#water", "aria-pressed"), "false");
   await page.keyboard.press("w");

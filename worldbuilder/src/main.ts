@@ -94,7 +94,7 @@ $("findRiver").onclick = () => {
   place(p);
   if (app.step === 2) {
     view.home();
-    $("views").querySelectorAll("button")[1].click();
+    $("map7").click();
   }
   text("location", format(p));
   refreshSite();
@@ -120,6 +120,21 @@ view.onResize = (width, height) => {
 };
 $("previousFrame").onclick = () => navigate(app.step - 1);
 $("nextFrame").onclick = () => navigate(app.step + 1);
+view.onPlane = (i, v) => {
+  const control = input("plane" + i);
+  if (control) {
+    control.value = String(v);
+    fill(control);
+    refreshReset(control);
+  }
+  app.redraw = true;
+};
+view.canvas.addEventListener("pointermove", () => {
+  if (full.mode === 2) app.redraw = true;
+});
+view.canvas.addEventListener("pointerleave", () => {
+  if (full.mode === 2) app.redraw = true;
+});
 view.onSlice = (v) => {
   if ($("slice")) {
     input("slice").value = String(v);
@@ -246,9 +261,6 @@ export function go(next: number, aligned = false, cursor?: number) {
   view.cut = false;
   full.setMode(0, view.camera);
   full.u.layer.value = view.terrain.u.layer.value = 0;
-  full.clouds = true;
-  full.wind = true;
-  full.u.season.value = 0;
   setLayersOpen(false);
   document.querySelector("aside")!.classList.remove("show");
   if (app.step > 2) {
@@ -268,6 +280,7 @@ export function go(next: number, aligned = false, cursor?: number) {
 }
 export function setLayersOpen(open: boolean) {
   $("popover").hidden = !open;
+  $("inspect").hidden = open || app.step === 2 || app.mode === 0;
   $("layers").setAttribute("aria-expanded", String(open));
 }
 $("layers").onclick = () => setLayersOpen($("popover").hidden);

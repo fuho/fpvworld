@@ -26,7 +26,7 @@ const enter = async (id, v) => {
   await p.locator("#" + id).blur();
 };
 try {
-  await p.goto("http://127.0.0.1:4527/");
+  await p.goto(process.env.WB_URL || "http://127.0.0.1:4527/");
   await ready(1);
   assert.equal(await p.getAttribute("#viewport", "data-globe"), "655362");
   await screenshot("origins");
@@ -76,10 +76,11 @@ try {
       last = width;
       await p.click("#layers");
       assert.equal(
-        await p.locator('#layer option[value="9"]').count(),
+        await p.locator('#layer input[value="9"]').count(),
         n === 6 ? 1 : 0,
       );
-      await p.selectOption("#layer", n === 6 ? "9" : "11");
+      await p.click(n === 6 ? "#map9" : "#map11");
+      assert.ok(await p.isChecked(n === 6 ? "#map9" : "#map11"));
       await p.click("#layers");
       await p.waitForSelector("#legend");
       if (n === 3) await screenshot("material");

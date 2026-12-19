@@ -36,8 +36,13 @@
         ><button id="applySeed">Apply</button>
       </div>
       <div class="files">
-        <button id="issues" aria-label="Observatory" title="Observatory · Reports and investigations">
-          <i data-lucide="inbox"></i><span>Observatory</span><b id="issueCount"></b>
+        <button
+          id="issues"
+          aria-label="Observatory"
+          title="Observatory · Reports and investigations"
+        >
+          <i data-lucide="inbox"></i><span>Observatory</span
+          ><b id="issueCount"></b>
         </button>
         <button id="open" title="Open descriptor">
           <i data-lucide="folder-open"></i><span>Open</span></button
@@ -86,7 +91,14 @@
             <div id="site"></div>
             <div id="mesh"></div>
           </div>
-          <label id="compression" hidden><input type="checkbox" id="compress" title="Stream raster files through Deflate level 1"> Compress ZIP with Deflate</label>
+          <label id="compression" hidden
+            ><input
+              type="checkbox"
+              id="compress"
+              title="Stream raster files through Deflate level 1"
+            />
+            Compress ZIP with Deflate</label
+          >
         </div>
         <footer>
           <button id="back" title="Previous step">
@@ -118,13 +130,41 @@
             <span id="frameSize"></span>
             <button id="nextFrame" title="Open the selected map">Next →</button>
           </div>
-          <div id="tools">
+          <div id="tools" role="group" aria-label="Map controls">
             <button id="panel" title="Parameters">
               <i data-lucide="panel-left"></i>
             </button>
-            <div class="switch" id="views"></div>
+            <div id="surfaceTools" role="group" aria-label="Surface controls">
+              <div id="views"></div>
+              <button
+                id="water"
+                aria-label="Water"
+                aria-pressed="true"
+                class="on"
+                title="Water surface (W)"
+              >
+                <i data-lucide="waves"></i><span>Water</span>
+              </button>
+            </div>
+            <button
+              id="interior"
+              aria-pressed="false"
+              aria-label="Interior"
+              title="See through the planetary shells"
+            >
+              <i data-lucide="shell"></i><span>Interior</span>
+            </button>
+            <button
+              id="layers"
+              aria-label="Map layers"
+              aria-controls="popover"
+              aria-expanded="false"
+              title="Map layers"
+            >
+              <i data-lucide="layers"></i><span>Layers</span
+              ><i data-lucide="chevron-down"></i>
+            </button>
             <button id="whole" hidden>Full strip</button>
-            <div class="flex"></div>
             <button
               id="wand"
               aria-label="Debug wand"
@@ -132,22 +172,6 @@
               title="Debug wand · Draw on the map and copy a reproducible report"
             >
               <i data-lucide="wand-sparkles"></i><span>Debug</span>
-            </button>
-            <button
-              id="water"
-              aria-pressed="true"
-              class="on"
-              title="Water surface (W)"
-            >
-              <i data-lucide="waves"></i><span>Water</span></button
-            ><button
-              id="layers"
-              aria-controls="popover"
-              aria-expanded="false"
-              title="Map layers"
-            >
-              <i data-lucide="layers"></i><span>Layers</span
-              ><i data-lucide="chevron-down"></i>
             </button>
           </div>
           <div id="popover" hidden></div>
@@ -216,7 +240,11 @@
             <div id="labels"></div>
           </div>
           <div id="now"></div>
-          <button id="handoff" hidden title="Jump to the next part of the timeline"></button>
+          <button
+            id="handoff"
+            hidden
+            title="Jump to the next part of the timeline"
+          ></button>
           <button id="lock">
             <i data-lucide="lock-keyhole"></i>Lock era as present
           </button>

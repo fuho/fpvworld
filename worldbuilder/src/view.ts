@@ -62,6 +62,20 @@ export class View {
   focus: Place[] = [];
   extract!: Area;
   drag = "";
+  private planeDrag = { index: 0, start: 0, slope: new T.Vector2() };
+  onPlane = (_i: number, _v: number) => {};
+  private face(v: T.Vector2) {
+    if (this.step !== 1 || this.globe.mode !== 2) return;
+    const r = new T.Raycaster();
+    r.setFromCamera(
+      new T.Vector2(
+        (2 * v.x) / this.canvas.clientWidth - 1,
+        1 - (2 * v.y) / this.canvas.clientHeight,
+      ),
+      this.camera,
+    );
+    return this.globe.section.hit(r.ray);
+  }
   pointer = new T.Vector2();
   polygon: T.Vector2[] = [];
   handle = new T.Vector2();
@@ -139,6 +153,10 @@ export class View {
     this.canvas.addEventListener("pointerdown", (e) => this.down(e), true);
     this.canvas.addEventListener("pointermove", (e) => this.move(e));
     this.canvas.addEventListener("pointerup", (e) => this.up(e));
+    this.canvas.addEventListener("pointerleave", () => {
+      this.globe.section.highlight.value = -1;
+      this.canvas.style.cursor = "";
+    });
     this.canvas.addEventListener("pointercancel", () => {
       this.drag = "";
       c.enabled = true;
@@ -450,7 +468,23 @@ export class View {
     }
     const v = this.coords(e);
     this.pointer = v;
-    if (this.cut && this.step >= 3 && v.distanceTo(this.grip) < 17)
+    const hitFace = this.face(v);
+    if (hitFace) {
+      const { index, point } = hitFace,
+        section = this.globe.section;
+      const dir = section.axes[index];
+      const slope = this.project(point.clone().addScaledVector(dir, 0.01))
+        .sub(this.project(point))
+        .multiplyScalar(100);
+      // A face seen head-on has no projected normal. Use vertical motion there.
+      if (slope.length() < 45) slope.set(0, -this.canvas.clientHeight * 0.35);
+      this.planeDrag = {
+        index,
+        start: section.offsets.getComponent(index),
+        slope: slope.divideScalar(slope.lengthSq()),
+      };
+      this.drag = "plane";
+    } else if (this.cut && this.step >= 3 && v.distanceTo(this.grip) < 17)
       this.drag = "slice";
     else if (
       this.step === 5 &&
@@ -496,7 +530,20 @@ export class View {
   move(e: PointerEvent) {
     if (this.drag && e.pointerId !== this.pointerId) return;
     const v = this.coords(e);
+    if (this.drag === "plane") {
+      const { index, start, slope } = this.planeDrag;
+      const section = this.globe.section;
+      section.shift(index, start + v.sub(this.pointer).dot(slope));
+      this.onPlane(index, section.offsets.getComponent(index));
+      return;
+    }
     if (!this.drag) {
+      const face = this.face(v);
+      this.globe.section.highlight.value = face?.index ?? -1;
+      if (face) {
+        this.canvas.style.cursor = "grab";
+        return;
+      }
       const corner =
         this.step === 5
           ? this.polygon.findIndex((p) => p.distanceTo(v) < 10)

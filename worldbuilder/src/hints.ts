@@ -73,7 +73,7 @@ const fields: Record<string, string> = {
   "tectonics.age_myr":
     "Millions of years of plate motion. 10,000 Myr = 10 billion years. Type up to 1,000,000 Myr. Longer runs take proportionally longer.",
   "climate.glacial_intensity":
-    "Cooling and accumulation of land ice at the glacial maximum. More ice lowers sea level.",
+    "Strength of the single 100 kyr cycle. Tilt and eccentricity also affect the maximum at 21 kyr before present.",
   "regional.erosion_k": "Controls how quickly rivers cut through bedrock.",
   "meso.strata_contrast":
     "Strength of local relief from differences between rock layers.",
@@ -134,9 +134,10 @@ const actions: Record<string, string> = {
   bake: "Run all requested epochs on the detailed terrain for the whole extract.",
   layer: "Choose which physical field colors the surface.",
   grid: "Show longitude and latitude lines.",
-  clouds: "Show modeled cloud layers.",
+  clouds: "Show modeled clouds on the Surface map.",
+  coast: "The gold line marks the coastline at the start of plate history.",
   wind: "Trace the direction of atmospheric circulation.",
-  windLayer: "Select the altitude of the displayed winds.",
+  vectors: "On the Plates map, arrows show direction and relative speed.",
   rain: "Show rain over areas of high precipitation.",
   season: "Preview seasonal surface temperature between winter and summer.",
   ghost: "Trace the shoreline when water is hidden.",
