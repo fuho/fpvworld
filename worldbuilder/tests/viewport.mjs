@@ -57,34 +57,37 @@ async function pixels() {
 }
 const diff = (a, b) =>
   a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+const opening = () => p.evaluate(() => window.wb.full.section.opening);
 async function drag(i, d) {
   const [x, y, dx, dy] = await p.evaluate(
-    async ([i, d]) => {
+    ([i, d]) => {
       const { view, full } = window.wb;
       const s = full.section;
       const point = s.edges[(i + 1) % 3]
         .clone()
         .add(s.edges[(i + 2) % 3])
         .normalize()
-        .multiplyScalar(0.62);
+        .multiplyScalar(0.6);
       const v = view.project(point);
-      const delta = view
-        .project(point.applyAxisAngle(s.hinges[i], (d * Math.PI) / 180))
-        .sub(v);
-      const { left, top } = view.canvas.getBoundingClientRect();
+      const { left, top, width, height } = view.canvas.getBoundingClientRect();
+      const delta = v
+        .clone()
+        .sub(view.project(point.set(0, 0, 0)))
+        .normalize()
+        .multiplyScalar((d * Math.min(width, height)) / 300);
       return [left + v.x, top + v.y, delta.x, delta.y];
     },
     [i, d],
   );
-  const prev = Number(await p.inputValue("#plane" + i));
+  const prev = await opening();
   await p.mouse.move(x, y);
   await p.mouse.down();
-  await p.mouse.move(x + dx, y + dy, { steps: 5 });
+  await p.mouse.move(x + dx, y + dy, { steps: 6 });
   await p.mouse.up();
-  const change = Number(await p.inputValue("#plane" + i)) - prev;
+  const after = await opening();
   assert.ok(
-    Math.abs(change - d) < 1.2,
-    "face " + i + " moved " + change + " expected " + d,
+    Math.abs(after - Math.max(15, Math.min(165, prev + d))) < 1.2,
+    "face " + i + " opened to " + after + " from " + prev + " with delta " + d,
   );
 }
 try {
@@ -102,6 +105,36 @@ try {
     window.timelineApi = await module("/src/timeline.ts");
   });
   await shot("home");
+  const impact = await p.evaluate(() => {
+    const { full } = window.wb;
+    return full.strikes[0].at / (full.cooling.length - 1);
+  });
+  const originCursor = (x) => -Math.log10(1 - 0.9 * x);
+  await seek(originCursor(impact - 0.001));
+  assert.match(await p.innerText("#impactStatus"), /^0 \/ 28 impacts/);
+  const eventStats = () =>
+    p.evaluate(() => {
+      const { full } = window.wb;
+      return [
+        full.impactCount,
+        full.impactHeight[full.strikes[0].point],
+        full.u.shock.value,
+      ];
+    });
+  assert.deepEqual(await eventStats(), [0, 0, 0]);
+  await seek(originCursor(impact + 0.001));
+  const firstHit = await eventStats();
+  assert.ok(firstHit[0] === 1 && firstHit[1] < 0 && firstHit[2] > 0.9);
+  await shot("strike");
+  await seek(0.9);
+  assert.ok((await eventStats())[0] > 20);
+  await seek(originCursor(impact + 0.001));
+  assert.deepEqual(await eventStats(), firstHit);
+  console.log(
+    "First impact fraction and center displacement",
+    impact,
+    firstHit,
+  );
   await seek(0.12);
   await shot("hot");
   const bare = await pixels();
@@ -198,6 +231,16 @@ try {
   await seek(2);
   await click("cutaway");
   await shot("cut");
+  assert.ok(await p.isChecked("#followCut"));
+  assert.equal(await p.locator("#plane0,#plane1,#plane2").count(), 0);
+  const centered = () =>
+    p.evaluate(() => {
+      const { full, view } = window.wb;
+      return full.section.direction.dot(
+        view.camera.position.clone().normalize(),
+      );
+    });
+  assert.ok((await centered()) > 0.99999);
   for (let i = 0; i < 3; i++) {
     await drag(i, 7);
     await drag(i, -7);
@@ -213,38 +256,88 @@ try {
       );
     }),
   );
-  await p.fill("#plane0", "16");
-  await p.fill("#plane1", "-18");
-  await pixels();
-  assert.ok(
-    await p.evaluate(() => {
-      const s = window.wb.full.section;
-      return s.walls.children.every((wall, i) => {
-        const pos = wall.geometry.getAttribute("position");
-        const point = s.axes[0].clone();
-        for (let k = 0; k < pos.count; k++) {
-          point.fromBufferAttribute(pos, k);
-          if (k % 2 === 0 && point.length() > 1e-7) return false;
-          if (k % 2 === 1 && Math.abs(point.length() - 1) > 1e-6) return false;
-          if (
-            Math.abs(s.axes[i].dot(point)) > 1e-6 ||
-            s.axes.some((n) => n.dot(point) < -1e-6)
-          )
-            return false;
-        }
-        return (
-          Math.abs(
-            Math.cos((s.angles.getComponent(i) * Math.PI) / 180) -
-              s.rest[i].dot(s.axes[i]),
-          ) < 1e-6
-        );
-      });
-    }),
-    "all planes contain the center and meet on shared radii",
-  );
+  await drag(0, -50);
+  await shot("narrow");
+  const narrow = await p.evaluate(() => {
+    const s = window.wb.full.section;
+    return Array.from({ length: 200 }, (_, i) =>
+      s.removed(window.wb.full.at(i * 43)),
+    );
+  });
+  await drag(1, 159);
   await shot("cut2");
+  assert.equal(await opening(), 165);
+  assert.ok(
+    await p.evaluate((before) => {
+      const { full } = window.wb;
+      const s = full.section;
+      if (
+        !full.u.wideCut.value ||
+        !before.every(
+          (x, i) => x !== s.removed(full.at(i * 43).reflect(s.direction)),
+        )
+      )
+        return false;
+      for (const angle of [15, 89.999, 90, 90.001, 165]) {
+        s.setOpening(angle);
+        window.wb.view.draw(1, 0);
+        for (const [i, wall] of s.walls.children.entries()) {
+          const pos = wall.geometry.getAttribute("position");
+          const point = s.axes[0].clone();
+          for (let k = 0; k < pos.count; k++) {
+            point.fromBufferAttribute(pos, k);
+            const length = point.length();
+            if (
+              !Number.isFinite(length) ||
+              Math.abs(length - (k % 2)) > 1e-6 ||
+              Math.abs(s.axes[i].dot(point)) > 1e-6 ||
+              s.axes.some((axis) => axis.dot(point) * (s.wide ? -1 : 1) < -1e-6)
+            )
+              return false;
+          }
+        }
+      }
+      return true;
+    }, narrow),
+    "complementary cuts and shared radii across hemisphere",
+  );
+  await drag(2, -80);
+  await click("resetCut");
+  const orbit = async () => {
+    const r = await p.locator("#canvas").boundingBox();
+    await p.mouse.move(r.x + r.width * 0.73, r.y + r.height * 0.66);
+    await p.mouse.down();
+    await p.mouse.move(r.x + r.width * 0.61, r.y + r.height * 0.61, {
+      steps: 10,
+    });
+    await p.mouse.up();
+    await p.waitForTimeout(600);
+  };
+  await orbit();
+  assert.ok((await centered()) < 0.99);
+  await click("followCut");
+  await orbit();
+  assert.ok((await centered()) > 0.99999);
+  await click("followCut");
+  await orbit();
+  await click("cutaway");
+  await click("cutaway");
+  assert.ok((await centered()) > 0.99999);
   await click("interior");
   await shot("inside");
+  await seek(1.3);
+  const mantleState = () =>
+    p.evaluate(() => {
+      const { full } = window.wb;
+      return [full.u.plumePhase.value, full.conduits.map((c) => c.a.toArray())];
+    });
+  const mantle = await mantleState();
+  assert.ok(mantle[1].length > 0);
+  await seek(1.6);
+  assert.notDeepEqual((await mantleState())[1], mantle[1]);
+  await seek(1.3);
+  assert.deepEqual(await mantleState(), mantle);
+  await seek(2);
   await click("surface");
   await p.click('[data-step="2"]');
   await p.waitForSelector('[data-ready="2"]');

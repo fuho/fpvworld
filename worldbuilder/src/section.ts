@@ -1,101 +1,115 @@
 import * as T from "three";
 import { release } from "./shared";
 
-// The normals pivot about planet-fixed diameters. At ±30° the three
-// half-spaces still enclose an opening, with a common vertex at the origin.
+// A spherical triangle grows through a hemisphere into the complement
+// of a small triangle. Three rim rays remain defined even at 90 degrees,
+// where the three wall planes coincide and cross products would vanish.
+const minimum = 15;
+const octant = T.MathUtils.radToDeg(Math.acos(1 / Math.sqrt(3)));
+export const cutShader = `
+uniform bool wideCut;
+uniform mat3 wedge;
+bool removed(vec3 p) {
+  bvec3 side = greaterThan(wedge * p, vec3(0.));
+  return wideCut ? any(side) : all(side);
+}`;
+
 export class Section {
   readonly walls = new T.Group();
   readonly axes: T.Vector3[] = [];
-  readonly angles = new T.Vector3();
-  readonly rest: T.Vector3[] = [];
-  readonly hinges: T.Vector3[] = [];
   readonly edges: T.Vector3[] = [];
   readonly basis = new T.Matrix3();
   readonly highlight = { value: -1 };
   readonly strength = { value: 0.76 };
+  readonly direction = new T.Vector3();
+  readonly tangent = new T.Vector3();
+  private spokes: T.Vector3[] = [];
+  follow = true;
+  opening = octant;
   private adjacency?: Int32Array;
   private source?: T.BufferGeometry;
   private dirty = true;
 
+  get wide() {
+    return this.opening > 90;
+  }
+  reset(camera: T.Camera) {
+    this.setOpening(octant);
+    this.orient(camera);
+  }
   orient(camera: T.Camera, saved?: number[][]) {
-    const dir = camera.position.clone().normalize();
-    const right = new T.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-    const up = new T.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-    const tilt = new T.Quaternion()
-      .setFromAxisAngle(up, 0.15)
-      .multiply(new T.Quaternion().setFromAxisAngle(right, -0.09));
-    this.rest.length = 0;
-    for (let i = 0; i < 3; i++) {
-      const a = (i * 2 * Math.PI) / 3 + 0.48;
-      this.rest.push(
-        saved
-          ? new T.Vector3().fromArray(saved[i])
-          : dir
-              .clone()
-              .addScaledVector(right, Math.SQRT2 * Math.cos(a))
-              .addScaledVector(up, Math.SQRT2 * Math.sin(a))
-              .normalize()
-              .applyQuaternion(tilt),
-      );
+    const dir = saved
+      ? new T.Vector3().fromArray(saved[0]).normalize()
+      : camera.position.clone().normalize();
+    const t = saved
+      ? new T.Vector3().fromArray(saved[1])
+      : new T.Vector3(Math.cos(0.48), Math.sin(0.48), 0).applyQuaternion(
+          camera.quaternion,
+        );
+    t.addScaledVector(dir, -t.dot(dir)).normalize();
+    if (
+      this.direction.distanceToSquared(dir) < 1e-16 &&
+      this.tangent.distanceToSquared(t) < 1e-16 &&
+      !saved
+    ) {
+      return;
     }
-    for (let i = 0; i < 3; i++) {
-      const bisector = this.rest[(i + 1) % 3]
-        .clone()
-        .add(this.rest[(i + 2) % 3])
-        .normalize();
-      this.hinges[i] = bisector.cross(this.rest[i]).normalize();
-    }
+    this.direction.copy(dir);
+    this.tangent.copy(t);
+    this.spokes = [0, 1, 2].map((i) =>
+      t.clone().applyAxisAngle(dir, (i * 2 * Math.PI) / 3),
+    );
     this.rebuild();
   }
-  rotate(i: number, degrees: number) {
-    this.angles.setComponent(i, T.MathUtils.clamp(degrees, -30, 30));
+  setOpening(value: number) {
+    this.opening = T.MathUtils.clamp(value, minimum, 180 - minimum);
     this.rebuild();
   }
   private rebuild() {
-    this.axes.length = 0;
-    for (const [i, n] of this.rest.entries())
-      this.axes.push(
-        n
-          .clone()
-          .applyAxisAngle(
-            this.hinges[i],
-            T.MathUtils.degToRad(this.angles.getComponent(i)),
-          ),
-      );
-    // Intersect each pair of planes. The third normal chooses the ray.
-    for (let i = 0; i < 3; i++) {
-      const edge = this.axes[(i + 1) % 3]
+    const a = T.MathUtils.degToRad(this.opening);
+    const c = Math.cos(a),
+      s = Math.sin(a);
+    for (const [i, t] of this.spokes.entries()) {
+      this.edges[i] = this.direction
         .clone()
-        .cross(this.axes[(i + 2) % 3])
+        .multiplyScalar(c)
+        .addScaledVector(t, s);
+      this.axes[i] = this.direction
+        .clone()
+        .multiplyScalar(0.5 * s)
+        .addScaledVector(t, c)
         .normalize();
-      this.edges[i] = edge.dot(this.axes[i]) < 0 ? edge.negate() : edge;
     }
     this.basis.fromArray(this.axes.flatMap((v) => v.toArray())).transpose();
     this.dirty = true;
   }
-  // The near sphere must be open. The first face the ray reaches after
-  // entering is the one the pointer can push, even after orbiting.
+  removed(point: T.Vector3) {
+    const positive = (axis: T.Vector3) => axis.dot(point) > 0;
+    return this.wide ? this.axes.some(positive) : this.axes.every(positive);
+  }
   hit(ray: T.Ray) {
     if (!this.walls.visible || !this.axes.length) return;
     const entry = ray.intersectSphere(
       new T.Sphere(new T.Vector3(), 1),
       new T.Vector3(),
     );
-    if (!entry) return;
-    let distance = Infinity,
-      index = -1;
+    if (!entry || !this.removed(entry)) return;
+    let distance = Infinity;
+    let hit;
     for (const [i, n] of this.axes.entries()) {
-      const gap = entry.dot(n);
-      if (gap < 0) return;
-      const speed = -ray.direction.dot(n);
-      if (speed > 0 && gap / speed < distance) {
-        index = i;
-        distance = gap / speed;
-      }
+      const rate = -ray.direction.dot(n);
+      if (rate <= 1e-9) continue;
+      const d = entry.dot(n) / rate;
+      if (d < 0 || d >= distance) continue;
+      const point = entry.clone().addScaledVector(ray.direction, d);
+      if (point.lengthSq() > 1.00001) continue;
+      // This sector lies between the two spokes opposite the ith one.
+      const along = this.spokes[i].dot(point);
+      if (this.spokes.some((t) => t.dot(point) < along - 1e-8)) continue;
+      distance = d;
+      hit = { index: i, point };
     }
-    if (index < 0) return;
-    const point = entry.addScaledVector(ray.direction, distance);
-    if (point.lengthSq() <= 1.00001) return { index, point };
+    return hit;
   }
   // Walk the convex icosphere from the previous spoke rather than scanning
   // all 163,842 vertices for each point during a drag.

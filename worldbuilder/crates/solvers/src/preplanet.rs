@@ -4,7 +4,20 @@ use libm::{exp, sqrt};
 use planet_core::World;
 use planet_math::*;
 pub const STEPS: usize = 12;
+// Exact per-impact chronology within each cooling interval. Times are
+// measured in intervals (0..STEPS-1). The sparse changes are pairs of
+// vertex index and signed metres, up to the exclusive offset 'end'.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Strike {
+    pub at: f64,
+    pub point: usize,
+    pub radius: f64,
+    pub end: usize,
+}
+
 pub struct Formation {
+    pub strikes: Vec<Strike>,
+    pub changes: Vec<i32>,
     pub melt: Vec<f32>,
     pub relief: Vec<i16>,
     pub weakness: Vec<f32>,
@@ -16,6 +29,9 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
     let mut relief = vec![0i16; points.len() * STEPS];
     let mut weakness = vec![0f32; points.len()];
     let mut melt = Vec::new();
+    let mut strikes = Vec::new();
+    let mut changes = Vec::new();
+    let clock = seed ^ 0x7d37_f395_cade_a149;
     for k in 0..STEPS {
         let t = k as f64 / (STEPS - 1) as f64;
         let hot = exp(-t * 6. / (0.8 + 0.2 * w.get("origins.al26")));
@@ -41,7 +57,11 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
         };
         for j in 0..events {
             let id = k * 128 + j;
-            let center = points[(rand(seed, id) * points.len() as f64) as usize];
+            // Stratify the arrival times. Preserve each 6.2 impact's
+            // identity, total excavation and cooling-interval endpoint.
+            let at = (k - 1) as f64 + (j as f64 + 0.1 + 0.8 * rand(clock, id)) / events as f64;
+            let point = (rand(seed, id) * points.len() as f64) as usize;
+            let center = points[point];
             let radius = if k == 2 {
                 0.22 * sqrt(impact * 10.)
             } else {
@@ -57,13 +77,25 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
                 let dz = radius
                     * 9200.
                     * (-exp(-2.8 * r * r) + 0.4 * ring(1.) + 0.18 * ring(1.48) + 0.16 * ring(0.5));
-                relief[start + i] =
-                    relief[start + i].saturating_add((dz * (1. - melt[k] as f64)) as i16);
+                let before = relief[start + i];
+                let after = before.saturating_add((dz * (1. - melt[k] as f64)) as i16);
+                relief[start + i] = after;
+                if after != before {
+                    changes.extend([i as i32, i32::from(after) - i32::from(before)]);
+                }
                 weakness[i] = (weakness[i] + (ring(1.) + 0.4 * ring(1.48)) as f32).min(1.);
             }
+            strikes.push(Strike {
+                at,
+                point,
+                radius,
+                end: changes.len(),
+            });
         }
     }
     Formation {
+        strikes,
+        changes,
         melt,
         relief,
         weakness,
@@ -77,4 +109,38 @@ fn cooling_and_bombardment() {
     assert_eq!(f.relief, accrete(&w, &g.p).relief);
     assert!(f.melt[0] > 0.99 && f.melt[STEPS - 1] < 0.01);
     assert!(f.relief.iter().any(|&v| v < -500) && f.weakness.iter().any(|&v| v > 0.5));
+}
+
+#[test]
+fn seeded_impacts_reconstruct_every_cooling_interval() {
+    let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+    let g = planet_topology::ico::Globe::new(4);
+    let first = accrete(&w, &g.p);
+    let again = accrete(&w, &g.p);
+    assert_eq!(first.strikes, again.strikes);
+    assert_eq!(first.changes, again.changes);
+    assert!(first.strikes.windows(2).all(|s| s[0].at < s[1].at));
+    let mut surface = vec![0i32; g.p.len()];
+    let mut start = 0;
+    for (k, frame) in first.relief.chunks_exact(g.p.len()).enumerate() {
+        for hit in first.strikes.iter().filter(|s| s.at.ceil() as usize == k) {
+            for pair in first.changes[start..hit.end].as_chunks::<2>().0 {
+                surface[pair[0] as usize] += pair[1];
+            }
+            start = hit.end;
+        }
+        assert!(surface.iter().zip(frame).all(|(&a, &b)| a == i32::from(b)));
+    }
+    assert_eq!(start, first.changes.len());
+    w.master_seed = "second".into();
+    let other = accrete(&w, &g.p);
+    assert_ne!(first.strikes[0].at, other.strikes[0].at);
+    assert_ne!(first.strikes[0].point, other.strikes[0].point);
+    assert_ne!(first.strikes[1].radius, other.strikes[1].radius);
+    assert_ne!(first.weakness, other.weakness);
+    w.overrides.insert("origins.impactor".into(), 0.);
+    w.overrides.insert("origins.bombardment".into(), 0.);
+    let quiet = accrete(&w, &g.p);
+    assert!(quiet.strikes.is_empty() && quiet.changes.is_empty());
+    assert!(quiet.relief.iter().all(|&h| h == 0));
 }

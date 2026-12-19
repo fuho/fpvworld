@@ -46,10 +46,10 @@ export function views() {
     el.textContent = label;
     const control = document.createElement("input");
     control.type = "range";
-    control.min = id.startsWith("plane") ? "-30" : id === "slice" ? ".06" : "0";
-    control.max = id.startsWith("plane") ? "30" : "1";
+    control.min = id === "slice" ? ".06" : "0";
+    control.max = "1";
     control.title = label;
-    control.step = id.startsWith("plane") ? "0.1" : ".01";
+    control.step = ".01";
     control.value = String(v);
     control.id = id;
     control.setAttribute("aria-label", label);
@@ -62,17 +62,17 @@ export function views() {
     pane.append(el);
     resetFor(
       control,
-      id.startsWith("plane")
-        ? 0
-        : id === "wallOpacity"
-          ? 0.76
-          : id === "slice"
-            ? 0.72
-            : opacityDefaults[+id.slice(-1)],
+      id === "wallOpacity"
+        ? 0.76
+        : id === "slice"
+          ? 0.72
+          : opacityDefaults[+id.slice(-1)],
       label,
     );
   }
-  if (app.step === 1 && app.mode === 1)
+  if (app.step === 1 && app.mode === 1) {
+    pane.innerHTML =
+      "<small>Interior</small><p>Scrub Plates to see subduction and plume motion. Plumes illustrate the eruption cycle.</p>";
     [
       "Atmosphere & clouds",
       "Oceans & crust",
@@ -81,17 +81,34 @@ export function views() {
     ].forEach((s, i) =>
       range("opacity" + i, s, full.opacity[i], (v) => (full.opacity[i] = v)),
     );
+  }
   if (planet && section) {
     const c = app.info?.constants;
-    pane.innerHTML =
-      "<small>Cutaway</small><p>Drag a face to pivot it through the planet’s center.</p>";
-    for (let i = 0; i < 3; i++)
-      range(
-        "plane" + i,
-        "Plane " + (i + 1) + " · degrees",
-        full.section.angles.getComponent(i),
-        (v) => full.section.rotate(i, v),
-      );
+    const cut = full.section;
+    pane.innerHTML = `
+      <small>Cutaway</small>
+      <p>Drag any face outward to open the cut or inward to close it.</p>
+      <div class="aperture">
+        <button id="narrowCut" title="Close the cut by one step">Narrow</button>
+        <button id="widenCut" title="Open the cut by one step">Widen</button>
+      </div>
+      <label class="followCut" title="Keep the cut attached to the planet. Uncheck to keep the opening centered on screen.">
+        <input id="followCut" type="checkbox">Follow planet
+      </label>`;
+    input("followCut").checked = cut.follow;
+    input("followCut").onchange = () => {
+      cut.follow = input("followCut").checked;
+      if (!cut.follow) cut.orient(view.camera);
+      app.redraw = true;
+    };
+    for (const [id, delta] of [
+      ["narrowCut", -10],
+      ["widenCut", 10],
+    ] as const)
+      $(id).onclick = () => {
+        cut.setOpening(cut.opening + delta);
+        app.redraw = true;
+      };
     range(
       "wallOpacity",
       "Section opacity",
@@ -99,12 +116,12 @@ export function views() {
       (v) => (full.section.strength.value = v),
     );
     const reset = document.createElement("button");
-    reset.textContent = "Reset angles to this view";
+    reset.textContent = "Reset to this view";
+    reset.id = "resetCut";
     reset.title = "Center all three planes on this view";
     reset.onclick = () => {
-      full.section.angles.set(0, 0, 0);
-      full.section.orient(view.camera);
-      views();
+      cut.reset(view.camera);
+      app.redraw = true;
     };
     pane.append(reset);
     if (c)

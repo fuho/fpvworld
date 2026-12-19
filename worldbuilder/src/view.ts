@@ -62,8 +62,8 @@ export class View {
   focus: Place[] = [];
   extract!: Area;
   drag = "";
-  private planeDrag = { index: 0, start: 0, slope: new T.Vector2() };
-  onPlane = (_i: number, _v: number) => {};
+  private planeDrag = { start: 0, slope: new T.Vector2() };
+  onPlane = () => {};
   private face(v: T.Vector2) {
     if (this.step !== 1 || this.globe.mode !== 2) return;
     const r = new T.Raycaster();
@@ -470,17 +470,15 @@ export class View {
     this.pointer = v;
     const hitFace = this.face(v);
     if (hitFace) {
-      const { index, point } = hitFace,
-        section = this.globe.section;
-      // Screen displacement per degree of rotation at the picked point.
-      const slope = this.project(
-        point.clone().applyAxisAngle(section.hinges[index], Math.PI / 180),
-      ).sub(this.project(point));
-      if (slope.length() < 0.5) slope.set(0, -this.canvas.clientHeight / 180);
+      // Always drag outwards to widen, even after the opening passes
+      // the limb, where projected rim motion would otherwise reverse.
+      const center = this.project(new T.Vector3());
+      const slope = v.clone().sub(center);
+      if (slope.lengthSq() < 4) slope.set(0, -1);
+      const span = Math.min(this.canvas.clientHeight, this.canvas.clientWidth);
       this.planeDrag = {
-        index,
-        start: section.angles.getComponent(index),
-        slope: slope.divideScalar(slope.lengthSq()),
+        start: this.globe.section.opening,
+        slope: slope.normalize().multiplyScalar(300 / span),
       };
       this.drag = "plane";
     } else if (this.cut && this.step >= 3 && v.distanceTo(this.grip) < 17)
@@ -530,10 +528,9 @@ export class View {
     if (this.drag && e.pointerId !== this.pointerId) return;
     const v = this.coords(e);
     if (this.drag === "plane") {
-      const { index, start, slope } = this.planeDrag;
-      const section = this.globe.section;
-      section.rotate(index, start + v.sub(this.pointer).dot(slope));
-      this.onPlane(index, section.angles.getComponent(index));
+      const { start, slope } = this.planeDrag;
+      this.globe.section.setOpening(start + v.sub(this.pointer).dot(slope));
+      this.onPlane();
       return;
     }
     if (!this.drag) {
@@ -744,8 +741,24 @@ export class View {
     this.stars.visible = orbit;
     const u = orbit ? this.globe.u : this.terrain.u;
     u.water.value = this.water;
+    if (orbit && this.globe.mode === 2 && !this.globe.section.follow)
+      this.globe.section.orient(this.camera);
     if (orbit) this.globe.update(clock, t, this.step);
     else this.terrain.update(t, clock, this.cut, this.slice);
+    const status = $("impactStatus");
+    const show =
+      this.step === 1 && this.globe.genesis >= 0 && u.molten.value >= 0;
+    if (status.hidden === show) status.hidden = !show;
+    if (show) {
+      const label =
+        this.globe.impactCount +
+        " / " +
+        this.globe.strikes.length +
+        " impacts · " +
+        Math.round(100 * u.molten.value) +
+        "% melt";
+      if (status.textContent !== label) status.textContent = label;
+    }
     if (this.step === 1 && u.layer.value === 2) {
       const rate = document.getElementById("plateRate");
       const label =

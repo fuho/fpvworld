@@ -1,3 +1,29 @@
+# WorldBuilder 6.2.1 verification
+
+## Standalone mantle experiment
+
+Run `cargo run --release -p planet-solvers --example mantle -- 4 12 6 240`. The inputs select the icosphere level k, radial intervals, highest harmonic degree L and number of 5 Myr steps. Each row is a single native, single-thread run with other tests sharing the machine. Elapsed time includes initialization and diagnostics and excludes compilation, rendering and the rest of WorldBuilder.
+
+| k | Intervals | L | Steps | Temperature nodes | Flow coefficients | Field bytes | Stokes s | Heat s | Elapsed s | Final RMS mm/yr |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 12 | 4 | 240 | 8,346 | 96 | 826,896 | 0.069 | 0.144 | 0.215 | 4.100 |
+| 4 | 12 | 6 | 240 | 33,306 | 192 | 5,267,472 | 0.572 | 0.784 | 1.366 | 3.656 |
+| 4 | 12 | 10 | 240 | 33,306 | 480 | 11,170,320 | 1.478 | 0.874 | 2.366 | 3.448 |
+| 5 | 24 | 10 | 240 | 256,050 | 480 | 49,571,280 | 12.385 | 9.485 | 21.963 | 2.499 |
+| 4 | 12 | 6 | 2,000 | 33,306 | 192 | 5,267,472 | 5.260 | 7.968 | 13.323 | 3.581 |
+
+Field bytes count two temperature arrays and velocity (40 bytes per node) plus the harmonic values and gradients (32 bytes per harmonic per horizontal node). Mesh, factorization, scratch arrays and allocator overhead are extra. There is no browser performance measurement for this experiment. At fixed L=10, refining the grid changed the final speed from 3.448 to 2.499 mm/yr. Convergence, energy conservation, Earth calibration and coupling to plates remain open. See [the assumptions](DECISIONS.md#standalone-convection-experiment).
+
+All four checks in `cargo test --release -p planet-solvers --example mantle -- --nocapture` passed. They cover stationary radial conduction, positive buoyancy work and impermeable boundaries, divergence of the velocity basis, and a manufactured strong-form forcing. For the latter the relative radial L2 errors at degrees 2, 4 and 6 were 0.017845, 0.009923 and 0.005913 with 128 radial intervals. The timing runs used coarser grids.
+
+## Live workbook
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `npm run build` passed. There were 69 regular Rust tests. The 14 opt-in historical location checks were excluded by default. Their 6.2 result below (13 failures) remains unresolved and was not rerun here. Production compiled both WASM variants and TypeScript with the existing atomics and chunk-size warnings.
+- `tests/viewport.mjs` checked seeded impact replay in both directions. The first of 28 Atlas impacts occurred at fraction 0.12940751 of Origin, about 12.94 Myr, with a −1,268 m change at its center. Mean absolute RGB differences in the sampled region were 1.393 for the graticule toggle, 96.707 for the plate layer and 0 at the sampled Origin handoff. A matching image at that instant does not fill the missing physical history. The first billion years of Plates reproduced the 6.2 counts below.
+- The same suite exercised all three wall drags, 15° and 165° limits, both sides of 90° and 90° itself, centering, orbit with Follow on and off, removal of individual angles, and reversible interior motion. `tests/observatory.mjs` used an isolated database and reopened a widened cut with Follow off and saved wall transparency. Both capture comparisons matched the stage key and reported 0.00% of pixels with any channel changing by more than 24/255. `tests/preview.mjs` passed 17 widths from 320 to 1,440 px.
+- `tests/revision.mjs` completed the 10 Gyr workbook history in 47.146 s with 256 frames, 155,228,657 bytes in OPFS and 2,949,156 resident geological bytes. `tests/playback.mjs` passed continuous playback, transitions, pause and reverse seeks. On Apple M5 Max via Metal, callback rates were 58.26 and 60.01 fps in the first two stages. The compositor trace for tectonics measured 56.79 fps with p50/p95/p99 intervals of 16.667/16.698/66.666 ms. WebGL draw p50/p95 in ms for steps 1–6 were 3.576/7.011, 10.104/13.477, 10.102/13.874, 10.866/12.575, 11.203/14.274 and 11.229/13.797.
+- `tests/engines.mjs` matched all six files to native with one and six threads in Firefox 151, Chromium 149 and WebKit 26.5. The parity run began before the UI package version bump. The native output directory also matched the prior 6.2 run byte for byte. `DEFLATE=1 npm run test:stress` passed archive integrity at 3 × 10 km and 1 m spacing in 120.714 s for export, 531,808,470 bytes and 1,062,797,312 reported WASM heap bytes. All three raster hashes matched the prior 6.2 stress run. The heap figure excludes JS and GPU memory. These are individual runs under concurrent load. Creation, general browser, strip and visual suites retain their earlier results below.
+
 # WorldBuilder 6.2 verification
 
 ## Motion and water

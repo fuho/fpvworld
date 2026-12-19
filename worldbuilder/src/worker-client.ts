@@ -178,7 +178,6 @@ export function connect(coarse: boolean) {
       full.previewSea = 0;
       const g = full;
       g.setClimate(d, app.info.constants);
-      if (g.mode === 2) g.setMode(2, view.camera);
     }
     if (d.type === "snapshot") {
       if (d.step >= 1000) {

@@ -58,7 +58,8 @@ try {
   await p.click("#map3");
   await p.click("#layers");
   await p.click("#cutaway");
-  await p.fill("#plane0", "12");
+  await p.click("#widenCut");
+  await p.click("#followCut");
   await p.fill("#wallOpacity", "0.61");
   await p.click("#wand");
   await p.mouse.move(640, 400);
@@ -69,8 +70,9 @@ try {
   const r = await get("1/report");
   assert.equal(r.model, "6.2");
   assert.equal(r.layerName, "Crust thickness");
-  assert.deepEqual(r.display.planeAngles, [12, 0, 0]);
-  assert.equal(r.display.cutAxes.length, 3);
+  assert.ok(Math.abs(r.display.opening - 64.73561) < 0.0001);
+  assert.equal(r.display.cutFrame.length, 2);
+  assert.equal(r.display.followPlanet, false);
   assert.equal(r.world.schema_version, 3);
   assert.ok(
     r.samples.some((s) => s.mesh === "plate" && Number.isFinite(s.plate)),
@@ -146,7 +148,8 @@ try {
   const result = await p.getAttribute("#comparison", "data-result");
   console.log(result);
   assert.match(result, /Stage key matched/);
-  assert.equal(await p.inputValue("#plane0"), "12");
+  assert.equal(await p.isChecked("#followCut"), false);
+  assert.match(result, /0\.00% of pixels/);
   assert.equal(await p.inputValue("#wallOpacity"), "0.61");
   assert.ok(await p.isChecked("#map3"));
   await p.screenshot({ path: "artifacts/obs-replay.png" });
@@ -180,8 +183,9 @@ try {
   delete legacy.cursor;
   delete legacy.genesis;
   for (const key of [
-    "cutAxes",
-    "planeAngles",
+    "cutFrame",
+    "opening",
+    "followPlanet",
     "wallOpacity",
     "windBands",
     "vectors",

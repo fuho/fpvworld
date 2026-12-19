@@ -1,4 +1,4 @@
-import { Section } from "./section";
+import { Section, cutShader } from "./section";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -50,12 +50,15 @@ varying vec4 rock,c,h,w;
 varying vec3 plateColor;varying float lakeDepth;
 uniform int pass,layer;
 uniform bool grid,cut,ghost,water,dryWorld;
+uniform vec4 impact;
+uniform float shock;
 uniform float molten,ice,coolingC,opacity,season,clock,clouds,lowstand,geologic,meanTemp,lapse,thermalGradient;
 uniform vec3 tint;
-uniform mat3 wedge;  uniform float solid;
+${cutShader}
+uniform float solid;
 void main(){
  vec3 n=normalize(p),eye=normalize(cameraPosition-p);
- if(cut && all(greaterThan(wedge*n,vec3(0.))))discard;
+ if(cut && removed(n))discard;
  vec3 L=normalize(vec3(-.57,.60,.68)),N=mat3(viewMatrix)*n;
  float sun=dot(N,L),rim=1.-max(0.,dot(n,eye));
  float light=.35+.77*smoothstep(-.4,.94,sun);
@@ -143,6 +146,13 @@ void main(){
     col*=1.+rel;
  }
  if(pass==0 && layer==0 && molten>=0.)col=mix(accretion/max(light,.1),col,solid);
+ // The pulse marks the most recent impact. Its lifetime is deliberately
+ // stretched for playback. Excavation comes from the Rust impact record.
+ if(pass==0 && layer==0 && molten>=0. && shock>0.){
+    float d=distance(n,impact.xyz)/max(.001,impact.w);
+    float ring=d-(1.-shock)*1.8;
+    col+=vec3(1.,.51,.13)*shock*(1.9*exp(-2.2*d*d)+exp(-68.*ring*ring));
+ }
  if(grid){
     vec2 uv=vec2(atan(n.z,n.x),asin(n.y))*3.81971863;
     vec2 line=abs(fract(uv+.5)-.5)/max(fwidth(uv),vec2(.0001));
@@ -171,7 +181,10 @@ export class Globe {
   group = new T.Group();
   archive?: EpochStore;
   refined?: RefinedGlobe;
-  formation = new Int16Array();
+  strikes: { at: number; point: number; radius: number; end: number }[] = [];
+  changes = new Int32Array();
+  impactHeight = new Int32Array();
+  impactCount = 0;
   cooling = new Float32Array();
   genesis = -1;
   surface = new T.BufferGeometry();
@@ -183,6 +196,9 @@ export class Globe {
     lowstand: 0,
     dryWorld: false,
     molten: -1,
+    impact: new T.Vector4(),
+    shock: 0,
+    plumePhase: 0,
     solid: 1,
     eraAMap: null,
     eraBMap: null,
@@ -206,6 +222,7 @@ export class Globe {
     tint: new T.Vector3(1, 1, 1),
     transition: 0.1,
     wedge: new T.Matrix3(),
+    wideCut: false,
   });
   shells: T.Mesh<T.BufferGeometry, T.ShaderMaterial>[] = [];
   frames: { year: number; data: Uint8Array; budget: Budget }[] = [];
@@ -248,6 +265,7 @@ export class Globe {
   points = new Float32Array();
   weather?: Float32Array;
   plumes = new Float32Array();
+  private conduits: { point: number; a: T.Vector3; b: T.Vector3 }[] = [];
   interior = new T.Group();
   air = new T.Group();
   rivers = new T.Group();
@@ -300,9 +318,10 @@ export class Globe {
     const halo = new T.Mesh(
       new T.SphereGeometry(1.11, 128, 80),
       new T.ShaderMaterial({
-        vertexShader: `varying vec3 v;void main(){v=(modelViewMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*vec4(v,1.);}`,
+        uniforms: this.u,
+        vertexShader: `varying vec3 v,localPt;void main(){localPt=position;v=(modelViewMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*vec4(v,1.);}`,
         fragmentShader:
-          `varying vec3 v;void main(){float d=length(cross(normalize(v),cameraPosition));gl_FragColor=vec4(.18,.54,1.,.62*exp(-max(0.,d-1.)*47.)*smoothstep(.994,1.,d));}`.replace(
+          `${cutShader} uniform bool cut; varying vec3 v,localPt;void main(){if(cut && removed(localPt))discard;float d=length(cross(normalize(v),cameraPosition));gl_FragColor=vec4(.18,.54,1.,.62*exp(-max(0.,d-1.)*47.)*smoothstep(.994,1.,d));}`.replace(
             "cameraPosition",
             "vec3(0.,0.,length(cameraPosition))",
           ),
@@ -325,7 +344,10 @@ export class Globe {
       this.plumes = d.plumes;
       this.weather = undefined;
       this.cooling = new Float32Array();
-      this.formation = new Int16Array();
+      this.strikes = [];
+      this.changes = new Int32Array();
+      this.impactCount = 0;
+      this.impactHeight = new Int32Array(this.points.length / 3);
       this.climateReady = false;
       this.refined?.dispose();
       this.refined = undefined;
@@ -444,7 +466,9 @@ export class Globe {
       grid.setAttribute("hydro", new T.InterleavedBufferAttribute(data, 4, 3));
       grid.setIndex(new T.BufferAttribute(d.indices, 1));
       this.refined?.dispose();
-      this.formation = d.formation;
+      this.strikes = d.strikes;
+      this.changes = d.changes;
+      this.last = "";
       this.cooling = d.cooling;
       const refined = (this.refined = new RefinedGlobe(
         this.surface,
@@ -576,6 +600,33 @@ export class Globe {
   at(i: number) {
     return new T.Vector3().fromArray(this.points, i * 3);
   }
+  // Start from zero on each seek so reverse playback, a direct seek and
+  // a forward run all accumulate the same signed integer displacements.
+  private accretion() {
+    const end = this.cooling.length - 1;
+    const time = this.genesis * end;
+    const k = Math.min(end - 1, Math.floor(time));
+    const f = time - k;
+    this.u.molten.value = this.cooling[k] * (1 - f) + this.cooling[k + 1] * f;
+    this.impactHeight.fill(0);
+    this.impactCount = 0;
+    this.u.shock.value = 0;
+    let offset = 0;
+    for (const strike of this.strikes) {
+      if (strike.at > time) break;
+      this.impactCount++;
+      for (; offset < strike.end; offset += 2)
+        this.impactHeight[this.changes[offset]] += this.changes[offset + 1];
+    }
+    const last = this.strikes[this.impactCount - 1];
+    if (last) {
+      const v = this.at(last.point);
+      this.u.impact.value.set(v.x, v.y, v.z, last.radius);
+      this.u.shock.value =
+        Math.max(0, 1 - (time - last.at) / 0.45) *
+        T.MathUtils.smoothstep(end - time, 0, 0.08);
+    }
+  }
   setTime(t: number) {
     const len = this.frames.length;
     if (!len) return;
@@ -601,6 +652,7 @@ export class Globe {
       if (t < 1 && this.climateReady)
         this.archive.seek(Math.min(len - 1, high + 2));
     }
+    this.u.plumePhase.value = age / 80;
     this.u.timeMix.value = (age - a.year) / Math.max(0.00001, b.year - a.year);
     const key =
       low +
@@ -614,6 +666,7 @@ export class Globe {
       this.u.layer.value;
     if (key === this.last) return;
     this.last = key;
+    if (pre) this.accretion();
     for (const [name, frame] of [
       ["eraA", a],
       ["eraB", b],
@@ -631,17 +684,9 @@ export class Globe {
         );
       }
       if (pre) {
-        const u = this.genesis * (this.cooling.length - 1),
-          k = Math.min(this.cooling.length - 2, Math.floor(u)),
-          f = u - k;
-        this.u.molten.value =
-          this.cooling[k] * (1 - f) + this.cooling[k + 1] * f;
-        for (let i = 0; i < attr.count; i++) {
-          const j = k * attr.count + i;
-          const dz =
-            this.formation[j] * (1 - f) + this.formation[j + attr.count] * f;
-          attr.setX(i, dz * (1 - this.genesis) + attr.getX(i) * this.genesis);
-        }
+        const mix = T.MathUtils.smoothstep(this.genesis, 0.25, 1);
+        for (let i = 0; i < attr.count; i++)
+          attr.setX(i, this.impactHeight[i] * (1 - mix) + attr.getX(i) * mix);
       }
       attr.needsUpdate = true;
       this.refined?.refresh(name);
@@ -654,13 +699,35 @@ export class Globe {
       this.refined?.refresh("ages");
     }
     if (this.u.layer.value === 2 && !pre) this.arrows(b);
-    if (this.mode) this.curtains(a.data, b.data);
+    if (this.mode) {
+      this.curtains(a.data, b.data);
+      // The modeled vent stays fixed. Use local plate motion to illustrate
+      // shear of its conduit, with zero displacement at both ends.
+      for (const pipe of this.conduits) {
+        const p = this.at(pipe.point);
+        for (const [frame, delta] of [
+          [a, pipe.a],
+          [b, pipe.b],
+        ] as const) {
+          const pole = frame.budget.poles[frame.data[6 * pipe.point + 3]];
+          delta.set(0, 0, 0);
+          if (!pre && pole)
+            delta
+              .fromArray(pole)
+              .cross(p)
+              .multiplyScalar(15 * frame.budget.spin_per_myr)
+              .clampLength(0, 0.1);
+        }
+      }
+    }
   }
   setMode(mode: number, camera: T.Camera, axes?: number[][]) {
     this.mode = mode;
     this.last = "";
-    if (mode === 2 && (axes || !this.section.axes.length))
-      this.section.orient(camera, axes);
+    if (mode === 2) {
+      if (axes) this.section.orient(camera, axes);
+      else this.section.reset(camera);
+    }
   }
   // Sample the active label and its Euler pole. Arrow length represents
   // 10 Myr of instantaneous tangent velocity, not a future position.
@@ -710,22 +777,65 @@ export class Globe {
   buildInterior() {
     release(this.interior);
     const c = this.constants;
-    // Clip the same solids and tubes used by Interior against the open octant.
-    const add = (mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>) => {
+    this.conduits = [];
+    // Shells, tubes and the surface share the same clipping predicate.
+    const add = (
+      mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>,
+      pipe?: { a: T.Vector3; b: T.Vector3 },
+    ) => {
+      mesh.material.customProgramCacheKey = () => (pipe ? "conduit" : "shell");
       mesh.material.onBeforeCompile = (shader) => {
-        for (const key of ["cut", "wedge"]) shader.uniforms[key] = this.u[key];
+        for (const key of [
+          "cut",
+          "wedge",
+          "wideCut",
+          "impact",
+          "shock",
+          "molten",
+          "timeMix",
+          "plumePhase",
+        ])
+          shader.uniforms[key] = this.u[key];
+        if (pipe) {
+          shader.uniforms.driftA = { value: pipe.a };
+          shader.uniforms.driftB = { value: pipe.b };
+        }
         shader.vertexShader =
           "varying vec3 localPt;\n" +
+          (pipe
+            ? "uniform vec3 driftA,driftB; uniform float timeMix; varying float heightAlong;\n"
+            : "") +
           shader.vertexShader.replace(
             "#include <begin_vertex>",
-            "#include <begin_vertex>\nlocalPt=position;",
+            "#include <begin_vertex>\n" +
+              (pipe
+                ? "heightAlong=uv.x; transformed+=mix(driftA,driftB,timeMix)*sin(3.14159265*uv.x);"
+                : "") +
+              "localPt=transformed;",
           );
         shader.fragmentShader =
-          "varying vec3 localPt;uniform bool cut;uniform mat3 wedge;\n" +
-          shader.fragmentShader.replace(
-            "#include <clipping_planes_fragment>",
-            "#include <clipping_planes_fragment>\nif(cut && all(greaterThan(wedge*localPt,vec3(0.))))discard;",
-          );
+          "varying vec3 localPt;uniform bool cut;uniform vec4 impact;uniform float molten,shock;\n" +
+          (pipe
+            ? "uniform float plumePhase; varying float heightAlong;\n"
+            : "") +
+          cutShader +
+          shader.fragmentShader
+            .replace(
+              "#include <clipping_planes_fragment>",
+              "#include <clipping_planes_fragment>\nif(cut && removed(localPt))discard;",
+            )
+            .replace(
+              "#include <opaque_fragment>",
+              (pipe
+                ? // A bright front reaches the surface at the solver's 80 Myr vents.
+                  `float front=pow(.5+.5*cos(6.2831853*(heightAlong-plumePhase)),6.);
+            outgoingLight=mix(outgoingLight*.63,vec3(1.,.96,.55),front);
+            diffuseColor.a*=molten>=0.?0.:.45+.55*front;`
+                : `if(molten>=0. && length(localPt)>.62){
+              float d=distance(normalize(localPt),impact.xyz)/max(.001,impact.w);
+              outgoingLight+=vec3(.63,.39,.09)*(molten+shock*exp(-d*d));
+            }`) + "\n#include <opaque_fragment>",
+            );
       };
       this.interior.add(mesh);
     };
@@ -748,6 +858,18 @@ export class Globe {
     for (let i = 0; i < this.plumes.length; i += 3) {
       const p = new T.Vector3().fromArray(this.plumes, i),
         k = new T.Vector3().crossVectors(p, new T.Vector3(0, 1, 0)).normalize();
+      // Each plume comes directly from a vertex of the plate mesh.
+      let point = 0;
+      while (
+        point < this.points.length &&
+        (this.points[point] !== p.x ||
+          this.points[point + 1] !== p.y ||
+          this.points[point + 2] !== p.z)
+      )
+        point += 3;
+      if (point === this.points.length) continue;
+      const pipe = { point: point / 3, a: new T.Vector3(), b: new T.Vector3() };
+      this.conduits.push(pipe);
       const arc = new T.CatmullRomCurve3([
         p.clone().multiplyScalar(c.outer_core),
         p.clone().multiplyScalar(0.7).addScaledVector(k, 0.042),
@@ -768,7 +890,7 @@ export class Globe {
           }),
         );
         m.renderOrder = 4;
-        add(m);
+        add(m, pipe);
       }
     }
   }
@@ -875,7 +997,7 @@ export class Globe {
         transparent: true,
         depthWrite: false,
         vertexShader: `attribute vec4 slab;attribute vec3 dir;uniform float timeMix,transition;varying float a;varying vec3 pt;void main(){float d=mix(slab.x,slab.y,timeMix)*slab.z*transition;a=slab.z;vec3 p=normalize(position+dir*d*(1.-d)*.55/slab.w)*(.99-d);pt=p;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-        fragmentShader: `varying vec3 pt;uniform bool cut;uniform mat3 wedge;varying float a;void main(){if(cut && all(greaterThan(wedge*pt,vec3(0.))))discard;gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
+        fragmentShader: `varying vec3 pt;uniform bool cut;${cutShader}varying float a;void main(){if(cut && removed(pt))discard;gl_FragColor=vec4(.07,.38+.42*a,1.,.47+.28*a);}`,
       }),
     );
     m.renderOrder = 5;
@@ -888,12 +1010,16 @@ export class Globe {
     x.clock.value = time;
     x.solid.value =
       this.genesis < 0 ? 1 : T.MathUtils.smoothstep(this.genesis, 0.38, 0.99);
-    if (this.genesis < 0) x.molten.value = -1;
+    if (this.genesis < 0) {
+      x.molten.value = -1;
+      x.shock.value = 0;
+    }
     x.geologic.value = step === 1 && (t < 1 || this.genesis >= 0) ? 1 : 0;
     x.ice.value = weather ? 1 - t : 0;
     x.lowstand.value =
       this.previewSea + (weather ? (this.budget(step, t)?.level ?? 0) : 0);
     x.cut.value = this.mode === 2;
+    x.wideCut.value = this.section.wide;
     x.clouds.value = this.clouds
       ? inside
         ? this.opacity[0]

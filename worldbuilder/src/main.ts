@@ -120,13 +120,7 @@ view.onResize = (width, height) => {
 };
 $("previousFrame").onclick = () => navigate(app.step - 1);
 $("nextFrame").onclick = () => navigate(app.step + 1);
-view.onPlane = (i, v) => {
-  const control = input("plane" + i);
-  if (control) {
-    control.value = String(v);
-    fill(control);
-    refreshReset(control);
-  }
+view.onPlane = () => {
   app.redraw = true;
 };
 view.canvas.addEventListener("pointermove", () => {

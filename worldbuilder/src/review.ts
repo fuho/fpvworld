@@ -42,13 +42,14 @@ export function restoreReplay(r: any) {
   full.wind = d.wind;
   full.windBands = d.windBands ?? 1 << (d.windLayer ?? 0);
   full.vectors = d.vectors ?? true;
-  full.section.angles.fromArray(d.planeAngles ?? [0, 0, 0]);
+  full.section.follow = d.followPlanet ?? true;
   full.section.strength.value = d.wallOpacity ?? 0.76;
   full.rain = d.rain;
   full.u.season.value = d.season;
   full.opacity = d.opacity.slice();
-  if (step === 1 && mode === 2) full.section.orient(c, d.cutAxes);
-  full.setMode(step === 1 ? mode : 0, c);
+  full.setMode(step === 1 ? mode : 0, c, d.cutFrame);
+  if (step === 1 && mode === 2 && Number.isFinite(d.opening))
+    full.section.setOpening(d.opening);
   (step <= 2 ? full : view.terrain).u.layer.value = layer;
   $("water").classList.toggle("on", view.water);
   $("water").setAttribute("aria-pressed", String(view.water));
@@ -150,8 +151,12 @@ export function startReview() {
           windBands: full.windBands,
           windLayer: Math.max(0, Math.floor(Math.log2(full.windBands || 1))),
           vectors: full.vectors,
-          planeAngles: full.section.angles.toArray(),
-          cutAxes: full.section.rest.map((v) => v.toArray()),
+          opening: full.section.opening,
+          cutFrame: [
+            full.section.direction.toArray(),
+            full.section.tangent.toArray(),
+          ],
+          followPlanet: full.section.follow,
           wallOpacity: full.section.strength.value,
           rain: full.rain,
           season: full.u.season.value,

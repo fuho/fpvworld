@@ -1,4 +1,4 @@
-# WorldBuilder V6.2
+# WorldBuilder V6.2.1
 
 Continue development in `~/Repos/oc_html_fpv_sim-v6a/worldbuilder`. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
 
@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-Open [WorldBuilder V6.2](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
+Open [WorldBuilder V6.2.1](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
 
 - The first launch builds missing WASM. Run `npm run wasm` after Rust edits and reload the page. A cached matching wasm-bindgen from wasm-pack also works.
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
@@ -67,6 +67,10 @@ Under **Minor parameters** in Planet, adjust disk composition, impact, tides, bo
 
 The solver integrates over the spherical mesh. It uses liquid water at 1,000 kg/m³, glacier ice at 917 kg/m³ and settled snow at 300 kg/m³. Volumes in the budget are liquid equivalents. Grounded ice and snow draw from a fixed inventory and melting returns the same mass. Floating ice is treated as displaced water. The calculation estimates equilibrium at the sampled ages. Atmospheric moisture, groundwater, lakes and rivers are modeled separately from this global inventory.
 
+The 6.2.1 workbook retains the 6.2 export model. Origin shows individual impacts, the count so far and the global melt fraction. Change the world seed for different times and locations. Use **Late bombardment** to set the number of smaller events and the giant impact controls to change the largest event. Scrub or rotate the surface to see impacts on the far side. In **Interior**, play the Plates interval to see the moving slabs and illustrated plume pulses. The standalone shell experiment is independent of these graphics.
+
+See [One planet, many time scales](WORLD_CLOCK.md) for the timeline gaps, implementation choices and a proposal for a shared clock.
+
 ## Follow moving crust
 
 Plate colors identify the moving plates. One plate can contain ocean floor and continental crust. Every full 5 Myr step carries columns of rock, inherited impact relief and uplift over a spherical mesh. New basalt fills spreading gaps. Cooling deepens ocean basins, and buoyant crust thickens where continents converge. The solver balances the same total water over this changing terrain at every saved age. A coastline can move even while a nearby plate is still.
@@ -105,7 +109,7 @@ Desktop tabs show nominal model spacing. For atlas, the plate and atmospheric me
 
 Local **Plant establishment** controls terrestrial growth, **Flood tolerance** sets the depth over which root aeration fades to zero and **Wildfire** sets risk per 4,000 years of dry, eligible conditions. Biomass is a relative index. Root protection affects erosion and litter feeds humus. Earlier maps use climate-based vegetation potential. Water, nutrients and vegetation are simplified. The model omits species, aquatic ecosystems and atmospheric evolution.
 
-Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses the timeline. **W** toggles water without changing the model. **Layers** lets you select one map and combine independent overlays. In Weather, use the three colored wind checkboxes separately or the heading to toggle all bands. **Surface → Cutaway** opens a three-plane section of the globe. Drag any cut face to rotate it about a diameter through the planet’s center. Each angle is limited to ±30°. Use the sliders for precise changes or choose **Reset angles to this view** to realign the opening with the camera. Lower section opacity to see slabs and plumes behind the faces. Drag outside the opening to orbit. **Interior** adjusts transparency across whole shells. In a block cutaway, drag the section handle or move the section slider. Globe sliders retain the detailed mesh while you drag. Derived values and an approximate ocean shoreline preview update immediately. The full model refreshes after release. Terrain sliders can request a reduced preview. The default vertical scale is 1×. Use **Layers** to increase it without changing exports. Camera transitions follow the selected focus and respect the system’s reduced motion preference. Hover over a control for help. Double-click a parameter slider to restore its default.
+Drag to orbit, scroll to zoom, and right-drag to pan local terrain. **Space** plays or pauses the timeline. **W** toggles water without changing the model. **Layers** lets you select one map and combine independent overlays. In Weather, use the three colored wind checkboxes separately or the heading to toggle all bands. **Surface → Cutaway** opens a three-plane section of the globe. Drag any face outward to open all three walls together. Drag inward to close them. The cut passes through a hemisphere and leaves a small triangular wedge at maximum opening. Use **Narrow** or **Widen** for keyboard control. **Follow planet** keeps the opening attached to the globe when orbiting. Uncheck it to keep the opening centered on screen. **Reset to this view** restores the centered octant. Lower section opacity to see slabs and plumes behind the faces. Drag outside the opening to orbit. **Interior** adjusts transparency across whole shells. In a block cutaway, drag the section handle or move the section slider. Globe sliders retain the detailed mesh while you drag. Derived values and an approximate ocean shoreline preview update immediately. The full model refreshes after release. Terrain sliders can request a reduced preview. The default vertical scale is 1×. Use **Layers** to increase it without changing exports. Camera transitions follow the selected focus and respect the system’s reduced motion preference. Hover over a control for help. Double-click a parameter slider to restore its default.
 
 **Save** downloads a world descriptor, including the seed, overrides and extract. **Open** validates and regenerates a saved world. Camera and playback positions are transient. The browser may cache terrain tiles and park tectonic history in origin-private storage. Clearing that storage discards caches. Keep saved JSON for worlds you want to revisit.
 

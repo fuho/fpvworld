@@ -103,8 +103,11 @@ impl Studio {
             })
             .collect()
     }
-    pub fn formation(&self) -> Vec<i16> {
-        self.engine.planet.formation.relief.clone()
+    pub fn strikes(&self) -> String {
+        serde_json::to_string(&self.engine.planet.formation.strikes).unwrap()
+    }
+    pub fn impact_changes(&self) -> Vec<i32> {
+        self.engine.planet.formation.changes.clone()
     }
     pub fn cooling(&self) -> Vec<f32> {
         self.engine.planet.formation.melt.clone()

@@ -906,7 +906,7 @@ footer button {
 }
 @media (min-width: 681px) and (max-width: 720px) {
   .seed input {
-    width: 80px;
+    width: 68px;
   }
 }
 @media (max-width: 680px) {
@@ -1080,6 +1080,7 @@ footer button {
   color: #a6bacf;
   margin-top: 5px;
 }
+#impactStatus,
 #pastEnergy {
   position: absolute;
   top: 68px;
@@ -1419,6 +1420,7 @@ button.resetValue:disabled {
 }
 #bottom > *,
 #labels > *,
+#impactStatus,
 #pastEnergy {
   pointer-events: auto;
 }
@@ -1665,6 +1667,23 @@ button.resetValue:disabled {
 #inspect .resetRow label {
   margin: 5px 0;
   width: 100%;
+}
+#inspect .aperture {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.aperture button {
+  flex: 1;
+  background: #233648;
+  color: #e2eff7;
+  font-size: 12px;
+}
+#inspect .followCut {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
 }
 #inspect .profile {
   display: grid;

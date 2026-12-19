@@ -186,7 +186,8 @@ async function run(d: any) {
     const nodes = studio.drainage_nodes(),
       indices = studio.drainage_indices();
     const parents = studio.parents(),
-      formation = studio.formation(),
+      strikes = JSON.parse(studio.strikes()),
+      changes = studio.impact_changes(),
       cooling = studio.cooling();
     const lakes = studio.lake_mesh(),
       lakeIndices = studio.lake_indices();
@@ -198,7 +199,8 @@ async function run(d: any) {
       {
         climate,
         parents,
-        formation,
+        strikes,
+        changes,
         cooling,
         lakes,
         lakeIndices,
@@ -213,7 +215,7 @@ async function run(d: any) {
       [
         climate.buffer,
         parents.buffer,
-        formation.buffer,
+        changes.buffer,
         cooling.buffer,
         lakes.buffer,
         lakeIndices.buffer,
