@@ -1,6 +1,6 @@
 # WorldBuilder V7.1.0
 
-Continue development in `~/Repos/oc_html_fpv_sim-v6a/worldbuilder`. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
+Continue development in `~/Repos/oc_html_fpv_sim/worldbuilder` in the main checkout. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
 
 This directory contains a standalone Rust workspace and a Three.js workbook. It can run independently of the simulator at the repository root. Start all commands here.
 
