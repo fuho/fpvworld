@@ -27,8 +27,8 @@ try {
   await page.waitForSelector('[data-ready="5"]');
   for (const [k, v] of Object.entries({
     // Retain the offshore fixture and exercise the new V7 floodplain by default.
-    center_lat: process.env.WB_OFFSHORE ? 21.9977109 : -15.8801631,
-    center_lon: process.env.WB_OFFSHORE ? -49.1371855 : 86.3459161,
+    center_lat: process.env.WB_OFFSHORE ? 21.9977109 : -2.31527428,
+    center_lon: process.env.WB_OFFSHORE ? -49.1371855 : -26.51270002,
     width_m: 3000,
     height_m: 10000,
     heading_deg: 37.5,

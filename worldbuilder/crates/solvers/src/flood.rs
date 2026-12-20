@@ -19,6 +19,26 @@ pub fn priority<I: Iterator<Item = usize>>(
     outlet: impl Fn(usize) -> bool,
     near: impl Fn(usize) -> I,
 ) -> Flow {
+    flood(z, outlet, near, false)
+}
+
+// For lake accounting, finish a connected submerged pool before
+// traversing other cells on its spill rim. Otherwise equal-height rim
+// cells can give one lake several independent evaporation budgets.
+pub(crate) fn priority_basins<I: Iterator<Item = usize>>(
+    z: &[f32],
+    outlet: impl Fn(usize) -> bool,
+    near: impl Fn(usize) -> I,
+) -> Flow {
+    flood(z, outlet, near, true)
+}
+
+fn flood<I: Iterator<Item = usize>>(
+    z: &[f32],
+    outlet: impl Fn(usize) -> bool,
+    near: impl Fn(usize) -> I,
+    defer_rim: bool,
+) -> Flow {
     let mut heap = BinaryHeap::new();
     let mut flats = VecDeque::new();
     let mut receiver = vec![usize::MAX; z.len()];
@@ -49,7 +69,7 @@ pub fn priority<I: Iterator<Item = usize>>(
                 continue;
             }
             receiver[j] = i;
-            if z[j] <= line[i] {
+            if z[j] < line[i] || (!defer_rim && z[j] == line[i]) {
                 line[j] = line[i];
                 flats.push_back(j)
             } else {

@@ -271,7 +271,7 @@ export function debugWand(
     }
     report = structuredClone({
       format: "WorldBuilderV5/debug-1",
-      model: "7.3",
+      model: "7.3.1",
       build: revision,
       ...header,
       environment: {

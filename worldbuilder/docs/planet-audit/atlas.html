@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WorldBuilder · Planet audit</title>
+<style>
+:root{color-scheme:dark;background:#101e29;color:#e5efee;font:16px/1.45 system-ui;font-variant-numeric:tabular-nums}
+body{max-width:1320px;margin:auto;padding:2vw 3vw 5vw}
+header,.pair,.inputs,footer{display:flex;align-items:center;gap:20px;justify-content:space-between}
+.inputs,footer{flex-wrap:wrap}
+.inputs{margin:24px 0}
+label{display:grid;gap:6px;color:#bbcfda;font-size:.86rem;flex:1}
+select,button{padding:.65rem;background:#20384a;border:1px solid #446273;color:inherit;font:inherit;border-radius:6px;cursor:pointer}
+select{font-size:1rem;color:#eff8fa;max-width:100%}
+button[aria-pressed=true]{color:#102633;background:#99e4db}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,34px);letter-spacing:-.03em}h2{font-size:1rem;margin:14px 0 8px}
+small,p,footer{color:#b3c9cf;font-size:.9rem}
+a{color:#97e6dd}
+article{flex:1;min-width:0}
+.map{position:relative;overflow:hidden}
+img{display:block;width:100%;aspect-ratio:2}
+i{border:2px solid white;box-shadow:0 0 0 2px #0e162a,inset 0 0 0 1px #0e162a;border-radius:50%;width:13px;height:13px;transform:translate(-50%,-50%);position:absolute}
+nav{display:flex;flex-wrap:wrap;gap:7px}
+nav button{padding:.45rem .8rem;font-size:.9rem}
+aside{margin:14px 0;padding:16px;background:#1a303e;border-radius:8px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+aside label{flex:0 1 200px}strong{color:#a7efe2}
+table{width:100%;border-collapse:collapse;font-size:.92rem;margin:12px 0 22px}
+th,td{text-align:right;padding:8px 4px;border-bottom:1px solid #344957}
+th{font-weight:500;color:#b9d1da}th:first-child,td:first-child{text-align:left}
+#key{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0}
+#key span:before{content:'';display:inline-block;width:11px;height:11px;background:var(--swatch);margin-right:6px}
+@media(max-width:750px){.pair,header{display:block}body{padding:16px}article{width:100%}.inputs{gap:12px}table{font-size:.82rem}nav button{font-size:.8rem}aside{gap:10px}label{min-width:200px}}
+</style>
+<header><div><h1>Planet audit</h1><p>WorldBuilder &nbsp; / &nbsp; Five seeds · 65 worlds · 325 dated snapshots</p></div>
+<a href="../../docs/planet-audit/reaches.png">Inspect the five river renders ↗</a></header>
+<div class="inputs">
+<label>Seed<select id="seed"></select></label>
+<label>Experiment<select id="experiment">
+<option value="dry">Volatiles ×0.8</option><option value="wet">Volatiles ×1.2</option>
+<option value="slow">Tectonic vigor ×0.5</option><option value="fast">Tectonic vigor ×1.5</option>
+<option value="cool_mantle">Mantle heat ×0.65</option><option value="hot_mantle">Mantle heat ×1.35</option>
+<option value="cold">Greenhouse 23 °C</option><option value="warm">Greenhouse 43 °C</option>
+<option value="untilted">Zero axial tilt</option><option value="glacial_off">Glacial intensity 0</option>
+<option value="long_atmosphere">Long atmosphere solve</option><option value="mature">Mature run · 4.54 Gyr</option>
+<option value="base">Baseline site inspection</option>
+</select></label>
+</div>
+<nav aria-label="Progress"></nav>
+<div class="pair">
+<article><h2></h2><div class="map"><img alt="Baseline elevation"><i hidden></i></div></article>
+<article><h2></h2><div class="map"><img alt="Experiment elevation"><i hidden></i></div></article>
+</div>
+<p id="key"><span style="--swatch:#39728c">Sea</span><span style="--swatch:#739762">Lowlands</span><span style="--swatch:#d4b572">Uplands</span><span style="--swatch:#bf937f">Mountains</span><span id="lake" style="--swatch:#29dcf6">Lake</span></p>
+<p id="note"></p>
+<details hidden><summary style="cursor:pointer;color:#97e6dd">Compare with Earth at the same resolution</summary>
+<article style="max-width:640px;margin:12px auto"><img alt="Earth after removing four coastal rings"><p id="earth"></p></article></details>
+<aside><label>Experiment site<select id="site"></select></label><div aria-live="polite" id="detail"></div></aside>
+<table><thead><tr><th>Measurement</th><th>Baseline</th><th>Selected</th><th>Change</th></tr></thead><tbody></tbody></table>
+<footer><span>Area statistics use the spherical mesh. Maps sample vertices on a longitude–latitude grid.</span><a id="recipe" download>Save experiment recipe</a></footer>
+<script>
+const {seeds,data,revision,reference}=/*DATA*/;
+const el=s=>document.querySelector(s), seed=el('#seed'), experiment=el('#experiment'), site=el('#site');
+seeds.forEach(s=>seed.add(new Option(s,s)));
+if(revision){
+  el('details img').src='earth.webp';
+  el('h1').textContent='Before and after · Planet audit';
+  el('header p').textContent='Same seeds, settings and dates · Five experiments per seed';
+  el('header a').href='../planet-audit/index.html';
+  el('header a').textContent='Original parameter sweep ↗';
+  experiment.replaceChildren(...Object.entries(revision).map(([k,v])=>new Option(v,k)));
+  el('thead tr').cells[1].textContent='Before';
+  el('thead tr').cells[2].textContent='After';
+}
+let frame=5;
+const reliefKey=el("#key").innerHTML;
+const fmt=(v,n=1)=>Number(v).toLocaleString('en-US',{maximumFractionDigits:n});
+const coord=r=>fmt(Math.abs(r.lat),3)+'°'+(r.lat<0?'S':'N')+' · '+fmt(Math.abs(r.lon),3)+'°'+(r.lon<0?'W':'E');
+const metrics=[['land_pct','Land / planet',2],['largest_pct','Largest mass / land',2],['islands','Islands',0],['median','Median land height (m)',0],['low_pct','Land below 500 m',2],['shelf_pct','Shelf / sea',2],['peak_count','Peaks ≥100 m prominence',0]];
+const extra=[['lake_land_pct','Lakes / land',2],['lake_max_km2','Largest lake (km²)',0],['straight_km','Longest straight run (km)',1],['exact_flat_links','Equal-height channel links',0],['rain','Mean land rain (mm/yr)',1],['rain_cap_pct','Land ≥9,000 mm/yr',2],['mean_temp','Global mean (°C)',2]];
+if(revision)extra.unshift(['land_core_pct','Largest interior / remaining land',2],['dry_largest_pct','Largest dry mass / dry land',2],['thick_connected_pct','Largest thick crust / thick crust',2]);
+function show(){
+  const bridge=frame===6, final=frame>=5, keys=[revision?'../planet-audit/'+experiment.value:'base',experiment.value].map(c=>c+'/'+seed.value);
+  const runs=keys.map(k=>data[k]), values=runs.map(r=>final?r.planets[0]:r.history[frame]);
+  const labels=runs[1].history.map(h=>fmt(h.age,0)+' Myr').concat('Final drainage');
+  if(revision) labels.push('Land bridges');
+  el('#key').innerHTML=bridge?'<span style="--swatch:#f6a65d">Coastal band removed</span><span style="--swatch:#4dd4b8">Largest remaining interior</span><span style="--swatch:#8a9ebc">Other interiors</span>':reliefKey;
+  el('nav').replaceChildren(...labels.map((text,k)=>{
+    const b=document.createElement('button'); b.textContent=text; b.setAttribute('aria-pressed',String(k===frame)); b.onclick=()=>{frame=k;show();el('nav').children[k].focus()}; return b
+  }));
+  const old=site.value;
+  site.replaceChildren(...runs[1].sites.map(s=>new Option(s.kind,s.kind)));
+  site.value=runs[1].sites.some(s=>s.kind===old)?old:'Largest lake';
+  const p=final?runs[1].sites[site.selectedIndex]:values[1];
+  site.closest('label').hidden=!final;
+  site.closest('label').style.display=final?'grid':'none';
+  el('aside').style.display=final||frame>0?'flex':'none';
+  if(!bridge) el('#lake').hidden=!final;
+  el('#note').textContent=(final?'Final drainage · 655,362 vertices. ':'Geological snapshot · 163,842 vertices before refined drainage. ')+(!revision&&experiment.value==='mature'?'Matched progress, different ages. Check the dates above each map. ':'')+(final||frame>0?'Rings show the same coordinates on both maps.':'');
+  el('details').hidden=!bridge;
+  if(bridge){
+    el('#earth').textContent='Largest landmass '+fmt(reference.largest_pct)+'% of land · Largest interior '+fmt(reference.land_core_pct)+'% of remaining land · Split away '+fmt(reference.main_split_pct)+'% · Narrow terrain '+fmt(reference.narrow_pct)+'%';
+    el('aside').style.display='none';
+    el('#note').textContent='Four rings inland from the sea (roughly 110 km on each shore). Orange connections between interiors are sensitive to width. Lake beds count as land. The split is the share of the largest landmass’s surviving interior outside its biggest piece. Narrow terrain is the land still missing after growing the interiors back four rings.';
+  }
+  if(final) el('#detail').innerHTML='<strong>'+fmt(p.value,2)+' '+p.unit+' · '+coord(p)+'</strong><p>Bed '+fmt(p.bed_m)+' m · Water '+fmt(p.depth_m)+' m · '+fmt(p.temp_c)+' °C · Rain '+fmt(p.rain_mm,0)+' mm/yr · Cell '+p.index+'</p>';
+  else if(frame>0) el('#detail').textContent='Largest absolute height change since previous sample in selected run · '+fmt(p.max_change_m,0)+' m at '+coord(p);
+  document.querySelectorAll('.pair article').forEach((a,i)=>{
+    const v=values[i];
+    a.querySelector('h2').textContent=(revision?(i?'Revised':'Original'):(i?experiment.selectedOptions[0].text:'Baseline'))+' · '+fmt(final?v.age_myr:v.age,0)+' Myr';
+    a.querySelector('img').src=bridge?keys[1]+'/'+(i?'after':'before')+'.webp':keys[i]+'/'+(final?'final':v.frame)+'.webp';
+    const mark=a.querySelector('i');mark.hidden=bridge||frame===0;
+    mark.style.left=(+p.lon+180)/3.6+'%';mark.style.top=(90-p.lat)/1.8+'%';
+  });
+  el('tbody').replaceChildren(...metrics.concat(bridge?[['main_split_pct','Interior split away',2],['narrow_pct','Narrow terrain / land',2]]:[],final?extra:[['plates','Active plates',0],['level','Water level (m)',1]]).map(([k,label,n])=>{
+    const row=document.createElement('tr'),[a,b]=values.map(v=>+v[k]),diff=b-a;
+    const percent=k.endsWith('_pct'),unit=percent?'%':'';
+    for(const text of [label,fmt(a,n)+unit,fmt(b,n)+unit,(diff>0&&+diff.toFixed(n)>0?'+':'')+fmt(+diff.toFixed(n)||0,n)+(percent?' pp':'')]) row.insertCell().textContent=text;
+    return row
+  }));
+  el('#recipe').href=keys[1]+'/recipe.json';el('#recipe').download=keys[1].replace('/','-')+'.json';
+}
+for(const input of [seed,experiment,site]) input.onchange=show;
+show();
+</script>
+</html>

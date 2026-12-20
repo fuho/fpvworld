@@ -1,5 +1,5 @@
 //! Sub-grid relief added at the drainage pass has never seen erosion.
-//! Integrate one bounded stream-power step on the refined graph. The
+//! Integrate a bounded stream-power step on each updated graph. The
 //! implicit downstream bed lets a flowing outlet incise its sill.
 use super::Planet;
 use crate::flood::Flow;
@@ -48,8 +48,8 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     // Spread deltas onto the adjacent submerged shelf. Each destination
     // shares its available volume equally among overlapping fans.
     let mut fans = vec![0usize; n];
-    for i in 0..n {
-        if depth(i) <= 0. && load[i] > 0. {
+    for (i, &volume) in load.iter().enumerate() {
+        if depth(i) <= 0. && volume > 0. {
             marine.push(i);
             for j in g.near(i).chain([i]) {
                 if depth(j) <= 0. {
@@ -74,9 +74,15 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     // Reuse space for the settled fraction, load for the eroded fraction.
     for i in 0..n {
         if depth(i) > 0. {
-            let placed = load[i].min(space[i]);
-            space[i] = if placed > 0. { placed / space[i] } else { 0. };
-            load[i] = if placed > 0. { placed / load[i] } else { 0. };
+            // Let trapping decline with remaining accommodation during
+            // this finite step. Solving P = load * (1 - P / space)
+            // implicitly preserves bed relief even for an overloaded lake.
+            // Both fractions move the same volume. Unaccepted sediment
+            // stays at its source, just as for a shelf with no space.
+            let total = space[i] + load[i];
+            if total > 0. {
+                (space[i], load[i]) = (load[i] / total, space[i] / total);
+            }
         }
     }
     for i in 0..n {
@@ -89,6 +95,33 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
         let k = sink[i];
         t.z[i] += (deposit[i] / area(i) - cut[i] * load[k]) as f32;
     }
+}
+
+#[test]
+fn overloaded_shallow_lake_preserves_relief_and_sediment() {
+    let w = planet_core::World::parse(r#"{"schema_version":3,"master_seed":"silt"}"#).unwrap();
+    let mut t = Planet::new(&w, true);
+    t.z.fill(-20.);
+    for j in t.mesh.near(0) {
+        for k in t.mesh.near(j) {
+            t.z[k] = 100.;
+        }
+    }
+    let bed: Vec<_> = t.mesh.near(0).collect();
+    for (offset, &j) in bed.iter().enumerate() {
+        t.z[j] = 94. + offset as f32;
+    }
+    t.z[0] = 1500.;
+    t.q[0] = 10000.;
+    let flow = crate::flood::priority(&t.z, |i| t.z[i] <= 0., |i| t.mesh.near(i));
+    t.lake = flow.line.iter().zip(&t.z).map(|(h, z)| h - z).collect();
+    let before = t.z.clone();
+    grade(&mut t, &flow, 10.);
+    assert!(bed.iter().all(|&i| t.z[i] > before[i] && t.z[i] < 100.));
+    assert!(bed.windows(2).all(|p| t.z[p[0]] < t.z[p[1]]));
+    let change = |i: usize| (t.z[i] - before[i]) as f64 * t.mesh.area[i] as f64;
+    let settled: f64 = bed.into_iter().map(change).sum();
+    assert!((settled + change(0)).abs() < 1e-5 * settled);
 }
 
 #[test]

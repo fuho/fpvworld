@@ -2,7 +2,7 @@ mod connect;
 mod events;
 mod front;
 mod transport;
-use crate::{flood::priority, Pass};
+use crate::Pass;
 use libm::{asin, cos, exp, sin, sqrt};
 use planet_core::*;
 use planet_math::*;
@@ -157,6 +157,9 @@ pub struct Planet {
     pub observer: Option<fn(&Planet, f64, &[u8])>,
     pub hotspots: Vec<V>,
     pub vent_phase: Vec<f32>,
+    /// (Jacobi sweeps, mean moisture residual in rain-equivalent mm/yr).
+    /// Glacial maximum first, present second.
+    pub climate_convergence: [(usize, f64); 2],
     pub cloud: Vec<f32>,
     pub vapor: Vec<f32>,
     pub jet: Vec<V>,
@@ -233,6 +236,7 @@ impl Planet {
             ash: vec![0.; n],
             shield: vec![0.; n],
             arc: vec![0.; n],
+            climate_convergence: [(0, 0.); 2],
             cloud: vec![0.; n],
             vapor: vec![0.; n],
             mid: vec![V::default(); n],
@@ -892,13 +896,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     t.z[i] += (tmp[i] / g.area[i] as f64) as f32;
                 }
             }
-            // Cooling already gives ocean depth in metres. Only apply the
-            // empirical denudation curve above the fixed rock reference.
-            for h in &mut t.z {
-                if *h > 0. {
-                    *h *= (0.32 + 0.000055 * *h).min(1.);
-                }
-            }
+            // Preserve the rock-only surface independently of the water supply.
             #[cfg(test)]
             t.bed.clone_from(&t.z);
             // Overlaps average surface change as a concentration. Remove
@@ -919,6 +917,10 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             if tick == 0 {
                 t.set_inventory(ocean);
             }
+            // Shore processes respond to the evolving liquid datum. The
+            // unconstrained bed above is rebuilt from the columns at each
+            // sample, so this is a profile response, not repeated erosion.
+            t.grade_margins(myr);
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1], myr - last_exchange);
             let b = t.water;
@@ -1084,7 +1086,9 @@ fn climate(w: &World, t: &mut Planet) {
 
     let mut conv = vec![0.; n];
     let recycling = w.get("climate.evapotranspiration_recycle") as f32;
-    let basins = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
+    // Air follows the sea surface. Bathymetric gradients cannot lift
+    // vapour or block a wind before it reaches the coast.
+    let surface = |i: usize| t.z[i].max(0.);
     for (i, &p) in g.p.iter().enumerate() {
         let lat = asin(p.2);
         let band = lat.abs() * 2. * c.wind_cells;
@@ -1094,7 +1098,7 @@ fn climate(w: &World, t: &mut Planet) {
         let mut total = 0.;
         for j in g.near(i) {
             let delta = (g.p[j] - p).unit();
-            let slope = (t.z[j] - t.z[i]) as f64 / 5000.;
+            let slope = (surface(j) - surface(i)) as f64 / 5000.;
             let froude = wind.len() / (0.05 + 4. * slope.max(0.));
             wind = wind
                 - delta
@@ -1124,7 +1128,7 @@ fn climate(w: &World, t: &mut Planet) {
     }
     for i in 0..n {
         for (k, j) in g.near(i).enumerate() {
-            let dz = t.z[i] - t.z[j];
+            let dz = surface(i) - surface(j);
             lift[i] += up[i][k] * dz.max(0.);
             descent[i] += up[i][k] * (-dz).max(0.);
         }
@@ -1164,13 +1168,16 @@ fn climate(w: &World, t: &mut Planet) {
                 ..Air::default()
             };
         }
-        for _ in 0..if t.preview {
-            12
+        // Longer integration is a stricter convergence check. Keep a
+        // hard upper bound for very dry or unusually long flow paths.
+        let (limit, tolerance) = if t.preview {
+            (24, 1.)
         } else if w.solver(3) == ALTERNATES[3] {
-            40
+            (208, 0.005)
         } else {
-            26
-        } {
+            (132, 0.1)
+        };
+        for step in 1..=limit {
             // Jacobi update. Each chunk writes disjoint cells, keeping the
             // neighbour summation order identical in both WASM builds.
             const CHUNK: usize = 2048;
@@ -1186,19 +1193,34 @@ fn climate(w: &World, t: &mut Planet) {
                     let saturation = cap[i] / lift[i];
                     let condensed = (vapor - saturation).max(lifted * 0.91);
                     let total = air[mid[i]].cloud / descent[i] + condensed;
-                    let rain = (total - 0.002).max(0.) * 0.72;
-                    cell.cloud = (total - rain).min(1.);
-                    let wet = ((basins.line[i] - t.z[i]) / 25.).clamp(0., 1.);
+                    // A finite fallout rate spreads a high condensate load
+                    // downwind. Carry unfallen cloud to the next cell.
+                    let available = (total - 0.002).max(0.);
+                    let rain = available * (0.2 + 0.52 / (1. + available));
+                    cell.cloud = total - rain;
+                    // A depression is only potential storage. Assuming
+                    // every pit evaporates as a lake supplies moisture to
+                    // dry basins before their water balance is known.
                     cell.vapor = if t.z[i] <= sea {
                         cap[i]
                     } else {
-                        (vapor - condensed + rain * recycling + cap[i] * (0.004 + wet * 0.15))
-                            .clamp(0., cap[i])
+                        (vapor - condensed + rain * recycling + cap[i] * 0.004).clamp(0., cap[i])
                     };
-                    cell.rain = (rain * 10300. + 40. * cap[i]).min(9000.);
+                    cell.rain = rain * 10300. + 40. * cap[i];
                 }
             });
             std::mem::swap(&mut air, &mut future);
+            if step >= 16 && step % 4 == 0 {
+                let mut residual = 0.;
+                for (a, b) in air.iter().zip(&future) {
+                    residual += (a.rain - b.rain).abs() as f64
+                        + 10300. * ((a.vapor - b.vapor).abs() + (a.cloud - b.cloud).abs()) as f64;
+                }
+                t.climate_convergence[usize::from(!lgm)] = (step, residual / n as f64);
+                if residual < tolerance * n as f64 {
+                    break;
+                }
+            }
         }
         for (i, cell) in air.iter().enumerate() {
             let shift = (cell.thermal - t.temp[i]) * 0.1;
@@ -1293,7 +1315,30 @@ fn tangent_planes(g: &Globe, z: &[f32]) -> Vec<[f32; 4]> {
     });
     planes
 }
+// Do not turn a freely draining slope into a field of isolated pits.
+// Resolve from low to high on the parent bed. Leave a small fraction of
+// the fall along at least one original downslope edge. The choice of that
+// edge responds to the new terrain. Inherited pits have no such constraint.
+fn grade_detail(g: &Globe, bed: &[f32], z: &mut [f32], fixed: &[bool]) {
+    let mut order: Vec<_> = (0..bed.len())
+        .filter(|&i| bed[i] > 0. && !fixed[i])
+        .collect();
+    order.sort_unstable_by(|&a, &b| bed[a].total_cmp(&bed[b]));
+    for i in order {
+        let minimum = g
+            .near(i)
+            .filter(|&j| bed[j] < bed[i])
+            .map(|j| z[j] + 0.12 * (bed[i] - bed[j]))
+            .fold(f32::INFINITY, f32::min);
+        if minimum.is_finite() {
+            z[i] = z[i].max(minimum);
+        }
+    }
+}
 fn drainage(w: &World, t: &mut Planet) {
+    // The finer relief also moves existing vertices. Cache the original
+    // climate surface before any refinement for climate-only edits.
+    t.coarse_coast = Some((t.z.clone(), t.water));
     let g = &mut t.mesh;
     if !t.preview {
         let start = g.p.len();
@@ -1341,6 +1386,39 @@ fn drainage(w: &World, t: &mut Planet) {
             f.fault = (f.fault + h.fault) * 0.5;
             t.fold.push(f);
         }
+        // Sample a continuous, shorter wavelength band across the entire
+        // refined mesh. Perturbing only inserted vertices leaves a lattice
+        // of untouched ridges. Preserve the datum in isolated depressions.
+        let original = t.z.clone();
+        let frequency = t.phys.radius_km / 86.;
+        let relief_seed = t.seed ^ 0x3c9d18;
+        // Keep the beds of enclosed seas and their adjacent midpoints.
+        // On exposed banks limit the perturbation to preserve clearance.
+        let mut bank = t.storage.isolated.clone();
+        bank.resize(start, false);
+        let mut fixed: Vec<_> = bank
+            .iter()
+            .zip(&original)
+            .map(|(&isolated, &z)| isolated && z <= 0.)
+            .collect();
+        for edge in &g.parents[start..] {
+            let [a, b] = edge.map(|j| j as usize);
+            fixed.push(fixed[a] || fixed[b]);
+            bank.push(bank[a] && bank[b]);
+        }
+        for (i, z) in t.z.iter_mut().enumerate() {
+            if fixed[i] {
+                continue;
+            }
+            let relief = 68. + 0.16 * z.abs().min(1700.) + 70. * t.stress[i].len().min(2.) as f32;
+            let change = relief * fbm(relief_seed, g.p[i] * frequency, 2) as f32;
+            *z += if bank[i] {
+                change.clamp(-0.5 * z.abs(), 0.5 * z.abs())
+            } else {
+                change
+            };
+        }
+        grade_detail(g, &original, &mut t.z, &fixed);
     }
     let (flow, evap) = t.route_water(w.clock().solid);
     let g = &t.mesh;
@@ -1717,6 +1795,79 @@ mod fixtures {
         assert!(t.slab.iter().any(|&l| l > 0.));
         assert!((0..t.z.len()).all(|i| t.mesh.near(i).any(|j| t.plate[j] == t.plate[i])));
     }
+    #[test]
+    fn submerged_ridges_do_not_lift_air() {
+        let (w, mut uniform) = setup();
+        let (_, mut ridge) = setup();
+        for (i, p) in uniform.mesh.p.iter().enumerate() {
+            uniform.z[i] = if p.0 > 0. { 50. } else { -4000. };
+            ridge.z[i] = if p.0 <= 0. && p.0 > -0.15 {
+                -10.
+            } else {
+                uniform.z[i]
+            };
+        }
+        climate(&w, &mut uniform);
+        climate(&w, &mut ridge);
+        assert_eq!(uniform.rain, ridge.rain);
+        assert_eq!(uniform.lgm_rain, ridge.lgm_rain);
+        assert!(ridge
+            .climate_convergence
+            .iter()
+            .all(|&(n, r)| n > 0 && r.is_finite()));
+    }
+
+    #[test]
+    fn refinement_keeps_an_exit_on_sloping_land() {
+        let g = Globe::new(3);
+        let bed: Vec<_> = g.p.iter().map(|p| (p.2 * 100.) as f32).collect();
+        let mut z = bed.clone();
+        let mut fixed = vec![false; z.len()];
+        for (i, h) in z.iter_mut().enumerate() {
+            if *h > 0. {
+                if i % 7 == 0 {
+                    fixed[i] = true;
+                } else if i % 3 == 0 {
+                    *h -= 60.;
+                }
+            }
+        }
+        grade_detail(&g, &bed, &mut z, &fixed);
+        for i in 0..bed.len() {
+            if fixed[i] || bed[i] <= 0. {
+                assert_eq!(z[i], bed[i]);
+            } else if g.near(i).any(|j| bed[j] < bed[i]) {
+                assert!(g.near(i).any(|j| z[j] < z[i]));
+            }
+        }
+    }
+
+    #[test]
+    fn graded_profile_follows_the_liquid_datum() {
+        let (_, mut a) = setup();
+        let (_, mut b) = setup();
+        for i in 0..a.z.len() {
+            a.z[i] = [-5000., -600., 600., 5000.][i % 4];
+            b.z[i] = a.z[i] + 800.;
+        }
+        // Use the same volume at a known sea level, avoiding quantile
+        // ambiguity between the two middle terraces.
+        let volume =
+            a.z.iter()
+                .zip(&a.mesh.area)
+                .map(|(&z, &area)| (-z as f64).max(0.) * area as f64)
+                .sum::<f64>()
+                * (a.phys.radius_km * 1000.).powi(2);
+        a.reservoir = Some(volume);
+        b.reservoir = Some(volume);
+        a.grade_margins(900.);
+        b.grade_margins(900.);
+        for (x, y) in a.z.iter().zip(b.z) {
+            assert!((y - x - 800.).abs() < 0.001);
+        }
+        assert!(a.z[1] > -600. && a.z[2] < 600.);
+    }
+
     #[test]
     fn rain_shadow() {
         let (w, mut t) = setup();

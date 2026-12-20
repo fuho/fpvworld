@@ -50,6 +50,16 @@ All twelve glacial samples use the same lake reserve, capped by the least availa
 
 **Remaining morphology issues.** The final mesh has fewer islands and peaks, narrower shelves and higher land than the reference. The deep tail and steep coastal transitions are now too rare. Interpolation matters. On the coarser Plates grid the median proportion of coast edges changing by over 1.5 km is still 23.57%, down from 33.75%. The coarse comparison counts edges equally and spans roughly twice the horizontal distance. Inspect passive margins and active arcs separately before adjusting the mean depth again.
 
+### Follow-up on the Atlas basin (Observatory #14)
+
+The measurements above predate this drainage change. To reproduce the case, use seed `atlas` with defaults and a north-up Continental window of 625 km × 625 km centered at 17.7235178° S, 116.7140481° E. Sample at 512 × 512. The original solver raised much of the bed to 71.946 m. It then shifted the sea reference at newly inserted edge midpoints while leaving the original vertices fixed. Within the marked region, 211 midpoints acquired the same artificial depth of 3.278 m.
+
+Interior edges now inherit the enclosed basin's local reference even on dry banks. For potential sediment supply L and available storage S, a finite erosion step moves L × S / (L + S) when both are positive. As the lake fills, deposition slows and the untransported material stays upstream. This approximation preserves relief and can leave more of a basin underwater.
+
+On the full Continental window, the share of samples with at least 0.1 m of water rose from 54.0% to 79.2%. The 211 midpoints now span depths of 0.08–31.42 m. This checks the mesh artifact on one seed. The resulting lake extent has no independent geographic reference.
+
+The lake solver visits submerged cells before continuing along an equal-height rim. Exposed flats drain toward lower outlets, favoring routes away from high banks and into existing channels. After evaporation the solver checks for newly exposed flats within each closed pool and recomputes discharge when paths change. The routing rule estimates paths where the bed gives no gradient. It does not resolve channel-scale relief. Run `cargo test --release -p planet-solvers water::` for the synthetic controls.
+
 ## Mesoscale and Local extract
 
 ![West to east profiles at a fixed Atlas summit](profile.svg)

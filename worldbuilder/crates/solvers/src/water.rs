@@ -83,6 +83,38 @@ impl Planet {
         self.reservoir = Some(basin(&self.z, a, level).0 * (self.phys.radius_km * 1000.).powi(2));
     }
 
+    // Approximate a graded continental profile relative to the provisional
+    // ice-free sea, before computing the final water and ice budgets.
+    pub(crate) fn grade_margins(&mut self, myr: f64) {
+        let volume = self.reservoir.unwrap_or_default();
+        if volume <= 0. || myr <= 0. {
+            return;
+        }
+        let area = &self.mesh.area;
+        let r2 = (self.phys.radius_km * 1000.).powi(2);
+        let (datum, _) = fill(&self.z, area, volume / r2, self.water.level_m);
+        let response = 1. - libm::exp(-myr / 80.);
+        let mut removed = 0.;
+        let mut space = 0.;
+        let profile = |h: f64| {
+            if h > 0. {
+                -response * h * 0.83 / (1. + (h / 3400.).powi(4))
+            } else {
+                -h * response * 0.91 / (1. + (h / 1450.).powi(4))
+            }
+        };
+        for (&z, &a) in self.z.iter().zip(area) {
+            let change = profile(z as f64 - datum) * a as f64;
+            removed += (-change).max(0.);
+            space += change.max(0.);
+        }
+        let scale = (removed / space.max(1e-12)).min(1.);
+        for z in &mut self.z {
+            let h = *z as f64 - datum;
+            *z = (datum + h + profile(h) * if h < 0. { scale } else { 1. }) as f32;
+        }
+    }
+
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
     pub(crate) fn equilibrate(&mut self, mean_temp_c: f64, dt: f64) {

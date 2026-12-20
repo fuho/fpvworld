@@ -335,7 +335,7 @@ impl Transport {
                     // Lower-crustal flow needs a contiguous ductile layer.
                     // A young ocean basin cannot accept the same flux as
                     // a thick adjoining continental column.
-                    let mobility = (fields[j].root / 12.).clamp(0.4, 1.)
+                    let mobility = (fields[j].root / 12.).clamp(0., 1.).powi(2)
                         * (fields[j].age / 40.).clamp(0.04, 1.);
                     let transfer = excess.min((f.root - fields[j].root).max(0.))
                         * g.area[i] as f64
@@ -362,7 +362,7 @@ impl Transport {
             // Keep a young opening weak for the cooling interval.
             // Recycle preferentially into older margins and island arcs.
             let cool = (f.age / 65.).clamp(0., 1.);
-            let affinity = ((f.root / 9.).min(1.) * cool).max(arc[i] as f64);
+            let affinity = ((f.root / 18.).min(1.).powi(2) * cool).max(arc[i] as f64 * 0.1);
             self.flux[i] = affinity * (28. - f.root).max(0.);
             capacity += area * self.flux[i];
         }
@@ -450,6 +450,30 @@ mod tests {
         assert!((depth(70.) - depth(69.9999)).abs() < 0.01);
         assert!(depth(200.) > depth(70.) && depth(4500.) < 6000.);
         assert!(depth(4500.) - depth(200.) < 5.);
+    }
+
+    #[test]
+    fn ductile_exchange_requires_a_receiving_root() {
+        let g = Globe::new(3);
+        let mut t = Transport::new(g.p.len());
+        let mut crust = vec![
+            Column {
+                age: 100.,
+                ..Default::default()
+            };
+            g.p.len()
+        ];
+        crust[0].root = 40.;
+        let mut ring = g.near(0);
+        let ocean = ring.next().unwrap();
+        let shelf = ring.next().unwrap();
+        let thick = ring.next().unwrap();
+        crust[shelf].root = 6.;
+        crust[thick].root = 12.;
+        t.relax(&g, &mut crust, &vec![0.; g.p.len()], 6371., 1.);
+        assert_eq!(crust[ocean].root, 0.);
+        assert!(crust[shelf].root > 6.);
+        assert!(crust[thick].root - 12. > crust[shelf].root - 6.);
     }
 
     #[test]

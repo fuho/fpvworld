@@ -1,10 +1,12 @@
-# WorldBuilder V7.3.0
+# WorldBuilder V7.3.1
 
 Continue development in `~/Repos/oc_html_fpv_sim/worldbuilder` in the main checkout. The app version appears in the browser header and the tab title. Development uses port 4527 and `npm run preview` uses 4528.
 
 This directory contains a standalone Rust workspace and a Three.js workbook. It can run independently of the simulator at the repository root. Start all commands here.
 
 V7.3 updates formation timing, continental breakup, ocean cooling, inland storage and glacial sediment transport. Existing seeds generate new geography. See the [paired 32-world measurements, fixed-water controls and summit profiles](docs/revision-73/README.md).
+
+V7.3.1 updates crustal transport, shorelines, climate and drainage. The [planet audit and Earth comparison](docs/planet-audit/REVISION.md) document the results and the new example river location. Old recipes regenerate with different terrain. Open the [paired atlas](artifacts/planet-revision/index.html) locally and choose **Land bridges** to inspect connectivity.
 
 Select **View star & orbit** below the planetary measurements in step 1. The skippable view also appears during a slow first solve and zooms to the first streamed frame. Body sizes are illustrative. Select **Jump to → Origin** for the inputs and **Accretion · initial conditions** for their outputs and any pins.
 
@@ -24,7 +26,7 @@ npm ci
 npm run dev
 ```
 
-Open [WorldBuilder V7.3.0](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
+Open [WorldBuilder V7.3.1](http://127.0.0.1:4527/). Vite binds to loopback and fails if 4527 is busy. Use a WebGL 2 browser with hardware acceleration. No external API or account is required.
 
 - The first launch builds missing WASM. Run `npm run wasm` after Rust edits and reload the page. A cached matching wasm-bindgen from wasm-pack also works.
 - `npm run build` generates both WASM variants, type-checks the workbook and writes the production site to `dist/`. The threaded build uses Rust's experimental atomics and build-std with RUSTC_BOOTSTRAP scoped to the build script.
@@ -54,7 +56,7 @@ Open the [diagonal river](http://127.0.0.1:4527/?example=diagonal), [sloping ben
 
 ## Try a controlled experiment
 
-Use **Open** to load one of the files below. The four linked presets follow the V7 Atlas channel at 15.8801631° S, 86.3459161° E. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
+Use **Open** to load one of the files below. The four linked presets share a location at 2.31527428° S, 26.51270002° W. River and Bare river center on a channel here. Changing tilt or age can move it. Each one uses the atlas seed and the same 1 km square. They export a 250 × 250 grid at 4 m spacing. **Undo** and **Redo** keep the last 50 input edits in this tab, including imported recipes and focus positions. Use Ctrl or ⌘ Z, with Shift to redo. Keep JSON files for later sessions.
 
 | Recipe | What to inspect |
 | --- | --- |
@@ -63,7 +65,7 @@ Use **Open** to load one of the files below. The four linked presets follow the 
 | [High tilt](examples/tilted-river.json) | A 75° tilt reverses the annual temperature gradient. In Weather, select Temperature and move the seasonal slider. Then inspect the same coordinates locally. |
 | [Long history](examples/long-history.json) | Scrub back 10,000 Myr. Compare frozen water and the shoreline with early luminosity at 70% and 100%. The elapsed plate history also changes where the continents end up. |
 
-The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 7.3 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-7.3.0` and the browser uses a separate `worldbuilder-v7/` directory. The examples describe hypothetical worlds and simplified processes.
+The [review and decision log](DECISIONS.md) explains the model choices, sources and alternatives. Revision 7.3 reads schema 1 and 2, including the older recipe schemas, and saves schema 3. Regenerate outputs and hashes. The BLAKE3 namespace is `worldbuilder-7.3.1` and the browser uses a separate `worldbuilder-v7/` directory. The examples describe hypothetical worlds and simplified processes.
 
 ## Seed, duration and water
 
@@ -96,7 +98,7 @@ cargo run --release -p planet-solvers --example drift -- atlas 1 1000
 
 ## Explore a world
 
-The default seed `atlas` opens with a 1 km square over a simulated river near 12.718° N, 116.743° E. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
+The default seed `atlas` opens with a 1 km square over a simulated river near 2.315° S, 26.513° W. Jump straight to **Local extract** to see it, or use the numbered tabs to work down from planetary scale.
 
 1. **Planet & tectonics** lets you set the star, orbit, rotation and rocky planet properties, orbit the globe and inspect the interior or cutaway. Play or scrub the timeline. **Lock era as present** changes the planet age and recomputes from formation. It keeps the configured present stellar output, so the regenerated climate can differ from the historical frame.
 2. **Weather & rivers** shows climate and glaciation. Click the globe or move the focus box to choose a continent. **Layers → Drainage & salt basins** shows the refined drainage mesh. Amber marks evaporative basins. The river network represents present conditions.

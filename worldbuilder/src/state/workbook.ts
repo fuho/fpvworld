@@ -3,7 +3,7 @@ import { World, Param } from "./history";
 
 export const view = new View(),
   full = view.globe;
-export const origin = { center_lat: -15.8801631, center_lon: 86.3459161 };
+export const origin = { center_lat: -2.31527428, center_lon: -26.51270002 };
 export const histories = new Map<string, any[]>();
 export const cacheKey = () => JSON.stringify([app.stageKey, app.selectedArea]);
 class WorkbookState {

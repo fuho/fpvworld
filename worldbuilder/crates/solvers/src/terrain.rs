@@ -75,13 +75,16 @@ fn catchment(
         // The parent already accumulated runoff through these reaches.
         // End local tributaries here instead of injecting the same upstream
         // catchment at every wetted cell or diverting it to a second outlet.
-        let inherited = t.guide[index(i)] > 0.;
-        if inherited {
-            q[i] = q[i].max(t.guide[index(i)]);
-        }
         let source = index(i);
+        let inherited = t.guide[source] > 0.;
+        // Infiltration affects the local catchment. A per-cell loss on the
+        // prescribed upstream discharge would make the trunk disappear
+        // over soluble rock and reappear at the next material boundary.
         if t.material(source).id == 3 && t.climate[source].rain > 350. {
             q[i] *= 1. - clamp(t.climate[source].rain / 2600.);
+        }
+        if inherited {
+            q[i] = q[i].max(t.guide[source]);
         }
         let mut sum = 0.;
         let mut weights = [0.; 8];
@@ -286,7 +289,6 @@ fn route(t: &mut TileData, sea: f32, d8: bool) -> Flow {
             // Apply dissolution once, after all overlapping catchments agree.
             if t.material(i).id == 3 && t.climate[i].rain > 350. {
                 let fraction = clamp(t.climate[i].rain / 2600.);
-                t.guide[i] *= 1. - fraction;
                 if flow.line[i] > t.z(i) {
                     t.values[B][i] -= t.dx * 0.036 * fraction;
                 }
@@ -1784,6 +1786,22 @@ mod fixtures {
         assert!(t.values[S][i] < 160.);
         assert!(t.values[S][i + 1] > 10.);
     }
+    #[test]
+    fn infiltration_cannot_delete_a_prescribed_river() {
+        let mut t = field();
+        let i = t.side / 2 * t.side + t.side / 2;
+        for j in [i, i + 1] {
+            t.climate[j].province = 2;
+            t.climate[j].rain = 4000.;
+            assert_eq!(t.material(j).id, 3);
+        }
+        t.guide[i] = 450.;
+        route(&mut t, 0., false);
+        assert_eq!(t.guide[i], 450.);
+        assert!(t.values[FLOW][i] >= 450.);
+        assert_eq!(t.values[FLOW][i + 1], 0.);
+    }
+
     #[test]
     fn glacial_trough_and_moraine() {
         let mut t = field();
