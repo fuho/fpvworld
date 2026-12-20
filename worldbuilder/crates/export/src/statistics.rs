@@ -17,6 +17,7 @@ fn regions(
     r: f64,
     member: impl Fn(usize) -> bool,
     depth: impl Fn(usize) -> f32,
+    linked: impl Fn(usize, usize) -> bool,
 ) -> Vec<Region> {
     let mut seen = vec![false; g.p.len()];
     let mut out = vec![];
@@ -40,7 +41,7 @@ fn regions(
                 b.site = i
             }
             for j in g.near(i) {
-                if !seen[j] && member(j) {
+                if !seen[j] && member(j) && linked(i, j) {
                     seen[j] = true;
                     stack.push(j);
                 }
@@ -137,8 +138,8 @@ pub fn topography(g: &Globe, z: &[f32], radius: f64, slab: &[f32]) -> Value {
     let a = |i: usize| g.area[i] as f64 * radius * radius;
     let area: f64 = (0..z.len()).map(a).sum();
     let cell = (area / z.len() as f64).sqrt();
-    let land = regions(g, radius, |i| z[i] > 0., |i| z[i]);
-    let seas = regions(g, radius, |i| z[i] <= 0., |i| -z[i]);
+    let land = regions(g, radius, |i| z[i] > 0., |i| z[i], |_, _| true);
+    let seas = regions(g, radius, |i| z[i] <= 0., |i| -z[i], |_, _| true);
     let land_area = land.iter().map(|b| b.area).sum::<f64>();
     let sea_area = seas.iter().map(|b| b.area).sum::<f64>();
     let continents = land.partition_point(|b| b.area >= area * 0.01);
@@ -263,7 +264,23 @@ pub fn statistics(p: &Planet) -> Value {
     let r = p.phys.radius_km;
     let mut result = topography(g, &p.z, r, &p.slab);
     let wet = |i: usize| p.z[i] > 0. && p.lake[i] > 0.;
-    let lakes = regions(g, r, wet, |i| p.lake[i]);
+    // Match the drainage renderer's two-millimetre water-level tolerance.
+    // Flooded cells on opposite sides of a step belong to different lakes.
+    let level = |i: usize| p.z[i] + p.lake[i];
+    let lakes = regions(
+        g,
+        r,
+        wet,
+        |i| p.lake[i],
+        |i, j| (level(i) - level(j)).abs() < 0.002,
+    );
+    let roots = regions(
+        g,
+        r,
+        |i| p.thickness[i] > 19.,
+        |i| p.thickness[i],
+        |_, _| true,
+    );
     let ranked: Vec<_> = lakes
         .iter()
         .take(10)
@@ -343,6 +360,8 @@ pub fn statistics(p: &Planet) -> Value {
         "dominant_pct":fraction(plates.iter().copied().fold(0.,f64::max),area),
         "speed":speed/area,"splits":p.splits,"mergers":p.sutures,
         "thick_pct":fraction(thick,area),"mountain_pct":fraction(mountain,relief),
+        "largest_thick_pct":fraction(roots.first().map_or(0.,|b|b.area),thick),
+        "basin_age_myr":p.basin_age_myr,
         "max_root":p.history.max_root_km,"deep_pct":fraction(p.history.deep_crust_km3,p.continental_km3),
         "steps":p.history.transport_steps,"correction":p.history.remap_correction_m,
         "surface_change":p.history.mean_surface_change_m,"impacts":p.formation.strikes.len(),
@@ -394,6 +413,25 @@ mod tests {
         let land = topography(&g, &h, 6371., &[]);
         assert_eq!(land["seas"], 0);
         assert!(land["mean_depth"].is_null());
+    }
+    #[test]
+    fn adjacent_lake_stages_are_distinct() {
+        let g = Globe::new(3);
+        let mut h = vec![0.; g.p.len()];
+        let a = g.near(0).next().unwrap();
+        let b = g.near(a).find(|&j| j != 0).unwrap();
+        h[0] = 10.;
+        h[a] = 10.001;
+        h[b] = 100.;
+        let lakes = regions(
+            &g,
+            6371.,
+            |i| h[i] > 0.,
+            |i| h[i],
+            |i, j| (h[i] - h[j]).abs() < 0.002,
+        );
+        assert_eq!(lakes.len(), 2);
+        assert_eq!(lakes.iter().map(|b| b.cells).sum::<usize>(), 3);
     }
     #[test]
     fn drainage_totals_are_stable() {
