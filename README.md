@@ -1,9 +1,36 @@
-# FPV Drone Simulator
+# FPVWorld — FPV Drone Simulator & WorldBuilder
 
-Browser-based FPV drone simulator with realistic physics, built with
-Rust/WASM and Three.js.
+Browser-based **FPV drone simulator** and standalone **deterministic planet generator**, built with Rust/WASM and Three.js.
 
-## Features
+This repository brings together three connected layers:
+
+- **FPV Drone Simulator** (`rust/` + `frontend/`, port `3000`) — 1 kHz Betaflight-style flight physics, procedural island world with ~3,300 collision shapes, drivable truck mode, Audio Lab (`/audiolab`), Asset Library (`/library`), and **World Studio V2** (`/maps/editor?v2`).
+- **WorldBuilder V7.1.0** (`worldbuilder/`, port `4527`) — standalone Rust workspace and Three.js workbook that simulates rocky planets from accretion, volumetric mantle convection, and rotating plate tectonics down to `0.25 m` local terrain, with Observatory capture/replay and deterministic CLI/ZIP export bundles.
+- **Living World Research** (`docs/research/living-world/`) — `R1`–`R8` mathematical specs, pure-Rust/WASM prototype (`C3`), and drop-in `planet-living` crate interface for evolving WorldBuilder planets over millennia into infrastructure, settlements, and architecture for the simulator.
+
+## WorldBuilder V7.1.0 (`worldbuilder/`)
+
+WorldBuilder runs independently of the simulator at the repository root. Its Six-Step workbook walks continuously from planetary scale down to a local metre-scale extract:
+
+1. **Planet & tectonics** — star, orbit, rocky-planet origins, volumetric mantle Stokes convection, and rotating plates with two-way mantle coupling.
+2. **Weather & rivers** — zonal winds, rainout, seasonal gradients, glaciation, and the refined `k=8` drainage network.
+3. **Continental** — watershed evolution from inherited relief through runoff routing, evaporation, and incision.
+4. **Regional** — valleys, glacial carving/till repose, coasts, and receiving lakes.
+5. **Mesoscale** — channel carving, erosion, and rotatable/resizable local extract placement.
+6. **Local extract** — soil, groundwater, biomass, interactive strip preview, full bake, and export bundle (`0.25–5,000 m` spacing, up to 32M pixels).
+
+Key V7.1 capabilities:
+
+- **Shared planetary clock** (default `4.54 Gyr`: `100 Myr` cooling/impacts + `4,440 Myr` crustal transport) plus a `1 Myr` recent climate trajectory (`1,001` samples) and `12` glacial sea-level states.
+- **Sub-cell plate-contact tracking** and thermally/stress-coupled rifting, reducing mesh-aligned ridge artifacts.
+- **Cubic-tapered lake banks, radial coarse relief & glacial till repose** (`spread_till`) to avoid cliff walls at storage boundaries and converging-glacier spikes.
+- **Valley-fitted shared river paths** with movable confluences and block-packed skeletonization for river vector exports.
+- **Deterministic BLAKE3 exports** (`worldbuilder-7.1.0` namespace, schema 3 descriptor): `manifest.json`, `elevation.bin`, `soil_hydro.bin`, `masks.bin`, `hydrology_vectors.geojson`, and `sparse_3d_volumes.json`.
+- **Observatory** — local SQLite capture, grouping, replay, and pixel-diff comparison of evolving globes and terrain previews (works independently under `npm run dev` / `npm run preview`).
+
+See [worldbuilder/README.md](worldbuilder/README.md) for the full workbook guide, [DECISIONS.md](worldbuilder/DECISIONS.md), [WORLD_CLOCK.md](worldbuilder/WORLD_CLOCK.md), and [VERIFICATION.md](worldbuilder/VERIFICATION.md).
+
+## FPV Drone Simulator Features
 
 - Betaflight-style flight controller at 1 kHz: BF rate curves (Actual +
   classic), rate PIDs in BF-configurator units, feed-forward, I-term
@@ -69,6 +96,9 @@ Rust/WASM and Three.js.
 Open **World Studio V2 ↗** beside **Flying site** in the flight menu, or
 visit `/maps/editor?v2`. Choose **File → New world** to set the landform,
 seed, size and starting settlements. You can jump between stages at any time.
+The [map creation plan and precision audit](docs/research/map-editor-v2/06-map-creation.md)
+shows the decisions at each stage and how zoom, terrain spacing and paint
+resolution affect the result.
 
 - Enter dimensions in metres in **New world** or **Terrain → Resize**.
   **Auto** picks a grid spacing for the requested area. The preview shows
@@ -100,8 +130,10 @@ seed, size and starting settlements. You can jump between stages at any time.
 - Pause while dragging a generation slider for a preview of that stage.
   A longer pause fills in the remaining landscape. Release over the slider
   to apply one edit. Release outside it or press **Esc** to discard.
-- Pick a ground texture or analysis layer and toggle the object icons
-  independently. These visibility settings affect only the editor.
+- Use analysis layers and the grid for inspection. The object icons change
+  which features the recipe includes. Disabling Water skips erosion, and
+  disabling Roads removes generated towns. **Terrain only** changes all
+  feature switches. Use Undo to restore the previous selection.
   **Diagnostics** opens stage reports, flight checks and performance data.
 - **Map** fits the world north up. Left drag grabs terrain and wheel zoom
   follows the pointer. Middle drag orbits the picked point in perspective
@@ -115,7 +147,11 @@ seed, size and starting settlements. You can jump between stages at any time.
   **Projects** opens saved worlds, pins and history. Use **File → Export JSON**
   and **File → Import recipe** to move a recipe between browsers or ports.
 
-## Controls
+## Living World Research (`docs/research/living-world/`)
+
+The [Living World research program](docs/research/living-world/README.md) specifies how to evolve abiotic WorldBuilder planets over millennia into materials, biomes, polities, trade networks, roads, bridges, settlements, and architecture (`R1`–`R8`, all toy-validated at `C3` with bit-exact native ↔ WASM BLAKE3 parity). See the drop-in [`planet-living` crate interface spec](docs/research/living-world/PLANET-LIVING-CRATE-SPEC.md) and the [Phase 10 whole-system audit](docs/research/living-world/reports/phase10-system-audit-and-v71-interface.md) for the WorldBuilder V7.1 integration contract and `MapDoc` v2 handoff.
+
+## Controls (FPV Simulator)
 
 | Input | Action |
 |---|---|
@@ -145,31 +181,11 @@ seed, size and starting settlements. You can jump between stages at any time.
 | L | Download blackbox log (.bbl) |
 | Top menu bar | All panels — Tuning, Configurator, Autotune, Drone manager, Sun & time, Blackbox viewer, Settings, Gate editor (each also TX-mappable) |
 
-## Documentation
-
-Full documentation index: [docs/README.md](docs/README.md)
-
-| Topic | Location |
-|-------|----------|
-| Roadmap — agreed sequencing, what's done and next | [ROADMAP.md](ROADMAP.md) |
-| Changelog — per-release notes | [CHANGELOG.md](CHANGELOG.md) |
-| Dev loop & testing | [docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) |
-| Physics internals — FC-loop design + improvement plan | [docs/dev/physics-internals.md](docs/dev/physics-internals.md) |
-| Betaflight alignment — formulas, scales, conventions | [docs/dev/betaflight-alignment.md](docs/dev/betaflight-alignment.md) |
-| Blackbox — log contents, .bbl format, viewer compatibility | [docs/dev/blackbox-format.md](docs/dev/blackbox-format.md) |
-| Drone specs — sourced spec dossiers + factory thrust tables | [docs/research/drones.md](docs/research/drones.md) |
-| Audio references — vetted recordings/datasets for motor-sound tuning | [docs/research/audio-references.md](docs/research/audio-references.md) |
-| Research archive | [docs/research/](docs/research/) |
-
 ## Quick start / setup
 
-### Prerequisites
+### FPV Drone Simulator
 
-- Rust (with wasm-pack)
-- Node.js (v18+)
-- Modern web browser
-
-### Setup
+Prerequisites: Rust (with `wasm-pack`), Node.js (v18+), and a modern web browser.
 
 ```bash
 # Build WASM (output is checked in under rust/pkg)
@@ -183,6 +199,32 @@ npm run dev
 
 # One-time: install the pre-commit WASM-staleness guard
 cd .. && scripts/install-hooks.sh
+```
+
+### WorldBuilder V7.1.0
+
+Prerequisites: Node.js with built-in `node:sqlite` enabled (tested on Node.js 26), `npm`, Rust (`rustup`), Bash, and a WebGL 2 browser.
+
+```bash
+cd worldbuilder
+
+# One-time Rust toolchain setup
+rustup target add wasm32-unknown-unknown
+rustup component add rust-src
+cargo install wasm-bindgen-cli --version 0.2.122 --locked
+
+# Install dependencies and start the dev server (http://127.0.0.1:4527/)
+npm ci
+npm run dev
+```
+
+- Run `npm run wasm` after Rust edits and reload the page.
+- `npm run build` builds both single-threaded and threaded WASM variants, type-checks the workbook, and writes `dist/`; `npm run preview` serves it on port `4528`.
+- The worker uses up to six threads under cross-origin isolation (COOP/COEP headers). Open `http://127.0.0.1:4527/?single` to force the single-threaded module.
+- Export directly from the native CLI:
+
+```bash
+cargo run --release -p planet-cli -- examples/check.json map-out
 ```
 
 ## Dev loop
@@ -213,9 +255,31 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
 `--bbl PATH` writes a Betaflight `.bbl` of the tuned flight, openable in
 [Blackbox Explorer](https://blackbox.betaflight.com). See `--help` for all flags.
 
+## Documentation
+
+Full documentation index: [docs/README.md](docs/README.md)
+
+| Topic | Location |
+|-------|----------|
+| WorldBuilder V7.1.0 — guide, examples, Observatory & export format | [worldbuilder/README.md](worldbuilder/README.md) |
+| WorldBuilder decisions & model limits | [worldbuilder/DECISIONS.md](worldbuilder/DECISIONS.md) |
+| WorldBuilder shared planetary clock | [worldbuilder/WORLD_CLOCK.md](worldbuilder/WORLD_CLOCK.md) |
+| WorldBuilder verification record | [worldbuilder/VERIFICATION.md](worldbuilder/VERIFICATION.md) |
+| Living World research index (`R1`–`R8`) | [docs/research/living-world/README.md](docs/research/living-world/README.md) |
+| Living World `planet-living` crate interface spec | [docs/research/living-world/PLANET-LIVING-CRATE-SPEC.md](docs/research/living-world/PLANET-LIVING-CRATE-SPEC.md) |
+| Roadmap — agreed sequencing, what's done and next | [ROADMAP.md](ROADMAP.md) |
+| Changelog — per-release notes | [CHANGELOG.md](CHANGELOG.md) |
+| Dev loop & testing | [docs/dev/dev-loop-and-testing.md](docs/dev/dev-loop-and-testing.md) |
+| Physics internals — FC-loop design + improvement plan | [docs/dev/physics-internals.md](docs/dev/physics-internals.md) |
+| Betaflight alignment — formulas, scales, conventions | [docs/dev/betaflight-alignment.md](docs/dev/betaflight-alignment.md) |
+| Blackbox — log contents, .bbl format, viewer compatibility | [docs/dev/blackbox-format.md](docs/dev/blackbox-format.md) |
+| Drone specs — sourced spec dossiers + factory thrust tables | [docs/research/drones.md](docs/research/drones.md) |
+| Audio references — vetted recordings/datasets for motor-sound tuning | [docs/research/audio-references.md](docs/research/audio-references.md) |
+| Research archive | [docs/research/](docs/research/) |
+
 ## Project structure
 
-- `rust/` — physics core (WASM)
+- `rust/` — FPV simulator physics core (WASM)
   - `physics/realistic.rs` — the integrator: FC loop, modes, forces
   - `physics/aero.rs` — aerodynamic parameters and force logic (propwash,
     VRS, ground effect)
@@ -228,7 +292,7 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
     step-response analysis (native, deterministic; `autotune --bbl` exports)
   - `presets/` — test-fixture drone configs (the flyable library is
     `frontend/drones/*.json`; the audio lab also spawns these)
-- `frontend/` — JS + Three.js
+- `frontend/` — FPV simulator JS + Three.js
   - `src/main.js` — game loop (1 kHz accumulator), input push, UI orchestration
   - `src/input.js`, `src/controller-mapping.js` — keyboard/gamepad, mapping UI
   - `src/renderer.js`, `src/fpv-filter.js`, `src/ui.js`,
@@ -236,6 +300,7 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
   - `src/world-layout.js`, `src/world-assets.js` — procedural settlement +
     colliders (`world-assets.js` is a barrel over the category modules in
     `src/assets/`)
+  - `src/maps-editor/` — World Studio V2 map editor
   - `src/sun-position.js`, `src/sun-panel.js` — solar geometry, Sun & time
     panel
   - `src/tuning-panel.js`, `src/configurator-panel.js`,
@@ -244,7 +309,13 @@ cargo run --bin autotune -- ../frontend/drones/nazgul5_v3.json --all-profiles \
     wasm presets), fitted from factory thrust data where published
   - `src/audiolab/` — the `/audiolab` sound-tuning entry (audiolab.html)
   - `src/asset-gallery.js` — the `/library` asset-browser entry (assets.html)
-- `docs/` — project documentation ([index](docs/README.md))
+- `worldbuilder/` — standalone WorldBuilder V7.1.0 planet generator (Rust/WASM + Three.js)
+  - `crates/` — `math`, `topology`, `core`, `solvers`, `export`, `cli`, `wasm`
+  - `src/` — Three.js workbook UI, worker, globe/terrain views, Observatory client
+  - `examples/` — controlled world descriptors (`river.json`, `bare-river.json`, `tilted-river.json`, `long-history.json`, etc.)
+  - `tests/` — Playwright and regression suites
+  - `observatory/` — local Observatory API & CLI tooling
+- `docs/` — project documentation ([index](docs/README.md)), including [Living World research](docs/research/living-world/README.md)
 - `scripts/` — dev-loop helpers: `gate.sh` (green-gate), `watch.sh`,
   the WASM-staleness pre-commit guard, `install-hooks.sh`
   ([scripts/README.md](scripts/README.md))
