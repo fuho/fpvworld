@@ -1,4 +1,8 @@
-# WorldBuilder 7.1 decisions
+# WorldBuilder 7.2 decisions
+
+## Plates and surface history
+
+The [Plates investigation](docs/plates/README.md) records the original 32-world audit, research sources, implementation choices and paired replay. The 7.2 tectonic solver changes seeded geography. The browser and example extracts follow a river bank at 12.7179859° N, 116.7427424° E. User coordinates remain unchanged. The cache namespace is `worldbuilder-7.2.0`.
 
 ## Observations #1–13 and the 7.1 changes
 

@@ -1,4 +1,12 @@
-# WorldBuilder 7.1 verification
+# WorldBuilder 7.2 verification
+
+## Plates replay and application checks
+
+The [32-seed replay](docs/plates/README.md) includes five dates per world and five unwrapped layers per date. All 160 sampled states passed the connected-label check. The survey also checks rock and water budgets at all 100 archive dates per world.
+
+The workspace library tests passed, including surface and water controls. The three release tests in `planet-export --test current` passed. At the revised Atlas site the connected channel reached three edges at both spacings, covering 2,889 of 2,889 wet flowing samples at 64² and 46,225 of 46,226 at 256². The receiving lake test counted 4,016 inlets and 873 spills.
+
+The production build, clock, viewport and preview checks passed. Chromium gave identical exported files with one and six WebAssembly threads and the native Atlas check-land export. This comparison used the engine test with Chromium on a separate local port. Firefox and WebKit were outside this run. The atlas viewer was checked in Chromium with both revisions, all five layers, age and seed controls and a narrow viewport. Earlier geographic controls below refer to their respective revisions.
 
 ## Geometry and capture checks
 
