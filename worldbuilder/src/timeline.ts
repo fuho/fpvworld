@@ -49,6 +49,8 @@ export function displayBudget() {
   box.title =
     "Sea level relative to the present. Liquid equivalent in km³\nOcean " +
     Math.round(b.ocean / 1e9).toLocaleString() +
+    " · Lakes " +
+    Math.round(b.lakes / 1e9).toLocaleString() +
     " · Land ice " +
     Math.round(b.ice / 1e9).toLocaleString() +
     " · Snow " +
@@ -78,7 +80,11 @@ export function setDate(before: number) {
   const c = axis();
   app.before = Math.max(0, Math.min(before, c.age));
   full.genesis =
-    app.before > c.solid ? (c.age - app.before) / (c.age - c.solid) : -1;
+    app.before > c.solid
+      ? (c.age - app.before) / (c.age - c.solid)
+      : app.step === 1 && c.solid === 0 && c.age < 1e8
+        ? 1
+        : -1;
 }
 export function modelTime() {
   if (app.liveHistory && app.step === 1) return 1;

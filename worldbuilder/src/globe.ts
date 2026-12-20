@@ -207,6 +207,7 @@ type Budget = {
   land_ice_m3: number;
   snow_m3: number;
   ocean_m3: number;
+  lake_m3: number;
   total_m3: number;
 };
 export class Globe {
@@ -219,6 +220,7 @@ export class Globe {
   impactCount = 0;
   cooling = new Float32Array();
   genesis = -1;
+  formationFraction = 1;
   surface = new T.BufferGeometry();
   u = uniforms({
     climateA: environment(),
@@ -336,6 +338,7 @@ export class Globe {
       ice: mix("land_ice_m3"),
       snow: mix("snow_m3"),
       ocean: mix("ocean_m3"),
+      lakes: mix("lake_m3"),
       total: a.total_m3,
     };
   }
@@ -559,6 +562,7 @@ export class Globe {
       this.changes = d.changes;
       this.last = "";
       this.cooling = d.cooling;
+      this.formationFraction = d.clock.origin / 100;
       const refined = (this.refined = new RefinedGlobe(
         this.surface,
         grid,
@@ -797,7 +801,7 @@ export class Globe {
         );
       }
       if (pre) {
-        const mix = T.MathUtils.smoothstep(this.genesis, 0.25, 1);
+        const mix = T.MathUtils.smoothstep(this.genesis * this.formationFraction, 0.25, 1);
         for (let i = 0; i < attr.count; i++)
           attr.setX(i, this.impactHeight[i] * (1 - mix) + attr.getX(i) * mix);
       }
@@ -1137,7 +1141,7 @@ export class Globe {
       weather = step === 2;
     x.clock.value = time;
     x.solid.value =
-      this.genesis < 0 ? 1 : T.MathUtils.smoothstep(this.genesis, 0.38, 0.99);
+      this.genesis < 0 ? 1 : T.MathUtils.smoothstep(this.genesis * this.formationFraction, 0.38, 0.99);
     if (this.genesis < 0) {
       x.molten.value = -1;
       x.shock.value = 0;
