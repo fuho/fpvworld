@@ -89,7 +89,11 @@ void main(){
     vec3 n=normalize(vec3(-grad.x,1.,-grad.y));float slope=1.-n.y;
     float grain=fb(world*45.),fine=noise3(world*470.);
     vec3 view=normalize(cameraPosition-world);
-    vec2 hill=plainSlope?grad:grad+aspect*clamp(.15*scale.x/(scale.w*rangeM),1.,9.);
+    // The short and broad stencils see the same incline on a plane.
+    // Blend their estimates so it contributes once. Limit relief contrast
+    // on flat sites and use the shorter axis for rotated strip extracts.
+    float contrast=clamp(.05*min(scale.x,scale.y)/max(1e-8,scale.w*rangeM),1.,2.);
+    vec2 hill=plainSlope?grad:mix(grad,aspect,.6)*contrast;
     float light=.48+.83*max(0.,dot(normalize(vec3(-hill.x,1.,-hill.y)),normalize(vec3(-.76,.72,.28))));
     if(pass==1){
         float stream=smoothstep(.04,1.,q)*smoothstep(.0,.015,z.y);
