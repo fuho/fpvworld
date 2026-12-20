@@ -35,6 +35,8 @@ pub struct Column {
     // Surface change in metres and a loose sediment tracer.
     pub relief: f64,
     pub soil: f64,
+    pub shield: f64,
+    pub detail: f64,
     pub age: f64,
     pub base: f64,
     // A material coordinate survives repeated remapping better than the
@@ -162,6 +164,8 @@ impl Transport {
                 d.rock.root += a * f.root;
                 d.rock.relief += a * f.relief;
                 d.rock.soil += a * f.soil;
+                d.rock.shield += a * f.shield;
+                d.rock.detail += a * f.detail;
                 let w = a * priority;
                 d.area += w;
                 if w > d.best {
@@ -208,6 +212,8 @@ impl Transport {
                 // in an overlap. Close the signed budget at each exchange.
                 relief: d.rock.relief / d.coverage,
                 soil: d.rock.soil / d.coverage,
+                shield: d.rock.shield / d.coverage * existing,
+                detail: d.rock.detail / d.coverage * existing,
                 age: d.rock.age * inv * existing,
                 base: d.rock.base * inv,
                 origin: d.rock.origin.unit(),
@@ -382,6 +388,7 @@ mod tests {
                         origin: *p,
                         root: if land { 28. } else { 0. },
                         base: if land { 1. } else { -1. },
+                        shield: if land { 1. } else { 0. },
                         weakness: if land { 1. } else { 0. },
                         age: 32.,
                         ..Default::default()
@@ -414,6 +421,7 @@ mod tests {
         for (&p, c) in g.p.iter().zip(cells) {
             assert!(c.origin.dot(V(-p.0, -p.1, p.2)) > 0.985);
             if p.0 < -0.98 {
+                assert!(c.shield > 0.8);
                 assert!(c.root > 15. && c.base > 0.5 && c.weakness > 0.7);
             }
             if p.0 > 0.98 {

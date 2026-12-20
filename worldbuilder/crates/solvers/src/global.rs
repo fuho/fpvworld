@@ -39,6 +39,8 @@ pub const GLOBAL: [Pass<Planet>; 4] = [
 #[derive(Default, Clone, Copy)]
 pub struct Plate {
     pub omega: V,
+    // Co-rotating axes keep short wavelengths rigid under repeated remaps.
+    axes: [V; 3],
     pub continental: bool,
     pub age: f64,
 }
@@ -87,13 +89,6 @@ pub const STACKS: [[u8; 8]; 5] = [
     [1, 1, 3, 1, 0, 1, 4, 1],
     [1; 8],
 ];
-#[derive(Clone, Copy)]
-struct Vent {
-    center: V,
-    age: f64,
-    width: f64,
-    amplitude: f64,
-}
 struct Source {
     key: u64,
     last: f64,
@@ -110,48 +105,34 @@ impl Source {
             emitted: 0,
         }
     }
-    fn emit(&mut self, center: V) -> Vent {
-        self.last = self.next;
-        self.emitted += 1;
-        let k = self.emitted * 3;
-        self.next += 35. + 95. * rand(self.key, k);
-        Vent {
-            center,
-            age: 0.,
-            width: 0.6 + 1.05 * rand(self.key, k + 1),
-            amplitude: 0.35 + 0.95 * rand(self.key, k + 2),
+    // A cycle controls continuous supply over a moving plate. The
+    // envelope and its slope agree at the ends of successive cycles.
+    fn supply(&mut self, t: f64) -> (f64, f64) {
+        while t >= self.next {
+            self.last = self.next;
+            self.emitted += 1;
+            self.next += 35. + 95. * rand(self.key, self.emitted * 3);
         }
+        let k = self.emitted * 3;
+        let x = (t - self.last) / (self.next - self.last);
+        let pulse = sin(std::f64::consts::PI * x).powi(2);
+        let width = 0.72 + pulse * (0.2 + 0.65 * rand(self.key, k + 1));
+        let power = 0.08 + pulse * (0.30 + 0.90 * rand(self.key, k + 2));
+        (width, power)
     }
     fn phase(&self, t: f64) -> f32 {
         (self.emitted as f64 + (t - self.last) / (self.next - self.last)) as f32
     }
 }
-impl Vent {
-    fn drift(&mut self, omega: V, dt: f64, vigor: f64) {
-        self.center = Spin::new(omega, dt * vigor).apply(self.center);
-        self.age += dt;
-    }
-    fn activity(self) -> f64 {
-        self.amplitude * exp(-self.age / 310.)
-    }
-}
 #[test]
 fn moving_plume() {
-    let mut vents = vec![];
-    for _ in 0..6 {
-        vents.push(Vent {
-            center: X,
-            age: 0.,
-            width: 1.,
-            amplitude: 1.,
-        });
-        for v in &mut vents {
-            v.drift(Z, 80., 0.001)
-        }
-    }
-    for a in vents.windows(2) {
-        assert!(a[0].center.1 > a[1].center.1 && a[0].activity() < a[1].activity())
-    }
+    let mut source = Source::new(192, 2);
+    let next = source.next;
+    let peak = source.supply(next * 0.5).1;
+    let before = source.supply(next - 1e-6);
+    let after = source.supply(next + 1e-6);
+    assert!((before.1 - after.1).abs() < 1e-8 && peak > before.1);
+    assert!(source.phase(next + 1e-6) >= 1.);
 }
 pub struct Planet {
     pub history: crate::history::History,
@@ -455,6 +436,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         t.plate[j] = i as u8;
         seen[j] = true;
         t.plates.push(Plate {
+            axes: [X, Y, Z],
             omega: V::geo(
                 asin(2. * rand(s, i + 100) - 1.).to_degrees(),
                 rand(s, i + 200) * 360.,
@@ -545,7 +527,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         let center = g.p[(rand(s ^ 888, h) * n as f64) as usize];
         t.hotspots.push(center);
     }
-    let mut trail = Vec::<Vent>::new();
+
     let mut sources: Vec<_> = (0..t.hotspots.len()).map(|i| Source::new(s, i)).collect();
     t.vent_phase.resize(sources.len(), 0.);
     let mut visited = vec![0usize; n];
@@ -614,41 +596,48 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         }
         edge.fill(0.);
         boundary.fill(0);
-        for vent in &mut trail {
-            let j = g.locate(vent.center).0[0];
-            vent.drift(t.plates[t.plate[j] as usize].omega, dt, angular_rate);
+        for plate in &mut t.plates {
+            let spin = Spin::new(plate.omega, dt * angular_rate);
+            plate.axes = plate.axes.map(|axis| spin.apply(axis));
         }
-        {
-            trail.retain(|v| v.age <= 560.);
-            for (i, source) in sources.iter_mut().enumerate() {
-                while myr >= source.next {
-                    let mut vent = source.emit(t.hotspots[i]);
-                    let cell = g.locate(vent.center).0[0];
-                    vent.drift(
-                        t.plates[t.plate[cell] as usize].omega,
-                        myr - source.last,
-                        angular_rate,
-                    );
-                    trail.push(vent);
+        // Carry old edifices as a decaying field on the rock. Sweep each
+        // source over the distance travelled during this step, including
+        // fractional steps at high drift speed. This avoids a string of
+        // identical point deposits separated by one eruption interval.
+        let fade = exp(-dt / 310.);
+        for (i, f) in rock.iter().enumerate() {
+            volcanic[i] = f.shield * fade;
+        }
+        for (i, source) in sources.iter_mut().enumerate() {
+            let center = t.hotspots[i];
+            let j = g.locate(center).0[0];
+            let omega = t.plates[t.plate[j] as usize].omega;
+            let travel = omega.cross(center).len() * dt * angular_rate;
+            let samples = (libm::ceil(travel / 0.009) as usize).clamp(1, 64);
+            for k in 0..samples {
+                let elapsed = dt * (samples - k - 1) as f64 / samples as f64;
+                let (width, power) = source.supply(myr - elapsed);
+                if dt == 0. {
+                    continue;
                 }
-                t.vent_phase[i] = source.phase(myr);
-            }
-            volcanic.fill(0.);
-            for &vent in &trail {
-                let power = vent.activity();
-                let mut queue = VecDeque::from([g.locate(vent.center).0[0]]);
+                let location = Spin::new(omega, elapsed * angular_rate).apply(center);
+                let mut queue = VecDeque::from([g.locate(location).0[0]]);
                 stamp += 1;
-                while let Some(i) = queue.pop_front() {
-                    if std::mem::replace(&mut visited[i], stamp) == stamp {
+                while let Some(v) = queue.pop_front() {
+                    if std::mem::replace(&mut visited[v], stamp) == stamp {
                         continue;
                     }
-                    let d = (1. - vent.center.dot(g.p[i])) / (vent.width * vent.width);
+                    let d = (1. - location.dot(g.p[v])) / (width * width);
                     if d < 0.00065 {
-                        volcanic[i] = f64::max(volcanic[i], power * exp(-d * 8500.));
-                        queue.extend(g.near(i));
+                        volcanic[v] = volcanic[v].max(power * exp(-d * 8500. - elapsed / 310.));
+                        queue.extend(g.near(v));
                     }
                 }
             }
+            t.vent_phase[i] = source.phase(myr);
+        }
+        for (f, &v) in rock.iter_mut().zip(&volcanic) {
+            f.shield = v;
         }
         t.arc.fill(0.);
         for (i, &p) in g.p.iter().enumerate() {
@@ -795,14 +784,31 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             t.history.deep_crust_km3 = transport.deep * r2;
             t.history.recycled_km3 = transport.sunk * r2;
             t.continental_km3 = t.history.deep_crust_km3;
-            // Sample in the transported material frame so repeated spatial
-            // averaging does not erase mountain belts or pin them to the map.
+            // Averages of distant material coordinates can collapse a
+            // continent to a line in texture space. Use the plate frame
+            // for fine structure, retaining a weaker inherited signal.
+            // Relax toward a new frame gradually after a change of owner.
+            let adapt = if tick == 0 {
+                1.
+            } else {
+                1. - exp(-(myr - last_exchange) / 18.)
+            };
             rows(&mut texture, 1024, |r, values| {
                 for (j, h) in values.iter_mut().enumerate() {
-                    let f = rock[r * 1024 + j];
-                    *h = fbm(s ^ 77, f.origin * 24., 4) * (940. + 380. * f.uplift.abs());
+                    let i = r * 1024 + j;
+                    let f = rock[i];
+                    let [x, y, z] = t.plates[t.plate[i] as usize]
+                        .axes
+                        .map(|axis| axis.dot(g.p[i]));
+                    let detail = fbm(s ^ 77, V(x, y, z) * 32., 4);
+                    *h = f.detail + (detail - f.detail) * adapt;
                 }
             });
+            for (i, f) in rock.iter_mut().enumerate() {
+                f.detail = texture[i];
+                texture[i] = (0.85 * f.detail + 0.15 * noise(s ^ 88, f.origin * 16.))
+                    * (940. + 380. * f.uplift.abs());
+            }
             for (i, &f) in rock.iter().enumerate() {
                 let cell = g.area[i] as f64;
                 t.history.max_root_km = t.history.max_root_km.max(f.root);
@@ -2008,13 +2014,11 @@ fn plume_schedules_are_independent_and_repeatable() {
     let mut replay = Source::new(192, 2);
     for _ in 0..6 {
         assert_ne!(a.next, b.next);
-        let v = a.emit(X);
-        let r = replay.emit(X);
-        let other = b.emit(Y);
-        assert_eq!(
-            (v.width, v.amplitude, a.next),
-            (r.width, r.amplitude, replay.next)
-        );
-        assert_ne!(v.width, other.width);
+        let t = a.next + 1.;
+        let v = a.supply(t);
+        let r = replay.supply(t);
+        let other = b.supply(b.next + 1.);
+        assert_eq!((v, a.next), (r, replay.next));
+        assert_ne!(v, other);
     }
 }
