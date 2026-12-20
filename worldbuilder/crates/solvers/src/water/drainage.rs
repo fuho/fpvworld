@@ -13,7 +13,7 @@ impl Planet {
         }
     }
 
-    pub(crate) fn route_water(&mut self) -> (Flow, Vec<f32>) {
+    pub(crate) fn route_water(&mut self, elapsed: f64) -> (Flow, Vec<f32>) {
         if self.reservoir.is_none() {
             return route(self);
         }
@@ -22,6 +22,10 @@ impl Planet {
         let mut isolated = self.storage.isolated.clone();
         let coarse = isolated.len();
         self.coarse_coast = Some((self.z[..coarse].to_vec(), reference));
+        if elapsed > 0. && reference.ocean_m3 > 0. {
+            let (flow, _) = route(self);
+            super::incision::grade(self, &flow, elapsed);
+        }
         // Extend enclosed sea identity only onto interpolated wet edges.
         for &[a, b] in &self.mesh.parents[coarse..] {
             let (a, b) = (a as usize, b as usize);

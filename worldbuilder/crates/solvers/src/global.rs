@@ -1342,7 +1342,7 @@ fn drainage(w: &World, t: &mut Planet) {
             t.fold.push(f);
         }
     }
-    let (flow, evap) = t.route_water();
+    let (flow, evap) = t.route_water(w.clock().solid);
     let g = &t.mesh;
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;

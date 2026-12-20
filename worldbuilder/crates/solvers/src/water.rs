@@ -1,6 +1,7 @@
 //! Reservoirs are tracked as cubic metres of liquid water equivalent.
 //! A floating ice shelf displaces its own mass and has no separate debit.
 mod drainage;
+mod incision;
 pub(crate) mod storage;
 use super::Planet;
 use serde::Serialize;
