@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plates · 32 worlds at one billion years</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:2100px;padding:32px 4vw 56px;background:#09131d;color:#eef6fa;font:15px/1.5 system-ui,sans-serif}
+header,nav,figcaption,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,figcaption,.row{justify-content:space-between}
+h1{font-size:clamp(28px,3vw,48px);font-weight:550;letter-spacing:-.04em;margin:4px 0 12px}
+small,.key,figcaption{color:#adc4d2}
+.key{color:#74dfc9;font:600 13px ui-monospace,monospace;letter-spacing:.1em}
+button,select{font:inherit;color:inherit;background:#132636;border:1px solid #365166;border-radius:6px;padding:7px 12px;cursor:pointer}
+button[aria-pressed=true],button:hover{background:#96ebda;color:#09221e;border-color:#96ebda}
+nav{gap:6px;margin:12px 0}
+#maps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:16px;margin-top:12px}
+figure{margin:0}figure img{display:block;width:100%;aspect-ratio:2;background:#101e2b}
+figcaption{margin-bottom:7px}b{color:#edf7fd;font-weight:600}
+#numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;padding:18px 0;border-block:1px solid #253e51;margin:20px 0}
+#numbers b{display:block;font:500 24px/1.4 system-ui;font-variant-numeric:tabular-nums}
+#seeds{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:9px}
+#seeds button{padding:4px;font:12px monospace;text-align:left}#seeds img{width:100%;display:block;aspect-ratio:2;margin-bottom:4px}
+p{color:#afc5d5;max-width:92ch;margin:8px 0 16px}
+input{accent-color:#74dfc9}a{color:#8ce4d0}footer{margin-top:24px}
+</style>
+<header><div><div class="key">WORLDBUILDER   /   7.2</div><h1>Plates across 32 worlds</h1></div>
+<nav><button id="prev" aria-label="Previous world">←</button><select aria-label="World" id="world"></select><button id="next" aria-label="Next world">→</button></nav></header>
+<div class="row"><nav id="layers" aria-label="Map layer"></nav><label id="compare"><input id="paired" type="checkbox" checked> Compare with 7.1</label></div>
+<div id="maps"></div>
+<div class="row"><nav id="ages" aria-label="Age in millions of years"></nav><small id="legend"></small></div>
+<div class="key">REVISED WORLD AT SELECTED AGE</div>
+<div id="numbers"></div>
+<p>Choose a world below. Thumbnails show the selected layer at 1 Gyr. Open a large map for the full image. Both versions use the same seed and clock. Starting conditions and plate paths can differ.</p>
+<div id="seeds"></div>
+<footer><small>North is up. Longitude runs from 180° W to 180° E. Areas use spherical mesh weights. The poles look wider in this projection. &nbsp; <a href="revised.csv">Download measurements</a></small></footer>
+<script>
+const rows = /* SURVEY */ [];
+const baseline = /* ORIGINAL */ false;
+const byId = id => document.getElementById(id);
+const worlds = [...new Set(rows.map(r => r.seed))];
+let index = 0, age = 1000, layer = 'elevation';
+const names = {surface:'Surface',elevation:'Elevation',plates:'Plates',crust:'Crust thickness',age:'Seafloor age'};
+const legends = {
+ surface:'Land colour follows moisture, relief and ice.',
+ elevation:'Deep blue → shallow cyan • Green lowlands → tan uplands → white peaks',
+ plates:'Hue identifies plates • White arrows show motion • Orange shows slabs',
+ crust:'Dark blue → orange as crust thickens from 5 to 58 km',
+ age:'Orange at birth → teal at 75 Myr → dark blue at 180+ Myr • Thick crust is grey'
+};
+function menu(id, choices, select) {
+ for (const [value,label] of choices) {
+   const b = document.createElement('button');
+   b.textContent = label;
+   b.value = value;
+   b.onclick = () => { select(value); draw(); };
+   byId(id).append(b);
+ }
+}
+const pad = n => String(n+1).padStart(2,'0');
+worlds.forEach((seed,i) => byId('world').add(new Option(pad(i)+'  /  '+seed,i)));
+menu('layers',Object.entries(names),k => {layer=k; thumbnails()});
+menu('ages',[100,300,550,800,1000].map(t=>[t,t+' Myr']),t=>age=t);
+function choose(i) {index = (i+worlds.length)%worlds.length; draw()}
+byId('world').onchange = e=>choose(+e.target.value);
+byId('prev').onclick = ()=>choose(index-1);
+byId('next').onclick = ()=>choose(index+1);
+byId('compare').hidden = !baseline;
+byId('paired').onchange = draw;
+function thumbnails() {
+ byId('seeds').replaceChildren();
+ worlds.forEach((seed,i)=>{
+   const b=document.createElement('button');
+   b.innerHTML='<img loading="lazy" alt="" src="'+seed+'/'+layer+'-thumb.jpg">'+pad(i)+'  /  '+seed.slice(0,8);
+   b.onclick=()=>{choose(i); byId('layers').scrollIntoView()};
+   byId('seeds').append(b);
+ });
+}
+function draw() {
+ byId('world').value=index;
+ for(const [id,value] of [['layers',layer],['ages',age],['seeds',index]])
+   Array.from(byId(id).children).forEach((b,i)=>b.setAttribute('aria-pressed',String((id==='seeds'?i:b.value)==value)));
+ const seed=worlds[index];
+ const r=rows.find(v=>v.seed===seed && +v.age_myr===age);
+ const url=seed+'/'+(age===1000?'':age+'/')+layer+'.png';
+ function panel(prefix,title) {
+   return '<figure><figcaption><b>'+title+'</b>'+names[layer]+' · '+age+' Myr</figcaption><a target="_blank" rel="noopener" href="'+prefix+url+'"><img alt="'+title+' '+names[layer]+'" src="'+prefix+url+'"></a></figure>';
+ }
+ byId('maps').innerHTML=(baseline && byId('paired').checked ? panel('../plates-1gyr-32/','7.1   Original'):'')+panel('','7.2   Revised');
+ byId('legend').textContent=legends[layer];
+ const pct=x=>(+x).toFixed(1)+'%';
+ const values=[['Exposed land',pct(r.land_pct)],['Median land',Math.round(r.median_land_m)+' m'],['Land over 3 km',pct(r.high_pct)],['Active plates',r.plates],['Splits / mergers',r.splits+' / '+r.joins],['Deep root share',pct(r.deep_pct)],['Isolated liquid',pct(r.enclosed_pct)]];
+ byId('numbers').innerHTML=values.map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('');
+}
+thumbnails();
+draw();
+</script>
+</html>
