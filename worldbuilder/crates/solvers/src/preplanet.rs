@@ -32,34 +32,51 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
     let mut strikes = Vec::new();
     let mut changes = Vec::new();
     let clock = seed ^ 0x7d37_f395_cade_a149;
-    for k in 0..STEPS {
-        let t = k as f64 / (STEPS - 1) as f64;
+    // Build the catalogue on a fixed 100 Myr clock. A short recipe
+    // sees a prefix, never a compressed copy of the mature catalogue.
+    let elapsed = w.clock().origin / 100.;
+    let end = (STEPS - 1) as f64;
+    let giant_at = (1.1 + 0.8 * rand(clock, 256)) / end;
+    let molten = |t: f64| {
         let hot = exp(-t * 6. / (0.8 + 0.2 * w.get("origins.al26")));
-        melt.push(
-            (hot * (1. - t)
-                + if k >= 2 {
-                    impact * exp(-9. * (t - 0.18))
-                } else {
-                    0.
-                })
-            .min(1.) as f32,
-        );
-        let start = k * points.len();
-        if k > 0 {
-            relief.copy_within(start - points.len()..start, start)
-        }
+        (hot * (1. - t)
+            + if t >= giant_at {
+                impact * exp(-9. * (t - giant_at))
+            } else {
+                0.
+            })
+        .min(1.)
+    };
+    for frame in 0..STEPS {
+        melt.push(molten(frame as f64 * elapsed / end) as f32);
+    }
+    let mut previous = 0;
+    for k in 2..STEPS {
+        // Round the cumulative count so fractional bombardment changes
+        // individual intervals instead of adding nine impacts at a time.
+        let count = |n: usize| libm::round(flux * 3. * n as f64) as usize;
         let events = if k == 2 {
             usize::from(impact > 0.)
-        } else if k > 2 {
-            (flux * 3.) as usize
         } else {
-            0
+            count(k - 2) - count(k - 3)
         };
         for j in 0..events {
             let id = k * 128 + j;
-            // Stratify the arrival times. Preserve each 6.2 impact's
-            // identity, total excavation and cooling-interval endpoint.
-            let at = (k - 1) as f64 + (j as f64 + 0.1 + 0.8 * rand(clock, id)) / events as f64;
+            let date =
+                ((k - 1) as f64 + (j as f64 + 0.1 + 0.8 * rand(clock, id)) / events as f64) / end;
+            if date > elapsed {
+                break;
+            }
+            // Browser strike times are expressed in cooling sample indices.
+            let at = (date * end / elapsed).min(end);
+            let frame = libm::ceil(at) as usize;
+            while previous < frame {
+                let start = previous * points.len();
+                relief.copy_within(start..start + points.len(), start + points.len());
+                previous += 1;
+            }
+            let start = frame * points.len();
+            let solid = 1. - molten(date);
             let point = (rand(seed, id) * points.len() as f64) as usize;
             let center = points[point];
             let radius = if k == 2 {
@@ -78,7 +95,7 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
                     * 9200.
                     * (-exp(-2.8 * r * r) + 0.4 * ring(1.) + 0.18 * ring(1.48) + 0.16 * ring(0.5));
                 let before = relief[start + i];
-                let after = before.saturating_add((dz * (1. - melt[k] as f64)) as i16);
+                let after = before.saturating_add((dz * solid) as i16);
                 relief[start + i] = after;
                 if after != before {
                     changes.extend([i as i32, i32::from(after) - i32::from(before)]);
@@ -92,6 +109,10 @@ pub fn accrete(w: &World, points: &[V]) -> Formation {
                 end: changes.len(),
             });
         }
+    }
+    for frame in previous + 1..STEPS {
+        let start = frame * points.len();
+        relief.copy_within(start - points.len()..start, start);
     }
     Formation {
         strikes,
@@ -143,4 +164,30 @@ fn seeded_impacts_reconstruct_every_cooling_interval() {
     let quiet = accrete(&w, &g.p);
     assert!(quiet.strikes.is_empty() && quiet.changes.is_empty());
     assert!(quiet.relief.iter().all(|&h| h == 0));
+}
+
+#[test]
+fn young_world_replays_only_elapsed_impacts() {
+    let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+    let g = planet_topology::ico::Globe::new(4);
+    let all = accrete(&w, &g.p);
+    assert_eq!(all.strikes.len(), 28);
+    for age in [0., 0.02, 0.055, 0.10] {
+        w.overrides.insert("planet.age_gyr".into(), age);
+        let part = accrete(&w, &g.p);
+        let prefix: Vec<_> = all
+            .strikes
+            .iter()
+            .filter(|v| v.at <= age * 10. * (STEPS - 1) as f64)
+            .collect();
+        assert_eq!(part.strikes.len(), prefix.len());
+        for (hit, expected) in part.strikes.iter().zip(prefix) {
+            assert_eq!(hit.point, expected.point);
+            assert!((hit.at * age * 10. - expected.at).abs() < 1e-10);
+        }
+        assert_eq!(part.changes, all.changes[..part.changes.len()]);
+        if age == 0. {
+            assert!(part.melt.iter().all(|&x| x == 1.));
+        }
+    }
 }

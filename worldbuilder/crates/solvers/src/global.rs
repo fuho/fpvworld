@@ -441,7 +441,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 asin(2. * rand(s, i + 100) - 1.).to_degrees(),
                 rand(s, i + 200) * 360.,
             ) * (0.2 + rand(s, i + 300)),
-            age: 10. + rand(s, i + 400) * 165.,
+            // Initial floor dates from local solidification during Origin.
+            age: (clock.origin - (12. + rand(s, i + 400) * 75.)).max(0.),
             continental: rand(s, i + 500) > 0.65,
         })
     }
@@ -1896,6 +1897,19 @@ fn vegetation_follows_habitat_before_300_myr() {
     };
     assert!(run(0.65) > 0.);
     assert_eq!(run(0.), 0.);
+}
+
+#[test]
+fn basin_ages_follow_the_elapsed_clock() {
+    let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
+    for age in [0., 0.02, 0.1] {
+        w.overrides.insert("planet.age_gyr".into(), age);
+        let mut p = Planet::new(&w, true);
+        tectonics(&w, &mut p);
+        assert!(p.basin_age_myr <= age * 1000.);
+        assert!(p.plates.iter().all(|plate| plate.age <= age * 1000.));
+        assert_eq!(p.history.transport_steps, 0);
+    }
 }
 
 #[test]
