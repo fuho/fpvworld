@@ -39,6 +39,19 @@ try {
   await p.locator("#jump button", { hasText: "Origin" }).click();
   assert.ok(await p.isVisible("#section-origins"));
   await p.locator("#jump button", { hasText: "Orbit" }).click();
+  await p.click("#openSystem");
+  await p.waitForSelector("#system:not([hidden])");
+  assert.match(await p.innerText("#orbitalFacts"), /AU.*W/);
+  assert.equal(await p.innerText("#orbitMotion"), "Play");
+  await shot("system");
+  await p.click("#orbitMotion");
+  assert.equal(await p.innerText("#orbitMotion"), "Pause");
+  await p.keyboard.press("Escape");
+  assert.ok(await p.isHidden("#system"));
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+  await p.click("#openSystem");
+  await p.click("#leaveSystem");
+  await p.waitForSelector("#system", { state: "hidden", timeout: 3000 });
   assert.equal(await p.isEnabled("#planetStats"), true);
   await p.click("#planetStats");
   await shot("overview");
@@ -49,6 +62,12 @@ try {
     s.peak_count,
   );
   assert.equal(s.cells, 655362);
+  assert.ok(s.water.lake_pct > 0 && s.water.geometry_error_pct < 0.0001);
+  assert.ok(
+    Math.abs(
+      s.water.lake_pct - (100 * s.water.lake_volume) / s.water.total_km3,
+    ) < 1e-6,
+  );
   assert.ok(
     s.tectonics.largest_thick_pct > 0 &&
       s.tectonics.largest_thick_pct <= 100.00001,
@@ -119,6 +138,14 @@ try {
   await p.click("#planetStats");
   assert.ok(await p.isChecked("#prPlain"));
   assert.deepEqual((await save()).local, local);
+  await p.click("#prClose");
+  await p.click('[data-step="6"]');
+  await p.waitForSelector('[data-ready="6"]');
+  await p.click("#planetStats");
+  const extract = (await save()).local;
+  assert.ok(extract.count > 0 && extract.dx < local.dx);
+  assert.equal(extract.count + extract.wet, (extract.w - 2) * (extract.h - 2));
+  console.log("Local", extract);
   assert.deepEqual(errors, []);
 } finally {
   console.log(errors);

@@ -97,6 +97,14 @@ function overview(s: Report) {
   const bins = ["0–500", "500–1k", "1–2k", "2–3k", "3–4k", "4–6k", "≥6k"];
   const flags = [
     (s.largest_pct ?? 0) > 85 && "One mass holds over 85% of land",
+    (s.tectonics.largest_thick_pct ?? 0) > 90 &&
+      "Over 90% of thick crust is connected, including submerged crust",
+    s.land > 0 &&
+      (s.low_pct ?? 0) < 20 &&
+      "Less than 20% of land lies below 500 m",
+    s.sea > 0 &&
+      (s.shelf_pct ?? 0) < 3 &&
+      "Less than 3% of the sea is within 200 m of the surface",
     (s.abyss_pct ?? 0) > 20 && "Over 20% of ocean is ≥6 km deep",
     (fraction(s) ?? 0) > 10 && "Lakes cover over 10% of land",
     (s.cliff_pct ?? 0) > 10 && "Over 10% of coast jumps >1.5 km",
@@ -193,6 +201,7 @@ function water(s: Report) {
         ["Enclosed / ocean volume", pct(w.isolated_pct)],
         ["Planet water", num(w.total_km3, " km³")],
         ["Ocean volume", num(w.ocean_km3, " km³")],
+        ["Ocean volume error / water", num(w.geometry_error_pct, "%", 8)],
         ["Mean depth", m(s.mean_depth)],
         ["Deepest cell", m(s.depths[0]?.height)],
         ["Seafloor lows", num(s.depressions)],
@@ -213,7 +222,7 @@ function water(s: Report) {
       ]),
     ) +
     note(
-      "Ocean includes enclosed cells at or below sea level. Lake volume sums simulated depths over above-sea-level cells. River lengths exclude lakes.",
+      "Ocean includes enclosed cells at or below sea level. Lake volume sums simulated depths over above-sea-level cells. Error compares the ocean budget with the integrated map depth. River lengths exclude lakes.",
     )
   );
 }

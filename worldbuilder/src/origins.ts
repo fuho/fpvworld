@@ -56,8 +56,20 @@ export function origins(
     " to " +
     fmt(a * (1 + e)) +
     " AU. Body sizes are schematic.";
-  return `<details class="formation"><summary>Accretion · initial conditions</summary>
-  <p>Iron ${fmt(100 * value("planet.core_iron_fraction"))}% · ocean ${fmt(100 * value("planet.ocean_frac"))}% · tilt ${fmt(value("orbit.axial_tilt_deg"))}° · day ${fmt(value("orbit.rotation_period_hr"))} h · heat ${fmt(value("planet.mantle_heat_mult"))}×</p>
+  const pins = [
+    ["planet.core_iron_fraction", "iron"],
+    ["planet.ocean_frac", "ocean"],
+    ["orbit.axial_tilt_deg", "tilt"],
+    ["orbit.rotation_period_hr", "day"],
+    ["planet.mantle_heat_mult", "heat"],
+    ["tectonics.plate_count", "plates"],
+  ]
+    .filter(([key]) => key in overrides)
+    .map(([, label]) => label);
+  return `<button id="openSystem" aria-controls="system">View star &amp; orbit ↗</button>
+  <details class="formation"><summary>Accretion · initial conditions</summary>
+  <p>Iron ${fmt(100 * value("planet.core_iron_fraction"))}% · ocean ${fmt(100 * value("planet.ocean_frac"))}% · tilt ${fmt(value("orbit.axial_tilt_deg"))}° · day ${fmt(value("orbit.rotation_period_hr"))} h · heat ${fmt(value("planet.mantle_heat_mult"))}× · ${fmt(value("tectonics.plate_count"))} plates</p>
+  <p>${pins.length ? "Pinned outputs · " + pins.join(", ") : "All six outputs follow Origin."}</p>
   <p>Origin sets the initial heat, impact relief and weak zones inherited by Plates. The mantle evolves while the crust cools. Plate motion starts after formation. Use Jump to → Origin to edit these inputs. Editing a result pins it. Double-click its slider to derive it again.</p></details><div class="orbit-readout">
     <svg viewBox="0 0 80 74" width="80" height="74" role="img" aria-label="${desc}">
       <title>${desc}</title>
