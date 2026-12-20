@@ -348,58 +348,84 @@ fn watershed(w: &World, t: &mut TileData) {
 }
 // Excavate broad sliding beds and pluck the concave side of a
 // freeze-thaw headwall. Adjacent cirques leave a narrow shared divide.
-// Transfer all debris to a lateral margin or down-glacier runout.
+// Fresh till travels with the ice. Keep a mobile thickness on the grid
+// and transfer volumes, so converging streams cannot each dump a whole
+// flow path at the same endpoint. Settled till stays put until reworked.
 fn quarry(t: &mut TileData, ice: &[f32], slide: &[f32], strength: f32) {
+    if strength <= 0. || !ice.iter().any(|&v| v >= 2.) {
+        return;
+    }
     let n = t.side;
+    let dirs = offsets(n);
     let mut till = vec![0.; n * n];
-    let mut cut = vec![0.; n * n];
+    let mut mobile = vec![0.; n * n];
+    let mut flow = vec![[0f32; 8]; n * n];
     for i in t.inside() {
         if ice[i] < 2. || t.z(i) < t.low - 500. {
             continue;
         }
-        let near = [i - 1, i + 1, i - n, i + n];
-        let lip = near.iter().map(|&j| t.z(j) - t.z(i)).fold(0., f32::max);
+        let dx = sqrtf(t.metric(i).area as f32);
+        let lip = [i - 1, i + 1, i - n, i + n]
+            .iter()
+            .map(|&j| t.z(j) - t.z(i))
+            .fold(0., f32::max);
         let thaw = clamp(1. - t.climate[i].temp.abs() / 15.);
-        let head = thaw * lip.min(t.dx) * 0.14;
+        let head = thaw * lip.min(dx) * 0.14;
+        // Saturate wear with sliding speed. A thick but nearly stagnant
+        // ice sheet should not excavate a fresh trench every pass.
+        let sliding = slide[i] / (slide[i] + 0.15 * dx);
         let basal =
-            clamp(ice[i] / 95.) * (0.036 * t.dx + 0.12 * slide[i] + 0.05 * t.climate[i].velocity);
-        // Unloading returns part of the depression as elastic rebound.
+            clamp(ice[i] / 95.) * (0.012 * dx + 0.07 * dx * sliding + 0.05 * t.climate[i].velocity);
         let rebound = 0.24 * clamp((t.climate[i].temp + 3.) / 8.);
-        let amount = strength * (basal + head).min(0.38 * t.dx) * (1. - rebound);
-        cut[i] = amount;
-        let mut j = i;
-        for _ in 0..10 {
-            if j % n == 0 || j % n == n - 1 || j < n || j >= n * n - n || ice[j] < 2. {
-                break;
-            }
-            let k = [j - 1, j + 1, j - n, j + n]
-                .into_iter()
-                .min_by(|&a, &b| (ice[a] + t.z(a)).total_cmp(&(ice[b] + t.z(b))))
-                .unwrap();
-            if ice[k] + t.z(k) >= ice[j] + t.z(j) {
-                break;
-            }
-            j = k;
+        let cut = strength * (basal + head).min(0.18 * dx) * (1. - rebound);
+        mobile[i] = cut as f64;
+        let mut sum = 0.;
+        let mut steepest = 0f32;
+        for (k, &d) in dirs.iter().enumerate() {
+            let j = i.wrapping_add_signed(d);
+            let run = t.metric(i).dist(
+                (j % n) as f64 - (i % n) as f64,
+                (j / n) as f64 - (i / n) as f64,
+            ) as f32;
+            let slope = ((t.z(i) - t.z(j) + ice[i] - ice[j]) / run).max(0.);
+            steepest = steepest.max(slope);
+            // Distributed flow resists grid alignment and singular sinks.
+            flow[i][k] = slope / (0.08 + slope) * dx / run;
+            sum += flow[i][k];
         }
-        let side = near
-            .into_iter()
-            .min_by(|&a, &b| ice[a].total_cmp(&ice[b]))
-            .unwrap();
-        let lateral = amount * 0.38 * clamp(1. - ice[side] / ice[i]);
-        let area = t.metric(i).area;
-        till[side] += lateral as f64 * area / t.metric(side).area;
-        // Transport trapped beneath the ice to the edge of the resolved
-        // flow path, spreading the load rather than stacking it in a pit.
-        if j == i {
-            j = side
+        let carry = (0.86 + 0.13 * sliding) * clamp(ice[i] / 30.) * steepest / (0.002 + steepest);
+        for weight in &mut flow[i] {
+            *weight *= carry / sum.max(1e-8);
         }
-        till[j] += (amount - lateral) as f64 * area / t.metric(j).area;
     }
-    if !till.iter().any(|&v| v > 0.) {
-        return;
+    for (bed, cut) in t.values[B].iter_mut().zip(&mobile) {
+        *bed -= *cut as f32;
     }
-    for (b, erosion) in t.values[B].iter_mut().zip(cut) {
-        *b -= erosion;
+    let mut next = vec![0.; n * n];
+    for _ in 0..11 {
+        next.fill(0.);
+        for (i, &load) in mobile.iter().enumerate() {
+            if load == 0. {
+                continue;
+            }
+            // Limit how much debris a convergent cell can carry onward.
+            let capacity = (ice[i] as f64 * 0.09).min(t.dx as f64 * 0.25);
+            let mut settled = load;
+            for (k, &weight) in flow[i].iter().enumerate() {
+                if weight <= 0. {
+                    continue;
+                }
+                let j = i.wrapping_add_signed(dirs[k]);
+                let flux = load.min(capacity) * weight as f64;
+                settled -= flux;
+                next[j] += flux * t.metric(i).area / t.metric(j).area;
+            }
+            till[i] += settled;
+        }
+        std::mem::swap(&mut mobile, &mut next);
+    }
+    for (v, last) in till.iter_mut().zip(mobile) {
+        *v += last;
     }
     spread_till(t, till);
 }
@@ -416,7 +442,7 @@ fn spread_till(t: &mut TileData, mut loose: Vec<f64>) {
         let mut moved = false;
         for i in t.inside() {
             // Preserve a thin basal drape against existing valley walls.
-            let mobile = loose[i] - 0.08 * t.dx as f64;
+            let mobile = loose[i] - 0.005 * t.dx as f64;
             if mobile <= 1e-6 {
                 continue;
             }
@@ -426,7 +452,11 @@ fn spread_till(t: &mut TileData, mut loose: Vec<f64>) {
             for (k, d) in dirs.iter().enumerate() {
                 let j = i.wrapping_add_signed(*d);
                 let reach = if k < 4 { 1. } else { std::f64::consts::SQRT_2 };
-                let excess = z - (t.z(j) as f64 + loose[j]) - 0.62 * t.dx as f64 * reach;
+                // Relax sharp gradients in the new deposit, without
+                // smoothing inherited bedrock ridges or moving till uphill.
+                let drop = z - (t.z(j) as f64 + loose[j]);
+                let excess = (drop - 0.55 * t.dx as f64 * reach)
+                    .max((loose[i] - loose[j] - 0.008 * t.dx as f64 * reach).min(drop));
                 flux[k] = excess.max(0.) * 0.1;
                 total += flux[k];
             }
@@ -590,10 +620,11 @@ fn regional(w: &World, t: &mut TileData) {
             let h = ice[i] + t.z(i);
             for j in [i - 1, i + 1, i - n, i + n] {
                 let slope = ((h - t.z(j) - ice[j]) / sqrtf(t.metric(i).area as f32)).max(0.);
-                let flux =
-                    (powf(ice[i] / 500., 5.) * slope * slope * slope * 65.).min(ice[i] * 0.18);
+                let flux = (powf(ice[i] / 500., 5.) * slope * slope * slope * 65.)
+                    .min(ice[i] * 0.18)
+                    .min(0.12 * (h - t.z(j) - ice[j]).max(0.));
                 next[i] -= flux;
-                next[j] += flux;
+                next[j] += flux * (t.metric(i).area / t.metric(j).area) as f32;
                 slide[i] += flux;
             }
         }
@@ -1759,6 +1790,7 @@ mod fixtures {
         let n = t.side;
         let at = |x: usize, y: usize| y * n + x;
         t.dx = 75.;
+        t.metrics[0] = t.id.metric(0.5, 0.5, 75. * 512. * 8192., 512);
         let mut ice = vec![0.; n * n];
         for i in t.inside() {
             let x = (i % n).abs_diff(48);
