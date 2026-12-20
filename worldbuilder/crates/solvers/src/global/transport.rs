@@ -32,6 +32,9 @@ impl Spin {
 pub struct Column {
     // Buoyant crust in excess of a 7 km basaltic layer.
     pub root: f64,
+    // Surface change in metres and a loose sediment tracer.
+    pub relief: f64,
+    pub soil: f64,
     pub age: f64,
     pub base: f64,
     // A material coordinate survives repeated remapping better than the
@@ -157,6 +160,8 @@ impl Transport {
                 let a = m.weight[k];
                 d.coverage += a;
                 d.rock.root += a * f.root;
+                d.rock.relief += a * f.relief;
+                d.rock.soil += a * f.soil;
                 let w = a * priority;
                 d.area += w;
                 if w > d.best {
@@ -199,6 +204,10 @@ impl Transport {
             };
             *f = Column {
                 root: d.rock.root / g.area[i] as f64,
+                // Avoid stacking hundreds of remnants of one eroded surface
+                // in an overlap. Close the signed budget at each exchange.
+                relief: d.rock.relief / d.coverage,
+                soil: d.rock.soil / d.coverage,
                 age: d.rock.age * inv * existing,
                 base: d.rock.base * inv,
                 origin: d.rock.origin.unit(),

@@ -1,7 +1,7 @@
 //! Coarse global surface running on the same clock as crust and mantle.
 //! Rates between geological steps are time averages. Resolve the last Myr
 //! more closely so the same dated climate can drive local refinements.
-use crate::{flood::priority, mantle::Ledger, water::fill};
+use crate::{flood::priority, mantle::Ledger};
 use libm::{cos, exp, sqrt};
 use planet_core::{Physics, World};
 use planet_topology::ico::Globe;
@@ -21,6 +21,8 @@ pub struct History {
     pub deposited_m3: f64,
     pub frozen_m3: f64,
     pub water_residual: f64,
+    pub remap_correction_m: f64,
+    pub mean_surface_change_m: f64,
     pub runoff_m3_s: f64,
     pub cover: f64,
     pub torque: f64,
@@ -56,15 +58,15 @@ pub fn sample(records: &[ClimatePoint], before_yr: f64) -> ClimatePoint {
 pub(crate) struct Surface {
     ice: Vec<f64>,
     cover: Vec<f64>,
-    soil: Vec<f64>,
-    relief: Vec<f64>,
+    pub soil: Vec<f64>,
+    pub relief: Vec<f64>,
     humid: Vec<f64>,
     q: Vec<f64>,
     prev: Vec<f32>,
     rain: Vec<f32>,
     pub archive: Vec<[f32; 3]>,
     next: Vec<f32>,
-    ocean: f64,
+
     phase: f64,
 }
 impl Surface {
@@ -80,7 +82,7 @@ impl Surface {
             rain: vec![0.; n],
             archive: vec![],
             next: vec![0.; n],
-            ocean: 0.,
+
             phase: 0.,
         }
     }
@@ -116,7 +118,6 @@ impl Surface {
         let r2 = (phys.radius_km * 1000.).powi(2);
         if self.prev.is_empty() {
             self.prev = z.to_vec();
-            self.ocean = inventory;
         }
         let mut time = from;
         let mut h = vec![0f32; n];
@@ -124,7 +125,7 @@ impl Surface {
         let ecc = w.get("orbit.eccentricity");
         let orbit = (phys.year_days / 365.25).clamp(0.35, 3.);
         let window = w.clock().solid.min(1.);
-        let mut wet = 0.;
+        self.relief.fill(0.);
         let mut tree = vec![0; n];
         let mut order = Vec::new();
         loop {
@@ -157,10 +158,12 @@ impl Surface {
             self.phase += (forcing - self.phase) * (1. - exp(-dt / lag));
             let cool = self.phase * 6. * intensity * (0.7 + 0.25 * ob + 3. * ecc);
             for (i, v) in h.iter_mut().enumerate() {
-                *v = (self.prev[i] as f64 * (1. - f) + z[i] as f64 * f + self.relief[i]) as f32;
+                *v = (self.prev[i] as f64 * (1. - f) + z[i] as f64 * f + (1. - f) * self.relief[i])
+                    as f32;
             }
-            let sea = fill(&h, &mesh.area, self.ocean / r2, wet).0;
-            wet = sea;
+            // Interpolate signed clearance. The fine solve already includes
+            // water storage, flexure and thermal relief at both endpoints.
+            let sea = 0.;
             if order.is_empty() || dt > 0.01 {
                 let drainage = priority(&h, |i| h[i] as f64 <= sea, |i| mesh.near(i));
                 tree = drainage.receiver;
@@ -193,12 +196,15 @@ impl Surface {
                 if land > 0. && inventory > 0. {
                     self.ice[i] += (ice - self.ice[i])
                         * (1. - exp(-dt / if ice > self.ice[i] { 0.009 } else { 0.003 }));
-                    let cover = if log.age_myr > 300. {
-                        growth / (1. + self.ice[i])
+                    let cover = growth / (1. + self.ice[i]);
+                    // Establishment takes sustained favourable conditions.
+                    // Submergence and glaciation can clear a site quickly.
+                    let lag = if cover > self.cover[i] {
+                        45. / (0.25 + growth)
                     } else {
-                        0.
+                        0.004
                     };
-                    self.cover[i] += (cover - self.cover[i]) * (1. - exp(-dt / 0.004));
+                    self.cover[i] += (cover - self.cover[i]) * (1. - exp(-dt / lag));
                     area += a;
                     biomass += self.cover[i] * a;
                     rain += precip * a;
@@ -220,7 +226,7 @@ impl Surface {
                 }
                 frozen = inventory;
             }
-            self.ocean = inventory - frozen;
+
             for (i, v) in self.humid.iter_mut().enumerate() {
                 *v = self.next[i] as f64;
             }
@@ -233,7 +239,9 @@ impl Surface {
                 let power = sqrt(self.q[i] / 10000.) + self.ice[i] / 800.;
                 // Integrated runoff pulses and glacial abrasion. Remove loose
                 // sediment first, deliver the same volume to the receiver.
-                let dz = (dt * power * 0.0015 * drop / (1. + self.cover[i])).min(0.08 * drop);
+                let dz = (dt * power * 0.0015 * drop / (1. + self.cover[i]))
+                    .min(0.08 * drop)
+                    .min(6. * dt);
                 self.q[j] += self.q[i];
                 self.soil[i] = (self.soil[i] - dz).max(0.);
                 self.relief[i] -= dz;
@@ -245,9 +253,7 @@ impl Surface {
             }
             log.surface_steps += 1;
             log.frozen_m3 = frozen;
-            log.water_residual = log
-                .water_residual
-                .max((inventory - self.ocean - frozen).abs() / inventory.max(1.));
+
             log.cover = biomass / area.max(1.);
             log.runoff_m3_s = runoff;
             if end <= window && recent.last().is_none_or(|p| p.before_yr > end * 1e6) {

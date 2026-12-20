@@ -188,6 +188,8 @@ pub struct Planet {
     pub seed: u64,
     pub plates: Vec<Plate>,
     pub plate: Vec<u8>,
+    #[cfg(test)]
+    bed: Vec<f32>,
     pub z: Vec<f32>,
     // Local tangent-plane reconstructions for the drainage vertices.
     surface: Vec<[f32; 4]>,
@@ -257,6 +259,8 @@ impl Planet {
             seed: w.rng(1, &[]),
             plates: vec![],
             plate: vec![0; n],
+            #[cfg(test)]
+            bed: Vec::new(),
             z: vec![0.; n],
             surface: Vec::new(),
             thickness: vec![0.; n],
@@ -411,7 +415,16 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
     let mut vigor = activity * heat;
     let coarse = mantle.mesh().p.len();
     let mut surface = crate::history::Surface::new(coarse);
-    let mut heights = vec![0f32; coarse];
+    let mut last_exchange = 0.;
+    // Integrate the barycentric basis at each coarse vertex over the
+    // fine mesh. Its area differs slightly from the k=3 dual cell.
+    let mut support: Vec<_> = t.mesh.area.iter().map(|&a| a as f64).collect();
+    let globe_area: f64 = support.iter().sum();
+    for i in (coarse..support.len()).rev() {
+        for p in t.mesh.parents[i] {
+            support[p as usize] += 0.5 * support[i];
+        }
+    }
     let ocean = w.get("planet.ocean_frac");
     let duration = clock.solid;
     let steps = libm::ceil(duration / 5.) as usize;
@@ -770,7 +783,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             anomaly[i] = 0.5 * (anomaly[a as usize] + anomaly[b as usize]);
         }
         let thermal = |i: usize| anomaly[i] * 1800.;
-        let capture = t.observer.is_some() && tick * frames >= frame * steps;
+        // Physics uses the same dates with and without a playback observer.
+        let capture = tick * frames >= frame * steps;
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
             let (mut sum, mut area) = (0., 0.);
@@ -853,35 +867,62 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     1.28
                 };
             }
+            #[cfg(test)]
+            t.bed.clone_from(&t.z);
+            // Overlaps average surface change as a concentration. Remove
+            // only its global mean drift, preserving local relief contrasts.
+            let bias = rock
+                .iter()
+                .zip(&g.area)
+                .map(|(f, &a)| f.relief * a as f64)
+                .sum::<f64>()
+                / globe_area;
+            t.history.remap_correction_m += bias.abs();
+            t.history.mean_surface_change_m = 0.;
+            for (i, f) in rock.iter_mut().enumerate() {
+                f.relief -= bias;
+                t.z[i] += f.relief as f32;
+                t.history.mean_surface_change_m += f.relief.abs() * g.area[i] as f64 / globe_area;
+            }
             if tick == 0 {
                 t.set_inventory(ocean);
             }
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1]);
-        }
-        // Coarse relief and catchments evolve even when no frames are
-        // recorded. Restrict on coincident k=3 sites, never the camera.
-        for (i, h) in heights.iter_mut().enumerate() {
-            let f = rock[i];
-            *h = (-2500. - f.subsidence() * (1. - sat(f.root / 25.))
-                + f.root.min(56.) * 125.
-                + f.base * 1900.
-                + f.uplift * 1115.
-                - f.slab * 2.5
-                + thermal(i)) as f32;
-        }
-        surface.advance(
-            w,
-            &t.phys,
-            mantle.mesh(),
-            &heights,
-            t.reservoir.unwrap(),
-            duration - myr + dt,
-            duration - myr,
-            &mut t.history,
-            &mut t.recent,
-        );
-        if capture || tick == steps {
+            let b = t.water;
+            let residual = (b.total_m3 - b.ocean_m3 - b.land_ice_m3 - b.snow_m3).abs();
+            t.history.water_residual = t.history.water_residual.max(residual / b.total_m3.max(1.));
+            for (i, soil) in surface.soil.iter_mut().enumerate() {
+                *soil = rock[i].soil;
+            }
+            surface.advance(
+                w,
+                &t.phys,
+                mantle.mesh(),
+                &t.z[..coarse],
+                t.reservoir.unwrap(),
+                duration - last_exchange,
+                duration - myr,
+                &mut t.history,
+                &mut t.recent,
+            );
+            last_exchange = myr;
+            // Apply this interval's net erosion and deposition to the
+            // next transport step. Prolongation preserves signed volume.
+            for i in 0..coarse {
+                tmp[i] = surface.relief[i] * mantle.mesh().area[i] as f64 / support[i];
+                texture[i] = surface.soil[i] - rock[i].soil;
+            }
+            for i in coarse..n {
+                let [a, b] = t.mesh.parents[i].map(|p| p as usize);
+                tmp[i] = 0.5 * (tmp[a] + tmp[b]);
+                texture[i] = 0.5 * (texture[a] + texture[b]);
+            }
+            for (i, f) in rock.iter_mut().enumerate() {
+                f.relief += tmp[i];
+                f.soil = (f.soil + texture[i]).max(0.);
+            }
+            frame += 1;
             if let Some(send) = t.observer {
                 t.thermal = mantle.texture();
                 t.environment = mantle.surface(&surface);
@@ -901,7 +942,6 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     ]);
                 }
                 send(t, myr, &data);
-                frame += 1;
             }
         }
         if tick == steps {
@@ -1805,9 +1845,15 @@ fn water_changes_shorelines_without_moving_rock() {
     assert_eq!(dry.continental_km3, wet.continental_km3);
     assert!((initial.continental_km3 / wet.continental_km3 - 1.).abs() < 1e-10);
     assert_eq!(initial.water.total_m3, wet.water.total_m3);
-    for (&a, &b) in dry.z.iter().zip(&wet.z) {
-        assert!(((a as f64 + dry.water.level_m) - (b as f64 + wet.water.level_m)).abs() < 0.003);
-    }
+    assert_eq!(dry.bed, wet.bed);
+    assert_ne!(
+        dry.history.mean_surface_change_m,
+        wet.history.mean_surface_change_m
+    );
+    assert!(wet.history.mean_surface_change_m > 1.);
+    let replay = run(0.68, 1000., false);
+    assert_eq!(wet.z, replay.z);
+    assert_eq!(wet.history.rock_m3, replay.history.rock_m3);
     let n = wet.plate.len();
     assert!(
         wet.plate
