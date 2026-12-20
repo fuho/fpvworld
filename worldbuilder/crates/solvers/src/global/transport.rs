@@ -58,7 +58,10 @@ impl Column {
         if a < 70. {
             350. * sqrt(a)
         } else {
-            350. * sqrt(70.) + 850. * (1. - libm::exp(-(a - 70.) / 55.))
+            // Approach a finite plate thickness. Match the young
+            // branch and its derivative at the transition.
+            let tau = 26.;
+            350. * sqrt(70.) + tau * 175. / sqrt(70.) * (1. - libm::exp(-(a - 70.) / tau))
         }
     }
 }
@@ -349,6 +352,22 @@ impl Torque {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cooling_is_continuous_and_flattens_on_old_floor() {
+        let depth = |age| {
+            2500.
+                + Column {
+                    age,
+                    ..Default::default()
+                }
+                .subsidence()
+        };
+        assert_eq!(depth(0.), 2500.);
+        assert!((depth(70.) - depth(69.9999)).abs() < 0.01);
+        assert!(depth(200.) > depth(70.) && depth(4500.) < 6000.);
+        assert!(depth(4500.) - depth(200.) < 5.);
+    }
+
     #[test]
     fn lower_crust_budget_includes_deep_material() {
         let g = Globe::new(3);

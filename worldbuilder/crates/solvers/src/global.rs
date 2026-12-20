@@ -828,7 +828,10 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 let supported = f.root.min(30.) + 26. * libm::tanh((f.root - 30.).max(0.) / 26.);
                 let root = (7. + supported + f.uplift * 3. - f.weakness * 1.5).clamp(4., 75.);
                 t.thickness[i] = root as f32;
-                let continent = sat(f.root / 25.);
+                // Cooling subsidence dies out across the stretched
+                // continental shelf before the full craton thickness.
+                let margin = sat(f.root / 21.);
+                let continent = margin * margin * (3. - 2. * margin);
                 let airy = -2500. - f.subsidence() * (1. - continent) + (root - 7.) * 125.;
                 t.z[i] = ((airy
                     + thermal(i)
@@ -844,17 +847,25 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             // Flexural support distributes the load of a slab, arc and
             // crustal step across neighbouring columns. Exchange equal
             // area-weighted volume per pair before solving the sea datum.
-            // Restrict the pass to contacts so interior relief survives.
+            // Passive margins can lie entirely inside a plate. Extend
+            // support across the transition, including adjacent cells.
             let spacing = t.phys.radius_km * sqrt(4. * std::f64::consts::PI / n as f64);
-            let coupling = (38. / spacing).powi(2).min(0.85);
+            let coupling = (50. / spacing).powi(2).min(0.85);
+            let mut margin = vec![false; n];
+            for i in 0..n {
+                margin[i] = boundary[i] != 0
+                    || t.slab[i] > 0.
+                    || g.near(i)
+                        .any(|j| (t.thickness[i] - t.thickness[j]).abs() > 2.);
+            }
             for _ in 0..2 {
                 tmp.fill(0.);
                 for i in 0..n {
-                    if boundary[i] == 0 && t.slab[i] == 0. {
+                    if !margin[i] {
                         continue;
                     }
                     for j in g.near(i) {
-                        if j < i && (boundary[j] != 0 || t.slab[j] > 0.) {
+                        if j < i && margin[j] {
                             continue;
                         }
                         let exchange = (t.z[j] - t.z[i]) as f64 * coupling / 6.
@@ -867,14 +878,12 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     t.z[i] += (tmp[i] / g.area[i] as f64) as f32;
                 }
             }
-            // Use a fixed reference for the empirical relief curve. Changing
-            // the water inventory must never stretch, erode or lift the rock.
+            // Cooling already gives ocean depth in metres. Only apply the
+            // empirical denudation curve above the fixed rock reference.
             for h in &mut t.z {
-                *h *= if *h > 0. {
-                    (0.32 + 0.000055 * *h).min(1.)
-                } else {
-                    1.28
-                };
+                if *h > 0. {
+                    *h *= (0.32 + 0.000055 * *h).min(1.);
+                }
             }
             #[cfg(test)]
             t.bed.clone_from(&t.z);
