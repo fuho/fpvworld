@@ -11,6 +11,8 @@ let lastFrame = 0,
   frameInterval = 140,
   index = 0;
 let previous: Uint8Array | undefined;
+// The diagnostics belong to a solved planet, never a camera or a tile.
+let measurement: { key: string; report: unknown } | undefined;
 Object.assign(globalThis, {
   frameDue: () => performance.now() - lastFrame >= frameInterval,
   tileFrame: (
@@ -183,6 +185,9 @@ async function run(d: any) {
     await tick();
     if (latest) return;
   }
+  if (!d.preview && !d.exporting && measurement?.key !== info.key) {
+    measurement = { key: info.key, report: JSON.parse(studio.planet_statistics()) };
+  }
   if (d.exporting) await bundle(e, d.compress);
   else if (d.stage === 1) {
     const climate = studio.weather(),
@@ -268,7 +273,11 @@ async function run(d: any) {
     await persist();
   }
   send("done", {
-    info: { ...JSON.parse(studio.info()), stageKey: info.stageKey },
+    info: {
+      ...JSON.parse(studio.info()),
+      stageKey: info.stageKey,
+      statistics: measurement?.key === info.key ? measurement?.report : undefined,
+    },
     memory: instance.buffer.byteLength,
     preview: d.preview,
   });

@@ -52,6 +52,12 @@ impl Studio {
         let e = &self.engine;
         json!({"derived":DERIVED.into_iter().zip(e.world.formation()).collect::<std::collections::BTreeMap<_,_>>(),"water":e.planet.water,"cycle":e.planet.cycle,"key":e.world.key(1,e.planet.preview,None),"world":e.world,"constants":e.planet.phys,"hits":e.cache.hits,"misses":e.cache.misses,"cache":e.cache.used}).to_string()
     }
+    pub fn planet_statistics(&self) -> String {
+        if self.engine.completed < 4 {
+            return "null".into();
+        }
+        planet_export::statistics::statistics(&self.engine.planet).to_string()
+    }
     pub fn recent(&self) -> String {
         let p = &self.engine.planet;
         json!({"clock":self.engine.world.clock(),"history":p.history,"recent":p.recent}).to_string()
