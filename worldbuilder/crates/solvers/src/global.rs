@@ -1,4 +1,5 @@
 mod connect;
+mod events;
 mod front;
 mod transport;
 use crate::{flood::priority, Pass};
@@ -502,15 +503,16 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         steps.min(99)
     };
 
-    let mut cycle = 0;
-    let mut contact = vec![0f64; 256];
-    let mut insulation = vec![0f64; 256];
-    let mut partner = [0u8; 256];
-    let mut next_change = 300.;
+    let mut events = events::Events::new();
+    let mut anomaly = vec![0.; n];
     loop {
-        let g = &t.mesh;
         let myr = (tick as f64 * 5.).min(duration);
         let dt = myr - previous_myr;
+        if events.advance(t, &rock, &anomaly, dt, vigor) {
+            traction = Torque::new();
+            transport.invalidate();
+        }
+        let g = &t.mesh;
         previous_myr = myr;
         t.history.age_myr = clock.origin + myr;
         // Bound each rotation on very hot, small planets. Apply the same
@@ -606,9 +608,9 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 };
                 traction.add(t.plate[i], p, dir, pull);
                 if kind == 1 && continent && other {
-                    let k = t.plate[i] as usize;
-                    contact[k] += dt * c;
-                    partner[k] = t.plate[j];
+                    events.contact(t.plate[i], t.plate[j], c);
+                } else if kind == 0 {
+                    events.stretch(t.plate[i], -c);
                 }
                 let intensity = ((c.abs() + shear * 0.3) * 32.).clamp(1., 63.) as u8;
                 if intensity > boundary[i] & 63 {
@@ -683,98 +685,12 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             transport.invalidate();
             change += 50.;
         }
-        if myr >= next_change && vigor > 0. {
-            cycle += 1;
-            next_change += 300.;
-            let mut area = [0usize; 256];
-            let mut land = [0usize; 256];
-            for (f, &label) in rock.iter().zip(&t.plate) {
-                area[label as usize] += 1;
-                land[label as usize] += usize::from(f.continent());
-            }
-            for i in 0..coarse {
-                insulation[t.plate[i] as usize] += mantle.anomaly[i].max(0.) * 4. / coarse as f64;
-            }
-            let mut joined = [false; 256];
-            let old = t.plates.clone();
-            for (i, plate) in t.plates.iter_mut().enumerate() {
-                if area[i] == 0 {
-                    continue;
-                }
-                let load = contact[i] / area[i] as f64;
-                plate.continental = land[i] * 2 >= area[i];
-                if land[i] > 0 {
-                    insulation[i] += heat * land[i] as f64 / n as f64;
-                    if load > 0. {
-                        let other = partner[i] as usize;
-                        let brake = (load * 0.007).min(0.65);
-                        plate.omega = plate.omega * (1. - brake) + old[other].omega * (brake * 0.6);
-                        if cycle % 2 == 0
-                            && load > 0.25
-                            && area[other] >= area[i]
-                            && land[other] > 0
-                            && !joined[other]
-                            && !joined[i]
-                        {
-                            joined[i] = true;
-                            joined[other] = true;
-                            for id in &mut t.plate {
-                                if *id as usize == i {
-                                    *id = other as u8;
-                                }
-                            }
-                            t.sutures += 1;
-                        }
-                    }
-                }
-            }
-            if let Some(i) = (0..old.len())
-                .filter(|&j| area[j] > n / 35 && insulation[j] > 0.095 && !joined[j])
-                .max_by(|&a, &b| insulation[a].total_cmp(&insulation[b]))
-            {
-                let mut center = V::default();
-                for (k, &id) in t.plate.iter().enumerate() {
-                    if id as usize == i {
-                        center = center + g.p[k]
-                    }
-                }
-                let normal = V::geo(rand(s ^ 48, cycle) * 140. - 70., rand(s ^ 49, cycle) * 360.)
-                    .tangent(center.unit())
-                    .unit();
-                let slot = (0..old.len()).find(|&j| area[j] == 0).unwrap_or(old.len());
-                if slot < 255 {
-                    let mut child = t.plates[i];
-                    let pole = center.unit().cross(normal);
-                    child.omega = child.omega + pole * 0.42;
-                    t.plates[i].omega = t.plates[i].omega - pole * 0.42;
-                    if slot == old.len() {
-                        t.plates.push(child)
-                    } else {
-                        t.plates[slot] = child
-                    }
-                    for (k, id) in t.plate.iter_mut().enumerate() {
-                        if *id as usize == i
-                            && g.p[k].dot(normal)
-                                + 0.045 * rock[k].weakness
-                                + 0.12 * mantle.anomaly[owner[k]]
-                                + 0.06 * rock[k].base
-                                + 0.05 * rock[k].stress.dot(normal).clamp(-1., 1.)
-                                > 0.
-                        {
-                            *id = slot as u8;
-                        }
-                    }
-                    insulation[i] = 0.;
-                    insulation[slot] = 0.;
-                    t.splits += 1;
-                }
-            }
-            prune(g, &mut t.plate);
-            connectivity.repair(g, &mut t.plate);
-            contact.fill(0.);
-            transport.invalidate();
+        anomaly[..coarse].copy_from_slice(&mantle.anomaly);
+        for i in coarse..n {
+            let [a, b] = g.parents[i];
+            anomaly[i] = 0.5 * (anomaly[a as usize] + anomaly[b as usize]);
         }
-        let thermal = |i: usize| mantle.anomaly[owner[i]] * 1800.;
+        let thermal = |i: usize| anomaly[i] * 1800.;
         let capture = t.observer.is_some() && tick * frames >= frame * steps;
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
@@ -797,8 +713,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 }
                 t.stress[i] = f.stress;
                 t.slab[i] = f.slab as f32;
-                t.shield[i] =
-                    (volcanic[i] * heat * (1. + mantle.anomaly[owner[i]] * 2.)).min(1.) as f32;
+                t.shield[i] = (volcanic[i] * heat * (1. + anomaly[i] * 2.)).min(1.) as f32;
                 // Airy compensation of transported buoyant crust. Ridges
                 // cool and deepen, while thickened roots support ranges.
                 // Reduce the buoyancy of deep roots as denser lower crust
