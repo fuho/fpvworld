@@ -131,7 +131,7 @@ try {
   await p.mouse.up();
   await p.waitForSelector("#posted", { timeout: 5000 });
   const r = await get("1/report");
-  assert.equal(r.model, "7.1");
+  assert.equal(r.model, "7.2");
   assert.equal(r.frame.complete, true);
   assert.equal(r.layerName, "Crust thickness");
   assert.ok(Math.abs(r.display.opening - 64.73561) < 0.0001);

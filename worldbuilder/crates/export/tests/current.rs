@@ -1,4 +1,4 @@
-//! A flowing Atlas reach on the rotated 7.1 grid, independent of legacy report coordinates.
+//! A flowing Atlas reach on the rotated 7.2 grid, independent of legacy report coordinates.
 use planet_core::World;
 use planet_export::Engine;
 use planet_solvers::{FLOW, WATER};

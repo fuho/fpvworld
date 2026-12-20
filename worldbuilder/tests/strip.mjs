@@ -42,8 +42,8 @@ try {
             });
         };
         const extract = {
-          center_lat: -21.065832,
-          center_lon: 127.9740277,
+          center_lat: 12.7179859,
+          center_lon: 116.7427424,
           width_m: 10000,
           height_m: 1000,
           heading_deg: 37.5,
