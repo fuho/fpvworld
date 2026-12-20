@@ -17,8 +17,8 @@ nav{gap:6px;margin:12px 0}
 #maps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:16px;margin-top:12px}
 figure{margin:0}figure img{display:block;width:100%;aspect-ratio:2;background:#101e2b}
 figcaption{margin-bottom:7px}b{color:#edf7fd;font-weight:600}
-#numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;padding:18px 0;border-block:1px solid #253e51;margin:20px 0}
-#numbers b{display:block;font:500 24px/1.4 system-ui;font-variant-numeric:tabular-nums}
+#numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(172px,1fr));gap:10px;padding:18px 0;border-block:1px solid #253e51;margin:20px 0}
+#numbers b{display:block;font:500 20px/1.4 system-ui;font-variant-numeric:tabular-nums}
 #seeds{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:9px}
 #seeds button{padding:4px;font:12px monospace;text-align:left}#seeds img{width:100%;display:block;aspect-ratio:2;margin-bottom:4px}
 p{color:#afc5d5;max-width:92ch;margin:8px 0 16px}
@@ -29,7 +29,7 @@ input{accent-color:#74dfc9}a{color:#8ce4d0}footer{margin-top:24px}
 <div class="row"><nav id="layers" aria-label="Map layer"></nav><label id="compare"><input id="paired" type="checkbox" checked> Compare with 7.1</label></div>
 <div id="maps"></div>
 <div class="row"><nav id="ages" aria-label="Age in millions of years"></nav><small id="legend"></small></div>
-<div class="key">REVISED WORLD AT SELECTED AGE</div>
+<div class="key">PLATES AT THE SELECTED AGE · ~56 KM GRID</div>
 <div id="numbers"></div>
 <p>Choose a world below. Thumbnails show the selected layer at 1 Gyr. Open a large map for the full image. Both versions use the same seed and clock. Starting conditions and plate paths can differ.</p>
 <div id="seeds"></div>
@@ -37,6 +37,10 @@ input{accent-color:#74dfc9}a{color:#8ce4d0}footer{margin-top:24px}
 <script>
 const rows = /* SURVEY */ [];
 const baseline = /* ORIGINAL */ false;
+const model = /* VERSIONS */ null ?? {old:"7.1",current:"7.2",base:"../plates-1gyr-32/"};
+const measurements = /* PAIRED */ [];
+document.querySelector("header .key").textContent="WORLDBUILDER   /   "+model.current;
+document.getElementById("compare").lastChild.textContent=" Compare with "+model.old;
 const byId = id => document.getElementById(id);
 const worlds = [...new Set(rows.map(r => r.seed))];
 let index = 0, age = 1000, layer = 'elevation';
@@ -86,10 +90,17 @@ function draw() {
  function panel(prefix,title) {
    return '<figure><figcaption><b>'+title+'</b>'+names[layer]+' · '+age+' Myr</figcaption><a target="_blank" rel="noopener" href="'+prefix+url+'"><img alt="'+title+' '+names[layer]+'" src="'+prefix+url+'"></a></figure>';
  }
- byId('maps').innerHTML=(baseline && byId('paired').checked ? panel('../plates-1gyr-32/','7.1   Original'):'')+panel('','7.2   Revised');
+ byId('maps').innerHTML=(baseline && byId('paired').checked ? panel(model.base,model.old+'   Original'):'')+panel('',model.current+'   Revised');
  byId('legend').textContent=legends[layer];
  const pct=x=>(+x).toFixed(1)+'%';
  const values=[['Exposed land',pct(r.land_pct)],['Median land',Math.round(r.median_land_m)+' m'],['Land over 3 km',pct(r.high_pct)],['Active plates',r.plates],['Splits / mergers',r.splits+' / '+r.joins],['Deep root share',pct(r.deep_pct)],['Isolated liquid',pct(r.enclosed_pct)]];
+ const pair=measurements.find(v=>v.seed===seed && +v.age_myr===age);
+ if(pair){
+   const show=(a,b)=>baseline && byId('paired').checked ? a+' → '+b : b;
+   values.unshift(['Largest / land',show(pct(pair.old_largest_pct),pct(pair.largest_pct))],
+                  ['Continents',show(+pair.old_continents,+pair.continents)],
+                  ['After two coastal rings removed',show(pct(pair.old_rim2_pct),pct(pair.rim2_pct))]);
+ }
  byId('numbers').innerHTML=values.map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('');
 }
 thumbnails();

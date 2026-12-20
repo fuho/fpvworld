@@ -1,5 +1,7 @@
 # Why these planets look wrong
 
+These are the 7.2 baseline measurements. See [the changes and paired replay in 7.3](../revision-73/README.md) for the current model.
+
 **Three problems show up at different scales.** The generator joins most of the thick crust into a single block. It deepens an already deep ocean floor. On glaciated mountains it can turn regional ice deposits into thousands of little hills. A single noise or sea-level control cannot address all three.
 
 [Planet measurements](global.csv) · [Connectivity over time](bridges.csv) · [Origin controls](origin.csv) · [Terrain experiments](display.csv) · [Reproduction](REPRODUCE.md)

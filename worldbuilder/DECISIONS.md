@@ -1,4 +1,10 @@
-# WorldBuilder 7.2 decisions
+# WorldBuilder 7.3 decisions
+
+## Formation, continental separation and water
+
+The [7.3 verification report](docs/revision-73/README.md) records the 32-world replay, five fixed-volume controls, lake accounting and matched terrain trials. Continental collisions resist closure, and extension thins continental roots. Mobile till settles over a limited distance. Formation events keep physical dates. The orbital view is an optional presentation of the configured system.
+
+The cache namespace is `worldbuilder-7.3.0`. Only bundled Atlas presets and the default browser focus move to the new river reach. Imported coordinates remain fixed.
 
 ## Plates and surface history
 

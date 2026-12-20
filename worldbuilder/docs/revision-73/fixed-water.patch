@@ -1,0 +1,19 @@
+--- a/crates/solvers/src/global.rs
++++ b/crates/solvers/src/global.rs
+@@ -897,6 +897,8 @@
+             for h in &mut t.z {
+                 if *h > 0. {
+                     *h *= (0.32 + 0.000055 * *h).min(1.);
++                } else {
++                    *h *= 1.28;
+                 }
+             }
+             #[cfg(test)]
+@@ -918,6 +920,7 @@
+             }
+             if tick == 0 {
+                 t.set_inventory(ocean);
++                t.reservoir = Some(std::env::var("CONTROL_WATER_M3").unwrap().parse().unwrap());
+             }
+             t.epoch = t.phys.epoch(w, duration - myr);
+             t.equilibrate(t.epoch[1], myr - last_exchange);

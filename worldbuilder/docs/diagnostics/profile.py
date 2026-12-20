@@ -4,16 +4,20 @@ import sys
 import numpy as np
 
 root = Path(sys.argv[1])
-print("""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="456" viewBox="0 0 960 456" role="img" aria-labelledby="heading">
-<title id="heading">Two 10 km profiles at the same Atlas summit with and without regional glacial excavation and deposition</title>
+replay = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+comparison = "with revised glacial transport" if replay else "without regional glacial excavation and deposition"
+print(f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="456" viewBox="0 0 960 456" role="img" aria-labelledby="heading">
+<title id="heading">Two 10 km profiles at the same Atlas summit with original transport and {comparison}</title>
 <rect width="960" height="456" rx="14" fill="#121b25"/>
 <g fill="#e1ecf6" font-family="system-ui, sans-serif">
 <text x="34" y="36" font-size="21" font-weight="600">Where the small hills come from</text>
 <text x="34" y="62" font-size="14" fill="#aabed2">Atlas · 24.1301° N, 44.9491° E · Mesoscale · west to east at row 384 · elevations in metres</text>""")
 for start, color, label, mode in [
-        (110, '#f6bc83', 'Normal solver', 'base'),
-        (285, '#66dec2', 'Regional glacial quarrying disabled', 'no_quarry')]:
+        (110, '#f6bc83', 'Previous solver' if replay else 'Normal solver', 'base'),
+        (285, '#66dec2', 'Distributed glacial transport' if replay else 'Regional glacial quarrying disabled', 'no_quarry')]:
     raw = root / f'summit-4-{mode}.raw'
+    if mode == 'no_quarry' and replay:
+        raw = replay / 'summit-4-base.raw'
     z = np.fromfile(raw, '<f4').reshape(768,768,6)[384,:,0]
     highs = ((z[1:-1] > z[:-2]) & (z[1:-1] > z[2:])).sum()
     print(f'<text x="83" y="{start-13}" font-size="15" fill="{color}">{label}</text>')
