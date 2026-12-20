@@ -498,10 +498,11 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         .zip(&warped)
         .enumerate()
         .map(|(i, (f, &p))| {
-            fbm(s ^ 123, p * 1.85, 4)
-                + 0.4 * f.base
+            fbm(s ^ 123, p * 2.45, 5)
+                + 0.45 * f.base
+                + 0.32 * fbm(s ^ 0x8715, p * 6.5, 4)
                 + if t.plates[t.plate[i] as usize].continental {
-                    0.42
+                    0.16
                 } else {
                     0.
                 }
@@ -592,6 +593,14 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         }
         if dt * angular_rate > 0. {
             t.history.transport_steps += parts as u64;
+            transport.stretch(
+                g,
+                &mut rock,
+                &t.plate,
+                &t.plates,
+                dt * angular_rate,
+                t.phys.radius_km,
+            );
             transport.relax(g, &mut rock, &t.arc, t.phys.radius_km, dt);
             connectivity.repair(g, &mut t.plate);
         }
@@ -676,7 +685,10 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                         0.
                     }
                     0 => -0.18,
-                    1 if continent && other => -0.45 * c.min(1.5),
+                    1 if continent && other => {
+                        traction.resist(t.plate[i], p, dir, rel.dot(dir));
+                        0.
+                    }
                     _ => 0.,
                 };
                 traction.add(t.plate[i], p, dir, pull);
@@ -767,7 +779,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
             traction.balance(g, &t.plate, &mut t.plates);
             transport.invalidate();
-            change += 50.;
+            change += 25.;
         }
         anomaly[..coarse].copy_from_slice(&mantle.anomaly);
         for i in coarse..n {

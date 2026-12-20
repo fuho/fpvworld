@@ -139,7 +139,12 @@ impl Events {
             }
             let insulated = continental[i] / size[i];
             let stretch = (extension * edge / libm::sqrt(size[i])).min(2.);
-            let rate = stretch * 0.52 + vigor * (0.18 + insulated * 0.85 + heating[i] / size[i]);
+            // Insulated interiors accumulate tension, especially under
+            // broad, buoyant rafts. Avoid preferentially splitting tiny
+            // oceanic plates while a supercontinent stays locked.
+            let raft = (continental[i] / 0.9).min(1.);
+            let rate = stretch * 0.52
+                + vigor * (0.15 + insulated * (1.1 + 3.2 * raft) + heating[i] / size[i]);
             self.tension[i] = self.tension[i] * libm::exp(-elapsed / 750.) + rate * elapsed;
             let threshold = 210. + 260. * rand(t.seed ^ 0x73d9, i);
             if self.tension[i] > threshold {
@@ -180,7 +185,22 @@ fn divide(t: &mut Planet, rock: &[Column], thermal: &[f64], id: usize, child: us
             count += 1;
         }
     }
-    let center = center.unit();
+    // When a plate carries a large raft, centre the two rift
+    // nucleation sites on that raft rather than the oceanic extremities.
+    let mut raft = V::default();
+    let mut land = 0;
+    for (j, &k) in t.plate.iter().enumerate() {
+        if k as usize == id && rock[j].continent() {
+            raft = raft + g.p[j];
+            land += 1;
+        }
+    }
+    let split_land = land > count / 5 && raft.len() > 1.;
+    let center = if split_land {
+        raft.unit()
+    } else {
+        center.unit()
+    };
     let key = id + t.splits as usize * 256;
     let axis = (X * (rand(t.seed ^ 161, key) - 0.5)
         + Y * (rand(t.seed ^ 162, key) - 0.5)
@@ -188,7 +208,8 @@ fn divide(t: &mut Planet, rock: &[Column], thermal: &[f64], id: usize, child: us
         .tangent(center)
         .unit();
     let score = |j: usize| g.p[j].dot(axis);
-    let members = (0..rock.len()).filter(|&j| t.plate[j] as usize == id);
+    let members = (0..rock.len())
+        .filter(|&j| t.plate[j] as usize == id && (!split_land || rock[j].continent()));
     let lo = members
         .clone()
         .min_by(|&a, &b| score(a).total_cmp(&score(b)))
@@ -208,7 +229,7 @@ fn divide(t: &mut Planet, rock: &[Column], thermal: &[f64], id: usize, child: us
         return false;
     }
     let mut plate = t.plates[id];
-    let spin = center.cross(axis) * 0.7;
+    let spin = center.cross(axis) * 1.5;
     let fraction = second as f64 / count as f64;
     plate.omega = plate.omega + spin * (1. - fraction);
     t.plates[id].omega = t.plates[id].omega - spin * fraction;

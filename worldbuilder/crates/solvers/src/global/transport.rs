@@ -249,6 +249,69 @@ impl Transport {
         clean(g, &mut self.labels, labels);
     }
 
+    /// Stretch a finite-width belt along resolved divergent contacts.
+    /// The cold shoulders retain continental volume as the central
+    /// column gives way to basalt. Measure opening normal to the contact
+    /// in km, independently of the remap stencil or substep count.
+    pub fn stretch(
+        &mut self,
+        g: &Globe,
+        fields: &mut [Column],
+        labels: &[u8],
+        plates: &[Plate],
+        travel: f64,
+        radius: f64,
+    ) {
+        self.flux.fill(0.);
+        let width = (radius * sqrt(4. * std::f64::consts::PI / fields.len() as f64)).max(90.);
+        for (i, &id) in labels.iter().enumerate() {
+            if fields[i].root < 0.01 {
+                continue;
+            }
+            let mut opening = 0.;
+            let mut away = V::default();
+            for j in g.near(i) {
+                if labels[j] == id {
+                    continue;
+                }
+                let normal = (g.p[j] - g.p[i]).unit();
+                let rel =
+                    (plates[labels[j] as usize].omega - plates[id as usize].omega).cross(g.p[i]);
+                let rate = rel.dot(normal);
+                if rate > opening && rate > 0.4 * rel.cross(normal).len() {
+                    opening = rate;
+                    away = normal * (-1.);
+                }
+            }
+            if opening == 0. {
+                continue;
+            }
+            let weight = |j: usize| {
+                if labels[j] == id {
+                    (g.p[j] - g.p[i]).unit().dot(away).max(0.)
+                } else {
+                    0.
+                }
+            };
+            let sum = g.near(i).map(weight).sum::<f64>();
+            if sum <= 0. {
+                continue;
+            }
+            let strain = 0.5 * opening * travel * radius / width;
+            let lost = 1. - libm::exp(-strain);
+            let amount = lost * fields[i].root * g.area[i] as f64;
+            self.flux[i] -= amount;
+            fields[i].age *= 1. - lost;
+            fields[i].weakness = (fields[i].weakness + lost).min(1.);
+            for j in g.near(i) {
+                self.flux[j] += amount * weight(j) / sum;
+            }
+        }
+        for (i, f) in fields.iter_mut().enumerate() {
+            f.root += self.flux[i] / g.area[i] as f64;
+        }
+    }
+
     /// Relax the lower crust on physical time, independently of the number
     /// of contact remaps. The stable explicit exchange is limited to 1/7 of
     /// each donor's excess per neighbour. Stronger compression detaches dense
@@ -269,8 +332,15 @@ impl Transport {
                 }
                 let excess = f.root - 29.;
                 for j in g.near(i) {
-                    let transfer =
-                        excess.min((f.root - fields[j].root).max(0.)) * g.area[i] as f64 * fraction;
+                    // Lower-crustal flow needs a contiguous ductile layer.
+                    // A young ocean basin cannot accept the same flux as
+                    // a thick adjoining continental column.
+                    let mobility = (fields[j].root / 12.).clamp(0.4, 1.)
+                        * (fields[j].age / 40.).clamp(0.04, 1.);
+                    let transfer = excess.min((f.root - fields[j].root).max(0.))
+                        * g.area[i] as f64
+                        * fraction
+                        * mobility;
                     self.flux[i] -= transfer;
                     self.flux[j] += transfer;
                 }
@@ -289,9 +359,10 @@ impl Transport {
             f.root -= loss;
             self.deep += area * loss;
             self.sunk += area * loss;
-            // Underplate thinned continental margins and volcanic arcs.
-            // Retain material at depth if no eligible sites exist.
-            let affinity = (f.root / 9.).min(1.).max(arc[i] as f64);
+            // Keep a young opening weak for the cooling interval.
+            // Recycle preferentially into older margins and island arcs.
+            let cool = (f.age / 65.).clamp(0., 1.);
+            let affinity = ((f.root / 9.).min(1.) * cool).max(arc[i] as f64);
             self.flux[i] = affinity * (28. - f.root).max(0.);
             capacity += area * self.flux[i];
         }
@@ -311,18 +382,29 @@ impl Transport {
 pub struct Torque {
     force: [V; 256],
     length: [f64; 256],
+    resistance: [V; 256],
+    contacts: [usize; 256],
 }
 impl Torque {
     pub fn new() -> Self {
         Self {
             force: [V::default(); 256],
             length: [0.; 256],
+            resistance: [V::default(); 256],
+            contacts: [0; 256],
         }
     }
     pub fn add(&mut self, id: u8, p: V, dir: V, pull: f64) {
         let k = id as usize;
         self.force[k] = self.force[k] + p.cross(dir) * pull;
         self.length[k] += 1.;
+    }
+    // A buoyant collision resists the closing component of motion
+    // even if most of the same plate boundary is oceanic.
+    pub fn resist(&mut self, id: u8, p: V, normal: V, closing: f64) {
+        let k = id as usize;
+        self.resistance[k] = self.resistance[k] - p.cross(normal) * closing;
+        self.contacts[k] += 1;
     }
     pub fn balance(&mut self, g: &Globe, labels: &[u8], plates: &mut [Plate]) {
         let mut area = [0.; 256];
@@ -333,7 +415,9 @@ impl Torque {
         for (i, plate) in plates.iter_mut().enumerate() {
             if self.length[i] > 0. {
                 let traction = self.force[i] * (1. / self.length[i]);
-                plate.omega = plate.omega * 0.94 + traction * 0.28;
+                let drag =
+                    self.resistance[i] * (0.68 / (self.contacts[i] as f64 + self.length[i] * 0.04));
+                plate.omega = plate.omega * 0.94 + traction * 0.28 + drag;
                 let speed = plate.omega.len();
                 if speed > 1.45 {
                     plate.omega = plate.omega * (1.45 / speed);
@@ -369,12 +453,76 @@ mod tests {
     }
 
     #[test]
+    fn recycling_spares_newly_opened_basins() {
+        let g = Globe::new(3);
+        let mut t = Transport::new(g.p.len());
+        t.deep = 20.;
+        let mut crust = vec![
+            Column {
+                root: 8.,
+                age: 100.,
+                ..Default::default()
+            };
+            g.p.len()
+        ];
+        crust[0].age = 0.;
+        let first = t.deep;
+        t.relax(&g, &mut crust, &vec![0.; g.p.len()], 6371., 10.);
+        assert_eq!(crust[0].root, 8.);
+        assert!(crust[1].root > 8. && t.deep < first);
+    }
+
+    #[test]
+    fn only_extension_thins_the_contact_and_retains_volume() {
+        let g = Globe::new(4);
+        let ids: Vec<_> = g.p.iter().map(|p| u8::from(p.1 > 0.)).collect();
+        let initial = vec![
+            Column {
+                root: 27.,
+                age: 100.,
+                ..Default::default()
+            };
+            ids.len()
+        ];
+        let mut t = Transport::new(ids.len());
+        let run = |t: &mut Transport, spin: V| {
+            let mut cells = initial.clone();
+            let plates = [
+                Plate::default(),
+                Plate {
+                    omega: spin,
+                    ..Plate::default()
+                },
+            ];
+            t.stretch(&g, &mut cells, &ids, &plates, 0.05, 6371.);
+            cells
+        };
+        let open = run(&mut t, Z);
+        let closed = run(&mut t, Z * (-1.));
+        assert!(open
+            .iter()
+            .zip(&g.p)
+            .any(|(f, p)| p.0 > 0.95 && f.root < 25.));
+        assert!(closed
+            .iter()
+            .zip(&g.p)
+            .all(|(f, p)| p.0 < 0.95 || f.root == 27.));
+        let residual: f64 = open
+            .iter()
+            .zip(g.area.iter())
+            .map(|(f, a)| (f.root - 27.) * (*a as f64))
+            .sum();
+        assert!(residual.abs() < 1e-10);
+    }
+
+    #[test]
     fn lower_crust_budget_includes_deep_material() {
         let g = Globe::new(3);
         let n = g.p.len();
         let mut fields = vec![
             Column {
                 root: 22.,
+                age: 100.,
                 ..Default::default()
             };
             n
