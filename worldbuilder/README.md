@@ -6,6 +6,8 @@ This directory contains a standalone Rust workspace and a Three.js workbook. It 
 
 V7.2 revises **Plates**. It follows connected plates, times collisions and rifts independently, recycles deep roots and moves volcanic trails and surface changes with the crust. Inland seas can retain their own water. Existing seeds can produce different continents. See the [32-world comparison, research and limitations](docs/plates/README.md) and [verification record](VERIFICATION.md).
 
+Open **Statistics** in the map toolbar after a full solve for planetary measurements, ranked locations and a JSON snapshot. Mesoscale and Local extract also report terrain sharpness. See the [Earth comparison, controlled experiments and Origin investigation](docs/diagnostics/README.md).
+
 ## Run locally
 
 Install Node.js with built-in node:sqlite enabled (tested on Node.js 26), npm, Rust with rustup, and Bash. Prepare the Rust tools once.

@@ -1,0 +1,13 @@
+diff --git a/crates/solvers/src/global.rs b/crates/solvers/src/global.rs
+index a4bd23e..a78954c 100644
+--- a/crates/solvers/src/global.rs
++++ b/crates/solvers/src/global.rs
+@@ -872,7 +872,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
+                 *h *= if *h > 0. {
+                     (0.32 + 0.000055 * *h).min(1.)
+                 } else {
+-                    1.28
++                    1.0
+                 };
+             }
+             #[cfg(test)]
