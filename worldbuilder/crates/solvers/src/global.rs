@@ -1,3 +1,4 @@
+mod connect;
 mod front;
 mod transport;
 use crate::{flood::priority, Pass};
@@ -430,6 +431,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         })
         .collect();
     clean(g, &mut next, &mut t.plate);
+    let mut connectivity = connect::Connectivity::default();
+    connectivity.repair(g, &mut t.plate);
     let basins = &t.formation.relief[n * (crate::preplanet::STEPS - 1)..];
     let mut rock: Vec<_> =
         g.p.iter()
@@ -513,7 +516,26 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         // Bound each rotation on very hot, small planets. Apply the same
         // angular rate to advected volcanic edifices and crust.
         let angular_rate = t.spin_per_myr;
-        transport.advance(g, &mut rock, &mut t.plate, &t.plates, dt, dt * angular_rate);
+        // The narrow contact stencil cannot follow several cells of travel
+        // in one remap. Subcycle only transport, preserving archive cadence.
+        let spacing = sqrt(4. * std::f64::consts::PI / n as f64);
+        let peak = t.plates.iter().map(|p| p.omega.len()).fold(0., f64::max);
+        let parts = (libm::ceil(peak * dt * angular_rate / (1.55 * spacing)) as usize)
+            .clamp(1, if t.preview { 8 } else { 12 });
+        let sub_dt = dt / parts as f64;
+        for _ in 0..parts {
+            transport.advance(
+                g,
+                &mut rock,
+                &mut t.plate,
+                &t.plates,
+                sub_dt,
+                sub_dt * angular_rate,
+            );
+        }
+        if dt * angular_rate > 0. {
+            connectivity.repair(g, &mut t.plate);
+        }
         edge.fill(0.);
         boundary.fill(0);
         for vent in &mut trail {
@@ -610,9 +632,6 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     }
                 } else if kind == 0 {
                     edge[i] += c * if continent { 0.76 } else { -0.81 };
-                    if !continent {
-                        rock[i].age = 0.;
-                    }
                 }
                 edge[i] += shear * 0.13;
             }
@@ -751,6 +770,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 }
             }
             prune(g, &mut t.plate);
+            connectivity.repair(g, &mut t.plate);
             contact.fill(0.);
             transport.invalidate();
         }

@@ -8,11 +8,13 @@ use planet_topology::ico::Globe;
 #[derive(Clone, Copy)]
 struct Sample {
     distance: f64,
+    opening: bool,
     side: u8,
     other: u8,
 }
 const EMPTY: Sample = Sample {
     distance: f64::INFINITY,
+    opening: false,
     side: 255,
     other: 255,
 };
@@ -63,7 +65,8 @@ impl Front {
             // follows the more buoyant overriding plate preferentially.
             let p = g.p[i];
             let drift = l.apply(p) - r.apply(p);
-            let converging = drift.dot((g.p[j] + g.p[k]) * 0.5 - p) > 0.;
+            let approach = drift.dot((g.p[j] + g.p[k]) * 0.5 - p);
+            let converging = approach > 0.;
             let bias = if converging {
                 let buoyancy = |n: usize| rock[n].root.min(30.) - rock[n].age.min(200.) * 0.05;
                 ((buoyancy(i) - (buoyancy(j) + buoyancy(k)) * 0.5) * 0.024).clamp(-0.4, 0.4)
@@ -110,6 +113,7 @@ impl Front {
                     };
                     self.next[v] = Sample {
                         distance,
+                        opening: approach < 0.,
                         side,
                         other,
                     };
@@ -117,6 +121,9 @@ impl Front {
             }
         }
         std::mem::swap(&mut self.next, &mut self.old);
+    }
+    pub(super) fn opening(&self, i: usize) -> bool {
+        self.old[i].opening
     }
     pub fn resolve(&mut self, labels: &mut [u8]) {
         for (f, id) in self.old.iter_mut().zip(labels) {

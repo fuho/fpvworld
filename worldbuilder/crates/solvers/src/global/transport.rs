@@ -68,6 +68,7 @@ struct Map {
 struct Deposit {
     rock: Column,
     area: f64,
+    coverage: f64,
     best: f64,
     id: u8,
 }
@@ -149,6 +150,7 @@ impl Transport {
             for k in 0..3 {
                 let d = &mut self.dest[m.to[k] as usize];
                 let a = m.weight[k];
+                d.coverage += a;
                 d.rock.root += a * f.root;
                 let w = a * priority;
                 d.area += w;
@@ -181,9 +183,18 @@ impl Transport {
             }
             self.labels[i] = d.id;
             let inv = 1. / d.area;
+            // A partial gap adds age-zero basalt to the uncovered area.
+            // Ignore small stencil errors and interior density fluctuations.
+            // Priority is a collision preference, never a measure of area.
+            let fraction = d.coverage / g.area[i] as f64;
+            let existing = if fraction < 0.98 && self.front.opening(i) {
+                fraction
+            } else {
+                1.
+            };
             *f = Column {
                 root: d.rock.root / g.area[i] as f64,
-                age: d.rock.age * inv,
+                age: d.rock.age * inv * existing,
                 base: d.rock.base * inv,
                 origin: d.rock.origin.unit(),
                 weakness: d.rock.weakness * inv,
@@ -215,7 +226,7 @@ impl Transport {
         clean(g, &mut self.labels, labels);
         // Gravitational spreading of overthickened crust. Exchange equal
         // volumes across each edge, limiting the amount available to flow.
-        for _ in 0..5 {
+        for _ in 0..libm::ceil(dt).min(5.) as usize {
             self.flux.fill(0.);
             for (i, f) in fields.iter().enumerate() {
                 if f.root <= 31. {
@@ -334,6 +345,29 @@ mod tests {
             }
             assert!((c.age - 152.).abs() < 1e-6);
         }
+    }
+    #[test]
+    fn small_opening_preserves_part_of_the_old_floor() {
+        let g = Globe::new(4);
+        let mut ids: Vec<_> = g.p.iter().map(|p| u8::from(p.1 < 0.)).collect();
+        let mut cols = vec![
+            Column {
+                age: 100.,
+                ..Default::default()
+            };
+            ids.len()
+        ];
+        let poles = [Z, -Z].map(|omega| Plate {
+            omega,
+            ..Default::default()
+        });
+        Transport::new(ids.len()).advance(&g, &mut cols, &mut ids, &poles, 1., 0.015);
+        assert!(cols.iter().all(|c| c.age > 0.));
+        assert!(cols.iter().zip(&g.p).any(|(c, p)| p.0 > 0.9 && c.age < 99.));
+        assert!(cols
+            .iter()
+            .zip(&g.p)
+            .all(|(c, p)| p.0 > -0.9 || (c.age - 101.).abs() < 1e-8));
     }
     #[test]
     fn ridge_replenishes_and_collision_thickens() {
