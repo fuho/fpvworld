@@ -17,8 +17,7 @@ fn record(p: &Planet, t: f64, bytes: &[u8], r: &mut (String, Option<PathBuf>, f6
     }
     let mass_error = (p.continental_km3 / r.2 - 1.).abs();
     let b = p.water;
-    let water_error =
-        (b.ocean_m3 + b.land_ice_m3 + b.snow_m3 - b.total_m3).abs() / b.total_m3.max(1.);
+    let water_error = (b.accounted_m3() - b.total_m3).abs() / b.total_m3.max(1.);
     assert!(mass_error < 1e-10 && water_error < 1e-9);
     let geometry =
         p.z.iter()

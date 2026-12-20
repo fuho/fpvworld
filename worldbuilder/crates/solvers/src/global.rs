@@ -922,7 +922,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1], myr - last_exchange);
             let b = t.water;
-            let residual = (b.total_m3 - b.ocean_m3 - b.lake_m3 - b.land_ice_m3 - b.snow_m3).abs();
+            let residual = (b.total_m3 - b.accounted_m3()).abs();
             t.history.water_residual = t.history.water_residual.max(residual / b.total_m3.max(1.));
             for (i, soil) in surface.soil.iter_mut().enumerate() {
                 *soil = rock[i].soil;
@@ -1670,11 +1670,7 @@ mod tests {
             assert_eq!(t.cycle.len(), 12);
             for b in &t.cycle {
                 assert!(b.ocean_m3 <= last);
-                assert!(
-                    ((b.ocean_m3 + b.lake_m3 + b.land_ice_m3 + b.snow_m3) / t.water.total_m3 - 1.)
-                        .abs()
-                        < 1e-10
-                );
+                assert!((b.accounted_m3() / t.water.total_m3 - 1.).abs() < 1e-10);
                 last = b.ocean_m3;
             }
         }
@@ -1870,9 +1866,7 @@ fn evolving_continents() {
     let mut t = Planet::new(&w, true);
     t.observer = Some(|p, _, _| {
         let b = p.water;
-        assert!(
-            ((b.ocean_m3 + b.lake_m3 + b.land_ice_m3 + b.snow_m3) / b.total_m3 - 1.).abs() < 1e-9
-        );
+        assert!((b.accounted_m3() / b.total_m3 - 1.).abs() < 1e-9);
     });
     tectonics(&w, &mut t);
     assert!(t.splits > 0 && t.sutures > 0);

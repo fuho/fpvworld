@@ -32,8 +32,7 @@ fn check(p: &Planet, t: f64, first: &mut State) {
     let err = (p.continental_km3 - first.volume).abs() / first.volume.max(1.);
     assert!(err < 1e-10, "crust error {err}");
     let b = p.water;
-    let water_err =
-        (b.ocean_m3 + b.snow_m3 + b.land_ice_m3 - first.water).abs() / first.water.max(1.);
+    let water_err = (b.accounted_m3() - first.water).abs() / first.water.max(1.);
     assert!(water_err < 1e-9, "water error {water_err}");
     first.peak_water = first.peak_water.max(water_err);
     first.peak_rock = first.peak_rock.max(err);

@@ -51,13 +51,22 @@ fn connected_local_river_at_two_spacings() {
     }
 }
 
-// Use the original #38 seed and ocean control. Select all actual storage
-// transitions on the new globe instead of assuming a particular vertex ID.
 #[test]
 fn river_geometry_respects_receiving_lakes() {
+    // The dry #38 regression still has inlets but no exposed spills at
+    // 250 m³/s. Exercise the full set of transitions on survey world 1.
+    let dry = World::parse(r#"{"schema_version":2,"master_seed":"55153f910514e59c","overrides":{"planet.ocean_frac":0.4}}"#).unwrap();
+    check_rivers(dry);
+    let wet = World::parse(
+        r#"{"schema_version":3,"master_seed":"c70c5b1604a56c1c","overrides":{"planet.age_gyr":1}}"#,
+    )
+    .unwrap();
+    assert!(check_rivers(wet) > 0);
+}
+
+fn check_rivers(world: World) -> usize {
     use planet_math::V;
     use std::collections::BTreeMap;
-    let world=World::parse(r#"{"schema_version":2,"master_seed":"55153f910514e59c","overrides":{"planet.ocean_frac":0.4}}"#).unwrap();
     let mut engine = Engine::new(world, false);
     for _ in 0..4 {
         engine.advance();
@@ -157,7 +166,8 @@ fn river_geometry_respects_receiving_lakes() {
     );
     assert!(sum.1 < sum.0 * 0.85);
     println!("Lake transitions: {inlets} inlets, {spills} spills, {internal} submerged links");
-    assert!(inlets > 0 && spills > 0 && internal > 0);
+    assert!(inlets > 0 && internal > 0);
+    spills
 }
 
 #[test]

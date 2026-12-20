@@ -24,6 +24,13 @@ pub struct Budget {
     pub coverage: f64,
 }
 
+impl Budget {
+    /// All reservoirs in liquid-equivalent m³. Enclosed seas are part of the ocean.
+    pub fn accounted_m3(self) -> f64 {
+        self.ocean_m3 + self.lake_m3 + self.land_ice_m3 + self.snow_m3
+    }
+}
+
 fn basin(z: &[f32], area: &[f32], level: f64) -> (f64, f64) {
     let (mut volume, mut wet) = (0., 0.);
     for (&h, &a) in z.iter().zip(area) {
@@ -326,7 +333,7 @@ mod tests {
         .abs()
             > 1.));
         for b in &p.cycle {
-            assert!(((b.land_ice_m3 + b.snow_m3 + b.ocean_m3) / b.total_m3 - 1.).abs() < 1e-9);
+            assert!((b.accounted_m3() / b.total_m3 - 1.).abs() < 1e-9);
         }
     }
     #[test]
@@ -390,7 +397,7 @@ mod tests {
         p.glacial_budget();
         assert!(p.lowstand < 0.);
         for b in &p.cycle {
-            assert!((b.ocean_m3 + b.land_ice_m3 + b.snow_m3 - total).abs() < total * 1e-9);
+            assert!((b.accounted_m3() - total).abs() < total * 1e-9);
         }
     }
 }
