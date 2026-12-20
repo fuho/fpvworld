@@ -773,7 +773,7 @@ params!(
 );
 pub const IDS: [&str; 10] = [
     "astro.rocky.v1",
-    "tectonics.rotating_columns.v3",
+    "tectonics.rotating_columns.v4",
     "geology.folded.v1",
     "climate.three_layer_atmo.v1",
     "drainage.priority_flood.v1",
@@ -847,12 +847,13 @@ pub struct World {
     #[serde(default)]
     pub extract: Extract,
 }
-pub const DERIVED: [&str; 5] = [
+pub const DERIVED: [&str; 6] = [
     "planet.core_iron_fraction",
     "planet.ocean_frac",
     "orbit.axial_tilt_deg",
     "orbit.rotation_period_hr",
     "planet.mantle_heat_mult",
+    "tectonics.plate_count",
 ];
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Clock {
@@ -864,13 +865,17 @@ pub struct Clock {
 impl World {
     // Earth-normalized mass balance and angular momentum proxies. No derived
     // value reads another, so even a nominal-valued pin stays independent.
-    pub fn formation(&self) -> [f64; 5] {
+    pub fn formation(&self) -> [f64; 6] {
         let g = |k: &str| {
             self.overrides
                 .get(k)
                 .copied()
                 .unwrap_or_else(|| PARAMS.iter().find(|p| p.key == k).unwrap().default)
         };
+        // Unresolved retention and breakup vary independently of the
+        // spatial generator. Explicit recipe values always win in get().
+        let retention = 0.94 + 0.12 * planet_math::rand(self.rng(0, &[]), 742);
+        let plates = 14. + libm::floor(11. * planet_math::rand(self.rng(1, &[]), 9851));
         let energy = g("origins.energy") * g("origins.impactor") * 10.;
         let spin = sqrt(energy) * libm::sin(g("origins.angle").to_radians())
             / libm::sin(std::f64::consts::FRAC_PI_4);
@@ -879,10 +884,11 @@ impl World {
             * (0.9 + 0.1 * g("origins.bombardment"));
         [
             (0.32 * sqrt(g("origins.metallicity")) + 0.027 * (energy - 1.)).clamp(0., 0.98),
-            (0.68 * vol / (1. + 0.08 * (energy - 1.))).clamp(0., 1.),
+            (0.68 * retention * vol / (1. + 0.08 * (energy - 1.))).clamp(0., 1.),
             (23.4 * spin).min(180.),
             (24. * (0.65 + 0.35 * g("origins.tides")) / (0.45 + 0.55 * spin)).clamp(1., 720.),
             (0.22 * g("origins.al26") + 0.72 * g("origins.uthk") + 0.06 * energy).clamp(0.05, 6.),
+            plates,
         ]
     }
 
@@ -912,10 +918,12 @@ impl World {
             }
         }
         // Old descriptors sometimes pin the former default by its ID.
-        if w.solvers
-            .get(NAMES[1])
-            .is_some_and(|s| s == "tectonics.euler_kinematic.v2")
-        {
+        if w.solvers.get(NAMES[1]).is_some_and(|s| {
+            matches!(
+                s.as_str(),
+                "tectonics.euler_kinematic.v2" | "tectonics.rotating_columns.v3"
+            )
+        }) {
             w.solvers.remove(NAMES[1]);
         }
         for (k, v) in &w.solvers {
@@ -1020,7 +1028,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-7.1.0")
+        h.update(b"worldbuilder-7.2.0")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {
@@ -1247,7 +1255,7 @@ pub fn rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Send
 #[test]
 fn migrate_label_only_tectonics() {
     let w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","solvers":{"stage1_tectonics":"tectonics.euler_kinematic.v2"}}"#).unwrap();
-    assert_eq!(w.solver(1), "tectonics.rotating_columns.v3");
+    assert_eq!(w.solver(1), "tectonics.rotating_columns.v4");
 }
 
 #[test]
@@ -1369,4 +1377,22 @@ fn continuous_history_covers_age_and_legacy_endpoints() {
     w.overrides.insert("tectonics.age_myr".into(), 1200.);
     assert_eq!(w.clock().age, 1300.);
     assert_eq!(w.get("planet.age_gyr"), 1.3);
+}
+
+#[test]
+fn seeded_formation_respects_nominal_pins() {
+    let mut w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","solvers":{"stage1_tectonics":"tectonics.rotating_columns.v3"}}"#).unwrap();
+    let water = w.get("planet.ocean_frac");
+    let mut counts = std::collections::BTreeSet::new();
+    for i in 0..16 {
+        w.master_seed = i.to_string();
+        counts.insert(w.get("tectonics.plate_count") as usize);
+    }
+    assert!(counts.len() > 3);
+    assert_ne!(water, w.get("planet.ocean_frac"));
+    w.overrides.insert("planet.ocean_frac".into(), 0.68);
+    w.overrides.insert("tectonics.plate_count".into(), 19.);
+    assert_eq!(w.get("planet.ocean_frac"), 0.68);
+    assert_eq!(w.get("tectonics.plate_count"), 19.);
+    assert_eq!(w.solver(1), "tectonics.rotating_columns.v4");
 }

@@ -91,6 +91,40 @@ pub const STACKS: [[u8; 8]; 5] = [
 struct Vent {
     center: V,
     age: f64,
+    width: f64,
+    amplitude: f64,
+}
+struct Source {
+    key: u64,
+    last: f64,
+    next: f64,
+    emitted: usize,
+}
+impl Source {
+    fn new(s: u64, i: usize) -> Self {
+        let key = mix(s ^ 0x4abfa302 ^ i as u64);
+        Self {
+            key,
+            last: 0.,
+            next: 5. + 85. * rand(key, 0),
+            emitted: 0,
+        }
+    }
+    fn emit(&mut self, center: V) -> Vent {
+        self.last = self.next;
+        self.emitted += 1;
+        let k = self.emitted * 3;
+        self.next += 35. + 95. * rand(self.key, k);
+        Vent {
+            center,
+            age: 0.,
+            width: 0.6 + 1.05 * rand(self.key, k + 1),
+            amplitude: 0.35 + 0.95 * rand(self.key, k + 2),
+        }
+    }
+    fn phase(&self, t: f64) -> f32 {
+        (self.emitted as f64 + (t - self.last) / (self.next - self.last)) as f32
+    }
 }
 impl Vent {
     fn drift(&mut self, omega: V, dt: f64, vigor: f64) {
@@ -98,14 +132,19 @@ impl Vent {
         self.age += dt;
     }
     fn activity(self) -> f64 {
-        exp(-self.age / 310.)
+        self.amplitude * exp(-self.age / 310.)
     }
 }
 #[test]
 fn moving_plume() {
     let mut vents = vec![];
     for _ in 0..6 {
-        vents.push(Vent { center: X, age: 0. });
+        vents.push(Vent {
+            center: X,
+            age: 0.,
+            width: 1.,
+            amplitude: 1.,
+        });
         for v in &mut vents {
             v.drift(Z, 80., 0.001)
         }
@@ -136,6 +175,7 @@ pub struct Planet {
     pub cube: planet_topology::Rotation,
     pub observer: Option<fn(&Planet, f64, &[u8])>,
     pub hotspots: Vec<V>,
+    pub vent_phase: Vec<f32>,
     pub cloud: Vec<f32>,
     pub vapor: Vec<f32>,
     pub jet: Vec<V>,
@@ -204,6 +244,7 @@ impl Planet {
             preview,
             observer: None,
             hotspots: vec![],
+            vent_phase: vec![],
             ash: vec![0.; n],
             shield: vec![0.; n],
             arc: vec![0.; n],
@@ -399,8 +440,10 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         t.plate[j] = i as u8;
         seen[j] = true;
         t.plates.push(Plate {
-            omega: V::geo(rand(s, i + 100) * 180. - 90., rand(s, i + 200) * 360.)
-                * (0.2 + rand(s, i + 300)),
+            omega: V::geo(
+                asin(2. * rand(s, i + 100) - 1.).to_degrees(),
+                rand(s, i + 200) * 360.,
+            ) * (0.2 + rand(s, i + 300)),
             age: 10. + rand(s, i + 400) * 165.,
             continental: rand(s, i + 500) > 0.65,
         })
@@ -467,8 +510,9 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         })
         .collect();
     let mut sorted = scores.clone();
+    let oceanic = 0.57 + 0.12 * rand(s, 0x173bc);
     let shelf = *sorted
-        .select_nth_unstable_by(n * 63 / 100, f64::total_cmp)
+        .select_nth_unstable_by((n as f64 * oceanic) as usize, f64::total_cmp)
         .1;
     for (f, score) in rock.iter_mut().zip(scores) {
         let x = sat(0.5 + (score - shelf) * 4.);
@@ -485,7 +529,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         t.hotspots.push(center);
     }
     let mut trail = Vec::<Vent>::new();
-    let mut eruption = 0.;
+    let mut sources: Vec<_> = (0..t.hotspots.len()).map(|i| Source::new(s, i)).collect();
+    t.vent_phase.resize(sources.len(), 0.);
     let mut visited = vec![0usize; n];
     let mut stamp = 0usize;
     let mut boundary = vec![0u8; n];
@@ -546,9 +591,18 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         }
         {
             trail.retain(|v| v.age <= 560.);
-            if myr >= eruption {
-                eruption += 80.;
-                trail.extend(t.hotspots.iter().map(|&center| Vent { center, age: 0. }));
+            for (i, source) in sources.iter_mut().enumerate() {
+                while myr >= source.next {
+                    let mut vent = source.emit(t.hotspots[i]);
+                    let cell = g.locate(vent.center).0[0];
+                    vent.drift(
+                        t.plates[t.plate[cell] as usize].omega,
+                        myr - source.last,
+                        angular_rate,
+                    );
+                    trail.push(vent);
+                }
+                t.vent_phase[i] = source.phase(myr);
             }
             volcanic.fill(0.);
             for &vent in &trail {
@@ -559,7 +613,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     if std::mem::replace(&mut visited[i], stamp) == stamp {
                         continue;
                     }
-                    let d = 1. - vent.center.dot(g.p[i]);
+                    let d = (1. - vent.center.dot(g.p[i])) / (vent.width * vent.width);
                     if d < 0.00065 {
                         volcanic[i] = f64::max(volcanic[i], power * exp(-d * 8500.));
                         queue.extend(g.near(i));
@@ -637,8 +691,19 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 }
                 edge[i] += shear * 0.13;
             }
+            // Detached material continues to cool the mantle as it sinks.
+            // Retain a fading depth on the transported column.
+            let remnant = rock[i].slab * exp(-dt / 45.);
+            if slab == 0. && remnant >= 1. {
+                let cell = owner[i];
+                mantle.sink[cell] += 0.12 * remnant / t.phys.transition_km.max(1.)
+                    * g.area[i] as f64
+                    / mantle.mesh().area[cell] as f64;
+            }
             rock[i].slab = if slab > 0. {
                 (rock[i].slab + slab).min(t.phys.transition_km)
+            } else if remnant >= 1. {
+                remnant
             } else {
                 0.
             };
@@ -1867,4 +1932,22 @@ fn shared_clock_feedback() {
         .count();
     println!("{peaks} resolved glacial peaks");
     assert!(peaks > 1);
+}
+
+#[test]
+fn plume_schedules_are_independent_and_repeatable() {
+    let mut a = Source::new(192, 2);
+    let mut b = Source::new(192, 3);
+    let mut replay = Source::new(192, 2);
+    for _ in 0..6 {
+        assert_ne!(a.next, b.next);
+        let v = a.emit(X);
+        let r = replay.emit(X);
+        let other = b.emit(Y);
+        assert_eq!(
+            (v.width, v.amplitude, a.next),
+            (r.width, r.amplitude, replay.next)
+        );
+        assert_ne!(v.width, other.width);
+    }
 }

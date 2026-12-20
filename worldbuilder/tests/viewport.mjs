@@ -332,13 +332,14 @@ try {
     p.evaluate(() => {
       const { full } = window.wb;
       return [
-        full.u.plumePhase.value,
+        full.conduits.map((c) => c.phase.toArray()),
         full.conduits.map((c) => c.a.toArray()),
         Array.from(full.u.thermalA.value.image.data),
       ];
     });
   const mantle = await mantleState();
   assert.ok(mantle[1].length > 0);
+  assert.ok(new Set(mantle[0].map(([a]) => a)).size > 1);
   await seek(1.6);
   assert.notDeepEqual((await mantleState())[1], mantle[1]);
   assert.notDeepEqual((await mantleState())[2], mantle[2]);

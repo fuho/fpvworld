@@ -189,6 +189,7 @@ function environment() {
   return texture;
 }
 type Budget = {
+  vent_phase?: number[];
   environment: Uint8Array;
   cover: number;
   runoff: number;
@@ -235,7 +236,6 @@ export class Globe {
     molten: -1,
     impact: new T.Vector4(),
     shock: 0,
-    plumePhase: 0,
     solid: 1,
     eraAMap: null,
     eraBMap: null,
@@ -320,6 +320,7 @@ export class Globe {
         | "mantle"
         | "environment"
         | "poles"
+        | "vent_phase"
         | "spin_per_myr"
         | "continental_km3"
       >,
@@ -341,7 +342,13 @@ export class Globe {
   points = new Float32Array();
   weather?: Float32Array;
   plumes = new Float32Array();
-  private conduits: { point: number; a: T.Vector3; b: T.Vector3 }[] = [];
+  private conduits: {
+    point: number;
+    source: number;
+    phase: T.Vector2;
+    a: T.Vector3;
+    b: T.Vector3;
+  }[] = [];
   interior = new T.Group();
   air = new T.Group();
   rivers = new T.Group();
@@ -734,7 +741,6 @@ export class Globe {
       if (t < 1 && this.climateReady)
         this.archive.seek(Math.min(len - 1, high + 2));
     }
-    this.u.plumePhase.value = age / 80;
     this.u.timeMix.value = (age - a.year) / Math.max(0.00001, b.year - a.year);
     const key =
       low +
@@ -811,6 +817,10 @@ export class Globe {
       // The modeled vent stays fixed. Use local plate motion to illustrate
       // shear of its conduit, with zero displacement at both ends.
       for (const pipe of this.conduits) {
+        pipe.phase.set(
+          a.budget.vent_phase?.[pipe.source] ?? 0,
+          b.budget.vent_phase?.[pipe.source] ?? 0,
+        );
         const p = this.at(pipe.point);
         for (const [frame, delta] of [
           [a, pipe.a],
@@ -888,7 +898,7 @@ export class Globe {
     // Shells, tubes and the surface share the same clipping predicate.
     const add = (
       mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>,
-      pipe?: { a: T.Vector3; b: T.Vector3 },
+      pipe?: { a: T.Vector3; b: T.Vector3; phase: T.Vector2 },
     ) => {
       mesh.material.customProgramCacheKey = () => (pipe ? "conduit" : "shell");
       mesh.material.onBeforeCompile = (shader) => {
@@ -900,7 +910,6 @@ export class Globe {
           "shock",
           "molten",
           "timeMix",
-          "plumePhase",
           "thermalA",
           "thermalB",
           "thermalMix",
@@ -908,6 +917,7 @@ export class Globe {
         ])
           shader.uniforms[key] = this.u[key];
         if (pipe) {
+          shader.uniforms.plumeCycle = { value: pipe.phase };
           shader.uniforms.driftA = { value: pipe.a };
           shader.uniforms.driftB = { value: pipe.b };
         }
@@ -927,7 +937,7 @@ export class Globe {
         shader.fragmentShader =
           "varying vec3 localPt;uniform bool cut;uniform vec4 impact;uniform float molten,shock;\n" +
           (pipe
-            ? "uniform float plumePhase; varying float heightAlong;\n"
+            ? "uniform vec2 plumeCycle; varying float heightAlong;\n"
             : "") +
           cutShader +
           mantleShader +
@@ -939,8 +949,8 @@ export class Globe {
             .replace(
               "#include <opaque_fragment>",
               (pipe
-                ? // A bright front reaches the surface at the solver's 80 Myr vents.
-                  `float front=pow(.5+.5*cos(6.2831853*(heightAlong-plumePhase)),6.);
+                ? // Interpolate each source's cumulative cycle count across keyframes.
+                  `float front=pow(.5+.5*cos(6.2831853*(heightAlong-mix(plumeCycle.x,plumeCycle.y,timeMix))),6.);
             outgoingLight=mix(outgoingLight*.63,vec3(1.,.96,.55),front);
             diffuseColor.a*=molten>=0.?0.:.45+.55*front;`
                 : `outgoingLight=mantleColor(localPt,outgoingLight);if(molten>=0. && length(localPt)>.62){
@@ -980,7 +990,13 @@ export class Globe {
       )
         point += 3;
       if (point === this.points.length) continue;
-      const pipe = { point: point / 3, a: new T.Vector3(), b: new T.Vector3() };
+      const pipe = {
+        point: point / 3,
+        source: i / 3,
+        phase: new T.Vector2(),
+        a: new T.Vector3(),
+        b: new T.Vector3(),
+      };
       this.conduits.push(pipe);
       const arc = new T.CatmullRomCurve3([
         p.clone().multiplyScalar(c.outer_core),

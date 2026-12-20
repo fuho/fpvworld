@@ -1,6 +1,6 @@
 const fields: Record<string, string> = {
   "tectonics.hotspot_count":
-    "Number of mantle plumes that raise volcanic arcs and islands.",
+    "Number of fixed mantle sources. Each has its own eruption schedule, strength and width.",
   "geology.folding":
     "How strongly tectonic stress bends the rock layers visible in cutaways.",
   "climate.evapotranspiration_recycle":
@@ -69,7 +69,7 @@ const fields: Record<string, string> = {
   "atmo.greenhouse_warming_c":
     "Extra surface warming from the atmosphere in degrees Celsius.",
   "atmo.base_albedo": "Fraction of incoming starlight reflected into space.",
-  "tectonics.plate_count": "Starting number of moving tectonic plates.",
+  "tectonics.plate_count": "Starting number of plates. The seed selects 14–24 unless pinned. Double-click to restore the seed value.",
   "tectonics.age_myr":
     "Millions of years of plate motion. 10,000 Myr = 10 billion years. Type up to 1,000,000 Myr. Longer runs take proportionally longer.",
   "climate.glacial_intensity":

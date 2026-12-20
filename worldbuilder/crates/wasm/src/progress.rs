@@ -182,6 +182,7 @@ pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
     meta["mean_temp_c"] = t.epoch[1].into();
     // Express the instantaneous Euler poles in the same basis as the globe.
     // These are renderer observations only, never inputs to the solver.
+    meta["vent_phase"] = serde_json::json!(&t.vent_phase);
     meta["poles"] = serde_json::json!(t
         .plates
         .iter()
