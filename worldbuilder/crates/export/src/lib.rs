@@ -6,6 +6,7 @@ use planet_solvers::*;
 use planet_topology::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+pub mod statistics;
 pub mod vectors;
 pub use vectors::*;
 pub const FILES: [&str; 3] = ["elevation.bin", "soil_hydro.bin", "masks.bin"];
