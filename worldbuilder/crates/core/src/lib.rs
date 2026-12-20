@@ -1254,8 +1254,13 @@ pub fn rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Send
 }
 #[test]
 fn migrate_label_only_tectonics() {
-    let w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","solvers":{"stage1_tectonics":"tectonics.euler_kinematic.v2"}}"#).unwrap();
-    assert_eq!(w.solver(1), "tectonics.rotating_columns.v4");
+    for id in [
+        "tectonics.euler_kinematic.v2",
+        "tectonics.rotating_columns.v3",
+    ] {
+        let w=World::parse(&format!(r#"{{"schema_version":3,"master_seed":"atlas","solvers":{{"stage1_tectonics":"{id}"}}}}"#)).unwrap();
+        assert_eq!(w.solver(1), "tectonics.rotating_columns.v4");
+    }
 }
 
 #[test]

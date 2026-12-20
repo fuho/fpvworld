@@ -276,6 +276,41 @@ mod tests {
     use super::*;
     use planet_core::World;
     #[test]
+    fn glacial_drawdown_only_uses_connected_sea() {
+        let w = World::parse(r#"{"schema_version":3,"master_seed":"ice-rim"}"#).unwrap();
+        let mut p = Planet::new(&w, true);
+        p.z.fill(-100.);
+        for i in p.mesh.near(0) {
+            p.z[i] = 50.;
+        }
+        p.equilibrate(90., 0.);
+        assert_eq!(p.water.enclosed_basins, 1);
+        assert!(p.water.enclosed_m3 > 0.);
+        p.ice.fill(200.);
+        p.glacial_budget();
+        let r2 = (p.phys.radius_km * 1000.).powi(2);
+        for b in &p.cycle {
+            assert_eq!(b.enclosed_m3, p.water.enclosed_m3);
+            let liquid =
+                p.z.iter()
+                    .zip(&p.mesh.area)
+                    .enumerate()
+                    .map(|(i, (&h, &a))| {
+                        let fall = if i == 0 {
+                            0.
+                        } else {
+                            b.level_m - p.water.level_m
+                        };
+                        (fall - h as f64).max(0.) * a as f64
+                    })
+                    .sum::<f64>()
+                    * r2;
+            assert!((liquid / b.ocean_m3 - 1.).abs() < 1e-8);
+        }
+        assert!(p.lowstand < 0.);
+    }
+
+    #[test]
     fn intermediate_sheets_are_solved() {
         let w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
         let p = Planet::build(&w, true);

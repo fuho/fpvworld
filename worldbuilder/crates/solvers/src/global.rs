@@ -1882,6 +1882,23 @@ fn water_changes_shorelines_without_moving_rock() {
 }
 
 #[test]
+fn vegetation_follows_habitat_before_300_myr() {
+    let run = |water| {
+        let mut w = World::parse(
+            r#"{"schema_version":3,"master_seed":"atlas","overrides":{"planet.age_gyr":0.2}}"#,
+        )
+        .unwrap();
+        w.overrides.insert("planet.ocean_frac".into(), water);
+        let mut p = Planet::new(&w, true);
+        tectonics(&w, &mut p);
+        assert_eq!(p.history.age_myr, 200.);
+        p.history.cover
+    };
+    assert!(run(0.65) > 0.);
+    assert_eq!(run(0.), 0.);
+}
+
+#[test]
 fn evolving_continents() {
     let mut w=World::parse(r#"{"schema_version":3,"master_seed":"atlas","overrides":{"tectonics.age_myr":4800,"planet.ocean_frac":0.32}}"#).unwrap();
     let mut t = Planet::new(&w, true);
