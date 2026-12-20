@@ -94,6 +94,7 @@ export function render() {
       ["star", "Orbit"],
       ["planet", "Planet"],
       ["tectonics", "Plates"],
+      ["origins", "Origin"],
     ]) {
       const b = document.createElement("button");
       b.textContent = label;
