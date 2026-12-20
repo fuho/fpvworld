@@ -19,6 +19,13 @@ import {
   createAntennaTower, createSmokestack, createCrane, createGantryCrane,
 } from '../world-assets.js';
 import { applyGateOrientation, createGateMesh } from '../gate-mesh-factory.js';
+import {
+  createLivingWorldBuilding,
+  createLivingWorldBridge,
+  createLivingWorldRiver,
+  createLivingWorldRoad,
+  createLivingWorldPlaza,
+} from '../assets/living-world.js';
 
 function raceFrame(seed, params) {
   const mesh = createGateMesh(params, { index: seed, themeColor: params.theme });
@@ -39,6 +46,11 @@ const builtIns = {
   hay_bales: createHayBales, bridge: createBridge, antenna_tower: createAntennaTower,
   smokestack: createSmokestack, crane: createCrane, gantry_crane: createGantryCrane,
   rock_strata: createRockStrata,
+  living_world_building: createLivingWorldBuilding,
+  living_world_bridge: createLivingWorldBridge,
+  living_world_river: createLivingWorldRiver,
+  living_world_road: createLivingWorldRoad,
+  living_world_plaza: createLivingWorldPlaza,
 };
 
 // ---------------------------------------------------------------------------
@@ -71,6 +83,8 @@ const GENERATORS = [
   { id: 'fence',         fn: createFencePanel,    label: 'Fence'         },
   { id: 'lamp_post',     fn: createLampPost,      label: 'Lamp Post'     },
   { id: 'tyre_stack',    fn: createTyreStack,     label: 'Tyre Stack'    },
+  { id: 'living_world_building', fn: createLivingWorldBuilding, label: 'LW Building' },
+  { id: 'living_world_bridge',   fn: createLivingWorldBridge,   label: 'LW Bridge'   },
 ];
 
 // ---------------------------------------------------------------------------

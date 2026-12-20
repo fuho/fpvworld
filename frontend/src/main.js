@@ -447,7 +447,7 @@ async function main() {
   const query = new URLSearchParams(window.location.search);
   const sceneId = sceneFromQuery(query);
   const studioMode = query.get('studio');
-  const direct = !!studioMode || query.has('courses') || query.has('customCourse') || query.has('builder_test');
+  const direct = !!studioMode || query.has('courses') || query.has('customCourse') || query.has('builder_test') || query.has('livingWorld');
   const launch = !direct && readLaunch(query);
   let alderCourse = null;
   if (sceneId === 'alder') {
@@ -1450,6 +1450,19 @@ async function main() {
       resetAtLaunch();
     }
     document.body.dataset.studioMode = studioMode;
+  }
+  if (!studioMode && query.has('livingWorld')) {
+    const { loadLivingWorld } = await import('./living-world-loader.js');
+    try {
+      const world = await loadLivingWorld();
+      _applyWorldForRace(world, null);
+      installCourse([], 0x19f0a5, { category: 'freefly' });
+      loopState.paused = false;
+      resetAtLaunch();
+      flashBanner('living-world', 'Living World · Atlas Valley (290 buildings + bridge) · Space to Arm · Tab to Drive', 7000);
+    } catch (e) {
+      console.error('Failed to load Living World:', e);
+    }
   }
   const customCourseParam = query.get('customCourse');
   if (customCourseParam) {

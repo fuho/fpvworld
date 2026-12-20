@@ -739,6 +739,19 @@ export function createTerrainSun({
         } else if (h <= wl + 0.6) {
           color.lerpColors(terrain.sceneId === 'island' ? foamShoreColor : wetColor, sandColor,
             Math.min(1, Math.max(0, (h - (wl - 0.2)) / 0.8)));
+        } else if (terrain.sceneId === 'custom') {
+          // Custom maps (e.g. Living World valleys) can sit at arbitrary altitudes;
+          // shade elevation bands relative to water level so meadows stay green.
+          const relH = h - wl;
+          if (relH <= 2.8) {
+            color.lerpColors(sandColor, baseColor, Math.max(0, (relH - 0.6) / 2.2));
+          } else if (relH <= 28) {
+            color.lerpColors(baseColor, highColor, (relH - 2.8) / 25.2);
+          } else if (relH <= 58) {
+            color.lerpColors(highColor, rockColor, (relH - 28) / 30);
+          } else {
+            color.copy(rockColor);
+          }
         } else if (h <= wl + 2.8) {
           color.lerpColors(sandColor, baseColor, (h - (wl + 0.6)) / 2.2);
         } else if (h <= 9) {
