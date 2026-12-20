@@ -197,6 +197,7 @@ pub struct Planet {
     pub reservoir: Option<f64>,
     pub(crate) storage: crate::water::storage::Storage,
     pub water: crate::water::Budget,
+    pub(crate) coarse_coast: Option<(Vec<f32>, crate::water::Budget)>,
     pub epoch: [f64; 2],
     pub cycle: Vec<crate::water::Budget>,
     pub present_ice: Vec<f32>,
@@ -267,6 +268,7 @@ impl Planet {
             reservoir: None,
             storage: Default::default(),
             water: Default::default(),
+            coarse_coast: None,
             epoch: [0.; 2],
             cycle: vec![],
             present_ice: vec![0.; n],
@@ -920,7 +922,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             t.epoch = t.phys.epoch(w, duration - myr);
             t.equilibrate(t.epoch[1], myr - last_exchange);
             let b = t.water;
-            let residual = (b.total_m3 - b.ocean_m3 - b.land_ice_m3 - b.snow_m3).abs();
+            let residual = (b.total_m3 - b.ocean_m3 - b.lake_m3 - b.land_ice_m3 - b.snow_m3).abs();
             t.history.water_residual = t.history.water_residual.max(residual / b.total_m3.max(1.));
             for (i, soil) in surface.soil.iter_mut().enumerate() {
                 *soil = rock[i].soil;
@@ -1340,98 +1342,12 @@ fn drainage(w: &World, t: &mut Planet) {
             t.fold.push(f);
         }
     }
+    let (flow, evap) = t.route_water();
+    let g = &t.mesh;
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
     t.ash = disperse(g, &t.wind, &t.arc, &t.shield);
     t.surface = tangent_planes(g, &t.z);
-    let mut flow = priority(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
-    t.q.resize(n, 0.);
-    t.lake.resize(n, 0.);
-    t.basin.resize(n, 0);
-    t.salt.resize(n, false);
-    let mut evap = vec![0.; n];
-    let mut root = vec![0; n];
-    for &i in &flow.order {
-        let a = g.area[i] as f64 * r * r / 31557600.;
-        let j = flow.receiver[i];
-        if t.z[i] > 0. {
-            t.q[i] = (a * t.rain[i] as f64 * 0.00045) as f32
-        }
-        root[i] = i;
-        if flow.line[i] > t.z[i] {
-            if flow.line[j] > t.z[j] {
-                root[i] = root[j]
-            }
-            evap[root[i]] += (a * (0.15 + 0.07 * t.temp[i].max(0.) as f64)) as f32;
-        }
-    }
-    for &i in flow.order.iter().rev() {
-        let j = flow.receiver[i];
-        if evap[i] > 0. && t.q[i] <= evap[i] {
-            t.salt[i] = true;
-            flow.receiver[i] = i;
-        } else if i != j {
-            t.q[j] += (t.q[i] - evap[i]).max(0.);
-        }
-    }
-    // A closed depression has one water surface. Count the evaporation
-    // of progressively higher inundated cells until it balances inflow.
-    // The last cell is fractionally wet. Spill links within this storage
-    // remain in the routing graph, not in the open channel geometry.
-    let mut closed: Vec<_> = (0..n)
-        .filter(|&i| t.salt[root[i]] && flow.line[i] > t.z[i])
-        .collect();
-    closed.sort_unstable_by(|&a, &b| {
-        root[a]
-            .cmp(&root[b])
-            .then(t.z[a].total_cmp(&t.z[b]))
-            .then(a.cmp(&b))
-    });
-    let mut level = flow.line.clone();
-    for cells in closed.chunk_by(|&i, &j| root[i] == root[j]) {
-        let k = root[cells[0]];
-        let mut budget = t.q[k] as f64;
-        for (index, &i) in cells.iter().enumerate() {
-            let loss =
-                g.area[i] as f64 * r * r / 31557600. * (0.15 + 0.07 * t.temp[i].max(0.) as f64);
-            if budget <= loss {
-                let next = cells.get(index + 1).map_or(flow.line[i], |&j| t.z[j]);
-                level[k] = t.z[i] + (next - t.z[i]) * (budget / loss) as f32;
-                break;
-            }
-            budget -= loss;
-        }
-    }
-    for &i in &flow.order {
-        let j = flow.receiver[i];
-        t.basin[i] = if i == j { i as u32 } else { t.basin[j] };
-        let k = root[i];
-        t.salt[i] = t.salt[k];
-        t.lake[i] = if t.z[i] <= 0. {
-            -t.z[i]
-        } else {
-            (level[k] - t.z[i]).max(0.)
-        };
-    }
-    // A partially evaporated lake can expose an uphill spill path.
-    // End the reach in that closed depression. Wet spill surfaces are
-    // rounded upward by one ULP if f32 subtraction reversed their order.
-    for &i in &flow.order {
-        let j = flow.receiver[i];
-        let downstream = t.z[j] + t.lake[j];
-        if t.z[i] + t.lake[i] < downstream {
-            if t.salt[i] || t.water.total_m3 == 0. {
-                flow.receiver[i] = i;
-            } else {
-                t.lake[i] = (downstream - t.z[i]).next_up();
-            }
-        }
-        t.basin[i] = if flow.receiver[i] == i {
-            i as u32
-        } else {
-            t.basin[j]
-        };
-    }
     // After evaporative sinks have been resolved, every nonterminal edge
     // descends exactly one rank. This total order is independent of request order.
     let mut receiving_level = vec![0.; n];
@@ -1736,12 +1652,27 @@ mod tests {
             assert!((wet - t.water.coverage).abs() < 0.02);
             assert!(t.water.coverage > 0.4 && t.water.coverage < 0.92);
             assert!(t.lowstand < 0.);
+            let r2 = (t.phys.radius_km * 1000.).powi(2);
+            let mut lakes = 0.;
+            let mut ocean = 0.;
+            for (i, &z) in t.z.iter().enumerate() {
+                let area = r2 * t.mesh.area[i] as f64;
+                if z > 0. {
+                    lakes += area * t.lake[i] as f64;
+                } else {
+                    ocean -= area * z as f64;
+                }
+            }
+            assert!(lakes > 0.);
+            assert!((lakes / t.water.lake_m3 - 1.).abs() < 1e-8);
+            assert!((ocean / t.water.ocean_m3 - 1.).abs() < 1e-6);
             let mut last = t.water.ocean_m3;
             assert_eq!(t.cycle.len(), 12);
             for b in &t.cycle {
                 assert!(b.ocean_m3 <= last);
                 assert!(
-                    ((b.ocean_m3 + b.land_ice_m3 + b.snow_m3) / t.water.total_m3 - 1.).abs()
+                    ((b.ocean_m3 + b.lake_m3 + b.land_ice_m3 + b.snow_m3) / t.water.total_m3 - 1.)
+                        .abs()
                         < 1e-10
                 );
                 last = b.ocean_m3;
@@ -1939,7 +1870,9 @@ fn evolving_continents() {
     let mut t = Planet::new(&w, true);
     t.observer = Some(|p, _, _| {
         let b = p.water;
-        assert!(((b.ocean_m3 + b.land_ice_m3 + b.snow_m3) / b.total_m3 - 1.).abs() < 1e-9);
+        assert!(
+            ((b.ocean_m3 + b.lake_m3 + b.land_ice_m3 + b.snow_m3) / b.total_m3 - 1.).abs() < 1e-9
+        );
     });
     tectonics(&w, &mut t);
     assert!(t.splits > 0 && t.sutures > 0);

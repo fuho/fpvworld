@@ -139,6 +139,7 @@ impl Engine {
             {
                 let t = &mut self.planet;
                 t.phys = updated;
+                t.restore_coast();
                 if !preview && self.completed == 4 {
                     t.mesh = ico::Globe::new(7);
                 }
@@ -162,7 +163,9 @@ impl Engine {
                     vapor,
                     lgm_rain,
                     lgm_cloud,
-                    inheritance
+                    inheritance,
+                    shield,
+                    arc
                 );
                 t.ice = vec![0.; n];
                 t.velocity = vec![0.; n];
@@ -714,4 +717,28 @@ fn fuzz_cube_edges_and_corners() {
         }
         assert!(dry || crossings > 0);
     }
+}
+
+#[test]
+fn climate_edits_restore_the_coast_before_routing() {
+    let mut recipe = World::parse(
+        r#"{"schema_version":3,"master_seed":"lake-cache","overrides":{"planet.age_gyr":0.2}}"#,
+    )
+    .unwrap();
+    let mut engine = Engine::new(recipe.clone(), true);
+    for _ in 0..4 {
+        engine.advance();
+    }
+    recipe
+        .overrides
+        .insert("climate.evapotranspiration_recycle".into(), 0.);
+    engine.configure(recipe.clone(), true);
+    assert_eq!(engine.completed, 2);
+    for _ in 0..2 {
+        engine.advance();
+    }
+    let fresh = Planet::build(&recipe, true);
+    assert_eq!(fresh.z, engine.planet.z);
+    assert_eq!(fresh.lake, engine.planet.lake);
+    assert_eq!(fresh.water.lake_m3, engine.planet.water.lake_m3);
 }

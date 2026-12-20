@@ -341,6 +341,9 @@ pub fn statistics(p: &Planet) -> Value {
     let area = plates.iter().sum::<f64>();
     result["lakes"] = json!(ranked);
     result["water"] = json!({
+        "total_km3":p.water.total_m3/1e9,"ocean_km3":p.water.ocean_m3/1e9,
+        "lake_pct":fraction(p.water.lake_m3,p.water.total_m3),
+        "geometry_error_pct":fraction((p.water.ocean_m3-result["mean_depth"].as_f64().unwrap_or(0.)*result["sea"].as_f64().unwrap_or(0.)*1e6).abs(),p.water.total_m3),
         "lake_count":lakes.len(),"lake_area":lakes.iter().map(|b|b.area).sum::<f64>(),
         "lake_volume":lakes.iter().map(|b|b.volume).sum::<f64>(),
         "closed":lakes.iter().filter(|b|p.salt[b.site]).count(),

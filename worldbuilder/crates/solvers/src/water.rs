@@ -1,5 +1,6 @@
 //! Reservoirs are tracked as cubic metres of liquid water equivalent.
 //! A floating ice shelf displaces its own mass and has no separate debit.
+mod drainage;
 pub(crate) mod storage;
 use super::Planet;
 use serde::Serialize;
@@ -11,8 +12,9 @@ const SNOW: f64 = 300.; // settled seasonal snow
 #[derive(Default, Debug, Clone, Copy, Serialize)]
 pub struct Budget {
     pub total_m3: f64,
-    // All liquid water, including the enclosed subset below.
+    // Sea water includes enclosed seas. Above-datum lake storage is separate.
     pub ocean_m3: f64,
+    pub lake_m3: f64,
     pub enclosed_m3: f64,
     pub enclosed_basins: usize,
     pub land_ice_m3: f64,
@@ -158,6 +160,7 @@ impl Planet {
         self.water = Budget {
             total_m3: initial,
             ocean_m3: liquid,
+            lake_m3: 0.,
             enclosed_m3: (enclosed * r2).min(liquid),
             enclosed_basins,
             land_ice_m3: ice,
