@@ -1,5 +1,6 @@
 //! Reservoirs are tracked as cubic metres of liquid water equivalent.
 //! A floating ice shelf displaces its own mass and has no separate debit.
+pub(crate) mod storage;
 use super::Planet;
 use serde::Serialize;
 
@@ -10,7 +11,10 @@ const SNOW: f64 = 300.; // settled seasonal snow
 #[derive(Default, Debug, Clone, Copy, Serialize)]
 pub struct Budget {
     pub total_m3: f64,
+    // All liquid water, including the enclosed subset below.
     pub ocean_m3: f64,
+    pub enclosed_m3: f64,
+    pub enclosed_basins: usize,
     pub land_ice_m3: f64,
     pub snow_m3: f64,
     pub level_m: f64,
@@ -71,7 +75,7 @@ impl Planet {
 
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
-    pub(crate) fn equilibrate(&mut self, mean_temp_c: f64) {
+    pub(crate) fn equilibrate(&mut self, mean_temp_c: f64, dt: f64) {
         let r2 = (self.phys.radius_km * 1000.).powi(2);
         let a = &self.mesh.area;
         let area: f64 = a.iter().map(|&v| v as f64).sum();
@@ -137,15 +141,25 @@ impl Planet {
         ice *= scale * r2 * ICE / WATER;
         snow *= scale * r2 * SNOW / WATER;
         let liquid = (initial - ice - snow).max(0.);
-        let (level, wet) = fill(&self.z, a, liquid / r2, open);
+        let (level, wet, enclosed, enclosed_basins) = self.storage.solve(
+            &self.mesh,
+            &mut self.z,
+            liquid / r2,
+            open,
+            dt,
+            &vapor,
+            mean_temp_c,
+            self.phys.thermal_gradient,
+        );
         for i in 0..self.z.len() {
-            self.z[i] = (self.z[i] as f64 - level) as f32;
             self.present_ice[i] *= scale as f32;
             self.snow[i] *= scale as f32;
         }
         self.water = Budget {
             total_m3: initial,
             ocean_m3: liquid,
+            enclosed_m3: (enclosed * r2).min(liquid),
+            enclosed_basins,
             land_ice_m3: ice,
             snow_m3: snow,
             level_m: level,
@@ -169,7 +183,18 @@ impl Planet {
             extra += (*h - self.present_ice[i]) as f64 * a[i] as f64;
         }
         extra *= r2 * ICE / WATER;
-        let scale = (self.water.ocean_m3 / extra.max(1e-20)).min(1.);
+        let open_water = self.water.ocean_m3 - self.water.enclosed_m3;
+        let scale = (open_water / extra.max(1e-20)).min(1.);
+        let mut ocean = self.z.clone();
+        let mut isolated_area = 0.;
+        for (i, &isolated) in self.storage.isolated.iter().enumerate() {
+            if isolated {
+                if ocean[i] < 0. {
+                    isolated_area += a[i] as f64;
+                }
+                ocean[i] = 0.;
+            }
+        }
         for (i, h) in self.ice.iter_mut().enumerate() {
             *h = self.present_ice[i] + (*h - self.present_ice[i]) * scale as f32;
         }
@@ -219,7 +244,7 @@ impl Planet {
                 * r2
                 * ICE
                 / WATER)
-                .min(b.ocean_m3);
+                .min(open_water);
             self.ice_frames.extend(
                 moved
                     .iter()
@@ -231,9 +256,9 @@ impl Planet {
             // Height samples are f32 relative to today's zero datum.
             // Use the same discretization on both sides of the balance.
             if frozen > 0. {
-                let (level, wet) = fill(&self.z, a, b.ocean_m3 / r2, 0.);
+                let (level, wet) = fill(&ocean, a, (b.ocean_m3 - b.enclosed_m3) / r2, 0.);
                 b.level_m += level.min(0.);
-                b.coverage = wet / area;
+                b.coverage = (wet + isolated_area) / area;
             }
             self.cycle.push(b);
         }
@@ -274,10 +299,10 @@ mod tests {
         assert!((flux / p.phys.flux - 0.7).abs() < 1e-10);
         assert_eq!(p.phys.epoch(&w, 10000.), [flux, temp]);
         p.z.clone_from(&z);
-        p.equilibrate(temp);
+        p.equilibrate(temp, 0.);
         let early = p.water;
         p.z = z;
-        p.equilibrate(p.phys.mean_temp_c);
+        p.equilibrate(p.phys.mean_temp_c, 0.);
         assert_eq!(early.total_m3, p.water.total_m3);
         assert!(early.land_ice_m3 > p.water.land_ice_m3);
         assert!(early.level_m < p.water.level_m);
@@ -297,7 +322,7 @@ mod tests {
         for (k, c) in [70., -10., 70.].into_iter().enumerate() {
             p.phys.mean_temp_c = c;
             p.z.clone_from(&z);
-            p.equilibrate(p.phys.mean_temp_c);
+            p.equilibrate(p.phys.mean_temp_c, 0.);
             let b = p.water;
             if k == 0 {
                 total = b.total_m3;
@@ -320,7 +345,7 @@ mod tests {
             }
         }
         p.z = z.iter().map(|&h| h * 1.5).collect();
-        p.equilibrate(p.phys.mean_temp_c);
+        p.equilibrate(p.phys.mean_temp_c, 0.);
         assert!(p.water.coverage < 0.5 && p.water.level_m < 0.);
         p.ice.fill(500.);
         p.glacial_budget();

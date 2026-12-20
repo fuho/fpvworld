@@ -214,6 +214,7 @@ pub struct Planet {
     pub drainage_rank: Vec<u32>,
     pub lowstand: f64,
     pub reservoir: Option<f64>,
+    pub(crate) storage: crate::water::storage::Storage,
     pub water: crate::water::Budget,
     pub epoch: [f64; 2],
     pub cycle: Vec<crate::water::Budget>,
@@ -283,6 +284,7 @@ impl Planet {
             drainage_rank: vec![],
             lowstand: 0.,
             reservoir: None,
+            storage: Default::default(),
             water: Default::default(),
             epoch: [0.; 2],
             cycle: vec![],
@@ -888,7 +890,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 t.set_inventory(ocean);
             }
             t.epoch = t.phys.epoch(w, duration - myr);
-            t.equilibrate(t.epoch[1]);
+            t.equilibrate(t.epoch[1], myr - last_exchange);
             let b = t.water;
             let residual = (b.total_m3 - b.ocean_m3 - b.land_ice_m3 - b.snow_m3).abs();
             t.history.water_residual = t.history.water_residual.max(residual / b.total_m3.max(1.));
