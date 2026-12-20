@@ -78,6 +78,9 @@ pub struct Transport {
     dest: Vec<Deposit>,
     labels: Vec<u8>,
     flux: Vec<f64>,
+    // km times steradians, like the shallow inventory.
+    pub deep: f64,
+    pub sunk: f64,
     last: f64,
     dirty: bool,
 }
@@ -89,6 +92,8 @@ impl Transport {
             dest: vec![Deposit::default(); n],
             labels: vec![0; n],
             flux: vec![0.; n],
+            deep: 0.,
+            sunk: 0.,
             last: 0.,
             dirty: true,
         }
@@ -224,18 +229,30 @@ impl Transport {
             }
         }
         clean(g, &mut self.labels, labels);
-        // Gravitational spreading of overthickened crust. Exchange equal
-        // volumes across each edge, limiting the amount available to flow.
-        for _ in 0..libm::ceil(dt).min(5.) as usize {
+    }
+
+    /// Relax the lower crust on physical time, independently of the number
+    /// of contact remaps. The stable explicit exchange is limited to 1/7 of
+    /// each donor's excess per neighbour. Stronger compression detaches dense
+    /// roots into a mixed reservoir rather than discarding excess volume.
+    pub fn relax(&mut self, g: &Globe, fields: &mut [Column], arc: &[f32], radius: f64, dt: f64) {
+        if dt <= 0. {
+            return;
+        }
+        let spacing2 = 4. * std::f64::consts::PI * radius * radius / fields.len() as f64;
+        let rate = dt * 12500. / spacing2;
+        let steps = (libm::ceil(rate) as usize).clamp(1, 24);
+        let fraction = (rate / steps as f64).min(1.) / 7.;
+        for _ in 0..steps {
             self.flux.fill(0.);
             for (i, f) in fields.iter().enumerate() {
-                if f.root <= 31. {
+                if f.root <= 29. {
                     continue;
                 }
-                let excess = (f.root - 31.).min(f.root * 0.8);
+                let excess = f.root - 29.;
                 for j in g.near(i) {
                     let transfer =
-                        excess.min((f.root - fields[j].root).max(0.)) * (g.area[i] as f64 / 7.);
+                        excess.min((f.root - fields[j].root).max(0.)) * g.area[i] as f64 * fraction;
                     self.flux[i] -= transfer;
                     self.flux[j] += transfer;
                 }
@@ -243,6 +260,29 @@ impl Transport {
             for (i, f) in fields.iter_mut().enumerate() {
                 f.root += self.flux[i] / g.area[i] as f64;
             }
+        }
+        let release = self.deep * (1. - libm::exp(-dt / 45.));
+        let detach = 1. - libm::exp(-dt / 18.);
+        let mut capacity = 0.;
+        for (i, f) in fields.iter_mut().enumerate() {
+            // Above 65 km of excess the column is mechanically unstable.
+            let loss = (f.root - 65.).max((f.root - 43.).max(0.) * detach);
+            let area = g.area[i] as f64;
+            f.root -= loss;
+            self.deep += area * loss;
+            self.sunk += area * loss;
+            // Underplate thinned continental margins and volcanic arcs.
+            // Retain material at depth if no eligible sites exist.
+            let affinity = (f.root / 9.).min(1.).max(arc[i] as f64);
+            self.flux[i] = affinity * (28. - f.root).max(0.);
+            capacity += area * self.flux[i];
+        }
+        if release > 0. && capacity > 0. {
+            let fraction = (release / capacity).min(1.);
+            for (i, f) in fields.iter_mut().enumerate() {
+                f.root += fraction * self.flux[i];
+            }
+            self.deep -= fraction * capacity;
         }
     }
 }
@@ -294,6 +334,33 @@ impl Torque {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lower_crust_budget_includes_deep_material() {
+        let g = Globe::new(3);
+        let n = g.p.len();
+        let mut fields = vec![
+            Column {
+                root: 22.,
+                ..Default::default()
+            };
+            n
+        ];
+        fields[0].root = 9000.;
+        let mut t = Transport::new(n);
+        let volume = |f: &[Column]| {
+            f.iter()
+                .zip(&g.area)
+                .map(|(c, a)| c.root * *a as f64)
+                .sum::<f64>()
+        };
+        let original = volume(&fields);
+        for _ in 0..3 {
+            t.relax(&g, &mut fields, &vec![0.; n], 6371., 5.);
+            assert!(fields.iter().all(|c| (0.0..=65.000001).contains(&c.root)));
+            assert!(((volume(&fields) + t.deep) / original - 1.).abs() < 1e-12);
+        }
+        assert!(t.sunk > t.deep && t.deep > 0.);
+    }
     #[test]
     fn half_turn_carries_a_continent() {
         let g = Globe::new(4);

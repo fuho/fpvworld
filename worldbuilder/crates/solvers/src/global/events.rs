@@ -47,7 +47,7 @@ impl Events {
         }
         self.tension[id] = 0.;
         self.extension[id] = 0.;
-        self.rest[id] = 100.;
+        self.rest[id] = 145.;
     }
     pub fn advance(
         &mut self,
@@ -99,9 +99,9 @@ impl Events {
                 if small <= 0. || self.rest[i] > 0. || self.rest[j] > 0. {
                     continue;
                 }
-                let threshold = 65. + 60. * rand(t.seed ^ 0x73c1, i * SLOTS + j);
+                let threshold = 145. + 145. * rand(t.seed ^ 0x73c1, i * SLOTS + j);
                 let load = c.impulse / libm::sqrt(small);
-                if c.duration >= threshold && load > 12. {
+                if c.duration >= threshold && load > 85. {
                     candidates.push((load, i, j));
                 }
             }
@@ -139,9 +139,9 @@ impl Events {
             }
             let insulated = continental[i] / size[i];
             let stretch = (extension * edge / libm::sqrt(size[i])).min(2.);
-            let rate = stretch * 0.52 + vigor * (0.1 + insulated * 0.85 + heating[i] / size[i]);
+            let rate = stretch * 0.52 + vigor * (0.18 + insulated * 0.85 + heating[i] / size[i]);
             self.tension[i] = self.tension[i] * libm::exp(-elapsed / 750.) + rate * elapsed;
-            let threshold = 260. + 260. * rand(t.seed ^ 0x73d9, i);
+            let threshold = 210. + 260. * rand(t.seed ^ 0x73d9, i);
             if self.tension[i] > threshold {
                 rifts.push(i);
             }

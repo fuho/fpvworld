@@ -510,7 +510,9 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         })
         .collect();
     let mut sorted = scores.clone();
-    let oceanic = 0.57 + 0.12 * rand(s, 0x173bc);
+    // Shared formation history correlates shelf supply with retention,
+    // but changing the ocean slider alone cannot reshape the initial rock.
+    let oceanic = 0.56 + 0.08 * rand(w.rng(0, &[]), 742) + 0.06 * rand(s, 0x173bc);
     let shelf = *sorted
         .select_nth_unstable_by((n as f64 * oceanic) as usize, f64::total_cmp)
         .1;
@@ -566,7 +568,17 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         // The narrow contact stencil cannot follow several cells of travel
         // in one remap. Subcycle only transport, preserving archive cadence.
         let spacing = sqrt(4. * std::f64::consts::PI / n as f64);
-        let peak = t.plates.iter().map(|p| p.omega.len()).fold(0., f64::max);
+        let mut active = [false; 256];
+        for &id in &t.plate {
+            active[id as usize] = true;
+        }
+        let peak = t
+            .plates
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| active[*i])
+            .map(|(_, p)| p.omega.len())
+            .fold(0., f64::max);
         let parts = (libm::ceil(peak * dt * angular_rate / (1.55 * spacing)) as usize)
             .clamp(1, if t.preview { 8 } else { 12 });
         let sub_dt = dt / parts as f64;
@@ -581,6 +593,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             );
         }
         if dt * angular_rate > 0. {
+            t.history.transport_steps += parts as u64;
+            transport.relax(g, &mut rock, &t.arc, t.phys.radius_km, dt);
             connectivity.repair(g, &mut t.plate);
         }
         edge.fill(0.);
@@ -760,7 +774,11 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
         if tick == 0 || capture || tick == steps {
             let grav = sqrt(t.phys.gravity_g);
             let (mut sum, mut area) = (0., 0.);
-            t.continental_km3 = 0.;
+            let r2 = t.phys.radius_km * t.phys.radius_km;
+            t.history.max_root_km = 0.;
+            t.history.deep_crust_km3 = transport.deep * r2;
+            t.history.recycled_km3 = transport.sunk * r2;
+            t.continental_km3 = t.history.deep_crust_km3;
             // Sample in the transported material frame so repeated spatial
             // averaging does not erase mountain belts or pin them to the map.
             rows(&mut texture, 1024, |r, values| {
@@ -771,6 +789,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             });
             for (i, &f) in rock.iter().enumerate() {
                 let cell = g.area[i] as f64;
+                t.history.max_root_km = t.history.max_root_km.max(f.root);
                 t.continental_km3 += f.root * cell * t.phys.radius_km * t.phys.radius_km;
                 if !f.continent() {
                     sum += f.age.min(200.) * cell;
