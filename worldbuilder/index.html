@@ -164,6 +164,9 @@
               <i data-lucide="layers"></i><span>Layers</span
               ><i data-lucide="chevron-down"></i>
             </button>
+            <button id="planetStats" aria-label="Planet statistics" aria-haspopup="dialog" title="Planet statistics · Present-day globe and terrain diagnostics">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3v18h18M8 16v-4m5 4V5m5 11V9"/></svg><span>Statistics</span>
+            </button>
             <button id="whole" hidden>Full strip</button>
             <button
               id="wand"
@@ -253,6 +256,16 @@
       </section>
     </main>
     <div id="toast" role="status" hidden></div>
+    <dialog id="planetReport" aria-labelledby="reportTitle">
+      <div class="pr-top">
+        <div><small id="prSeed"></small><h2 id="reportTitle">Planet statistics</h2></div>
+        <button id="prSave" title="Download the measurements and recipe as JSON">Save JSON</button>
+        <button id="prClose" aria-label="Close planet statistics" title="Close (Esc)" autofocus>×</button>
+      </div>
+      <div class="pr-tabs" role="group" aria-label="Statistic categories"></div>
+      <div class="pr-content"></div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/statistics.ts"></script>
   </body>
 </html>

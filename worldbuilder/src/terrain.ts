@@ -7,7 +7,7 @@ uniform float timeMix,cut,clock,bottom,rangeM,relief;
 uniform vec4 scale;
 uniform vec2 pixel;
 uniform int pass,edge,layer;
-uniform bool water,ghost;
+uniform bool water,ghost,plainSlope;
 varying vec3 world;
 varying vec2 st;
 vec4 delta(vec2 pos){return mix(texture2D(deltaA,pos),texture2D(deltaB,pos),timeMix);}
@@ -89,7 +89,7 @@ void main(){
     vec3 n=normalize(vec3(-grad.x,1.,-grad.y));float slope=1.-n.y;
     float grain=fb(world*45.),fine=noise3(world*470.);
     vec3 view=normalize(cameraPosition-world);
-    vec2 hill=grad+aspect*clamp(.15*scale.x/(scale.w*rangeM),1.,9.);
+    vec2 hill=plainSlope?grad:grad+aspect*clamp(.15*scale.x/(scale.w*rangeM),1.,9.);
     float light=.48+.83*max(0.,dot(normalize(vec3(-hill.x,1.,-hill.y)),normalize(vec3(-.76,.72,.28))));
     if(pass==1){
         float stream=smoothstep(.04,1.,q)*smoothstep(.0,.015,z.y);
@@ -114,7 +114,7 @@ void main(){
             float resolved=1.-smoothstep(.1,.45,fwidth(bedding));
             float seam=resolved*(1.-smoothstep(.015,.085,abs(fract(bedding)-.5)));
             float facet=resolved*sin(bedding*6.283185)*.22;
-            vec3 normal=normalize(vec3(-hill.x,1.,-hill.y)+exposed*vec3(fine*.075,facet,rock*.12));
+            vec3 normal=plainSlope?n:normalize(vec3(-hill.x,1.,-hill.y)+exposed*vec3(fine*.075,facet,rock*.12));
             float sky=horizon(vec2(1,0),z.x)+horizon(vec2(-1,0),z.x)+horizon(vec2(0,1),z.x)+horizon(vec2(0,-1),z.x);
             sky+=horizon(vec2(1,1),z.x)+horizon(vec2(-1,1),z.x)+horizon(vec2(1,-1),z.x)+horizon(vec2(-1,-1),z.x);
             float ao=.32+.68*exp(-.11*sky);
@@ -187,6 +187,7 @@ export class Terrain {
     clock: 0,
     water: true,
     ghost: true,
+    plainSlope: false,
     layer: 0,
     cut: 1,
     scale: new T.Vector4(),

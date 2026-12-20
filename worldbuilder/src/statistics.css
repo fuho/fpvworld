@@ -1,0 +1,86 @@
+#planetReport {
+  padding: 0;
+  width: min(840px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  background: #111922;
+  border: 1px solid #394957;
+  border-radius: 16px;
+  color: var(--text);
+  box-shadow: 0 30px 100px #0009;
+  font-size: 13px;
+}
+#planetReport[open] { display: flex; flex-direction: column }
+#planetReport::backdrop { background: #01060cb0 }
+.pr-top, .pr-tabs, .pr-rank, #planetReport label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pr-top { padding: 22px 24px 12px }
+.pr-top > div { flex: 1; min-width: 0 }
+#prSeed { display: block; color: var(--mint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px var(--mono) }
+#planetReport h2 { font-size: 23px; margin: 6px 0 0; color: var(--text); text-transform: none; letter-spacing: normal }
+#planetReport h3 { font-size: 14px; color: inherit; margin: 0 0 12px; text-transform: none; letter-spacing: normal }
+#planetReport button, #planetReport select {
+  border-radius: 7px;
+  padding: 7px 10px;
+  border: 1px solid #354555;
+  background: #1c2834;
+  color: #d3dfe9;
+  justify-content: center;
+}
+#planetReport #prClose { font-size: 20px; padding: 3px 9px }
+#planetReport button:hover { background: #304050 }
+.pr-tabs { padding: 0 16px 10px; gap: 3px; border-bottom: 1px solid var(--border); flex-wrap: wrap }
+#planetReport .pr-tabs button { border: none; background: transparent; color: #b7c8d6 }
+#planetReport .pr-tabs button:is(:hover,[aria-pressed=true]) { background: #1b393a; color: var(--mint) }
+.pr-content { overflow: auto; padding: 20px 24px; scrollbar-color: #48606e transparent; overscroll-behavior: contain }
+.pr-hero, .pr-grid, .pr-flags { display: grid; gap: 12px; margin-bottom: 20px }
+.pr-hero { grid-template-columns: repeat(4,1fr); font-size: 12px; color: #afc2d5 }
+.pr-hero > div { padding: 12px; background: #1a2734; border-radius: 8px }
+.pr-hero strong { display: block; margin-top: 6px; color: #f0f7ff; font-size: 18px; font-variant-numeric: tabular-nums }
+.pr-grid, .pr-flags { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 28px }
+.pr-bar { display: grid; align-items: center; grid-template-columns: 134px 1fr 54px 54px; gap: 7px; height: 25px; font-size: 12px }
+.pr-bar i { display: block; position: relative; height: 6px; border-radius: 5px; background: #2a3848 }
+.pr-bar i i { background: #58cfb8 }
+.pr-bar em { position: absolute; width: 2px; height: 12px; top: -3px; background: #fff }
+.pr-bar b, .pr-bar span:last-child { font: 12px var(--mono); text-align: right }
+.pr-bar b { color: var(--mint) }
+.pr-label, .pr-label i { background: none; color: #a4b4c6 }
+.pr-bin { grid-template-columns: 60px 1fr 56px }
+.pr-bin i i { background: #83b9fc }
+.pr-bin b { color: #aecffa }
+#planetReport p { font-size: 12px; color: #a6b6c8; line-height: 1.5; margin: 12px 0 0 }
+.pr-flags { gap: 6px 12px; color: #f6c68b; background: #302722; font-size: 12px; border-radius: 8px; padding: 12px }
+#planetReport .pr-flags h3 { grid-column: 1 / -1; margin: 0; font-size: 12px }
+.pr-group + .pr-group { margin-top: 20px }
+.pr-group dl { margin: 0 }
+.pr-group dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border) }
+.pr-group dt { color: #b7c5d3 }
+.pr-group dd { margin: 0; text-align: right; font: 13px var(--mono) }
+#planetReport .pr-rank h3 { margin: 0 }
+#planetReport table { margin-top: 12px; border-collapse: collapse; width: 100%; text-align: right; font: 13px var(--mono) }
+#planetReport th, #planetReport td { border-bottom: 1px solid var(--border); padding: 6px }
+#planetReport th { font: 12px sans-serif; color: #a6b6c8 }
+#planetReport td:nth-child(2) { color: var(--mint) }
+#planetReport td button { font: 12px sans-serif; padding: 4px 8px }
+#planetReport label { margin-top: 20px; cursor: pointer; color: var(--mint) }
+#prPlain { accent-color: var(--mint) }
+@media (max-width: 1200px) {
+  #tools #planetStats span { display: none }
+}
+@media (max-width: 780px) {
+  .pr-grid, .pr-flags { grid-template-columns: 1fr; gap: 14px }
+  .pr-hero { grid-template-columns: repeat(2,1fr); gap: 6px }
+  .pr-hero strong { font-size: 15px }
+  .pr-content, .pr-top { padding: 12px }
+  .pr-tabs { padding: 0 8px 8px }
+  #planetReport .pr-tabs button, #planetReport #prSave { font-size: 12px; padding: 6px }
+  #planetReport h2 { font-size: 17px }
+  #planetReport td, #planetReport th, #planetReport td button { font-size: 11px; padding: 5px 2px }
+  .pr-bar:not(.pr-bin) { grid-template-columns: 118px 1fr 49px 49px; font-size: 11px; gap: 4px }
+}
+@media (max-width: 420px) {
+  #tools button { padding: 0 5px }
+}
