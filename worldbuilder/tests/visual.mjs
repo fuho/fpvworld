@@ -62,8 +62,8 @@ try {
     }
   }
   await p.click("#views button:first-child");
-  await p.fill("#center_lat", "12.7179859");
-  await p.fill("#center_lon", "116.7427424");
+  await p.fill("#center_lat", "-15.8801631");
+  await p.fill("#center_lon", "86.3459161");
   await p.locator("#center_lon").blur();
   await p.waitForSelector('[data-ready="6"]');
   assert.equal(await p.inputValue("#relief"), "1");
