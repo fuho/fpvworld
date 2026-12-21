@@ -4,7 +4,7 @@
 //! (multiply by the planet radius squared to obtain cubic kilometres).
 use super::{clean, Plate};
 use libm::{cos, exp, floor, sin, sqrt};
-use planet_core::{rows, rows3};
+use planet_core::{rows, rows2, rows3};
 use planet_math::*;
 use planet_topology::ico::Globe;
 
@@ -146,8 +146,6 @@ pub struct Transport {
     cell_list: Vec<u32>,
     cell_coverage: Vec<f64>,
     nappe_flags: Vec<u8>,
-    best_weight: Vec<f64>,
-    best_id: Vec<u8>,
     csr_chunks: Vec<(Vec<Parcel>, f64)>,
     labels: Vec<u8>,
     flux: Vec<f64>,
@@ -386,8 +384,6 @@ impl Transport {
             cell_list: Vec::with_capacity(n),
             cell_coverage: vec![0.; n],
             nappe_flags: vec![0; n],
-            best_weight: vec![0.; n],
-            best_id: vec![0; n],
             csr_chunks: Vec::new(),
             labels: vec![0; n],
             flux: vec![0.; n],
@@ -911,32 +907,63 @@ impl Transport {
             }
         });
 
-        // Sub-cell plate front advancement and label update.
+        // Sub-cell plate front advancement and parallel CSR 1-ring label gather.
+        // The CSR built here is reused directly by `csr_merge` (parcels are unchanged).
         drop(_prof_rot);
         let _prof_fc = crate::prof::scope("transport.front_clean");
+        self.build_csr(n);
         self.front.advance(g, labels, fields, &spins);
-        self.best_weight.fill(0.);
-        self.cell_coverage.fill(0.);
-        for m in &self.parcels {
-            let p = parcel_priority(&m.rock);
-            for k in 0..3 {
-                let cell = m.to[k] as usize;
-                let a = m.area * m.weight[k];
-                let w = a * p;
-                self.cell_coverage[cell] += a;
-                if w > self.best_weight[cell] {
-                    self.best_weight[cell] = w;
-                    self.best_id[cell] = m.plate;
-                }
-            }
+        {
+            let parcels = &self.parcels;
+            let cell_offsets = &self.cell_offsets;
+            let cell_list = &self.cell_list;
+            rows2(
+                &mut self.cell_coverage,
+                &mut self.labels,
+                2048,
+                |row, cov_chunk, lbl_chunk| {
+                    let base = row * 2048;
+                    for col in 0..cov_chunk.len() {
+                        let i = base + col;
+                        let mut cov = 0.;
+                        let mut best_w = 0.;
+                        let mut best_id = 0u8;
+                        for c in std::iter::once(i).chain(g.near(i)) {
+                            let start = cell_offsets[c] as usize;
+                            let end = cell_offsets[c + 1] as usize;
+                            for &pi in &cell_list[start..end] {
+                                let m = &parcels[pi as usize];
+                                if m.to[0] as usize != i
+                                    && m.to[1] as usize != i
+                                    && m.to[2] as usize != i
+                                {
+                                    continue;
+                                }
+                                let p = parcel_priority(&m.rock);
+                                for k in 0..3 {
+                                    if m.to[k] as usize != i {
+                                        continue;
+                                    }
+                                    let a = m.area * m.weight[k];
+                                    let w = a * p;
+                                    cov += a;
+                                    if w > best_w {
+                                        best_w = w;
+                                        best_id = m.plate;
+                                    }
+                                }
+                            }
+                        }
+                        cov_chunk[col] = cov;
+                        lbl_chunk[col] = if cov <= 0. { 255 } else { best_id };
+                    }
+                },
+            );
         }
         let mut gaps = Vec::new();
-        for i in 0..n {
-            if self.cell_coverage[i] <= 0. {
-                self.labels[i] = 255;
+        for (i, &id) in self.labels.iter().enumerate() {
+            if id == 255 {
                 gaps.push(i);
-            } else {
-                self.labels[i] = self.best_id[i];
             }
         }
         self.front.resolve(&mut self.labels);
@@ -965,7 +992,6 @@ impl Transport {
         // conservative collisional thickening, and ridge-transform spawning.
         drop(_prof_fc);
         let _prof_csr = crate::prof::scope("transport.csr_merge");
-        self.build_csr(n);
         self.survivors.clear();
         const CSR_CHUNK: usize = 4096;
         let n_chunks = n.div_ceil(CSR_CHUNK);
@@ -1447,18 +1473,21 @@ impl Transport {
                 let excess = f.root - 46.;
                 let u_frac = f.upper_km / f.root.max(1e-24);
                 let l_frac = 1. - u_frac;
-                let has_land_nb = g.near(i).any(|j| fields[j].root >= 6.0);
-                let nb_wt = |j: usize| {
-                    (f.root - fields[j].root).max(0.1)
-                        * if !has_land_nb || fields[j].root >= 6.0 {
-                            1.0
-                        } else {
-                            0.35
-                        }
-                };
-                let mut w_sum = 0.;
+                let mut nbs = [(0usize, 0.0f64); 8];
+                let mut nb_len = 0usize;
+                let mut has_land_nb = false;
                 for j in g.near(i) {
-                    w_sum += nb_wt(j);
+                    let rj = fields[j].root;
+                    if rj >= 6.0 {
+                        has_land_nb = true;
+                    }
+                    nbs[nb_len] = (j, rj);
+                    nb_len += 1;
+                }
+                let mut w_sum = 0.;
+                for &(.., rj) in &nbs[..nb_len] {
+                    w_sum +=
+                        (f.root - rj).max(0.1) * if !has_land_nb || rj >= 6.0 { 1.0 } else { 0.35 };
                 }
                 if w_sum <= 0. {
                     continue;
@@ -1475,12 +1504,14 @@ impl Transport {
                 self.nappe_c_flux[i] -= give_c;
                 self.nappe_f_flux[i] -= give_f;
                 self.nappe_l_flux[i] -= give * l_frac;
-                for j in g.near(i) {
+                for &(j, rj) in &nbs[..nb_len] {
                     if self.nappe_seen[j] != stamp {
                         self.nappe_seen[j] = stamp;
                         self.nappe_touched.push(j as u32);
                     }
-                    let w = nb_wt(j) / w_sum;
+                    let w = (f.root - rj).max(0.1)
+                        * if !has_land_nb || rj >= 6.0 { 1.0 } else { 0.35 }
+                        / w_sum;
                     self.nappe_u_flux[j] += give_u * w;
                     self.nappe_c_flux[j] += give_c * w;
                     self.nappe_f_flux[j] += give_f * w;

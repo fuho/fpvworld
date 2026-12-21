@@ -192,6 +192,21 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 - **Tests:** `103/103` `planet-solvers` tests passed.
 - **`atlas` full-res audit (`k=7→8`):** `land=16.48%`, `med_land=691.5 m`, `shelf_200m=7.71%`, `lakes=5.03%` (`humid=1.88%`, `salt=3.15%`), `budget_err=3.25e-12`, `water_res=0.00e0`, `mantle_err=8.61e-14`, `uphill=0`, `bad_rank=0`, `mobile_lid=1/1`. (Will check 3-world mean after Commit 8.)
 
+### Run #8 / #8p — Parallel `Front::advance`, parallel `front_clean` gather, shared CSR, & single-pass `relax_nappes`
+- **Parity fingerprint:** `z_hash=31706ae5ca1c042c` · `plate_hash=eeb8d1135ce85970` · `sea=-1482.76m` · `z=[-4947.4,3589.1]m` · `land=16.37%` · `water_res=0.00e0` (**1-thread == parallel BIT-EXACT**)
+- **Native wall (`8` 1-thread / `8p` parallel):**
+  - `Run #8` (1-thread): `113.44 s` (`616.3 MB` max RSS) — gather trades 1-thread work for huge multi-core scaling.
+  - `Run #8p` (`--features parallel`): **`46.23 s`** (`46.56 s` real, `166.73 s` user, `63.32 s` sys, **`636.4 MB` max RSS**, `1.76T` insns, `977.8B` cycles).
+- **Delta vs Run #7p (parallel):** **`-5.14 s` (`-10.0%`)**; vs Run #0p: **`-40.96 s` (`-47.0%`)**; vs Run #0: **`-52.62 s` (`-53.2%`, `2.14×` faster!)**.
+- **Phase wins (`Run #0p → Run #8p`):** `transport_advance` `47,244 → 17,724 ms` (`2.67×`, `3.24×` vs Run #0!), `csr_merge` `13,890 → 2,263 ms` (`6.14×`), `rotate_locate` `1,892 → 1,263 ms` (`9.74×` vs Run #0), `sync_grid_deltas` `6,818 → 2,565 ms` (`2.66×`), `project` `12,154 → 5,259 ms` (`2.31×`), `front_clean` `11,858 → 6,209 ms` (`1.91×`), `relax` `14,798 → 7,525 ms` (`1.97×`).
+- **Tests:** `103/103` `planet-solvers` tests passed.
+- **3-world full-res (`k=7→8`) audit — ALL BOUNDS PASSED:**
+  - `12480b49c841d18d`: `land=14.72%`, `med_land=715.2 m`, `shelf_200m=7.39%`, `lakes=4.46%`, `craton=18.25%`, `budget_err=2.86e-12`, `water_res=0.00e0`, `mantle_err=2.59e-13`, `uphill=0`, `bad_rank=0`
+  - `atlas`: `land=16.56%`, `med_land=772.9 m`, `shelf_200m=4.34%`, `lakes=4.82%`, `craton=16.43%`, `budget_err=2.69e-12`, `water_res=0.00e0`, `mantle_err=2.11e-13`, `uphill=0`, `bad_rank=0`
+  - `c70c5b1604a56c1c`: `land=17.26%`, `med_land=490.2 m`, `shelf_200m=8.50%`, `lakes=1.47%`, `craton=23.24%`, `budget_err=3.73e-12`, `water_res=0.00e0`, `mantle_err=2.20e-13`, `uphill=0`, `bad_rank=0`
+  - **Summary:** `land_pct` med **`16.56%`**, `shelf_200m` med **`7.39%`**, `lakes_pct` med **`4.46%`** (max **`4.82%`** < `5.0%`), `max_budget_err=3.73e-12`, `max_water_res=0.00e0`, `max_mantle_err=2.59e-13`, `uphill=0`, `bad_rank=0`, `mobile_lid=3/3`.
+
+
 
 
 
