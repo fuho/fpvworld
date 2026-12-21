@@ -4,7 +4,7 @@
 //! (multiply by the planet radius squared to obtain cubic kilometres).
 use super::{clean, Plate};
 use libm::{cos, exp, floor, sin, sqrt};
-use planet_core::rows;
+use planet_core::{rows, rows3};
 use planet_math::*;
 use planet_topology::ico::Globe;
 
@@ -145,7 +145,7 @@ pub struct Transport {
     cell_counts: Vec<u32>,
     cell_list: Vec<u32>,
     cell_coverage: Vec<f64>,
-    dest: Vec<Deposit>,
+    nappe_flags: Vec<u8>,
     best_weight: Vec<f64>,
     best_id: Vec<u8>,
     csr_chunks: Vec<(Vec<Parcel>, f64)>,
@@ -385,7 +385,7 @@ impl Transport {
             cell_counts: vec![0; n],
             cell_list: Vec::with_capacity(n),
             cell_coverage: vec![0.; n],
-            dest: vec![Deposit::default(); n],
+            nappe_flags: vec![0; n],
             best_weight: vec![0.; n],
             best_id: vec![0; n],
             csr_chunks: Vec::new(),
@@ -1188,87 +1188,113 @@ impl Transport {
         }
         std::mem::swap(&mut self.parcels, &mut self.survivors);
 
-        // Read-only conservative projection back to the icosphere grid.
+        // Read-only conservative projection back to the icosphere grid via CSR 1-ring gather.
+        // Every post-merge parcel satisfies `m.cell in m.to[0..3]`, so scanning `i` and its 1-ring
+        // finds every contributing parcel with zero scatter contention and drops the 32 MB `dest`.
         drop(_prof_csr);
         let _prof_proj = crate::prof::scope("transport.project");
-        self.dest.fill(Deposit::default());
-        for m in &self.parcels {
-            let f = &m.rock;
-            let p = parcel_priority(f);
-            for k in 0..3 {
-                let d = &mut self.dest[m.to[k] as usize];
-                let a = m.area * m.weight[k];
-                let um = a * f.upper_km;
-                d.coverage += a;
-                d.u_mass += um;
-                d.rock.upper_km += um;
-                d.rock.lower_km += a * f.lower_km;
-                d.rock.relief += a * f.relief;
-                d.rock.soil += a * f.soil;
-                d.rock.shield += a * f.shield;
-                d.rock.detail += a * f.detail;
-                let w = a * p;
-                d.area += w;
-                d.rock.age += w * f.age;
-                d.rock.base += w * f.base;
-                d.rock.origin = d.rock.origin + f.origin * w;
-                d.rock.weakness += w * f.weakness;
-                d.rock.uplift += w * f.uplift;
-                d.rock.stress = d.rock.stress + f.stress * w;
-                d.rock.slab += w * f.slab;
-                d.rock.craton += um * f.craton;
-                d.rock.felsic += um * f.felsic;
-                d.rock.strain += w * f.strain;
-                d.rock.fracture += w * f.fracture;
-            }
-        }
+        self.build_csr(n);
         {
-            let dest = &self.dest;
-            rows(fields, 2048, |row, chunk| {
-                let base = row * 2048;
-                for (col, f) in chunk.iter_mut().enumerate() {
-                    let i = base + col;
-                    let d = &dest[i];
-                    if d.area <= 0. || d.coverage <= 0. {
-                        *f = Column {
-                            origin: g.p[i],
-                            ..Default::default()
+            let parcels = &self.parcels;
+            let cell_offsets = &self.cell_offsets;
+            let cell_list = &self.cell_list;
+            rows3(
+                fields,
+                &mut self.last_coverage,
+                &mut self.nappe_flags,
+                2048,
+                |row, f_chunk, cov_chunk, flag_chunk| {
+                    let base = row * 2048;
+                    for col in 0..f_chunk.len() {
+                        let i = base + col;
+                        let mut d = Deposit::default();
+                        for c in std::iter::once(i).chain(g.near(i)) {
+                            let start = cell_offsets[c] as usize;
+                            let end = cell_offsets[c + 1] as usize;
+                            for &pi in &cell_list[start..end] {
+                                let m = &parcels[pi as usize];
+                                if m.to[0] as usize != i
+                                    && m.to[1] as usize != i
+                                    && m.to[2] as usize != i
+                                {
+                                    continue;
+                                }
+                                let f = &m.rock;
+                                let p = parcel_priority(f);
+                                for k in 0..3 {
+                                    if m.to[k] as usize != i {
+                                        continue;
+                                    }
+                                    let a = m.area * m.weight[k];
+                                    let um = a * f.upper_km;
+                                    d.coverage += a;
+                                    d.u_mass += um;
+                                    d.rock.upper_km += um;
+                                    d.rock.lower_km += a * f.lower_km;
+                                    d.rock.relief += a * f.relief;
+                                    d.rock.soil += a * f.soil;
+                                    d.rock.shield += a * f.shield;
+                                    d.rock.detail += a * f.detail;
+                                    let w = a * p;
+                                    d.area += w;
+                                    d.rock.age += w * f.age;
+                                    d.rock.base += w * f.base;
+                                    d.rock.origin = d.rock.origin + f.origin * w;
+                                    d.rock.weakness += w * f.weakness;
+                                    d.rock.uplift += w * f.uplift;
+                                    d.rock.stress = d.rock.stress + f.stress * w;
+                                    d.rock.slab += w * f.slab;
+                                    d.rock.craton += um * f.craton;
+                                    d.rock.felsic += um * f.felsic;
+                                    d.rock.strain += w * f.strain;
+                                    d.rock.fracture += w * f.fracture;
+                                }
+                            }
+                        }
+                        cov_chunk[col] = d.coverage;
+                        if d.area <= 0. || d.coverage <= 0. {
+                            f_chunk[col] = Column {
+                                origin: g.p[i],
+                                ..Default::default()
+                            };
+                            flag_chunk[col] = 0;
+                            continue;
+                        }
+                        let area_i = g.area[i] as f64;
+                        let inv = 1. / d.area;
+                        let inv_cov = 1. / d.coverage;
+                        let inv_u = if d.u_mass > 1e-12 { 1. / d.u_mass } else { 0. };
+                        let upper_km = d.rock.upper_km / area_i;
+                        let lower_km = d.rock.lower_km / area_i;
+                        let root = upper_km + lower_km;
+                        f_chunk[col] = Column {
+                            root,
+                            upper_km,
+                            lower_km,
+                            felsic: (d.rock.felsic * inv_u).clamp(0., 1.),
+                            strain: (d.rock.strain * inv).clamp(0., 3.),
+                            fracture: (d.rock.fracture * inv).clamp(0., 1.),
+                            relief: d.rock.relief * inv_cov,
+                            soil: d.rock.soil * inv_cov,
+                            shield: d.rock.shield * inv_cov,
+                            detail: d.rock.detail * inv_cov,
+                            age: d.rock.age * inv,
+                            base: d.rock.base * inv,
+                            origin: d.rock.origin.unit(),
+                            weakness: (d.rock.weakness * inv).clamp(0., 1.),
+                            uplift: d.rock.uplift * inv,
+                            stress: d.rock.stress.tangent(g.p[i]) * inv,
+                            slab: d.rock.slab * inv,
+                            craton: (d.rock.craton * inv_u).clamp(0., 1.),
                         };
-                        continue;
+                        flag_chunk[col] = u8::from(root > 46.);
                     }
-                    let area_i = g.area[i] as f64;
-                    let inv = 1. / d.area;
-                    let inv_cov = 1. / d.coverage;
-                    let inv_u = if d.u_mass > 1e-12 { 1. / d.u_mass } else { 0. };
-                    let upper_km = d.rock.upper_km / area_i;
-                    let lower_km = d.rock.lower_km / area_i;
-                    *f = Column {
-                        root: upper_km + lower_km,
-                        upper_km,
-                        lower_km,
-                        felsic: (d.rock.felsic * inv_u).clamp(0., 1.),
-                        strain: (d.rock.strain * inv).clamp(0., 3.),
-                        fracture: (d.rock.fracture * inv).clamp(0., 1.),
-                        relief: d.rock.relief * inv_cov,
-                        soil: d.rock.soil * inv_cov,
-                        shield: d.rock.shield * inv_cov,
-                        detail: d.rock.detail * inv_cov,
-                        age: d.rock.age * inv,
-                        base: d.rock.base * inv,
-                        origin: d.rock.origin.unit(),
-                        weakness: (d.rock.weakness * inv).clamp(0., 1.),
-                        uplift: d.rock.uplift * inv,
-                        stress: d.rock.stress.tangent(g.p[i]) * inv,
-                        slab: d.rock.slab * inv,
-                        craton: (d.rock.craton * inv_u).clamp(0., 1.),
-                    };
-                }
-            });
+                },
+            );
         }
         self.nappe_hot.clear();
-        for (i, d) in self.dest.iter().enumerate() {
-            self.last_coverage[i] = d.coverage;
-            if fields[i].root > 46. {
+        for (i, &flag) in self.nappe_flags.iter().enumerate() {
+            if flag != 0 {
                 self.nappe_hot.push(i as u32);
             }
         }

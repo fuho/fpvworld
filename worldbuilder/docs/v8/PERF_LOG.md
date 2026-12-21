@@ -182,6 +182,17 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 | 3-world full-res Earth audit | M4 baseline | `land 16.0%`, `lakes 2.1%`, `water_res 0`, `uphill 0` | **All bounds passed** |
 | Cross-mode parity (`1-thread == parallel`) | `2f080d4b6fdca847` | `2936bcaa9c518b68` | **Exact** |
 
+### Run #7 / #7p — Parallel `transport.project` via CSR 1-ring gather (dropped 32 MB `dest`)
+- **Parity fingerprint:** `z_hash=75cf1ae1a76bcfea` · `plate_hash=11299c675a7f2aa3` · `sea=-1226.22m` · `z=[-5269.4,4070.2]m` · `land=16.41%` · `water_res=0.00e0` (**1-thread == parallel BIT-EXACT**)
+- **Native wall (`7` 1-thread / `7p` parallel):**
+  - `Run #7` (1-thread): `101.80 s` (`610.5 MB` max RSS, `-38 MB` vs Run #5c) — gather does more reads per parcel on 1 thread, big win on multi-core.
+  - `Run #7p` (`--features parallel`): **`51.37 s`** (`51.70 s` real, `149.93 s` user, `58.91 s` sys, **`639.5 MB` max RSS**, `-32 MB` vs Run #5cp).
+- **Delta vs Run #5cp (parallel):** **`-6.45 s` (`-11.2%`)**; vs Run #0p: **`-35.82 s` (`-41.1%`)**; vs Run #0: **`-47.48 s` (`-48.0%`)**.
+- **Phase win vs Run #5cp:** `transport.project` `10,241 → 5,699 ms` (`1.80×` faster), `transport_advance` `28,595 → 22,569 ms` (`-21.1%`).
+- **Tests:** `103/103` `planet-solvers` tests passed.
+- **`atlas` full-res audit (`k=7→8`):** `land=16.48%`, `med_land=691.5 m`, `shelf_200m=7.71%`, `lakes=5.03%` (`humid=1.88%`, `salt=3.15%`), `budget_err=3.25e-12`, `water_res=0.00e0`, `mantle_err=8.61e-14`, `uphill=0`, `bad_rank=0`, `mobile_lid=1/1`. (Will check 3-world mean after Commit 8.)
+
+
 
 
 

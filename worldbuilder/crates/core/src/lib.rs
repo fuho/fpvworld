@@ -1274,6 +1274,51 @@ pub fn rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Send
         f(i, r)
     }
 }
+pub fn rows2<A: Send, B: Send>(
+    a: &mut [A],
+    b: &mut [B],
+    n: usize,
+    f: impl Fn(usize, &mut [A], &mut [B]) + Send + Sync,
+) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        a.par_chunks_mut(n)
+            .zip(b.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(i, (ra, rb))| f(i, ra, rb));
+    }
+    #[cfg(not(feature = "parallel"))]
+    for (i, (ra, rb)) in a.chunks_mut(n).zip(b.chunks_mut(n)).enumerate() {
+        f(i, ra, rb)
+    }
+}
+pub fn rows3<A: Send, B: Send, C: Send>(
+    a: &mut [A],
+    b: &mut [B],
+    c: &mut [C],
+    n: usize,
+    f: impl Fn(usize, &mut [A], &mut [B], &mut [C]) + Send + Sync,
+) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        a.par_chunks_mut(n)
+            .zip(b.par_chunks_mut(n))
+            .zip(c.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(i, ((ra, rb), rc))| f(i, ra, rb, rc));
+    }
+    #[cfg(not(feature = "parallel"))]
+    for (i, ((ra, rb), rc)) in a
+        .chunks_mut(n)
+        .zip(b.chunks_mut(n))
+        .zip(c.chunks_mut(n))
+        .enumerate()
+    {
+        f(i, ra, rb, rc)
+    }
+}
 #[test]
 fn migrate_label_only_tectonics() {
     for id in [
