@@ -541,6 +541,7 @@ fn absorb_body(
 }
 
 pub fn simulate(w: &World) -> DiskSystem {
+    let _prof = crate::prof::scope("disk.simulate");
     let s = seed(&w.master_seed, "origins.disk.v2", &[]);
     let star_mass_solar = w.get("star.mass_solar").clamp(0.08, 5.0);
     let metallicity = w.get("origins.metallicity").clamp(0.1, 3.0);
@@ -1446,6 +1447,7 @@ impl DiskSystem {
     /// per frame: `[time_myr, snow_line_au, live_body_count, 0.0]`,
     /// `RINGS` gas sigmas, `RINGS` dust sigmas, `N_EMBRYOS * BODY_STRIDE` bodies, `N_SWARM * 4` swarm.
     pub fn pack_frames(&self) -> Vec<f32> {
+        let _prof = crate::prof::scope("disk.pack_frames");
         let per_frame = 4 + RINGS * 2 + N_EMBRYOS * BODY_STRIDE + N_SWARM * 4;
         let mut out = Vec::with_capacity(5 + self.frames.len() * per_frame);
         out.extend([

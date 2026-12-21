@@ -5,6 +5,7 @@ pub mod global;
 pub mod history;
 pub mod mantle;
 pub mod preplanet;
+pub mod prof;
 pub mod water;
 pub use global::*;
 use planet_core::*;

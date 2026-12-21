@@ -122,8 +122,12 @@ impl Planet {
 
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
-        let flow = crate::flood::priority(&h_f32, |i| h[i] <= 0., |i| g.near(i));
+        let flow = {
+            let _p = crate::prof::scope("margins.priority_flood");
+            crate::flood::priority(&h_f32, |i| h[i] <= 0., |i| g.near(i))
+        };
         // Compute geodesic offshore distance (km) from the coastline via deterministic Dijkstra.
+        let _prof_dj = crate::prof::scope("margins.dijkstra_offshore");
         let r_km = self.phys.radius_km;
         let mut dist_km = vec![f64::INFINITY; n];
         let mut pq = BinaryHeap::new();
@@ -168,6 +172,7 @@ impl Planet {
         }
 
         let mut erod = vec![0.; n];
+        drop(_prof_dj);
         let mut sed_load = vec![0.; n];
         let mut shelf_sed = vec![0.; n];
         let mut cap = vec![0.; n];
@@ -239,6 +244,7 @@ impl Planet {
             }
         }
         // Conservative longshore spreading over nearshore ocean cells.
+        let _prof_ls = crate::prof::scope("margins.longshore_sweeps");
         let spacing_km = r_km * libm::sqrt(4. * std::f64::consts::PI / n as f64);
         let longshore_sweeps = (libm::round(420.0 / spacing_km) as usize).clamp(3, 12);
         let mut next = vec![0.; n];
@@ -276,6 +282,8 @@ impl Planet {
             std::mem::swap(&mut shelf_sed, &mut next);
         }
         // Seaward clinoform progradation in increasing geodesic offshore distance order.
+        drop(_prof_ls);
+        let _prof_cl = crate::prof::scope("margins.clinoform");
         let mut placed = vec![0.; n];
         let mut total_placed = 0.;
         let mut distal_overflow = 0.;

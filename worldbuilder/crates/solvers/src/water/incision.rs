@@ -18,6 +18,7 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     let depth = |i: usize| t.z[i] as f64;
     // Detect overflowing humid lake sills along the entire trunk path to the sea
     // (~1800 km) so stacked upland lips breach cleanly without stalling on mid-trunk benches.
+    let _prof_sw = crate::prof::scope("incision.sill_walk");
     let edge_km = t.phys.radius_km * libm::sqrt(4. * std::f64::consts::PI / n as f64);
     let sill_hops = (libm::round(1800.0 / edge_km) as usize).clamp(8, 72);
     for (i, &j) in flow.receiver.iter().enumerate() {
@@ -47,6 +48,8 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
             }
         }
     }
+    drop(_prof_sw);
+    let _prof_fc = crate::prof::scope("incision.flow_cut");
     let has_deep_ocean = (0..n).any(|i| depth(i) < -500.);
     for &i in &flow.order {
         let j = flow.receiver[i];
@@ -102,6 +105,8 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     }
     // Spread deltas onto the adjacent submerged shelf (up to 5 rings / 96 cells)
     // so rivers do not stall on flat prograded shelves at fine mesh levels.
+    drop(_prof_fc);
+    let _prof_mf = crate::prof::scope("incision.marine_fans");
     let mut fans = vec![0usize; n];
     let mut mouth_fans: Vec<Vec<usize>> = Vec::new();
     let mut seen_stamp = vec![0u32; n];
@@ -168,6 +173,8 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     }
     // Distal submarine-canyon turbidite overflow onto deep ocean floor (< -500 m)
     // so fine-mesh shelf saturation never freezes continental sill incision.
+    drop(_prof_mf);
+    let _prof_tb = crate::prof::scope("incision.turbidite");
     if !leftover.is_empty() {
         let mut deep_cap = 0.0_f64;
         for j in 0..n {
@@ -193,6 +200,7 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
         }
     }
     // Limit source erosion to available accommodation. All terms are
+    drop(_prof_tb);
     // metres times solid angle, including on the twelve pentagons.
     // Reuse space for the settled fraction, load for the eroded fraction.
     for i in 0..n {
@@ -221,6 +229,7 @@ pub(super) fn grade(t: &mut Planet, flow: &Flow, elapsed: f64) {
     // Basin-wide monotone rim-donor playa/pediment grading for shallow closed
     // salt basins (max rim depth <= 220 m; deep tectonic grabens remain preserved).
     // Strictly never mines cells below `spill`, preventing exposed-bank oscillation.
+    let _prof_sg = crate::prof::scope("incision.salt_grading");
     if elapsed > 0. {
         use std::collections::BTreeMap;
         struct BasinInfo {

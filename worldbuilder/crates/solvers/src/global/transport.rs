@@ -704,10 +704,12 @@ impl Transport {
             }
             self.initialized = true;
         } else if sync_grid {
+            let _p = crate::prof::scope("transport.sync_grid_deltas");
             self.sync_grid_deltas(g, fields, labels);
         }
 
         // Pure rigid-body parcel rotation (zero Eulerian remap diffusion).
+        let _prof_rot = crate::prof::scope("transport.rotate_locate");
         let strain_decay = exp(-dt / 650.);
         rows(&mut self.parcels, 2048, |_, chunk| {
             for m in chunk.iter_mut() {
@@ -730,6 +732,8 @@ impl Transport {
         });
 
         // Sub-cell plate front advancement and label update.
+        drop(_prof_rot);
+        let _prof_fc = crate::prof::scope("transport.front_clean");
         self.front.advance(g, labels, fields, &spins);
         self.dest.fill(Deposit::default());
         self.cell_coverage.fill(0.);
@@ -780,6 +784,8 @@ impl Transport {
 
         // Deterministic local boundary physics: subduction, terrane accretion,
         // conservative collisional thickening, and ridge-transform spawning.
+        drop(_prof_fc);
+        let _prof_csr = crate::prof::scope("transport.csr_merge");
         self.build_csr(n);
         self.survivors.clear();
         let mut local_cont: Vec<Parcel> = Vec::with_capacity(8);
@@ -952,6 +958,8 @@ impl Transport {
         std::mem::swap(&mut self.parcels, &mut self.survivors);
 
         // Read-only conservative projection back to the icosphere grid.
+        drop(_prof_csr);
+        let _prof_proj = crate::prof::scope("transport.project");
         self.dest.fill(Deposit::default());
         for m in &self.parcels {
             let f = &m.rock;

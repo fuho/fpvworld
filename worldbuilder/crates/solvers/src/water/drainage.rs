@@ -29,7 +29,10 @@ impl Planet {
             // Recompute spill paths and accommodation as overflowing lake lips incise.
             let mut remaining = elapsed.min(168.);
             while remaining > 0. {
-                let (flow, _) = route(self);
+                let (flow, _) = {
+                    let _p = crate::prof::scope("drainage.grading_route");
+                    route(self)
+                };
                 let mut land_area = 0.;
                 let mut humid_lake_area = 0.;
                 let mut salt_lake_area = 0.;
@@ -53,7 +56,10 @@ impl Planet {
                     break;
                 }
                 let step = remaining.min(12.);
-                super::incision::grade(self, &flow, step);
+                {
+                    let _p = crate::prof::scope("drainage.grading_incision");
+                    super::incision::grade(self, &flow, step);
+                }
                 remaining -= step;
             }
         }
@@ -105,6 +111,7 @@ impl Planet {
         let capacity = (least - enclosed).max(0.);
         let mut level = 0.;
         let mut pass = 0;
+        let _prof_ll = crate::prof::scope("drainage.level_loop");
         let (routing, lakes) = loop {
             let (mut flow, evap) = route(self);
             let lakes = self.limit_lakes(&mut flow, capacity, r2);
@@ -462,9 +469,19 @@ fn route(t: &mut Planet) -> (Flow, Vec<f32>) {
     let g = &t.mesh;
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
-    let mut flow = priority_basins(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
-    drain_flats(g, &t.z, &mut flow, None);
-    dinf_route(g, &t.z, &mut flow);
+    let mut flow = {
+        let _p = crate::prof::scope("route.priority_basins");
+        priority_basins(&t.z, |i| t.z[i] <= 0., |i| g.near(i))
+    };
+    {
+        let _p = crate::prof::scope("route.drain_flats");
+        drain_flats(g, &t.z, &mut flow, None);
+    }
+    {
+        let _p = crate::prof::scope("route.dinf_route");
+        dinf_route(g, &t.z, &mut flow);
+    }
+    let _prof_es = crate::prof::scope("route.evap_salt");
     t.q.resize(n, 0.);
     t.lake.resize(n, 0.);
     t.basin.resize(n, 0);

@@ -435,6 +435,7 @@ fn tectonics(w: &World, t: &mut Planet) {
     integrate(w, t, true, true)
 }
 fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
+    let _prof_init = crate::prof::scope("tectonics.init");
     let s = t.seed;
     let count = w.get("tectonics.plate_count") as usize;
     let clock = w.clock();
@@ -646,6 +647,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
     let mut sample_idx = 0usize;
     let mut myr: f64 = 0.;
     let mut step_num = 0usize;
+    drop(_prof_init);
 
     loop {
         let dt = if step_num == 0 {
@@ -681,6 +683,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
 
         if dt > 0. {
             // 1. Continuous decaying bombardment (early sweep + late tail past 100 Myr).
+            let _prof_imp = crate::prof::scope("tectonics.step.impacts");
             impact_relief.fill(0.);
             impact_weakness.fill(0.);
             let mut any_hit = false;
@@ -720,6 +723,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     }
                 }
             }
+            drop(_prof_imp);
 
             // 2. Plate motion, plumes, boundaries & subduction (emergent mobility).
             let effective_vigor = activity * heat * plate_mobility;
@@ -772,9 +776,12 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     f.shield = v;
                 }
             } else {
-                if events.advance(t, &rock, &anomaly, dt, effective_vigor) {
-                    traction = Torque::new();
-                    transport.sync_plate_labels(&t.plate);
+                {
+                    let _prof_ev = crate::prof::scope("tectonics.step.events");
+                    if events.advance(t, &rock, &anomaly, dt, effective_vigor) {
+                        traction = Torque::new();
+                        transport.sync_plate_labels(&t.plate);
+                    }
                 }
                 let g = &t.mesh;
                 let spacing = sqrt(4. * std::f64::consts::PI / n as f64);
@@ -794,16 +801,20 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 let sub_dt = dt / parts as f64;
                 let mut sync_grid = true;
                 for _ in 0..parts {
-                    transport.advance_step(
-                        g,
-                        &mut rock,
-                        &mut t.plate,
-                        &t.plates,
-                        sub_dt,
-                        sub_dt * angular_rate,
-                        sync_grid,
-                    );
+                    {
+                        let _prof_ta = crate::prof::scope("tectonics.step.transport_advance");
+                        transport.advance_step(
+                            g,
+                            &mut rock,
+                            &mut t.plate,
+                            &t.plates,
+                            sub_dt,
+                            sub_dt * angular_rate,
+                            sync_grid,
+                        );
+                    }
                     sync_grid = if sub_dt * angular_rate > 0. {
+                        let _prof_rn = crate::prof::scope("tectonics.step.relax_nappes");
                         transport.relax_nappes(g, &mut rock)
                     } else {
                         false
@@ -811,15 +822,32 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 }
                 if dt * angular_rate > 0. {
                     t.history.transport_steps += parts as u64;
-                    transport.stretch(g, &mut rock, &t.plate, &t.plates, dt * angular_rate, r_km);
-                    transport.relax(g, &mut rock, &t.arc, r_km, dt);
-                    connectivity.repair(g, &mut t.plate);
-                    transport.sync_plate_labels(&t.plate);
+                    {
+                        let _prof_st = crate::prof::scope("tectonics.step.stretch");
+                        transport.stretch(
+                            g,
+                            &mut rock,
+                            &t.plate,
+                            &t.plates,
+                            dt * angular_rate,
+                            r_km,
+                        );
+                    }
+                    {
+                        let _prof_rx = crate::prof::scope("tectonics.step.relax");
+                        transport.relax(g, &mut rock, &t.arc, r_km, dt);
+                    }
+                    {
+                        let _prof_cn = crate::prof::scope("tectonics.step.connectivity");
+                        connectivity.repair(g, &mut t.plate);
+                        transport.sync_plate_labels(&t.plate);
+                    }
                 }
                 for plate in &mut t.plates {
                     let spin = Spin::new(plate.omega, dt * angular_rate);
                     plate.axes = plate.axes.map(|axis| spin.apply(axis));
                 }
+                let _prof_hs = crate::prof::scope("tectonics.step.hotspots");
                 let fade = exp(-dt / 310.);
                 for (i, f) in rock.iter().enumerate() {
                     volcanic[i] = f.shield * fade;
@@ -853,6 +881,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 for (f, &v) in rock.iter_mut().zip(&volcanic) {
                     f.shield = v;
                 }
+                drop(_prof_hs);
+                let _prof_bnd = crate::prof::scope("tectonics.step.boundaries");
                 for (i, &p) in g.p.iter().enumerate() {
                     let a = t.plates[t.plate[i] as usize];
                     let continent = rock[i].continent();
@@ -974,6 +1004,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
 
             // 3. Continuous mantle & core differentiation step.
+            let _prof_m = crate::prof::scope("tectonics.step.mantle");
             if !feedback {
                 mantle.sink.fill(0.);
             }
@@ -1018,6 +1049,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
 
             // 4. Magma ocean solidification, surface temperature & steam rainout.
+            drop(_prof_m);
             let current_water = t.reservoir.unwrap_or(0.);
             let steam_m3 = current_water * (1.0 - liquid_frac);
             let steam_bar = (steam_m3 / surface_m2) * 0.10 * t.phys.gravity_g;
@@ -1064,6 +1096,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
 
             // 5. Archean craton keel nucleation from mantle plumes/komatiites.
+            let _prof_cr = crate::prof::scope("tectonics.step.craton");
             if melt_frac < 0.75 && craton_budget_remaining > 1e-6 {
                 let remaining = craton_budget_remaining;
                 let hydration_boost = 0.35 + 0.65 * liquid_frac.max(0.15);
@@ -1104,6 +1137,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
 
             // 6. Emergent stagnant/plume-lid -> mobile-lid plate tectonics onset.
+            drop(_prof_cr);
             let water_gel_m = (current_water * liquid_frac) / surface_m2;
             let hydration = (water_gel_m / 350.0).clamp(0., 1.);
             let mean_weakness = rock
@@ -1167,17 +1201,20 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             } else {
                 1. - exp(-(myr - last_exchange) / 18.)
             };
-            rows(&mut texture, 1024, |r, values| {
-                for (j, h) in values.iter_mut().enumerate() {
-                    let i = r * 1024 + j;
-                    let f = rock[i];
-                    let [x, y, z] = t.plates[t.plate[i] as usize]
-                        .axes
-                        .map(|axis| axis.dot(g.p[i]));
-                    let detail = fbm(s ^ 77, V(x, y, z) * 32., 4);
-                    *h = f.detail + (detail - f.detail) * adapt;
-                }
-            });
+            {
+                let _prof_tx = crate::prof::scope("tectonics.capture.texture_fbm");
+                rows(&mut texture, 1024, |r, values| {
+                    for (j, h) in values.iter_mut().enumerate() {
+                        let i = r * 1024 + j;
+                        let f = rock[i];
+                        let [x, y, z] = t.plates[t.plate[i] as usize]
+                            .axes
+                            .map(|axis| axis.dot(g.p[i]));
+                        let detail = fbm(s ^ 77, V(x, y, z) * 32., 4);
+                        *h = f.detail + (detail - f.detail) * adapt;
+                    }
+                });
+            }
             for (i, f) in rock.iter_mut().enumerate() {
                 f.detail = texture[i];
                 let craton_calm = 1.0 - 0.72 * f.craton.clamp(0., 1.);
@@ -1187,6 +1224,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                         + 480. * f.uplift.abs()
                         + 380. * f.strain.min(2.0));
             }
+            let _prof_airy = crate::prof::scope("tectonics.capture.airy");
             let solid_cool = (1.0 - melt_frac).clamp(0., 1.);
             for (i, &f) in rock.iter().enumerate() {
                 let cell = g.area[i] as f64;
@@ -1229,10 +1267,12 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
             t.history.fracture_area_frac = fracture_area / globe_area;
             t.basin_age_myr = sum / area.max(1e-12);
+            drop(_prof_airy);
             let liquid_vol = t.reservoir.unwrap_or(0.) * liquid_frac;
             let spacing_km_apron = r_km * sqrt(4. * std::f64::consts::PI / n as f64);
             let subgrid = ((220.0 - spacing_km_apron) / 165.0).clamp(0., 1.);
             if liquid_vol > 0. && solid_cool > 0.2 && subgrid > 0.01 {
+                let _prof_ap = crate::prof::scope("tectonics.capture.mckenzie_apron");
                 // Sub-grid McKenzie rifted passive-margin basement apron: gently raises
                 // passive ocean floor within 300 km of continental margins without
                 // modifying crustal volume or active subduction trenches.
@@ -1290,7 +1330,10 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     }
                 }
             }
-            flexure::apply_flexure(t, &rock, liquid_vol);
+            {
+                let _prof_fx = crate::prof::scope("tectonics.capture.flexure");
+                flexure::apply_flexure(t, &rock, liquid_vol);
+            }
             let g = &t.mesh;
             #[cfg(test)]
             t.bed.clone_from(&t.z);
@@ -1307,9 +1350,15 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 t.z[i] += f.relief as f32;
                 t.history.mean_surface_change_m += f.relief.abs() * g.area[i] as f64 / globe_area;
             }
-            t.grade_margins(wet_myr);
+            {
+                let _prof_gm = crate::prof::scope("tectonics.capture.grade_margins");
+                t.grade_margins(wet_myr);
+            }
             t.epoch = [epoch_flux, epoch_temp];
-            t.equilibrate_with_steam(surface_temp_c, myr - last_exchange, liquid_frac);
+            {
+                let _prof_eq = crate::prof::scope("tectonics.capture.equilibrate");
+                t.equilibrate_with_steam(surface_temp_c, myr - last_exchange, liquid_frac);
+            }
             let b = t.water;
             if b.total_m3 > 0. {
                 let residual = (b.total_m3 - b.accounted_m3()).abs();
@@ -1320,18 +1369,21 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             }
             let liquid_budget = t.reservoir.unwrap_or(0.) * liquid_frac;
             let temp_offset_c = surface_temp_c - epoch_temp;
-            surface.advance(
-                w,
-                &t.phys,
-                mantle.mesh(),
-                &t.z[..coarse],
-                liquid_budget,
-                total_myr - last_exchange,
-                total_myr - myr,
-                temp_offset_c,
-                &mut t.history,
-                &mut t.recent,
-            );
+            {
+                let _prof_sa = crate::prof::scope("tectonics.capture.surface_advance");
+                surface.advance(
+                    w,
+                    &t.phys,
+                    mantle.mesh(),
+                    &t.z[..coarse],
+                    liquid_budget,
+                    total_myr - last_exchange,
+                    total_myr - myr,
+                    temp_offset_c,
+                    &mut t.history,
+                    &mut t.recent,
+                );
+            }
             last_exchange = myr;
             for i in 0..coarse {
                 tmp[i] = surface.relief[i] * mantle.mesh().area[i] as f64 / support[i];
@@ -1364,6 +1416,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             t.history.craton_area_frac = craton_area / globe_area;
 
             if let Some(send) = t.observer {
+                let _prof_obs = crate::prof::scope("tectonics.capture.observer_pack");
                 t.thermal = mantle.texture();
                 t.environment = mantle.surface(&surface);
                 let mut data = Vec::with_capacity(n * 6);
@@ -1451,6 +1504,7 @@ fn prune(g: &Globe, dst: &mut [u8]) {
     }
 }
 fn geology(w: &World, t: &mut Planet) {
+    let _prof = crate::prof::scope("geology.total");
     for (i, &p) in t.mesh.p.iter().enumerate() {
         let stress = t.stress[i];
         let f = sat(stress.len() * 0.1);
@@ -1477,6 +1531,7 @@ fn geology(w: &World, t: &mut Planet) {
     }
 }
 fn climate(w: &World, t: &mut Planet) {
+    let _prof_setup = crate::prof::scope("climate.setup");
     let g = &t.mesh;
     let n = g.p.len();
     let c = &t.phys;
@@ -1560,7 +1615,13 @@ fn climate(w: &World, t: &mut Planet) {
         lift[i] = 1. + 0.00065 * lift[i] * c.gravity_g as f32;
         descent[i] = 1. + descent[i] * 0.004;
     }
+    drop(_prof_setup);
     for lgm in [true, false] {
+        let _prof_jac = crate::prof::scope(if lgm {
+            "climate.jacobi_lgm"
+        } else {
+            "climate.jacobi_present"
+        });
         let sea = if lgm { t.lowstand as f32 } else { 0. };
         for (i, &p) in g.p.iter().enumerate() {
             let land = t.z[i] > sea;
@@ -1642,6 +1703,8 @@ fn climate(w: &World, t: &mut Planet) {
             t.rain[i] = cell.rain;
         }
         if lgm {
+            drop(_prof_jac);
+            let _prof_ice = crate::prof::scope("climate.ice_flow");
             t.lgm_rain.clone_from(&t.rain);
             t.lgm_cloud.clone_from(&t.cloud);
             for i in 0..n {
@@ -1669,6 +1732,7 @@ fn climate(w: &World, t: &mut Planet) {
         }
     }
     if t.reservoir.is_some() {
+        let _prof_gb = crate::prof::scope("climate.glacial_budget");
         t.glacial_budget();
         if t.water.total_m3 == 0. {
             t.rain.fill(0.);
@@ -1751,6 +1815,7 @@ fn drainage(w: &World, t: &mut Planet) {
     t.coarse_coast = Some((t.z.clone(), t.water));
     let g = &mut t.mesh;
     if !t.preview {
+        let _prof_ref = crate::prof::scope("drainage.refine");
         let start = g.p.len();
         g.refine();
         let mut original = t.z.clone();
@@ -1832,12 +1897,17 @@ fn drainage(w: &World, t: &mut Planet) {
         }
         grade_detail(g, &original, &mut t.z, &fixed);
     }
-    let (flow, evap) = t.route_water(w.clock().solid);
+    let (flow, evap) = {
+        let _prof_rw = crate::prof::scope("drainage.route_water");
+        t.route_water(w.clock().solid)
+    };
     let g = &t.mesh;
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
+    let _prof_at = crate::prof::scope("drainage.ash_tangent");
     t.ash = disperse(g, &t.wind, &t.arc, &t.shield);
     t.surface = tangent_planes(g, &t.z);
+    drop(_prof_at);
     // After evaporative sinks have been resolved, every nonterminal edge
     // descends exactly one rank. This total order is independent of request order.
     let mut receiving_level = vec![0.; n];
@@ -1862,6 +1932,7 @@ fn drainage(w: &World, t: &mut Planet) {
     // Use the dominant upstream branch for the tangent at a confluence.
     let mut reaches = std::mem::take(&mut t.reaches);
     reaches.clear();
+    let _prof_reach = crate::prof::scope("drainage.reaches");
     let mut upstream: Vec<usize> = (0..n).collect();
     for (i, &j) in t.receiver.iter().enumerate() {
         if i != j && (upstream[j] == j || t.q[i] > t.q[upstream[j]]) {
