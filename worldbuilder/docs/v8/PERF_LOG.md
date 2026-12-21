@@ -206,6 +206,55 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
   - `c70c5b1604a56c1c`: `land=17.26%`, `med_land=490.2 m`, `shelf_200m=8.50%`, `lakes=1.47%`, `craton=23.24%`, `budget_err=3.73e-12`, `water_res=0.00e0`, `mantle_err=2.20e-13`, `uphill=0`, `bad_rank=0`
   - **Summary:** `land_pct` med **`16.56%`**, `shelf_200m` med **`7.39%`**, `lakes_pct` med **`4.46%`** (max **`4.82%`** < `5.0%`), `max_budget_err=3.73e-12`, `max_water_res=0.00e0`, `max_mantle_err=2.59e-13`, `uphill=0`, `bad_rank=0`, `mobile_lid=3/3`.
 
+### Run #9a — Commit 9 (`perf(ui): speculative Stage 0 pre-compute and 30fps GPU plate interpolation during Stage 1`) — Cold (`?noprewarm`)
+- **Changes (vs Commit 8):**
+  - `src/worker.ts`: raised worker pool cap from `Math.min(6, hc - 1)` to `Math.max(2, Math.min(8, hc - 2))`.
+  - `src/timeline.ts`: added `notifyLiveEra(yearMyr, prevYearMyr)` / `resetLiveEra()` for smooth **30 fps GPU `u.timeMix` live plate interpolation** during `app.liveHistory && app.step === 1 && !app.replay`, and throttled timeline bar DOM updates to 10 Hz.
+  - `src/worker-client.ts`: added isolated `prewarm` buffer (`prewarmPlanet`, `cancelPrewarm`, `getPrewarmStatus`, `hasMatchingPrewarm`), factored `handleMessage`, and `run()` promotion of matching prewarmed jobs. Always sets `targetWorld.overrides["origins.planet_index"] = planetIndex` so Rust populates `active_planet`, and propagates it into `app.world.overrides` on prewarm hit so Stage 2 never sees a divergent overrides payload.
+  - `src/system.ts`: auto-prewarms default/pinned selectable planet on `onDisk` (skipped if `?noprewarm` or `prefers-reduced-motion`), 800 ms dwell switch on `selectPlanet`, live `#sysSimulate` label (`"% precomputed"` / `"Ready (instant)"`), skips `resetWorker()` on prewarm hit, sets `app.world.overrides["origins.planet_index"] = summary.default_planet` in `leaveBtn.onclick` ("Skip to planet") when unset, exposes `window.wbSystem.getPrewarm()`.
+- **Browser WASM trace (`WB_URL="http://127.0.0.1:4537/?noprewarm"`, `crossOriginIsolated: true`, 18 cores):**
+  - **Stage 0 (Solar System):** `251 ms` to visible, **`60.3 fps`** (`avg 16.57 ms`, `p95 18.22 ms`, `max 18.50 ms`), idle 90f `TaskDuration 113.32 ms`, `ScriptDuration 75.11 ms`, `LayoutDuration 12.32 ms`, `RecalcStyleDuration 3.24 ms`.
+  - **Stage 1 (`Planet & tectonics`, `k=7`, 100f):** **`69,580 ms`** (`frames_1=378 ms`, `frames_25=3,850 ms`, `frames_50=23,349 ms`, `frames_75=47,950 ms`, `frames_100=66,783 ms`), idle 90f `60.1 fps` / `TaskDuration 19.13 ms`.
+  - **Stage 2 (`Weather & rivers`, `k=7→8`):** **`894 ms`**, idle 90f `60.6 fps` / **`TaskDuration 69.32 ms`** (`Layout 0.57 ms`, `RecalcStyle 1.78 ms`).
+  - **Stage 3 (`Continental`):** **`6,999 ms`**.
+  - **Stage 4 (`Regional`):** **`7,137 ms`** (**`4.42×` faster** vs `31,520 ms` baseline!).
+  - **Stage 5 (`Mesoscale`):** **`1,237 ms`** (**`2.53×` faster** vs `3,130 ms` baseline; heap `168.33 MB`).
+  - **Total Stage 0→5 wait (cold):** **`86.1 s`** (down from **`175.6 s` baseline = `-51.0%`, `2.04×` faster**!).
+  - **Console errors:** `0`.
+
+### Run #9b — Commit 9 — Default (Speculative Pre-Compute Active + 30 fps Live Plate Interpolation)
+- **Browser WASM trace (`WB_URL="http://127.0.0.1:4537/"`, `crossOriginIsolated: true`, 18 cores):**
+  - **Stage 0 (Solar System, active background pre-compute):** `184 ms` to visible, **`60.3 fps`** (`avg 16.57 ms`, `p95 16.67 ms`, `max 17.27 ms`), `TaskDuration 67.10 ms`, `ScriptDuration 40.26 ms`, `LayoutDuration 11.06 ms`, `RecalcStyleDuration 1.44 ms`.
+  - **Stage 1 (`Planet & tectonics`, `k=7`, 100f):** prewarm hit (`frames_1=196 ms` vs `378 ms` cold, `frames_25=2,201 ms` vs `3,850 ms` cold; `frames_50=23,568 ms`, `frames_75=49,918 ms`, `frames_100=74,350 ms`, `wallMs=76,047 ms` with trace script idling only ~1.5 s in Stage 0 before skipping — full 15–30+ s Stage 0 playback hides a large share or all of Stage 1). Idle 90f `60.7 fps` / `TaskDuration 21.60 ms`.
+  - **Stage 2 (`Weather & rivers`, `k=7→8`):** **`812 ms`** (zero re-solve; confirms `origins.planet_index` cache-key parity between Stage 1 prewarm and Stage 2!), idle 90f `60.1 fps` / `TaskDuration 80.78 ms`.
+  - **Stage 3 (`Continental`):** **`6,125 ms`** (`-48.4%` vs baseline).
+  - **Stage 4 (`Regional`):** **`5,712 ms`** (**`5.52×` faster** vs `31,520 ms` baseline!).
+  - **Stage 5 (`Mesoscale`):** **`2,099 ms`** (`-32.9%` vs baseline; heap `228.21 MB`).
+  - **Console errors:** `0`.
+- **Playwright E2E suite (`4/4` PASSED against `http://127.0.0.1:4537/`):**
+  - `tests/clock.mjs`: **PASS**
+  - `tests/timeline.mjs`: **PASS** (30 fps GPU live plate interpolation + continuous timeline verified)
+  - `tests/system.mjs`: **PASS** (`0 rubble seeds -> 9 planets (8 rocky, ringed=V), rate=1.0 yr/min`; `info.active_planet.index === chosen.index` verified)
+  - `tests/preview.mjs`: **PASS**
+
+### Cumulative Before vs After Summary (`fc6ffec` Baseline → Commit 9)
+
+| Metric | Baseline (`fc6ffec`) | Commit 9 (Round 2) | Delta / Speedup |
+|---|---:|---:|---:|
+| Native 1-thread (`atlas`, `k=7→8`) | `98.85 s` | `86.28 s` (Run #5c) | `-12.7%` |
+| Native parallel (`--features parallel`) | `87.19 s` | **`46.23 s`** (Run #8p) | **`-47.0%` (`1.89×` vs #0p, `2.14×` vs #0)** |
+| `transport_advance` (native parallel) | `47.24 s` (`57.42 s` 1-thr) | **`17.72 s`** (Run #8p) | **`2.67×` (`3.24×` vs 1-thr)** |
+| Browser Stage 0 (`Task / Layout / Style`, 90f) | `161.9 / 22.5 / 17.1 ms` | **`113.3 / 12.3 / 3.2 ms`** (cold) · **`67.1 / 11.1 / 1.4 ms`** (prewarm) | **`-30% to -59% / -45% to -51% / -81% to -92%`** |
+| Browser Stage 0 FPS (with background prewarm) | n/a (no prewarm) | **`60.3 fps`** (`max 17.27 ms`) | smooth 60 fps |
+| Browser Stage 1 (`k=7`, 100f, cold) | `127.96 s` | **`69.58 s`** (Run #9a) | **`-45.6%` (`1.84×`)** |
+| Browser Stage 1 live viewport update rate | `~1 fps` (snap per era) | **`30 fps`** GPU `u.timeMix` interpolation | smooth live motion |
+| Browser Stage 2 (`Weather & rivers`, `k=7→8`) | `0.90 s` (idle `170.9 ms`) | **`0.81–0.89 s`** (idle **`69.3–80.8 ms`**) | **no re-solve; idle `-53% to -59%`** |
+| Browser Stage 3 (`Continental`) | `11.88 s` | **`6.13–7.00 s`** | **`-41% to -48%`** |
+| Browser Stage 4 (`Regional`) | `31.52 s` | **`5.71–7.14 s`** | **`4.42× – 5.52×`** |
+| Browser Stage 5 (`Mesoscale`) | `3.13 s` | **`1.24–2.10 s`** | **`-33% to -60%`** |
+| Browser total Stage 0→5 wait (cold) | `175.6 s` | **`86.1 s`** (Run #9a) | **`-51.0%` (`2.04×`)** |
+| Earth-audit bounds (`3` full-res seeds, `k=7→8`) | PASS | **PASS** (`lakes` max `4.82% < 5.0%`, `uphill=0`, `bad_rank=0`, `mobile_lid=3/3`) | intact |
+
 
 
 

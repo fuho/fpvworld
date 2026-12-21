@@ -14,12 +14,119 @@ import {
 import { input, text, round, steps } from "./ui/common";
 import { render } from "./ui/workbook";
 import { stats } from "./ui/panels";
-import { time, stop, setDate } from "./timeline";
+import { time, stop, setDate, notifyLiveEra, resetLiveEra } from "./timeline";
 
 import { positionReplay, restoreReplay } from "./review";
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
 let globeJob = -1;
+type PrewarmState = {
+  key: string;
+  job: number;
+  planetIndex: number;
+  defaultPlanetIndex: number;
+  info?: any;
+  frames: any[];
+  climate?: any;
+  done?: any;
+  progressMsg: string;
+  handle?: (d: any) => void;
+};
+let prewarm: PrewarmState | undefined;
+function sortedRecord(rec: Record<string, any> | undefined): [string, any][] {
+  return Object.entries(rec ?? {}).sort(([a], [b]) => a.localeCompare(b));
+}
+function prewarmKey(world: any, defaultPlanetIdx: number): string {
+  const overrides = { ...(world?.overrides ?? {}) };
+  if (overrides["origins.planet_index"] === undefined && defaultPlanetIdx >= 0) {
+    overrides["origins.planet_index"] = defaultPlanetIdx;
+  }
+  return JSON.stringify([
+    world?.master_seed ?? "",
+    sortedRecord(overrides),
+    sortedRecord(world?.solvers),
+  ]);
+}
+export function getPrewarmStatus() {
+  if (!prewarm) return null;
+  return {
+    planetIndex: prewarm.planetIndex,
+    frames: prewarm.frames.length,
+    done: !!prewarm.done,
+  };
+}
+export function hasMatchingPrewarm(
+  world: any,
+  planetIndex: number,
+  defaultPlanetIndex: number,
+): boolean {
+  if (!prewarm) return false;
+  const candidate = {
+    ...world,
+    overrides: { ...(world?.overrides ?? {}), "origins.planet_index": planetIndex },
+  };
+  return prewarmKey(candidate, defaultPlanetIndex) === prewarm.key;
+}
+function emitPrewarm() {
+  window.dispatchEvent(
+    new CustomEvent("wb:prewarm", {
+      detail: getPrewarmStatus(),
+    }),
+  );
+}
+export function cancelPrewarm() {
+  if (!prewarm) return;
+  prewarm = undefined;
+  globeJob = -1;
+  app.worker?.terminate();
+  app.worker = undefined;
+  emitPrewarm();
+}
+export function prewarmPlanet(
+  baseWorld: any,
+  planetIndex: number,
+  defaultPlanetIndex: number,
+) {
+  if (app.replay || app.step !== 1 || $("viewport").dataset.ready === "1") return;
+  const targetWorld = structuredClone(baseWorld);
+  targetWorld.overrides = {
+    ...(targetWorld.overrides ?? {}),
+    "origins.planet_index": planetIndex,
+  };
+  const key = prewarmKey(targetWorld, defaultPlanetIndex);
+  if (prewarm?.key === key) return;
+  if (prewarm) {
+    prewarm = undefined;
+    app.worker?.terminate();
+    app.worker = undefined;
+  }
+  const id = ++app.job;
+  const w = (app.worker ??= connect(false));
+  prewarm = {
+    key,
+    job: id,
+    planetIndex,
+    defaultPlanetIndex,
+    frames: [],
+    progressMsg: "Precomputing planet & tectonics",
+  };
+  globeJob = id;
+  emitPrewarm();
+  w.postMessage({
+    job: id,
+    world: targetWorld,
+    reconstructing: false,
+    stage: 1,
+    drainage: false,
+    single: location.search.includes("single"),
+    domain: null,
+    preview: false,
+    exporting: false,
+    compress: false,
+    bake: false,
+    histories: [],
+  });
+}
 let diskListener: ((summary: any, frames: Float32Array) => void) | undefined;
 let diskWorker: Worker | undefined;
 export function onDisk(fn: (summary: any, frames: Float32Array) => void) {
@@ -55,6 +162,7 @@ export function requestDisk(world = app.world) {
 export function flushHistory() {
   if (app.liveHistory) {
     app.liveHistory = false;
+    resetLiveEra();
     setDate(0);
   }
   if (archive) {
@@ -95,7 +203,7 @@ export function connect(coarse: boolean) {
     ids: string[];
     alternates: string[];
   };
-  w.onmessage = ({ data: d }) => {
+  const handleMessage = (d: any) => {
     if (d.type === "metadata") {
       schema = d;
       view.terrain.setRocks(d.stacks, d.rocks);
@@ -103,6 +211,27 @@ export function connect(coarse: boolean) {
     }
     if (d.type === "disk") {
       if (d.diskJob === app.diskJob) diskListener?.(d.summary, d.frames);
+      return;
+    }
+    // Isolated speculative prewarm buffer: never mutates app.info / full.frames / data-ready
+    // while Stage 0 is open, so the solar system stays pristine until the user clicks Simulate.
+    if (!coarse && prewarm && d.job === prewarm.job) {
+      if (d.type === "info") {
+        prewarm.info = { ...schema, ...d.info };
+      } else if (d.type === "progress") {
+        prewarm.progressMsg = d.message;
+      } else if (d.type === "era") {
+        prewarm.frames.push(d);
+        emitPrewarm();
+      } else if (d.type === "climate") {
+        prewarm.climate = d;
+      } else if (d.type === "done") {
+        prewarm.done = d;
+        emitPrewarm();
+      } else if (d.type === "error") {
+        prewarm = undefined;
+        emitPrewarm();
+      }
       return;
     }
     if (coarse ? !app.drag || d.job !== app.previewJob : d.job !== app.job)
@@ -202,11 +331,21 @@ export function connect(coarse: boolean) {
       // request, then switch to its terrain as soon as the first tile lands.
       if (app.step === 1 || app.replay) {
         app.visibleJob = d.job;
+        const prevYear =
+          full.frames.length > 0 ? full.frames[full.frames.length - 1].year : -1;
         full.addFrame(d, app.info.constants);
         if (!app.playing) {
           app.liveHistory = true;
-          setDate(Math.max(0, value("tectonics.age_myr") - d.year) * 1e6);
-          if (!app.replay) time();
+          if (!app.replay && !view.reducedMotion) {
+            notifyLiveEra(d.year, prevYear);
+            if (full.frames.length <= 1) {
+              setDate(Math.max(0, value("tectonics.age_myr") - d.year) * 1e6);
+              time();
+            }
+          } else {
+            setDate(Math.max(0, value("tectonics.age_myr") - d.year) * 1e6);
+            if (!app.replay) time();
+          }
         }
       } else if (full.climateReady || app.incoming.length) app.incoming.push(d);
       else full.addFrame(d, app.info.constants);
@@ -322,10 +461,49 @@ export function connect(coarse: boolean) {
       }
     }
   };
+  (w as any).__wbHandle = handleMessage;
+  w.onmessage = ({ data }) => handleMessage(data);
   return w;
 }
 export function run(coarse = false, exporting = false) {
   const isLiving = app.step === 7;
+  // Promote matching speculative prewarm from Stage 0 with zero wasted work.
+  if (!coarse && !exporting && app.step === 1 && !app.replay && prewarm) {
+    if (prewarmKey(app.world, prewarm.defaultPlanetIndex) === prewarm.key) {
+      const pw = prewarm;
+      prewarm = undefined;
+      if (
+        app.world.overrides["origins.planet_index"] === undefined &&
+        pw.planetIndex >= 0
+      ) {
+        app.world.overrides["origins.planet_index"] = pw.planetIndex;
+      }
+      app.job = globeJob = pw.job;
+      clearTimeout(app.pending);
+      app.waitingImport = false;
+      app.liveHistory = false;
+      $("retry").hidden = true;
+      app.redraw = true;
+      app.previewPass = undefined;
+      app.frames = [];
+      delete $("viewport").dataset.ready;
+      const replayMsg = (app.worker as any)?.__wbHandle;
+      if (replayMsg) {
+        if (pw.info) replayMsg({ type: "info", job: pw.job, info: pw.info });
+        for (const f of pw.frames) replayMsg(f);
+        if (pw.climate) replayMsg(pw.climate);
+        if (pw.done) {
+          replayMsg(pw.done);
+        } else {
+          progress(pw.progressMsg || "Computing planet & tectonics");
+          refreshSite();
+        }
+        return;
+      }
+    } else {
+      cancelPrewarm();
+    }
+  }
   // A globe already in flight must finish streaming its epochs. Replacing
   // its job mid-stream would discard the topology before Step 7 can use it.
   if (isLiving && globeJob === app.job && app.worker) return;
@@ -376,8 +554,10 @@ export function run(coarse = false, exporting = false) {
 export function resetWorker() {
   stop();
   view.interrupt();
+  prewarm = undefined;
   app.incoming = [];
   app.liveHistory = false;
+  resetLiveEra();
   full.previewSea = 0;
   globeJob = -1;
   app.worker?.terminate();
@@ -388,8 +568,10 @@ export function bindWorkerClient() {
   $("cancel").onclick = () => {
     stop();
     view.interrupt();
+    prewarm = undefined;
     app.incoming = [];
     app.liveHistory = false;
+    resetLiveEra();
     full.previewSea = 0;
     ++app.job;
     if (app.step === 7) living.leave();

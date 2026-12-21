@@ -3,7 +3,15 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import "./system.css";
 import { app, full, shouldOpenSystemOnBoot } from "./state/workbook";
 import { applySeed, go, invalidate, notice } from "./main";
-import { onDisk, requestDisk, resetWorker } from "./worker-client";
+import {
+  cancelPrewarm,
+  getPrewarmStatus,
+  hasMatchingPrewarm,
+  onDisk,
+  prewarmPlanet,
+  requestDisk,
+  resetWorker,
+} from "./worker-client";
 import { input } from "./ui/common";
 import { $ } from "./view";
 
@@ -383,6 +391,23 @@ let lastPhaseText = "";
 let lastScrubStr = "";
 let lastHudMs = 0;
 let hudDirty = true;
+let prewarmSwitchTimer = 0;
+function formatSimulateLabel(planetIndex: number): string {
+  const st = getPrewarmStatus();
+  if (st && st.planetIndex === planetIndex) {
+    if (st.done) return "Simulate this planet · Ready (instant) →";
+    if (st.frames > 0) {
+      return `Simulate this planet · ${Math.min(99, st.frames)}% precomputed →`;
+    }
+  }
+  return "Simulate this planet (t = 0) →";
+}
+window.addEventListener("wb:prewarm", () => {
+  const btn = cardEl.querySelector<HTMLButtonElement>("#sysSimulate");
+  if (!btn || selectedIdx < 0) return;
+  const label = formatSimulateLabel(selectedIdx);
+  if (btn.textContent !== label) btn.textContent = label;
+});
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => {
     needsResize = true;
@@ -1462,7 +1487,7 @@ function renderCard() {
       </dl>
       ${
         p.selectable
-          ? `<button id="sysSimulate" class="sys-cta">Simulate this planet (t = 0) →</button>`
+          ? `<button id="sysSimulate" class="sys-cta">${formatSimulateLabel(p.index)}</button>`
           : `<p class="sys-note">No solid crust to simulate — inspect its rings or choose a rocky planet for surface geology.</p>`
       }
     `;
@@ -1493,6 +1518,25 @@ function selectPlanet(idx: number, focusCam = false) {
   selectedIdx = idx;
   trackingActive = false;
   renderCard();
+  clearTimeout(prewarmSwitchTimer);
+  const p = summary.planets[idx];
+  if (
+    p.selectable &&
+    !reduced.matches &&
+    !app.replay &&
+    !panel.hidden &&
+    !location.search.includes("noprewarm")
+  ) {
+    const defIdx = summary.default_planet;
+    prewarmSwitchTimer = window.setTimeout(() => {
+      if (panel.hidden || selectedIdx !== idx || !summary) return;
+      const st = getPrewarmStatus();
+      if (st?.done && st.planetIndex !== idx) return;
+      if (st?.planetIndex !== idx) {
+        prewarmPlanet(app.world, idx, defIdx);
+      }
+    }, 800);
+  }
   if (focusCam && !reduced.matches) {
     const p = summary.planets[idx];
     const visRad = bodySceneRadius(
@@ -2192,6 +2236,7 @@ function onPointerDown(ev: PointerEvent) {
 }
 
 function closeImmediate() {
+  clearTimeout(prewarmSwitchTimer);
   cancelAnimationFrame(raf);
   swooping = false;
   swoopCallback = undefined;
@@ -2205,8 +2250,11 @@ function commitPlanet(idx: number) {
   if (!summary) return;
   const p = summary.planets[idx];
   if (!p || !p.selectable) return;
+  clearTimeout(prewarmSwitchTimer);
   const apply = () => {
-    resetWorker();
+    if (!hasMatchingPrewarm(app.world, p.index, summary!.default_planet)) {
+      resetWorker();
+    }
     app.world.overrides["origins.planet_index"] = p.index;
     closeImmediate();
     invalidate(1);
@@ -2280,9 +2328,35 @@ onDisk((nextSummary: DiskSummary, frames: Float32Array) => {
   ensureScene();
   buildOrbitsAndPills(nextSummary);
   updateSceneFromTime(timeMyr);
+  if (
+    !reduced.matches &&
+    !app.replay &&
+    !panel.hidden &&
+    !location.search.includes("noprewarm")
+  ) {
+    const targetIdx =
+      pinned !== undefined &&
+      pinned >= 0 &&
+      pinned < nextSummary.planets.length &&
+      nextSummary.planets[Math.round(pinned)]?.selectable
+        ? Math.round(pinned)
+        : nextSummary.planets[nextSummary.default_planet]?.selectable
+          ? nextSummary.default_planet
+          : (nextSummary.planets.find((p) => p.selectable)?.index ?? -1);
+    if (targetIdx >= 0) {
+      prewarmPlanet(app.world, targetIdx, nextSummary.default_planet);
+    }
+  }
 });
 
 leaveBtn.onclick = () => {
+  if (
+    summary &&
+    app.world.overrides["origins.planet_index"] === undefined &&
+    summary.default_planet >= 0
+  ) {
+    app.world.overrides["origins.planet_index"] = summary.default_planet;
+  }
   closeImmediate();
   if (!full.frames.length && $("viewport").dataset.ready !== "1") go(1);
 };
@@ -2375,6 +2449,8 @@ guidesBtn.onclick = () => {
   updateSceneFromTime(timeMyr);
 };
 randomBtn.onclick = () => {
+  clearTimeout(prewarmSwitchTimer);
+  cancelPrewarm();
   input("seed").value = crypto
     .getRandomValues(new BigUint64Array(1))[0]
     .toString(16)
@@ -2398,6 +2474,8 @@ window.addEventListener("keydown", (event) => {
   if (!panel.hidden && event.key === "Escape") closeImmediate();
 });
 window.addEventListener("wb:new-seed", () => {
+  clearTimeout(prewarmSwitchTimer);
+  cancelPrewarm();
   if (!reduced.matches && !app.replay) {
     delete app.world.overrides["origins.planet_index"];
     openSystem(true);
@@ -2407,6 +2485,7 @@ window.addEventListener("wb:new-seed", () => {
 // Lightweight debug handle for automated E2E verification.
 (window as any).wbSystem = {
   isOpen: () => !panel.hidden,
+  getPrewarm: () => getPrewarmStatus(),
   getSummary: () => summary,
   getTimeMyr: () => timeMyr,
   getRateText: () => rateEl.textContent,

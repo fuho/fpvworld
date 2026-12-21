@@ -72,7 +72,7 @@ async function boot(parallel: boolean) {
       instance = (await wasm.default()).memory;
       const size = Math.max(
         2,
-        Math.min(6, (navigator.hardwareConcurrency || 4) - 1),
+        Math.min(8, (navigator.hardwareConcurrency || 4) - 2),
       );
       await Promise.race([
         wasm.initThreadPool(size),

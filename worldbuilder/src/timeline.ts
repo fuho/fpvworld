@@ -88,7 +88,13 @@ export function setDate(before: number) {
 }
 export function modelTime() {
   if (app.step === 7) return 1;
-  if (app.liveHistory && app.step === 1) return 1;
+  if (app.liveHistory && app.step === 1) {
+    if (!app.replay && full.frames.length >= 2) {
+      const top = full.frames[full.frames.length - 1].year;
+      return top > 0 ? Math.max(0, Math.min(1, liveDisplayYear / top)) : 1;
+    }
+    return 1;
+  }
   const c = axis();
   const t = app.before;
   if (app.step === 1) return c.age > 0 ? Math.max(0, (c.age - t) / c.age) : 1;
@@ -327,6 +333,40 @@ async function advance(next: number, before: number) {
 let previewJob = -1;
 let nextPreview = 0;
 let nextAmbientDraw = 0;
+let liveDisplayYear = 0;
+let liveFromYear = 0;
+let liveTargetYear = 0;
+let liveTweenStart = 0;
+let liveTweenDurMs = 450;
+let lastEraArrivalMs = 0;
+let avgEraGapMs = 450;
+let nextLiveDraw = 0;
+let lastLiveTimeUiMs = 0;
+export function notifyLiveEra(yearMyr: number, prevYearMyr: number) {
+  const now = performance.now();
+  if (yearMyr <= 0 || prevYearMyr < 0) {
+    liveDisplayYear = liveFromYear = liveTargetYear = yearMyr;
+    lastEraArrivalMs = now;
+    liveTweenStart = now;
+    nextLiveDraw = 0;
+    return;
+  }
+  const gap = lastEraArrivalMs > 0 ? Math.min(2000, Math.max(80, now - lastEraArrivalMs)) : 450;
+  avgEraGapMs = avgEraGapMs * 0.65 + gap * 0.35;
+  lastEraArrivalMs = now;
+  liveFromYear = Math.max(liveDisplayYear, prevYearMyr);
+  liveTargetYear = yearMyr;
+  liveTweenStart = now;
+  liveTweenDurMs = Math.max(180, Math.min(850, avgEraGapMs * 0.92));
+}
+export function resetLiveEra() {
+  liveDisplayYear = 0;
+  liveFromYear = 0;
+  liveTargetYear = 0;
+  lastEraArrivalMs = 0;
+  nextLiveDraw = 0;
+  lastLiveTimeUiMs = 0;
+}
 export function draw(ms: number) {
   if (document.hidden) {
     app.stamp = ms;
@@ -380,18 +420,38 @@ export function draw(ms: number) {
       view.drawHistory(ms / 1000, app.step > 2 ? app.selectedArea : undefined);
     }
   } else if (!crossing) {
-    const urgent = app.redraw || app.playing || view.drag;
-    const ambient =
-      !urgent &&
-      app.step >= 2 &&
-      app.step <= 6 &&
+    const liveTweening =
+      app.liveHistory &&
+      app.step === 1 &&
+      !app.replay &&
       !view.reducedMotion &&
-      ms >= nextAmbientDraw;
-    if (urgent || ambient) {
+      full.frames.length >= 2 &&
+      liveDisplayYear < liveTargetYear - 1e-4;
+    if (liveTweening && ms >= nextLiveDraw) {
+      const u = Math.min(1, (ms - liveTweenStart) / Math.max(1, liveTweenDurMs));
+      liveDisplayYear = liveFromYear + (liveTargetYear - liveFromYear) * u;
+      nextLiveDraw = ms + 33;
+      if (ms - lastLiveTimeUiMs >= 100) {
+        lastLiveTimeUiMs = ms;
+        setDate(Math.max(0, value("tectonics.age_myr") - liveDisplayYear) * 1e6);
+        time();
+      }
       app.redraw = false;
-      const windActive = app.step === 2 && view.globe.wind;
-      nextAmbientDraw = ms + (windActive ? 33 : 50);
       view.draw(modelTime(), ms / 1000);
+    } else {
+      const urgent = app.redraw || app.playing || view.drag;
+      const ambient =
+        !urgent &&
+        app.step >= 2 &&
+        app.step <= 6 &&
+        !view.reducedMotion &&
+        ms >= nextAmbientDraw;
+      if (urgent || ambient) {
+        app.redraw = false;
+        const windActive = app.step === 2 && view.globe.wind;
+        nextAmbientDraw = ms + (windActive ? 33 : 50);
+        view.draw(modelTime(), ms / 1000);
+      }
     }
   }
   requestAnimationFrame(draw);

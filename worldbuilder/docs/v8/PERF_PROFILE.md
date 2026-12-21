@@ -2,18 +2,21 @@
 
 Measured on Apple Silicon (`18` hardware threads), baseline commit `fc6ffec` (`worldbuilder-v8`), seed `"atlas"`, full resolution (`k=7→8`, `4.54 Gyr`, `100` packed frames).
 
-> **Update — Optimization Campaign Results:** See [PERF_LOG.md](PERF_LOG.md) for every individual commit, parity fingerprint, Earth-audit run, and reverted experiment.
+> **Update — Optimization Campaign Results (Rounds 1 + 2):** See [PERF_LOG.md](PERF_LOG.md) for every individual commit, parity fingerprint, Earth-audit run, and reverted experiment.
 >
-> | Metric | Baseline (`fc6ffec`) | After (Run #6) | Delta |
+> | Metric | Baseline (`fc6ffec`) | After (Commit 9 / Run #8p–#9b) | Delta |
 > |---|---:|---:|---:|
 > | Native 1-thread (`atlas`, `k=7→8`) | `98.85 s` | `86.28 s` | `-12.7%` |
-> | Native parallel (`--features parallel`) | `87.19 s` | **`57.82 s`** | **`-33.7%`** |
-> | Browser Stage 1 (`k=7`, 100f) | `127.96 s` | **`80.07 s`** | **`-37.4%`** |
-> | Browser Stage 3 (`Continental`) | `11.88 s` | **`7.62 s`** | **`-35.8%`** |
-> | Browser Stage 4 (`Regional`) | `31.52 s` | **`13.25 s`** | **`-57.9%`** |
-> | Browser total Stage 0→5 wait | `175.6 s` | **`105.5 s`** | **`-39.9%`** |
-> | Stage 0 idle `Task / Layout / Style` (90f) | `161.9 / 22.5 / 17.1 ms` | **`119.6 / 10.0 / 3.7 ms`** | **`-26% / -56% / -79%`** |
-> | Stage 2 idle `TaskDuration` (90f) | `170.90 ms` | **`78.30 ms`** | **`-54.2%`** |
+> | Native parallel (`--features parallel`) | `87.19 s` | **`46.23 s`** | **`-47.0%` (`2.14×` vs #0)** |
+> | Browser Stage 1 (`k=7`, 100f, cold) | `127.96 s` | **`69.58 s`** | **`-45.6%`** |
+> | Browser Stage 1 live viewport rate | `~1 fps` | **`30 fps`** GPU interpolation | smooth motion |
+> | Browser Stage 3 (`Continental`) | `11.88 s` | **`6.13–7.00 s`** | **`-41% to -48%`** |
+> | Browser Stage 4 (`Regional`) | `31.52 s` | **`5.71–7.14 s`** | **`4.42× – 5.52×`** |
+> | Browser Stage 5 (`Mesoscale`) | `3.13 s` | **`1.24–2.10 s`** | **`-33% to -60%`** |
+> | Browser total Stage 0→5 wait (cold) | `175.6 s` | **`86.1 s`** | **`-51.0%` (`2.04×`)** |
+> | Stage 0 `Task / Layout / Style` (90f) | `161.9 / 22.5 / 17.1 ms` | **`67.1 / 11.1 / 1.4 ms`** (prewarm) | **`-59% / -51% / -92%`** |
+> | Stage 0 active-prewarm FPS | n/a | **`60.3 fps`** (`max 17.27 ms`) | speculative pre-compute |
+> | Stage 2 idle `TaskDuration` (90f) | `170.90 ms` | **`69.32–80.78 ms`** | **`-53% to -59%`** |
 
 ---
 
