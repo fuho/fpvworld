@@ -22,12 +22,16 @@ const EMPTY: Sample = Sample {
 pub(super) struct Front {
     old: Vec<Sample>,
     next: Vec<Sample>,
+    old_touched: Vec<u32>,
+    next_touched: Vec<u32>,
 }
 impl Front {
     pub fn new(n: usize) -> Self {
         Self {
             old: vec![EMPTY; n],
             next: vec![EMPTY; n],
+            old_touched: Vec::with_capacity(n / 16),
+            next_touched: Vec::with_capacity(n / 16),
         }
     }
     // Use distances only where both endpoints still belong to this pair.
@@ -42,7 +46,10 @@ impl Front {
         g.p[i] + (g.p[j] - g.p[i]) * f.clamp(1e-5, 1. - 1e-5)
     }
     pub fn advance(&mut self, g: &Globe, ids: &[u8], rock: &[Column], spins: &[Spin]) {
-        self.next.fill(EMPTY);
+        for &v in &self.next_touched {
+            self.next[v as usize] = EMPTY;
+        }
+        self.next_touched.clear();
         for &face in g.tris() {
             let [a, b, c] = face.map(|v| v as usize);
             let (i, j, k) = if ids[a] == ids[b] {
@@ -111,6 +118,9 @@ impl Front {
                     } else {
                         (right, left)
                     };
+                    if self.next[v].side == 255 {
+                        self.next_touched.push(v as u32);
+                    }
                     self.next[v] = Sample {
                         distance,
                         opening: approach < 0.,
@@ -121,16 +131,20 @@ impl Front {
             }
         }
         std::mem::swap(&mut self.next, &mut self.old);
+        std::mem::swap(&mut self.next_touched, &mut self.old_touched);
     }
     pub(super) fn opening(&self, i: usize) -> bool {
         self.old[i].opening
     }
     pub fn resolve(&mut self, labels: &mut [u8]) {
-        for (f, id) in self.old.iter_mut().zip(labels) {
+        for &vu in &self.old_touched {
+            let v = vu as usize;
+            let f = &mut self.old[v];
             if f.side == 255 {
                 continue;
             }
             f.distance = libm::sqrt(f.distance);
+            let id = &mut labels[v];
             if *id == 255 || *id == f.side || *id == f.other {
                 *id = f.side;
             }

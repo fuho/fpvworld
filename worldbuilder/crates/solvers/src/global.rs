@@ -1471,28 +1471,32 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
 }
 // One synchronous majority pass followed by deterministic island pruning.
 fn clean(g: &Globe, src: &mut [u8], dst: &mut [u8]) {
-    for (i, out) in dst.iter_mut().enumerate() {
-        let id = src[i];
-        *out = id;
-        let mut candidate = id;
-        let mut votes = 0;
-        for j in g.near(i) {
-            if votes == 0 {
-                candidate = src[j];
+    rows(dst, 2048, |row, chunk| {
+        let base = row * 2048;
+        for (col, out) in chunk.iter_mut().enumerate() {
+            let i = base + col;
+            let id = src[i];
+            *out = id;
+            let mut candidate = id;
+            let mut votes = 0;
+            for j in g.near(i) {
+                if votes == 0 {
+                    candidate = src[j];
+                }
+                if candidate == src[j] {
+                    votes += 1
+                } else {
+                    votes -= 1
+                }
             }
-            if candidate == src[j] {
-                votes += 1
-            } else {
-                votes -= 1
+            if candidate != id
+                && votes > 0
+                && g.near(i).filter(|&j| src[j] == candidate).count() > g.near(i).count() / 2
+            {
+                *out = candidate;
             }
         }
-        if candidate != id
-            && votes > 0
-            && g.near(i).filter(|&j| src[j] == candidate).count() > g.near(i).count() / 2
-        {
-            *out = candidate;
-        }
-    }
+    });
     prune(g, dst);
 }
 fn prune(g: &Globe, dst: &mut [u8]) {

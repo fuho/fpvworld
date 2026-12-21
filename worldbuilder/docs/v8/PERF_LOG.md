@@ -88,6 +88,19 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 - **Delta vs Run #0 (1-thread):** `-0.57 s` (`-0.6%`); `relax_nappes` `7,051 → 6,747 ms` (`-304 ms`), `sync_grid_deltas` `6,770 → 6,505 ms` (`-265 ms`).
 - **Key insight:** `sync_grid_deltas` parcel adjoint pass is now parallelized with `planet_core::rows(&mut self.parcels, 4096, ...)`, so the full speedup lands under `--features parallel` and threaded WASM (measured together in Run #3p).
 
+### Run #3 — Compact `best_weight`/`best_id`, sparse `Front`, fast-path & parallel `csr_merge`/`project`/`clean` (1-thread)
+- **Parity fingerprint:** `z_hash=2f080d4b6fdca847` · `plate_hash=468cddf7d65258c2` · `sea=-1243.21m` · `land=17.65%` · `water_res=0.00e0` (**BIT-EXACT vs Run #0**)
+- **Native wall / CPU / RSS:** **`92.46 s`** (`92.76 s` real, `91.84 s` user, `0.49 s` sys, `642.4 MB` max RSS, `1.27T` insns, `407.4B` cycles)
+- **Delta vs Run #0 (1-thread):** **`-6.39 s` (`-6.5%`)**; `front_clean` `11,881 → 8,043 ms` (`-32.3%`), `project` `12,137 → 11,019 ms` (`-9.2%`), `csr_merge` `13,687 → 12,848 ms` (`-6.1%`).
+
+### Run #3p — Commit 3 (`--features parallel`)
+- **Parity fingerprint:** `z_hash=2f080d4b6fdca847` · `plate_hash=468cddf7d65258c2` · `sea=-1243.21m` · `land=17.65%` · `water_res=0.00e0` (**BIT-EXACT vs Run #0 & Run #3**)
+- **Native wall / CPU / RSS:** **`69.63 s`** (`69.94 s` real, `113.55 s` user, `26.65 s` sys, `671.3 MB` max RSS, `1.34T` insns, `592.9B` cycles)
+- **Delta vs Run #0p (parallel):** **`-17.56 s` (`-20.1%`)**; vs Run #0 (1-thread): **`-29.22 s` (`-29.6%`)**.
+- **Phase wins vs Run #0p:** `transport_advance` `47,244 → 30,436 ms` (`-35.6%`), `csr_merge` `13,890 → 6,288 ms` (`2.21×`), `sync_grid_deltas` `6,818 → 3,590 ms` (`1.90×`), `front_clean` `11,858 → 8,074 ms` (`-31.9%`), `project` `12,154 → 10,634 ms` (`-12.5%`).
+- **Next target:** `tectonics.step.relax` (`14,659 ms`, `21.1%` of parallel wall) → Commit 4 deterministic parallel-gather via `rows`.
+
+
 
 
 

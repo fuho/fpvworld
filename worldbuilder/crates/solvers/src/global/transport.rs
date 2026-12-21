@@ -111,8 +111,6 @@ struct Deposit {
     area: f64,
     coverage: f64,
     u_mass: f64,
-    best: f64,
-    id: u8,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -148,6 +146,9 @@ pub struct Transport {
     cell_list: Vec<u32>,
     cell_coverage: Vec<f64>,
     dest: Vec<Deposit>,
+    best_weight: Vec<f64>,
+    best_id: Vec<u8>,
+    csr_chunks: Vec<(Vec<Parcel>, f64)>,
     labels: Vec<u8>,
     flux: Vec<f64>,
     lower_flux: Vec<f64>,
@@ -380,6 +381,9 @@ impl Transport {
             cell_list: Vec::with_capacity(n),
             cell_coverage: vec![0.; n],
             dest: vec![Deposit::default(); n],
+            best_weight: vec![0.; n],
+            best_id: vec![0; n],
+            csr_chunks: Vec::new(),
             labels: vec![0; n],
             flux: vec![0.; n],
             lower_flux: vec![0.; n],
@@ -901,7 +905,7 @@ impl Transport {
         drop(_prof_rot);
         let _prof_fc = crate::prof::scope("transport.front_clean");
         self.front.advance(g, labels, fields, &spins);
-        self.dest.fill(Deposit::default());
+        self.best_weight.fill(0.);
         self.cell_coverage.fill(0.);
         for m in &self.parcels {
             let p = parcel_priority(&m.rock);
@@ -910,10 +914,9 @@ impl Transport {
                 let a = m.area * m.weight[k];
                 let w = a * p;
                 self.cell_coverage[cell] += a;
-                let d = &mut self.dest[cell];
-                if w > d.best {
-                    d.best = w;
-                    d.id = m.plate;
+                if w > self.best_weight[cell] {
+                    self.best_weight[cell] = w;
+                    self.best_id[cell] = m.plate;
                 }
             }
         }
@@ -923,7 +926,7 @@ impl Transport {
                 self.labels[i] = 255;
                 gaps.push(i);
             } else {
-                self.labels[i] = self.dest[i].id;
+                self.labels[i] = self.best_id[i];
             }
         }
         self.front.resolve(&mut self.labels);
@@ -954,172 +957,224 @@ impl Transport {
         let _prof_csr = crate::prof::scope("transport.csr_merge");
         self.build_csr(n);
         self.survivors.clear();
-        let mut local_cont: Vec<Parcel> = Vec::with_capacity(8);
-        let mut local_ocn: Vec<Parcel> = Vec::with_capacity(8);
-        for i in 0..n {
-            let start = self.cell_offsets[i] as usize;
-            let end = self.cell_offsets[i + 1] as usize;
-            let host_id = labels[i];
-            let area_i = g.area[i] as f64;
-            let cov = self.cell_coverage[i];
+        const CSR_CHUNK: usize = 4096;
+        let n_chunks = n.div_ceil(CSR_CHUNK);
+        self.csr_chunks.resize_with(n_chunks, || (Vec::new(), 0.));
+        {
+            let parcels = &self.parcels;
+            let cell_offsets = &self.cell_offsets;
+            let cell_list = &self.cell_list;
+            let cell_coverage = &self.cell_coverage;
+            let front = &self.front;
+            let labels_ref: &[u8] = labels;
+            rows(&mut self.csr_chunks, 1, |ci, slot| {
+                let (out, local_sunk) = &mut slot[0];
+                out.clear();
+                *local_sunk = 0.;
+                let lo = ci * CSR_CHUNK;
+                let hi = (lo + CSR_CHUNK).min(n);
+                let mut local_cont: Vec<Parcel> = Vec::with_capacity(8);
+                let mut local_ocn: Vec<Parcel> = Vec::with_capacity(8);
+                for i in lo..hi {
+                    let start = cell_offsets[i] as usize;
+                    let end = cell_offsets[i + 1] as usize;
+                    let host_id = labels_ref[i];
+                    let area_i = g.area[i] as f64;
+                    let cov = cell_coverage[i];
+                    let count = end - start;
 
-            let mut has_owner_cont = false;
-            let mut best_owner_prio = 0.;
-            let mut multi_plate = false;
-            for &pi in &self.cell_list[start..end] {
-                let m = &self.parcels[pi as usize];
-                if m.plate == host_id {
-                    if is_buoyant(&m.rock) {
-                        has_owner_cont = true;
-                    }
-                    let pr = parcel_priority(&m.rock);
-                    if pr > best_owner_prio {
-                        best_owner_prio = pr;
-                    }
-                } else {
-                    multi_plate = true;
-                }
-            }
-            let at_plate_border = g.near(i).any(|j| labels[j] != host_id);
-
-            local_cont.clear();
-            local_ocn.clear();
-            for &pi in &self.cell_list[start..end] {
-                let mut m = self.parcels[pi as usize];
-                let buoyant = is_buoyant(&m.rock);
-                if m.plate != host_id {
-                    let pr = parcel_priority(&m.rock);
-                    // Only mafic oceanic lithosphere subducts; buoyant proto-cratons, arcs,
-                    // and microcontinents survive and accrete onto overriding margins.
-                    if !buoyant && (cov > 1.05 * area_i || has_owner_cont || best_owner_prio >= pr)
-                    {
-                        if m.rock.root > 0. {
-                            self.sunk += m.area * m.rock.root;
+                    // Fast paths for rigid interior cells (single or pair of same-plate parcels
+                    // with full coverage): skip neighbor scan, temporary Vecs, and spawn check.
+                    if count == 1 && cov >= 0.96 * area_i {
+                        let m = parcels[cell_list[start] as usize];
+                        if m.plate == host_id {
+                            out.push(m);
+                            continue;
                         }
-                        continue;
+                    } else if count == 2 && cov >= 0.96 * area_i {
+                        let m0 = parcels[cell_list[start] as usize];
+                        let m1 = parcels[cell_list[start + 1] as usize];
+                        if m0.plate == host_id && m1.plate == host_id {
+                            if !is_buoyant(&m0.rock) && is_buoyant(&m1.rock) {
+                                out.push(m1);
+                                out.push(m0);
+                            } else {
+                                out.push(m0);
+                                out.push(m1);
+                            }
+                            continue;
+                        }
                     }
-                    // Terrane accretion: buoyant arcs & microcontinents weld onto overriding continents.
-                    if buoyant && m.rock.root < 24. && m.rock.craton < 0.45 && has_owner_cont {
-                        m.plate = host_id;
-                        m.rock.strain = (m.rock.strain + 0.55).min(3.);
-                        m.rock.weakness = (m.rock.weakness + 0.40).min(1.);
-                    }
-                }
-                if buoyant {
-                    local_cont.push(m);
-                } else {
-                    local_ocn.push(m);
-                }
-            }
 
-            let count_here = local_cont.len() + local_ocn.len();
-            let sum_area: f64 = local_cont.iter().chain(&local_ocn).map(|m| m.area).sum();
-            let consolidate = count_here > 2 || (multi_plate && sum_area > 1.48 * area_i);
-            if consolidate {
-                if !local_cont.is_empty() {
-                    let mut acc = local_cont[0];
-                    let mut total_a = acc.area;
-                    for m in &local_cont[1..] {
-                        total_a += m.area;
-                        // Only compress/thicken crust at genuine multi-plate collisions.
-                        // Rigid-interior consolidation preserves exact area and thickness.
-                        let target_a = if multi_plate {
-                            total_a.min(area_i)
+                    let mut has_owner_cont = false;
+                    let mut best_owner_prio = 0.;
+                    let mut multi_plate = false;
+                    for &pi in &cell_list[start..end] {
+                        let m = &parcels[pi as usize];
+                        if m.plate == host_id {
+                            if is_buoyant(&m.rock) {
+                                has_owner_cont = true;
+                            }
+                            let pr = parcel_priority(&m.rock);
+                            if pr > best_owner_prio {
+                                best_owner_prio = pr;
+                            }
                         } else {
-                            total_a
-                        };
-                        let shorten = multi_plate && total_a > area_i * 1.001;
-                        acc.pos = (acc.pos * acc.area + m.pos * m.area).unit();
-                        acc.rock =
-                            combine_rock(&acc.rock, acc.area, &m.rock, m.area, target_a, shorten);
-                        if m.area > acc.area {
-                            acc.plate = m.plate;
+                            multi_plate = true;
                         }
-                        acc.area = target_a;
                     }
-                    if local_cont.len() > 1 {
-                        let (tri, to, w) = g.locate_hint(acc.pos, acc.tri);
-                        acc.tri = tri;
-                        let mut weight = w.map(|x| x.max(0.));
-                        let sum = weight.iter().sum::<f64>().max(1e-24);
-                        for x in &mut weight {
-                            *x /= sum;
-                        }
-                        acc.to = to.map(|j| j as u32);
-                        acc.weight = weight;
-                        acc.cell = to[argmax3(weight)] as u32;
-                    }
-                    self.survivors.push(acc);
-                }
-                if !local_ocn.is_empty() {
-                    let mut acc = local_ocn[0];
-                    let mut total_a = acc.area;
-                    for m in &local_ocn[1..] {
-                        total_a += m.area;
-                        let target_a = if multi_plate {
-                            total_a.min(area_i)
-                        } else {
-                            total_a
-                        };
-                        // Keep oceanic crust thin: any trace crust merged during basin closure is subducted locally.
-                        let pre_vol = acc.area * acc.rock.root + m.area * m.rock.root;
-                        let new_rock =
-                            combine_rock(&acc.rock, acc.area, &m.rock, m.area, target_a, false);
-                        if new_rock.root > 0. {
-                            let post_vol = target_a * new_rock.root;
-                            if pre_vol > post_vol {
-                                self.sunk += pre_vol - post_vol;
+
+                    local_cont.clear();
+                    local_ocn.clear();
+                    for &pi in &cell_list[start..end] {
+                        let mut m = parcels[pi as usize];
+                        let buoyant = is_buoyant(&m.rock);
+                        if m.plate != host_id {
+                            let pr = parcel_priority(&m.rock);
+                            // Only mafic oceanic lithosphere subducts; buoyant proto-cratons, arcs,
+                            // and microcontinents survive and accrete onto overriding margins.
+                            if !buoyant
+                                && (cov > 1.05 * area_i || has_owner_cont || best_owner_prio >= pr)
+                            {
+                                if m.rock.root > 0. {
+                                    *local_sunk += m.area * m.rock.root;
+                                }
+                                continue;
+                            }
+                            // Terrane accretion: buoyant arcs & microcontinents weld onto overriding continents.
+                            if buoyant
+                                && m.rock.root < 24.
+                                && m.rock.craton < 0.45
+                                && has_owner_cont
+                            {
+                                m.plate = host_id;
+                                m.rock.strain = (m.rock.strain + 0.55).min(3.);
+                                m.rock.weakness = (m.rock.weakness + 0.40).min(1.);
                             }
                         }
-                        acc.pos = (acc.pos * acc.area + m.pos * m.area).unit();
-                        acc.rock = new_rock;
-                        if m.area > acc.area || m.plate == host_id {
-                            acc.plate = m.plate;
+                        if buoyant {
+                            local_cont.push(m);
+                        } else {
+                            local_ocn.push(m);
                         }
-                        acc.area = target_a;
                     }
-                    if local_ocn.len() > 1 {
-                        let (tri, to, w) = g.locate_hint(acc.pos, acc.tri);
-                        acc.tri = tri;
-                        let mut weight = w.map(|x| x.max(0.));
-                        let sum = weight.iter().sum::<f64>().max(1e-24);
-                        for x in &mut weight {
-                            *x /= sum;
-                        }
-                        acc.to = to.map(|j| j as u32);
-                        acc.weight = weight;
-                        acc.cell = to[argmax3(weight)] as u32;
-                    }
-                    self.survivors.push(acc);
-                }
-            } else {
-                self.survivors.extend_from_slice(&local_cont);
-                self.survivors.extend_from_slice(&local_ocn);
-            }
 
-            // Spreading gap spawning with Euler small-circle ridge-transform fracture scars.
-            // Only spawn fresh oceanic crust along genuine plate boundaries so rigid interiors
-            // drifting across icosahedron pentagons never sprout false basalt holes.
-            if (at_plate_border && cov < 0.55 * area_i)
-                || (self.front.opening(i) && cov < 0.96 * area_i)
-            {
-                let spawn_area = (area_i - cov).max(0.05 * area_i);
-                let fracture = transform_fracture(g, i, host_id, labels, plates);
-                self.survivors.push(Parcel {
-                    pos: g.p[i],
-                    area: spawn_area,
-                    plate: host_id,
-                    cell: i as u32,
-                    tri: u32::MAX,
-                    to: [i as u32; 3],
-                    weight: [1., 0., 0.],
-                    rock: Column {
-                        origin: g.p[i],
-                        fracture,
-                        ..Default::default()
-                    },
-                });
-            }
+                    let count_here = local_cont.len() + local_ocn.len();
+                    let sum_area: f64 = local_cont.iter().chain(&local_ocn).map(|m| m.area).sum();
+                    let consolidate = count_here > 2 || (multi_plate && sum_area > 1.48 * area_i);
+                    if consolidate {
+                        if !local_cont.is_empty() {
+                            let mut acc = local_cont[0];
+                            let mut total_a = acc.area;
+                            for m in &local_cont[1..] {
+                                total_a += m.area;
+                                // Only compress/thicken crust at genuine multi-plate collisions.
+                                // Rigid-interior consolidation preserves exact area and thickness.
+                                let target_a = if multi_plate {
+                                    total_a.min(area_i)
+                                } else {
+                                    total_a
+                                };
+                                let shorten = multi_plate && total_a > area_i * 1.001;
+                                acc.pos = (acc.pos * acc.area + m.pos * m.area).unit();
+                                acc.rock = combine_rock(
+                                    &acc.rock, acc.area, &m.rock, m.area, target_a, shorten,
+                                );
+                                if m.area > acc.area {
+                                    acc.plate = m.plate;
+                                }
+                                acc.area = target_a;
+                            }
+                            if local_cont.len() > 1 {
+                                let (tri, to, w) = g.locate_hint(acc.pos, acc.tri);
+                                acc.tri = tri;
+                                let mut weight = w.map(|x| x.max(0.));
+                                let sum = weight.iter().sum::<f64>().max(1e-24);
+                                for x in &mut weight {
+                                    *x /= sum;
+                                }
+                                acc.to = to.map(|j| j as u32);
+                                acc.weight = weight;
+                                acc.cell = to[argmax3(weight)] as u32;
+                            }
+                            out.push(acc);
+                        }
+                        if !local_ocn.is_empty() {
+                            let mut acc = local_ocn[0];
+                            let mut total_a = acc.area;
+                            for m in &local_ocn[1..] {
+                                total_a += m.area;
+                                let target_a = if multi_plate {
+                                    total_a.min(area_i)
+                                } else {
+                                    total_a
+                                };
+                                // Keep oceanic crust thin: any trace crust merged during basin closure is subducted locally.
+                                let pre_vol = acc.area * acc.rock.root + m.area * m.rock.root;
+                                let new_rock = combine_rock(
+                                    &acc.rock, acc.area, &m.rock, m.area, target_a, false,
+                                );
+                                if new_rock.root > 0. {
+                                    let post_vol = target_a * new_rock.root;
+                                    if pre_vol > post_vol {
+                                        *local_sunk += pre_vol - post_vol;
+                                    }
+                                }
+                                acc.pos = (acc.pos * acc.area + m.pos * m.area).unit();
+                                acc.rock = new_rock;
+                                if m.area > acc.area || m.plate == host_id {
+                                    acc.plate = m.plate;
+                                }
+                                acc.area = target_a;
+                            }
+                            if local_ocn.len() > 1 {
+                                let (tri, to, w) = g.locate_hint(acc.pos, acc.tri);
+                                acc.tri = tri;
+                                let mut weight = w.map(|x| x.max(0.));
+                                let sum = weight.iter().sum::<f64>().max(1e-24);
+                                for x in &mut weight {
+                                    *x /= sum;
+                                }
+                                acc.to = to.map(|j| j as u32);
+                                acc.weight = weight;
+                                acc.cell = to[argmax3(weight)] as u32;
+                            }
+                            out.push(acc);
+                        }
+                    } else {
+                        out.extend_from_slice(&local_cont);
+                        out.extend_from_slice(&local_ocn);
+                    }
+
+                    // Spreading gap spawning with Euler small-circle ridge-transform fracture scars.
+                    // Defer plate-border neighbor scan until coverage actually drops below 0.55.
+                    if cov < 0.96 * area_i
+                        && ((cov < 0.55 * area_i && g.near(i).any(|j| labels_ref[j] != host_id))
+                            || front.opening(i))
+                    {
+                        let spawn_area = (area_i - cov).max(0.05 * area_i);
+                        let fracture = transform_fracture(g, i, host_id, labels_ref, plates);
+                        out.push(Parcel {
+                            pos: g.p[i],
+                            area: spawn_area,
+                            plate: host_id,
+                            cell: i as u32,
+                            tri: u32::MAX,
+                            to: [i as u32; 3],
+                            weight: [1., 0., 0.],
+                            rock: Column {
+                                origin: g.p[i],
+                                fracture,
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }
+            });
+        }
+        for (buf, sunk) in &self.csr_chunks {
+            self.survivors.extend_from_slice(buf);
+            self.sunk += *sunk;
         }
         std::mem::swap(&mut self.parcels, &mut self.survivors);
 
@@ -1157,41 +1212,48 @@ impl Transport {
                 d.rock.fracture += w * f.fracture;
             }
         }
-        for (i, d) in self.dest.iter().enumerate() {
-            let f = &mut fields[i];
-            if d.area <= 0. || d.coverage <= 0. {
-                *f = Column {
-                    origin: g.p[i],
-                    ..Default::default()
-                };
-                continue;
-            }
-            let area_i = g.area[i] as f64;
-            let inv = 1. / d.area;
-            let inv_cov = 1. / d.coverage;
-            let inv_u = if d.u_mass > 1e-12 { 1. / d.u_mass } else { 0. };
-            let upper_km = d.rock.upper_km / area_i;
-            let lower_km = d.rock.lower_km / area_i;
-            *f = Column {
-                root: upper_km + lower_km,
-                upper_km,
-                lower_km,
-                felsic: (d.rock.felsic * inv_u).clamp(0., 1.),
-                strain: (d.rock.strain * inv).clamp(0., 3.),
-                fracture: (d.rock.fracture * inv).clamp(0., 1.),
-                relief: d.rock.relief * inv_cov,
-                soil: d.rock.soil * inv_cov,
-                shield: d.rock.shield * inv_cov,
-                detail: d.rock.detail * inv_cov,
-                age: d.rock.age * inv,
-                base: d.rock.base * inv,
-                origin: d.rock.origin.unit(),
-                weakness: (d.rock.weakness * inv).clamp(0., 1.),
-                uplift: d.rock.uplift * inv,
-                stress: d.rock.stress.tangent(g.p[i]) * inv,
-                slab: d.rock.slab * inv,
-                craton: (d.rock.craton * inv_u).clamp(0., 1.),
-            };
+        {
+            let dest = &self.dest;
+            rows(fields, 2048, |row, chunk| {
+                let base = row * 2048;
+                for (col, f) in chunk.iter_mut().enumerate() {
+                    let i = base + col;
+                    let d = &dest[i];
+                    if d.area <= 0. || d.coverage <= 0. {
+                        *f = Column {
+                            origin: g.p[i],
+                            ..Default::default()
+                        };
+                        continue;
+                    }
+                    let area_i = g.area[i] as f64;
+                    let inv = 1. / d.area;
+                    let inv_cov = 1. / d.coverage;
+                    let inv_u = if d.u_mass > 1e-12 { 1. / d.u_mass } else { 0. };
+                    let upper_km = d.rock.upper_km / area_i;
+                    let lower_km = d.rock.lower_km / area_i;
+                    *f = Column {
+                        root: upper_km + lower_km,
+                        upper_km,
+                        lower_km,
+                        felsic: (d.rock.felsic * inv_u).clamp(0., 1.),
+                        strain: (d.rock.strain * inv).clamp(0., 3.),
+                        fracture: (d.rock.fracture * inv).clamp(0., 1.),
+                        relief: d.rock.relief * inv_cov,
+                        soil: d.rock.soil * inv_cov,
+                        shield: d.rock.shield * inv_cov,
+                        detail: d.rock.detail * inv_cov,
+                        age: d.rock.age * inv,
+                        base: d.rock.base * inv,
+                        origin: d.rock.origin.unit(),
+                        weakness: (d.rock.weakness * inv).clamp(0., 1.),
+                        uplift: d.rock.uplift * inv,
+                        stress: d.rock.stress.tangent(g.p[i]) * inv,
+                        slab: d.rock.slab * inv,
+                        craton: (d.rock.craton * inv_u).clamp(0., 1.),
+                    };
+                }
+            });
         }
         self.nappe_hot.clear();
         for (i, d) in self.dest.iter().enumerate() {
