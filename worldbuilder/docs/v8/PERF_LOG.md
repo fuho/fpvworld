@@ -67,3 +67,27 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 - **Delta vs Run #0:** **`-11.67 s` (`-11.8%`)** — only `rotate_locate` (`12,300 → 1,892 ms`, `6.5×`), `texture_fbm` (`1,735 → 202 ms`, `8.6×`), and `climate.jacobi_*` (`223.5 → 71.4 ms`, `3.1×`) are currently parallelized.
 - **Top remaining single-threaded phases:** `relax 14,798 ms`, `csr_merge 13,890 ms`, `project 12,154 ms`, `front_clean 11,858 ms`, `relax_nappes 7,138 ms`, `sync_grid_deltas 6,818 ms`.
 
+### Run #1 (REVERTED) — `O(hot)` `Transport::relax` experiment
+- **Parity fingerprint:** `z_hash=7750909ffa38bc06` · `plate_hash=c979a3b9108014bd` · `sea=-1311.64m` · `land=18.70%` (**NON-BIT-EXACT** — `2,017` substeps vs `2,015`)
+- **Native wall / CPU / RSS:** `105.77 s` (`106.04 s` real, `105.19 s` user, `0.47 s` sys, `587.7 MB` max RSS, `1.37T` insns, `465.0B` cycles)
+- **Delta vs Run #0:** **`+6.92 s` (`+7.0%` SLOWER)**; `tectonics.step.relax` regressed **`14,834 → 20,260 ms` (`+36.6%`)**.
+- **Root cause & decision:**
+  1. `v8_audit --diag` showed `thickness(%globe): [32..45]=28.55%` (~46,800 cells at `k=7`) — NOT sparse! Stamp-dedup (`relax_seen`/`relax_next_seen`), `sort_unstable()`, and indirect 176-byte `Column` gathers cost more than sequential scans.
+  2. Pre-computing `area_frac = g.area[i] as f64 * fraction` reassociated FP multiplication order (`(a*b)*c*d` vs `a*(b*c)*d`).
+  - **Action:** Reverted cleanly to `e0360e8`; replaced with compact L2-resident SoA buffers (`relax_root`, `relax_lower`, `relax_upper`, `relax_age_fac`, `relax_stiff`) with exact left-to-right FP multiplication order.
+
+### Run #1b (REVERTED) — Compact SoA `Transport::relax` experiment
+- **Parity fingerprint:** `z_hash=b55fb6d0b57bf5a7` · `plate_hash=0316d7aac71a590b` · `sea=-1235.70m` · `land=17.02%` (**NON-BIT-EXACT** — `1,917` substeps vs `2,015`; preview `atlas` `craton_pct` drifted `37.53 → 43.47%`)
+- **Native wall / CPU / RSS:** `96.92 s` (`97.20 s` real, `96.34 s` user, `0.47 s` sys, `595.9 MB` max RSS, `1.27T` insns, `429.4B` cycles)
+- **Delta vs Run #0:** `tectonics.step.relax` **regressed** `14,834 → 15,970 ms` (`16.41 → 17.67 ms/call`); wall time dropped only because substep count changed (`1,917` vs `2,015`).
+- **Action:** Reverted cleanly to `e0360e8`. Moving directly to guaranteed bit-exact wins (Commits 2–3) followed by deterministic parallel-gather `Transport::relax` via `planet_core::rows` (Commit 4).
+
+### Run #2 — Sparse `GridSync::NappeDirty` + hot-seeded `relax_nappes` + skipped intermediate snapshots (1-thread)
+- **Parity fingerprint:** `z_hash=2f080d4b6fdca847` · `plate_hash=468cddf7d65258c2` · `sea=-1243.21m` · `land=17.65%` · `water_res=0.00e0` (**BIT-EXACT vs Run #0**)
+- **Native wall / CPU / RSS:** **`98.28 s`** (`98.63 s` real, `97.70 s` user, `0.46 s` sys, `590.4 MB` max RSS, `1.32T` insns, `435.4B` cycles)
+- **Delta vs Run #0 (1-thread):** `-0.57 s` (`-0.6%`); `relax_nappes` `7,051 → 6,747 ms` (`-304 ms`), `sync_grid_deltas` `6,770 → 6,505 ms` (`-265 ms`).
+- **Key insight:** `sync_grid_deltas` parcel adjoint pass is now parallelized with `planet_core::rows(&mut self.parcels, 4096, ...)`, so the full speedup lands under `--features parallel` and threaded WASM (measured together in Run #3p).
+
+
+
+

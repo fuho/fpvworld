@@ -129,6 +129,13 @@ struct ExtDelta {
     df_loss: f64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GridSync {
+    None,
+    NappeDirty,
+    Full,
+}
+
 pub struct Transport {
     front: super::front::Front,
     parcels: Vec<Parcel>,
@@ -155,6 +162,11 @@ pub struct Transport {
     nappe_touched: Vec<u32>,
     nappe_seen: Vec<u32>,
     nappe_stamp: u32,
+    nappe_hot_ready: bool,
+    nappe_dirty: Vec<u32>,
+    nappe_dirty_seen: Vec<u32>,
+    nappe_dirty_stamp: u32,
+    snapshot_saved: bool,
     changed_ext: Vec<bool>,
     ext_delta: Vec<ExtDelta>,
     changed_int: Vec<bool>,
@@ -188,6 +200,93 @@ fn parcel_priority(f: &Column) -> f64 {
         8.
     } else {
         1. / (1. + f.age.min(200.) * 0.009)
+    }
+}
+
+#[inline]
+fn compute_ext_delta(f: &Column, prev: &Column, area_i: f64, cov_i: f64) -> ExtDelta {
+    let d_upper = f.upper_km - prev.upper_km;
+    let d_lower = f.lower_km - prev.lower_km;
+    let du_pos = if d_upper > 0. {
+        d_upper * area_i / cov_i
+    } else {
+        0.
+    };
+    let du_neg = if d_upper < 0. && prev.upper_km > 1e-24 {
+        (-d_upper / prev.upper_km).clamp(0., 1.)
+    } else {
+        0.
+    };
+    let dl_pos = if d_lower > 0. {
+        d_lower * area_i / cov_i
+    } else {
+        0.
+    };
+    let dl_neg = if d_lower < 0. && prev.lower_km > 1e-24 {
+        (-d_lower / prev.lower_km).clamp(0., 1.)
+    } else {
+        0.
+    };
+    // Exact adjoint decomposition of upper_km * craton and upper_km * felsic.
+    let mut dc_gain = 0.;
+    let mut dc_mat = 0.;
+    let mut dc_loss = 0.;
+    let prev_cv = prev.upper_km * prev.craton;
+    let curr_cv = f.upper_km * f.craton;
+    let d_cv = curr_cv - prev_cv;
+    if d_upper > 0. {
+        let added_c = (d_cv / d_upper).clamp(0., 1.);
+        dc_gain = added_c;
+        let rem = d_cv - d_upper * added_c;
+        if rem > 1e-12 && prev.upper_km > 1e-12 {
+            dc_mat = (rem / prev.upper_km).clamp(0., 1.);
+        } else if rem < -1e-12 && prev_cv > 1e-12 {
+            dc_loss = (-rem / prev_cv).clamp(0., 1.);
+        }
+    } else {
+        let scaled_cv = f.upper_km * prev.craton;
+        let rem = curr_cv - scaled_cv;
+        if rem > 1e-12 && f.upper_km > 1e-12 {
+            dc_mat = (rem / f.upper_km).clamp(0., 1.);
+        } else if rem < -1e-12 && scaled_cv > 1e-12 {
+            dc_loss = (-rem / scaled_cv).clamp(0., 1.);
+        }
+    }
+    let mut df_gain = 0.;
+    let mut df_mat = 0.;
+    let mut df_loss = 0.;
+    let prev_fv = prev.upper_km * prev.felsic;
+    let curr_fv = f.upper_km * f.felsic;
+    let d_fv = curr_fv - prev_fv;
+    if d_upper > 0. {
+        let added_f = (d_fv / d_upper).clamp(0., 1.);
+        df_gain = added_f;
+        let rem = d_fv - d_upper * added_f;
+        if rem > 1e-12 && prev.upper_km > 1e-12 {
+            df_mat = (rem / prev.upper_km).clamp(0., 1.);
+        } else if rem < -1e-12 && prev_fv > 1e-12 {
+            df_loss = (-rem / prev_fv).clamp(0., 1.);
+        }
+    } else {
+        let scaled_fv = f.upper_km * prev.felsic;
+        let rem = curr_fv - scaled_fv;
+        if rem > 1e-12 && f.upper_km > 1e-12 {
+            df_mat = (rem / f.upper_km).clamp(0., 1.);
+        } else if rem < -1e-12 && scaled_fv > 1e-12 {
+            df_loss = (-rem / scaled_fv).clamp(0., 1.);
+        }
+    }
+    ExtDelta {
+        du_pos,
+        du_neg,
+        dl_pos,
+        dl_neg,
+        dc_gain,
+        dc_mat,
+        dc_loss,
+        df_gain,
+        df_mat,
+        df_loss,
     }
 }
 
@@ -295,6 +394,11 @@ impl Transport {
             nappe_touched: Vec::with_capacity(1024),
             nappe_seen: vec![0; n],
             nappe_stamp: 0,
+            nappe_hot_ready: false,
+            nappe_dirty: Vec::with_capacity(1024),
+            nappe_dirty_seen: vec![0; n],
+            nappe_dirty_stamp: 0,
+            snapshot_saved: false,
             changed_ext: vec![false; n],
             ext_delta: vec![ExtDelta::default(); n],
             changed_int: vec![false; n],
@@ -339,6 +443,128 @@ impl Transport {
             self.cell_counts[c] += 1;
         }
     }
+    fn sync_grid_deltas_nappe(&mut self, g: &Globe, fields: &[Column], labels: &[u8]) {
+        let mut any_ext = false;
+        let mut spawned = Vec::new();
+        for &iu in &self.nappe_dirty {
+            let i = iu as usize;
+            let f = fields[i];
+            let prev = self.last_projected[i];
+            let d_upper = f.upper_km - prev.upper_km;
+            let d_lower = f.lower_km - prev.lower_km;
+            if d_upper != 0. || d_lower != 0. || f.craton != prev.craton || f.felsic != prev.felsic
+            {
+                let area_i = g.area[i] as f64;
+                let cov_i = self.last_coverage[i];
+                if cov_i <= 0. {
+                    if d_upper > 0. || d_lower > 0. {
+                        let (tri, to, w) = g.locate_hint(g.p[i], u32::MAX);
+                        let mut weight = w.map(|x| x.max(0.));
+                        let sum = weight.iter().sum::<f64>().max(1e-24);
+                        for x in &mut weight {
+                            *x /= sum;
+                        }
+                        let mut r = f;
+                        r.upper_km = d_upper.max(0.);
+                        r.lower_km = d_lower.max(0.);
+                        r.sync_root();
+                        spawned.push(Parcel {
+                            pos: g.p[i],
+                            area: area_i,
+                            plate: labels[i],
+                            cell: i as u32,
+                            tri,
+                            to: to.map(|j| j as u32),
+                            weight,
+                            rock: r,
+                        });
+                    }
+                } else {
+                    any_ext = true;
+                    self.changed_ext[i] = true;
+                    self.ext_delta[i] = compute_ext_delta(&f, &prev, area_i, cov_i);
+                }
+            }
+        }
+        if any_ext {
+            let changed_ext = &self.changed_ext;
+            let ext_delta = &self.ext_delta;
+            rows(&mut self.parcels, 4096, |_, chunk| {
+                for m in chunk.iter_mut() {
+                    let c0 = m.to[0] as usize;
+                    let c1 = m.to[1] as usize;
+                    let c2 = m.to[2] as usize;
+                    if !(changed_ext[c0] || changed_ext[c1] || changed_ext[c2]) {
+                        continue;
+                    }
+                    let mut u_gain = 0.;
+                    let mut u_loss = 0.;
+                    let mut l_gain = 0.;
+                    let mut l_loss = 0.;
+                    let mut c_gain = 0.;
+                    let mut c_mat = 0.;
+                    let mut c_loss = 0.;
+                    let mut f_gain = 0.;
+                    let mut f_mat = 0.;
+                    let mut f_loss = 0.;
+                    for k in 0..3 {
+                        let c = m.to[k] as usize;
+                        if !changed_ext[c] {
+                            continue;
+                        }
+                        let w = m.weight[k];
+                        let e = ext_delta[c];
+                        let gu = w * e.du_pos;
+                        u_gain += gu;
+                        u_loss += w * e.du_neg;
+                        l_gain += w * e.dl_pos;
+                        l_loss += w * e.dl_neg;
+                        c_gain += gu * e.dc_gain;
+                        c_mat += w * e.dc_mat;
+                        c_loss += w * e.dc_loss;
+                        f_gain += gu * e.df_gain;
+                        f_mat += w * e.df_mat;
+                        f_loss += w * e.df_loss;
+                    }
+                    if u_gain != 0.
+                        || u_loss != 0.
+                        || l_gain != 0.
+                        || l_loss != 0.
+                        || c_gain != 0.
+                        || c_mat != 0.
+                        || c_loss != 0.
+                        || f_gain != 0.
+                        || f_mat != 0.
+                        || f_loss != 0.
+                    {
+                        let r = &mut m.rock;
+                        let kept_u = (r.upper_km * (1. - u_loss.clamp(0., 1.))).max(0.);
+                        let new_u = (kept_u + u_gain).max(0.);
+                        if new_u > 1e-12 {
+                            let kept_c =
+                                (r.craton * (1. - c_loss.clamp(0., 1.)) + c_mat).clamp(0., 1.);
+                            let kept_f =
+                                (r.felsic * (1. - f_loss.clamp(0., 1.)) + f_mat).clamp(0., 1.);
+                            r.craton = ((kept_u * kept_c + c_gain) / new_u).clamp(0., 1.);
+                            r.felsic = ((kept_u * kept_f + f_gain) / new_u).clamp(0., 1.);
+                        } else {
+                            r.craton = 0.;
+                            r.felsic = 0.;
+                        }
+                        r.upper_km = new_u;
+                        r.lower_km = (r.lower_km * (1. - l_loss.clamp(0., 1.)) + l_gain).max(0.);
+                        r.sync_root();
+                    }
+                }
+            });
+            for &iu in &self.nappe_dirty {
+                self.changed_ext[iu as usize] = false;
+            }
+        }
+        if !spawned.is_empty() {
+            self.parcels.extend(spawned);
+        }
+    }
     fn sync_grid_deltas(&mut self, g: &Globe, fields: &[Column], labels: &[u8]) {
         let n = g.p.len();
         self.changed_ext.fill(false);
@@ -380,88 +606,8 @@ impl Transport {
                     }
                 } else {
                     any_ext = true;
-                    let du_pos = if d_upper > 0. {
-                        d_upper * area_i / cov_i
-                    } else {
-                        0.
-                    };
-                    let du_neg = if d_upper < 0. && prev.upper_km > 1e-24 {
-                        (-d_upper / prev.upper_km).clamp(0., 1.)
-                    } else {
-                        0.
-                    };
-                    let dl_pos = if d_lower > 0. {
-                        d_lower * area_i / cov_i
-                    } else {
-                        0.
-                    };
-                    let dl_neg = if d_lower < 0. && prev.lower_km > 1e-24 {
-                        (-d_lower / prev.lower_km).clamp(0., 1.)
-                    } else {
-                        0.
-                    };
-                    // Exact adjoint decomposition of upper_km * craton and upper_km * felsic.
-                    let mut dc_gain = 0.;
-                    let mut dc_mat = 0.;
-                    let mut dc_loss = 0.;
-                    let prev_cv = prev.upper_km * prev.craton;
-                    let curr_cv = f.upper_km * f.craton;
-                    let d_cv = curr_cv - prev_cv;
-                    if d_upper > 0. {
-                        let added_c = (d_cv / d_upper).clamp(0., 1.);
-                        dc_gain = added_c;
-                        let rem = d_cv - d_upper * added_c;
-                        if rem > 1e-12 && prev.upper_km > 1e-12 {
-                            dc_mat = (rem / prev.upper_km).clamp(0., 1.);
-                        } else if rem < -1e-12 && prev_cv > 1e-12 {
-                            dc_loss = (-rem / prev_cv).clamp(0., 1.);
-                        }
-                    } else {
-                        let scaled_cv = f.upper_km * prev.craton;
-                        let rem = curr_cv - scaled_cv;
-                        if rem > 1e-12 && f.upper_km > 1e-12 {
-                            dc_mat = (rem / f.upper_km).clamp(0., 1.);
-                        } else if rem < -1e-12 && scaled_cv > 1e-12 {
-                            dc_loss = (-rem / scaled_cv).clamp(0., 1.);
-                        }
-                    }
-                    let mut df_gain = 0.;
-                    let mut df_mat = 0.;
-                    let mut df_loss = 0.;
-                    let prev_fv = prev.upper_km * prev.felsic;
-                    let curr_fv = f.upper_km * f.felsic;
-                    let d_fv = curr_fv - prev_fv;
-                    if d_upper > 0. {
-                        let added_f = (d_fv / d_upper).clamp(0., 1.);
-                        df_gain = added_f;
-                        let rem = d_fv - d_upper * added_f;
-                        if rem > 1e-12 && prev.upper_km > 1e-12 {
-                            df_mat = (rem / prev.upper_km).clamp(0., 1.);
-                        } else if rem < -1e-12 && prev_fv > 1e-12 {
-                            df_loss = (-rem / prev_fv).clamp(0., 1.);
-                        }
-                    } else {
-                        let scaled_fv = f.upper_km * prev.felsic;
-                        let rem = curr_fv - scaled_fv;
-                        if rem > 1e-12 && f.upper_km > 1e-12 {
-                            df_mat = (rem / f.upper_km).clamp(0., 1.);
-                        } else if rem < -1e-12 && scaled_fv > 1e-12 {
-                            df_loss = (-rem / scaled_fv).clamp(0., 1.);
-                        }
-                    }
                     self.changed_ext[i] = true;
-                    self.ext_delta[i] = ExtDelta {
-                        du_pos,
-                        du_neg,
-                        dl_pos,
-                        dl_neg,
-                        dc_gain,
-                        dc_mat,
-                        dc_loss,
-                        df_gain,
-                        df_mat,
-                        df_loss,
-                    };
+                    self.ext_delta[i] = compute_ext_delta(&f, &prev, area_i, cov_i);
                 }
             }
             let d_strain = f.strain - prev.strain;
@@ -509,137 +655,146 @@ impl Transport {
             // Exact adjoint pass using each parcel's projection slots `m.to[0..3]`
             // and `m.weight[0..3]`. Conserves upper_km, lower_km, upper_km*craton,
             // and upper_km*felsic to machine precision.
-            for m in &mut self.parcels {
-                let c0 = m.to[0] as usize;
-                let c1 = m.to[1] as usize;
-                let c2 = m.to[2] as usize;
-                let r = &mut m.rock;
-                if any_ext && (self.changed_ext[c0] || self.changed_ext[c1] || self.changed_ext[c2])
-                {
-                    let mut u_gain = 0.;
-                    let mut u_loss = 0.;
-                    let mut l_gain = 0.;
-                    let mut l_loss = 0.;
-                    let mut c_gain = 0.;
-                    let mut c_mat = 0.;
-                    let mut c_loss = 0.;
-                    let mut f_gain = 0.;
-                    let mut f_mat = 0.;
-                    let mut f_loss = 0.;
-                    for k in 0..3 {
-                        let c = m.to[k] as usize;
-                        if !self.changed_ext[c] {
-                            continue;
+            let changed_ext = &self.changed_ext;
+            let ext_delta = &self.ext_delta;
+            let changed_int = &self.changed_int;
+            let d_int = &self.d_int;
+            rows(&mut self.parcels, 4096, |_, chunk| {
+                for m in chunk.iter_mut() {
+                    let c0 = m.to[0] as usize;
+                    let c1 = m.to[1] as usize;
+                    let c2 = m.to[2] as usize;
+                    let r = &mut m.rock;
+                    if any_ext && (changed_ext[c0] || changed_ext[c1] || changed_ext[c2]) {
+                        let mut u_gain = 0.;
+                        let mut u_loss = 0.;
+                        let mut l_gain = 0.;
+                        let mut l_loss = 0.;
+                        let mut c_gain = 0.;
+                        let mut c_mat = 0.;
+                        let mut c_loss = 0.;
+                        let mut f_gain = 0.;
+                        let mut f_mat = 0.;
+                        let mut f_loss = 0.;
+                        for k in 0..3 {
+                            let c = m.to[k] as usize;
+                            if !changed_ext[c] {
+                                continue;
+                            }
+                            let w = m.weight[k];
+                            let e = ext_delta[c];
+                            let gu = w * e.du_pos;
+                            u_gain += gu;
+                            u_loss += w * e.du_neg;
+                            l_gain += w * e.dl_pos;
+                            l_loss += w * e.dl_neg;
+                            c_gain += gu * e.dc_gain;
+                            c_mat += w * e.dc_mat;
+                            c_loss += w * e.dc_loss;
+                            f_gain += gu * e.df_gain;
+                            f_mat += w * e.df_mat;
+                            f_loss += w * e.df_loss;
                         }
-                        let w = m.weight[k];
-                        let e = self.ext_delta[c];
-                        let gu = w * e.du_pos;
-                        u_gain += gu;
-                        u_loss += w * e.du_neg;
-                        l_gain += w * e.dl_pos;
-                        l_loss += w * e.dl_neg;
-                        c_gain += gu * e.dc_gain;
-                        c_mat += w * e.dc_mat;
-                        c_loss += w * e.dc_loss;
-                        f_gain += gu * e.df_gain;
-                        f_mat += w * e.df_mat;
-                        f_loss += w * e.df_loss;
+                        if u_gain != 0.
+                            || u_loss != 0.
+                            || l_gain != 0.
+                            || l_loss != 0.
+                            || c_gain != 0.
+                            || c_mat != 0.
+                            || c_loss != 0.
+                            || f_gain != 0.
+                            || f_mat != 0.
+                            || f_loss != 0.
+                        {
+                            let kept_u = (r.upper_km * (1. - u_loss.clamp(0., 1.))).max(0.);
+                            let new_u = (kept_u + u_gain).max(0.);
+                            if new_u > 1e-12 {
+                                let kept_c =
+                                    (r.craton * (1. - c_loss.clamp(0., 1.)) + c_mat).clamp(0., 1.);
+                                let kept_f =
+                                    (r.felsic * (1. - f_loss.clamp(0., 1.)) + f_mat).clamp(0., 1.);
+                                r.craton = ((kept_u * kept_c + c_gain) / new_u).clamp(0., 1.);
+                                r.felsic = ((kept_u * kept_f + f_gain) / new_u).clamp(0., 1.);
+                            } else {
+                                r.craton = 0.;
+                                r.felsic = 0.;
+                            }
+                            r.upper_km = new_u;
+                            r.lower_km =
+                                (r.lower_km * (1. - l_loss.clamp(0., 1.)) + l_gain).max(0.);
+                            r.sync_root();
+                        }
                     }
-                    if u_gain != 0.
-                        || u_loss != 0.
-                        || l_gain != 0.
-                        || l_loss != 0.
-                        || c_gain != 0.
-                        || c_mat != 0.
-                        || c_loss != 0.
-                        || f_gain != 0.
-                        || f_mat != 0.
-                        || f_loss != 0.
-                    {
-                        let kept_u = (r.upper_km * (1. - u_loss.clamp(0., 1.))).max(0.);
-                        let new_u = (kept_u + u_gain).max(0.);
-                        if new_u > 1e-12 {
-                            let kept_c =
-                                (r.craton * (1. - c_loss.clamp(0., 1.)) + c_mat).clamp(0., 1.);
-                            let kept_f =
-                                (r.felsic * (1. - f_loss.clamp(0., 1.)) + f_mat).clamp(0., 1.);
-                            r.craton = ((kept_u * kept_c + c_gain) / new_u).clamp(0., 1.);
-                            r.felsic = ((kept_u * kept_f + f_gain) / new_u).clamp(0., 1.);
-                        } else {
-                            r.craton = 0.;
-                            r.felsic = 0.;
+                    if any_int && (changed_int[c0] || changed_int[c1] || changed_int[c2]) {
+                        let mut dst = 0.;
+                        let mut dfr = 0.;
+                        let mut drel = 0.;
+                        let mut dsoil = 0.;
+                        let mut dsh = 0.;
+                        let mut dwk = 0.;
+                        let mut dup = 0.;
+                        let mut dsl = 0.;
+                        let mut ddet = 0.;
+                        let mut dage = 0.;
+                        let mut dstr = V::default();
+                        for k in 0..3 {
+                            let c = m.to[k] as usize;
+                            if !changed_int[c] {
+                                continue;
+                            }
+                            let w = m.weight[k];
+                            let d = d_int[c];
+                            dst += w * d.strain;
+                            dfr += w * d.fracture;
+                            drel += w * d.relief;
+                            dsoil += w * d.soil;
+                            dsh += w * d.shield;
+                            dwk += w * d.weakness;
+                            dup += w * d.uplift;
+                            dsl += w * d.slab;
+                            ddet += w * d.detail;
+                            dage += w * d.age;
+                            dstr = dstr + d.stress * w;
                         }
-                        r.upper_km = new_u;
-                        r.lower_km = (r.lower_km * (1. - l_loss.clamp(0., 1.)) + l_gain).max(0.);
-                        r.sync_root();
+                        if dst != 0. {
+                            r.strain = (r.strain + dst).clamp(0., 3.);
+                        }
+                        if dfr != 0. {
+                            r.fracture = (r.fracture + dfr).clamp(0., 1.);
+                        }
+                        if drel != 0. {
+                            r.relief += drel;
+                        }
+                        if dsoil != 0. {
+                            r.soil = (r.soil + dsoil).max(0.);
+                        }
+                        if dsh != 0. {
+                            r.shield = (r.shield + dsh).clamp(0., 1.);
+                        }
+                        if dwk != 0. {
+                            r.weakness = (r.weakness + dwk).clamp(0., 1.);
+                        }
+                        if dup != 0. {
+                            r.uplift = (r.uplift + dup).clamp(-2., 3.);
+                        }
+                        if dsl != 0. {
+                            r.slab = (r.slab + dsl).max(0.);
+                        }
+                        if ddet != 0. {
+                            r.detail += ddet;
+                        }
+                        if dage != 0. {
+                            r.age = (r.age + dage).max(0.);
+                        }
+                        if dstr.dot(dstr) != 0. {
+                            r.stress = r.stress + dstr;
+                        }
                     }
                 }
-                if any_int && (self.changed_int[c0] || self.changed_int[c1] || self.changed_int[c2])
-                {
-                    let mut dst = 0.;
-                    let mut dfr = 0.;
-                    let mut drel = 0.;
-                    let mut dsoil = 0.;
-                    let mut dsh = 0.;
-                    let mut dwk = 0.;
-                    let mut dup = 0.;
-                    let mut dsl = 0.;
-                    let mut ddet = 0.;
-                    let mut dage = 0.;
-                    let mut dstr = V::default();
-                    for k in 0..3 {
-                        let c = m.to[k] as usize;
-                        if !self.changed_int[c] {
-                            continue;
-                        }
-                        let w = m.weight[k];
-                        let d = self.d_int[c];
-                        dst += w * d.strain;
-                        dfr += w * d.fracture;
-                        drel += w * d.relief;
-                        dsoil += w * d.soil;
-                        dsh += w * d.shield;
-                        dwk += w * d.weakness;
-                        dup += w * d.uplift;
-                        dsl += w * d.slab;
-                        ddet += w * d.detail;
-                        dage += w * d.age;
-                        dstr = dstr + d.stress * w;
-                    }
-                    if dst != 0. {
-                        r.strain = (r.strain + dst).clamp(0., 3.);
-                    }
-                    if dfr != 0. {
-                        r.fracture = (r.fracture + dfr).clamp(0., 1.);
-                    }
-                    if drel != 0. {
-                        r.relief += drel;
-                    }
-                    if dsoil != 0. {
-                        r.soil = (r.soil + dsoil).max(0.);
-                    }
-                    if dsh != 0. {
-                        r.shield = (r.shield + dsh).clamp(0., 1.);
-                    }
-                    if dwk != 0. {
-                        r.weakness = (r.weakness + dwk).clamp(0., 1.);
-                    }
-                    if dup != 0. {
-                        r.uplift = (r.uplift + dup).clamp(-2., 3.);
-                    }
-                    if dsl != 0. {
-                        r.slab = (r.slab + dsl).max(0.);
-                    }
-                    if ddet != 0. {
-                        r.detail += ddet;
-                    }
-                    if dage != 0. {
-                        r.age = (r.age + dage).max(0.);
-                    }
-                    if dstr.dot(dstr) != 0. {
-                        r.stress = r.stress + dstr;
-                    }
-                }
+            });
+            if any_ext {
+                // Keep `changed_ext` all-false for subsequent sparse `sync_grid_deltas_nappe`.
+                self.changed_ext.fill(false);
             }
         }
         if !spawned.is_empty() {
@@ -656,7 +811,7 @@ impl Transport {
         dt: f64,
         travel: f64,
     ) {
-        self.advance_step(g, fields, labels, plates, dt, travel, true);
+        self.advance_step(g, fields, labels, plates, dt, travel, GridSync::Full, true);
     }
     #[allow(clippy::too_many_arguments)]
     pub fn advance_step(
@@ -667,13 +822,14 @@ impl Transport {
         plates: &[Plate],
         dt: f64,
         travel: f64,
-        sync_grid: bool,
+        sync: GridSync,
+        save_snapshot: bool,
     ) {
         if travel == 0. {
             return;
         }
         let n = g.p.len();
-        if !self.initialized || sync_grid {
+        if !self.initialized || sync == GridSync::Full {
             for f in fields.iter_mut() {
                 f.ensure_layers();
                 f.sync_root();
@@ -699,13 +855,23 @@ impl Transport {
                 });
             }
             self.last_projected = fields.to_vec();
+            self.snapshot_saved = true;
             for i in 0..n {
                 self.last_coverage[i] = g.area[i] as f64;
             }
             self.initialized = true;
-        } else if sync_grid {
-            let _p = crate::prof::scope("transport.sync_grid_deltas");
-            self.sync_grid_deltas(g, fields, labels);
+        } else {
+            match sync {
+                GridSync::Full => {
+                    let _p = crate::prof::scope("transport.sync_grid_deltas");
+                    self.sync_grid_deltas(g, fields, labels);
+                }
+                GridSync::NappeDirty => {
+                    let _p = crate::prof::scope("transport.sync_grid_deltas");
+                    self.sync_grid_deltas_nappe(g, fields, labels);
+                }
+                GridSync::None => {}
+            }
         }
 
         // Pure rigid-body parcel rotation (zero Eulerian remap diffusion).
@@ -1027,10 +1193,20 @@ impl Transport {
                 craton: (d.rock.craton * inv_u).clamp(0., 1.),
             };
         }
-        self.last_projected.clear();
-        self.last_projected.extend_from_slice(fields);
+        self.nappe_hot.clear();
         for (i, d) in self.dest.iter().enumerate() {
             self.last_coverage[i] = d.coverage;
+            if fields[i].root > 46. {
+                self.nappe_hot.push(i as u32);
+            }
+        }
+        self.nappe_hot_ready = true;
+        if save_snapshot {
+            self.last_projected.clear();
+            self.last_projected.extend_from_slice(fields);
+            self.snapshot_saved = true;
+        } else {
+            self.snapshot_saved = false;
         }
     }
 
@@ -1133,15 +1309,25 @@ impl Transport {
     /// O(hot_cells) using dedicated always-clean flux buffers and stamp-deduplicated
     /// touched lists. Strictly conserves upper+lower, craton, and felsic volume.
     pub fn relax_nappes(&mut self, g: &Globe, fields: &mut [Column]) -> bool {
-        self.nappe_hot.clear();
-        for (i, f) in fields.iter().enumerate() {
-            if f.root > 46. {
-                self.nappe_hot.push(i as u32);
+        if !self.nappe_hot_ready {
+            self.nappe_hot.clear();
+            for (i, f) in fields.iter().enumerate() {
+                if f.root > 46. {
+                    self.nappe_hot.push(i as u32);
+                }
             }
         }
+        self.nappe_hot_ready = false;
+        self.nappe_dirty.clear();
         if self.nappe_hot.is_empty() {
             return false;
         }
+        self.nappe_dirty_stamp = self.nappe_dirty_stamp.wrapping_add(1);
+        if self.nappe_dirty_stamp == 0 {
+            self.nappe_dirty_seen.fill(0);
+            self.nappe_dirty_stamp = 1;
+        }
+        let dirty_stamp = self.nappe_dirty_stamp;
         for _ in 0..6 {
             if self.nappe_hot.is_empty() {
                 break;
@@ -1208,6 +1394,13 @@ impl Transport {
             }
             for &iu in &self.nappe_touched {
                 let i = iu as usize;
+                if self.nappe_dirty_seen[i] != dirty_stamp {
+                    self.nappe_dirty_seen[i] = dirty_stamp;
+                    self.nappe_dirty.push(iu);
+                    if self.initialized && !self.snapshot_saved {
+                        self.last_projected[i] = fields[i];
+                    }
+                }
                 let du = self.nappe_u_flux[i];
                 let dl = self.nappe_l_flux[i];
                 let dc = self.nappe_c_flux[i];
@@ -1233,7 +1426,7 @@ impl Transport {
             }
             std::mem::swap(&mut self.nappe_hot, &mut self.nappe_next);
         }
-        true
+        !self.nappe_dirty.is_empty()
     }
 
     /// Brittle-over-ductile lower-crustal relaxation. Brittle `upper_km` never
@@ -1283,6 +1476,7 @@ impl Transport {
             }
         }
         // Phase 2: fold-and-thrust nappe lateral escape for extreme collisional stacks (> 46 km).
+        self.nappe_hot_ready = false;
         self.relax_nappes(g, fields);
         // Phase 3: strictly local eclogite delamination of dense non-cratonic lower crust.
         // Buoyant granitic upper crust and depleted Archean craton keels never delaminate.

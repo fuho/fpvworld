@@ -799,8 +799,8 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                 let parts = (libm::ceil(peak * dt * angular_rate / (1.55 * spacing)) as usize)
                     .clamp(1, if t.preview { 8 } else { 12 });
                 let sub_dt = dt / parts as f64;
-                let mut sync_grid = true;
-                for _ in 0..parts {
+                let mut sync_grid = transport::GridSync::Full;
+                for sub_idx in 0..parts {
                     {
                         let _prof_ta = crate::prof::scope("tectonics.step.transport_advance");
                         transport.advance_step(
@@ -811,13 +811,18 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                             sub_dt,
                             sub_dt * angular_rate,
                             sync_grid,
+                            sub_idx + 1 == parts,
                         );
                     }
                     sync_grid = if sub_dt * angular_rate > 0. {
                         let _prof_rn = crate::prof::scope("tectonics.step.relax_nappes");
-                        transport.relax_nappes(g, &mut rock)
+                        if transport.relax_nappes(g, &mut rock) {
+                            transport::GridSync::NappeDirty
+                        } else {
+                            transport::GridSync::None
+                        }
                     } else {
-                        false
+                        transport::GridSync::None
                     };
                 }
                 if dt * angular_rate > 0. {
