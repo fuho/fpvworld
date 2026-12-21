@@ -664,7 +664,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
             } else if myr < 140. {
                 4.
             } else {
-                5.
+                8.
             };
             let next_sample = sample_times.get(sample_idx).copied().unwrap_or(total_myr);
             let target = (myr + max_step).min(next_sample).min(total_myr);
@@ -797,7 +797,7 @@ fn integrate(w: &World, t: &mut Planet, feedback: bool, drive: bool) {
                     .map(|(_, p)| p.omega.len())
                     .fold(0., f64::max);
                 let parts = (libm::ceil(peak * dt * angular_rate / (1.55 * spacing)) as usize)
-                    .clamp(1, if t.preview { 8 } else { 12 });
+                    .clamp(1, if t.preview { 8 } else { 16 });
                 let sub_dt = dt / parts as f64;
                 let mut sync_grid = transport::GridSync::Full;
                 for sub_idx in 0..parts {

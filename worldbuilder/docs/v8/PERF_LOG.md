@@ -113,6 +113,42 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 - **Phase win vs Run #3p:** `tectonics.step.relax` `14,659 → 9,341 ms` (`-36.3%`!).
 - **Next target:** Commit 5 age-adaptive outer timestep `max_step` (`904` outer steps → ~`275` outer steps), gated behind 32-world preview + 3-world full-res Earth audits.
 
+### Run #5 (REJECTED by Earth audit) — `max_step` ramp `2→4→8→12→20 Myr` (1-thread & `--features parallel`)
+- **Parity fingerprint:** `z_hash=e5507d04832e574b` · `plate_hash=a02c96a90bc56ee6` · `sea=-1309.08m` · `land=15.05%` · `water_res=0.00e0` (**1-thread == parallel BIT-EXACT**)
+- **Native wall:** `72.82 s` (1-thread) · **`47.83 s`** (`--features parallel`, `317` outer steps, `1,805` substeps; `relax` `9,341 → 3,792 ms`)
+- **Tests:** `103/103` `planet-solvers` tests passed.
+- **3-world full-res audit (`k=7→8`) — FAILED bounds:**
+  - `12480b49c841d18d`: `land=12.65%` (< `15%`), `lakes=1.88%`
+  - `atlas`: `land=14.91%` (< `15%`), `lakes=2.34%`
+  - `c70c5b1604a56c1c`: `land=15.28%`, `lakes=7.48%` (`salt=5.07%`, > `5.0%`!)
+- **Root cause:** At `dt=20 Myr`, `relax` hits the `steps=24` clamp (`rate ≈ 61`) and `stretch`/`craton`/`eclogite` take overly coarse jumps. Trying conservative `max_step` ramp `2→4→8→10 Myr` (**Run #5b**).
+
+### Run #5bp (REJECTED by Earth audit) — `max_step` ramp `2→4→8→10 Myr` (`--features parallel`)
+- **Parity fingerprint:** `z_hash=e2f0b7b4745da2eb` · `plate_hash=2db7abc45b2f1870` · `sea=-1196.98m` · `land=18.04%` · `water_res=0.00e0`
+- **Native wall:** **`56.86 s`** (`499` outer steps, `1,951` substeps; `relax` `9,341 → 6,420 ms`)
+- **3-world full-res audit (`k=7→8`) — FAILED `lakes_pct` bound:**
+  - `12480b49c841d18d`: `land=15.83%`, `lakes=11.74%` (`salt=10.55%`!)
+  - `atlas`: `land=18.00%`, `lakes=6.34%` (`salt=3.75%`!)
+  - `c70c5b1604a56c1c`: `land=15.87%`, `lakes=2.54%`
+- **Action:** Trying `max_step` ramp `2→4→8 Myr` (**Run #5cp**).
+
+### Run #5c / #5cp — ACCEPTED `max_step` ramp `2→4→8 Myr` (CFL cap `16`)
+- **Parity fingerprint:** `z_hash=2936bcaa9c518b68` · `plate_hash=2af674718b23d5d3` · `sea=-1158.00m` · `z=[-5190.7,3104.0]m` · `land=13.18%` · `water_res=0.00e0` (**1-thread == parallel BIT-EXACT**)
+- **Native wall (`5c` 1-thread / `5cp` parallel):**
+  - `Run #5c` (1-thread): **`86.28 s`** (`86.60 s` real, `85.77 s` user, `0.40 s` sys, `648.2 MB` max RSS, `1.36T` insns, `379.3B` cycles) — `-12.7%` vs Run #0 (`98.85 s`).
+  - `Run #5cp` (`--features parallel`): **`57.82 s`** (`58.14 s` real, `138.19 s` user, `59.04 s` sys, `671.1 MB` max RSS, `1.57T` insns, `835.2B` cycles) — **`-33.7%` vs Run #0p (`87.19 s`)**, **`-41.5%` vs Run #0 (`98.85 s`)**.
+- **Phase wins (`Run #0p → Run #5cp`):** `outer steps` `904 → 570`, `transport_advance` `47,244 → 28,595 ms` (`-39.5%`), `relax` `14,798 → 7,695 ms` (`-48.0%`), `csr_merge` `13,890 → 6,155 ms` (`2.26×`), `sync_grid_deltas` `6,818 → 2,837 ms` (`2.40×`), `front_clean` `11,858 → 7,771 ms` (`-34.5%`), `connectivity` `2,237 → 1,295 ms` (`-42.1%`), `boundaries` `1,875 → 1,273 ms` (`-32.1%`).
+- **Tests:** `103/103` `planet-solvers` tests passed; `clippy -D warnings` & `wasm32` check clean.
+- **32-world preview (`k=5→6`) audit (`preview=true`):** `land_pct` med `23.44%`, `med_land` `382.4 m`, `shelf_200m` `10.27%`, `lakes` med `1.41%` (`humid=0.88%`, `salt=0.68%`, max `5.28%`), `max_budget_err=1.12e-13`, `max_water_res=2.11e-16`, `max_mantle_err=2.35e-13`, `uphill=0`, `bad_rank=0`, `mobile_lid=32/32`.
+- **3-world full-res (`k=7→8`) audit — ALL BOUNDS PASSED:**
+  - `12480b49c841d18d`: `land=15.98%`, `med_land=690.9 m`, `shelf_200m=6.96%`, `lakes=2.06%`, `craton=20.39%`, `budget_err=3.28e-12`, `water_res=0.00e0`, `mantle_err=1.25e-13`, `uphill=0`, `bad_rank=0`
+  - `atlas`: `land=13.28%`, `med_land=395.8 m`, `shelf_200m=10.10%`, `lakes=2.23%`, `craton=19.82%`, `budget_err=2.01e-12`, `water_res=0.00e0`, `mantle_err=1.63e-13`, `uphill=0`, `bad_rank=0`
+  - `c70c5b1604a56c1c`: `land=16.61%`, `med_land=522.7 m`, `shelf_200m=8.87%`, `lakes=1.51%`, `craton=22.28%`, `budget_err=3.75e-12`, `water_res=0.00e0`, `mantle_err=7.10e-14`, `uphill=0`, `bad_rank=0`
+  - **Summary:** `land_pct` med **`15.98%`**, `med_land` **`522.7 m`**, `shelf_200m` **`8.87%`**, `lakes` med **`2.06%`** (`max=2.23%`, `humid=1.14%`, `salt=0.74%`), `max_budget_err=3.75e-12`, `max_water_res=0.00e0`, `max_mantle_err=1.63e-13`, `uphill=0`, `bad_rank=0`, `mobile_lid=3/3`.
+
+
+
+
 
 
 
