@@ -111,6 +111,28 @@ params!(
     (
         0,
         1,
+        "origins.disk_mass",
+        "Disk mass",
+        1.,
+        0.2,
+        4.,
+        0.05,
+        "×"
+    ),
+    (
+        0,
+        2,
+        "origins.planet_index",
+        "System planet",
+        -1.,
+        -1.,
+        15.,
+        1.,
+        ""
+    ),
+    (
+        0,
+        1,
         "atmo.thermostat",
         "CO₂ weathering feedback",
         1.,
@@ -1028,7 +1050,7 @@ impl World {
     }
     pub fn key(&self, stage: u8, preview: bool, tile: Option<TileId>) -> String {
         let mut h = blake3::Hasher::new();
-        h.update(b"worldbuilder-7.3.1")
+        h.update(b"worldbuilder-8.0.0")
             .update(&[preview as u8])
             .update(self.master_seed.as_bytes());
         for s in 0..=stage {

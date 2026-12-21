@@ -415,8 +415,35 @@ pub(crate) struct Mantle {
     pub basal: Vec<V>,
     pub anomaly: Vec<f64>,
     pub activity: f64,
+    pub core_progress: f64,
+    pub inner_core_frac: f64,
     pub sink: Vec<f64>,
     sample: Vec<([usize; 3], [f64; 3])>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct MantleForcing {
+    pub heat_mult: f64,
+    pub al26: f64,
+    pub uthk: f64,
+    pub core_iron_frac: f64,
+    pub tides: f64,
+    pub eccentricity: f64,
+    pub melt_frac: f64,
+    pub plate_mobility: f64,
+}
+impl Default for MantleForcing {
+    fn default() -> Self {
+        Self {
+            heat_mult: 1.0,
+            al26: 1.0,
+            uthk: 1.0,
+            core_iron_frac: 0.32,
+            tides: 1.0,
+            eccentricity: 0.017,
+            melt_frac: 0.0,
+            plate_mobility: 1.0,
+        }
+    }
 }
 #[derive(Default, Debug, Clone, Copy, serde::Serialize)]
 pub struct Ledger {
@@ -427,6 +454,8 @@ pub struct Ledger {
     pub impacts: f64,
     pub slabs: f64,
     pub radiogenic: f64,
+    pub differentiation: f64,
+    pub tidal: f64,
     pub remap_correction: f64,
     pub max_relative_error: f64,
     pub steps: u32,
@@ -471,6 +500,8 @@ impl Mantle {
             anomaly: vec![0.; n],
             sink: vec![0.; n],
             activity: 1.,
+            core_progress: 0.35,
+            inner_core_frac: 0.0,
             sample,
         }
     }
@@ -487,15 +518,24 @@ impl Mantle {
             }
         }
     }
+    #[cfg(test)]
     pub fn advance(&mut self, mut dt: f64, age: f64, heat: f64) {
         while dt > 0. {
             let step = dt.min(5.);
             dt -= step;
-            self.step(step, age - dt, heat);
+            self.step(step, age - dt, heat, None);
         }
         self.sink.fill(0.);
     }
-    fn step(&mut self, step: f64, age: f64, heat: f64) {
+    pub fn advance_continuous(&mut self, mut dt: f64, age: f64, forcing: MantleForcing) {
+        while dt > 0. {
+            let step = dt.min(5.);
+            dt -= step;
+            self.step(step, age - dt, forcing.heat_mult, Some(forcing));
+        }
+        self.sink.fill(0.);
+    }
+    fn step(&mut self, step: f64, age: f64, heat: f64, continuous: Option<MantleForcing>) {
         let s = &mut self.shell;
         let l = &mut self.ledger;
         let n = s.mesh.p.len();
@@ -534,7 +574,35 @@ impl Mantle {
             s.scratch[j] += missing * capacity(s.scratch[j]) / space.max(1e-20);
             s.heat[j] = s.scratch[j];
         }
-        let production = step * heat.min(4.) * 0.000022 * libm::exp(-age / 3700.);
+        let (production, diff_rate, tidal_rate, cool_mult) = if let Some(f) = continuous {
+            let tau_core = 28.0 / (0.6 + 0.8 * f.melt_frac.clamp(0.0, 1.0));
+            let delta_core = (1.0 - self.core_progress) * (1.0 - libm::exp(-step / tau_core));
+            self.core_progress = (self.core_progress + delta_core).clamp(0.0, 1.0);
+            let iron_scale = (f.core_iron_frac / 0.32).clamp(0.2, 2.5);
+            let diff_rate = delta_core * iron_scale * 0.085;
+            let al_heat = f.al26 * 0.00018 * libm::exp(-age / 18.0);
+            let uthk_heat = f.uthk * 0.000024 * libm::exp(-age / 3200.0);
+            let production = step * f.heat_mult.min(4.0) * (al_heat + uthk_heat);
+            let tidal_rate =
+                step * f.tides * (0.0000012 + 0.000035 * f.eccentricity * f.eccentricity);
+            let melt_blend = f.melt_frac.clamp(0.0, 1.0);
+            let mob_blend = f.plate_mobility.clamp(0.0, 1.0);
+            let solid_cool = 0.62 + 0.38 * mob_blend;
+            let cool_mult = if melt_blend > 0.05 {
+                solid_cool + (2.8 - solid_cool) * ((melt_blend - 0.05) / 0.95).clamp(0.0, 1.0)
+            } else {
+                solid_cool
+            };
+            (production, diff_rate, tidal_rate, cool_mult)
+        } else {
+            (
+                step * heat.min(4.) * 0.000022 * libm::exp(-age / 3700.),
+                0.0,
+                0.0,
+                1.0,
+            )
+        };
+        let lower_cap = s.levels / 2;
         for k in 1..s.levels {
             let r = INNER + k as f64 * dz;
             for i in 0..n {
@@ -553,7 +621,7 @@ impl Mantle {
                     l.core += gain;
                     s.heat[j] += gain / vol;
                 }
-                let flux = dt
+                let raw_flux = dt
                     * a
                     * (r + 0.5 * dz).powi(2)
                     * (t - if k + 1 == s.levels {
@@ -562,6 +630,11 @@ impl Mantle {
                         s.scratch[j + n]
                     })
                     / dz;
+                let flux = if k + 1 == s.levels {
+                    (raw_flux * cool_mult).min(t * 0.45 * vol)
+                } else {
+                    raw_flux
+                };
                 s.heat[j] -= flux / vol;
                 if k + 1 == s.levels {
                     l.surface += flux;
@@ -576,18 +649,37 @@ impl Mantle {
                     0.
                 };
                 let gain = production * (1. - t);
-                s.heat[j] += gain - debit;
+                let diff_gain = if k < lower_cap {
+                    diff_rate * (1. - t)
+                } else {
+                    0.
+                };
+                let tidal_gain = if k < lower_cap {
+                    tidal_rate * (1. - t)
+                } else {
+                    0.
+                };
+                s.heat[j] += gain + diff_gain + tidal_gain - debit;
                 l.slabs += vol * debit;
                 l.radiogenic += vol * gain;
+                l.differentiation += vol * diff_gain;
+                l.tidal += vol * tidal_gain;
             }
         }
         l.heat = energy(&s.heat, &self.volume);
-        let expected = l.initial + l.impacts + l.core + l.radiogenic - l.surface - l.slabs;
+        let expected = l.initial + l.impacts + l.core + l.radiogenic + l.differentiation + l.tidal
+            - l.surface
+            - l.slabs;
         l.max_relative_error = l
             .max_relative_error
             .max((l.heat - expected).abs() / l.initial);
         l.steps += 1;
         l.rms_mm_yr = s.rms() * DIFFUSIVITY / DEPTH * MYR / 1e3;
+        if continuous.is_some() && age > 1500.0 {
+            let cool = (1.15 - l.heat / l.initial).clamp(0.0, 1.0);
+            let target_inner = ((age - 1500.0) / 3000.0).clamp(0.0, 1.0) * (0.4 + 0.6 * cool);
+            self.inner_core_frac = self.inner_core_frac.max(target_inner).min(1.0);
+        }
         let top = (s.levels - 1) * n;
         let mean = s.heat[top..top + n].iter().sum::<f64>() / n as f64;
         self.activity =
@@ -650,4 +742,42 @@ fn descending_slab_changes_flow_and_closes_heat_ledger() {
     println!("cold {:?} free {:?}", cold.ledger, hot.ledger);
     assert!(cold.ledger.slabs > 0. && cold.ledger.max_relative_error < 1e-9);
     assert!((cold.basal[32] - hot.basal[32]).len() > 0.01);
+}
+
+#[test]
+fn continuous_mantle_differentiation_and_closed_ledger() {
+    let mut m = Mantle::new(7);
+    let forcing_hot = MantleForcing {
+        melt_frac: 0.9,
+        plate_mobility: 0.0,
+        ..Default::default()
+    };
+    let forcing_solid = MantleForcing {
+        melt_frac: 0.0,
+        plate_mobility: 1.0,
+        ..Default::default()
+    };
+    for step in 1..=908 {
+        let age = step as f64 * 5.0;
+        let f = if age < 60.0 {
+            forcing_hot
+        } else {
+            forcing_solid
+        };
+        m.advance_continuous(5.0, age, f);
+        assert!(m
+            .shell
+            .heat
+            .iter()
+            .all(|x| (-0.00001..=1.00001).contains(x)));
+    }
+    assert!(m.core_progress > 0.99, "core_progress={}", m.core_progress);
+    assert!(m.inner_core_frac > 0.1, "inner={}", m.inner_core_frac);
+    assert!(m.ledger.differentiation > 0.0);
+    assert!(m.ledger.tidal > 0.0);
+    assert!(
+        m.ledger.max_relative_error < 1e-9,
+        "err={}",
+        m.ledger.max_relative_error
+    );
 }

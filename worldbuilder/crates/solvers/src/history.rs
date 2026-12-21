@@ -12,6 +12,20 @@ pub struct History {
     pub age_myr: f64,
     pub mantle: Ledger,
     pub activity: f64,
+    pub magma_solid_myr: Option<f64>,
+    pub ocean_rainout_myr: Option<f64>,
+    pub tectonic_onset_myr: Option<f64>,
+    pub tectonic_regime: u8,
+    pub melt_frac: f64,
+    pub liquid_frac: f64,
+    pub core_progress: f64,
+    pub plate_mobility: f64,
+    pub craton_growth_km3: f64,
+    pub craton_area_frac: f64,
+    pub arc_growth_km3: f64,
+    pub fracture_area_frac: f64,
+    pub water_delivered_m3: f64,
+    pub late_impacts: u32,
     pub surface_steps: u32,
     pub deep_crust_km3: f64,
     pub recycled_km3: f64,
@@ -111,6 +125,7 @@ impl Surface {
         inventory: f64,
         from: f64,
         to: f64,
+        temp_offset_c: f64,
         log: &mut History,
         recent: &mut Vec<ClimatePoint>,
     ) {
@@ -124,7 +139,7 @@ impl Surface {
         let intensity = w.get("climate.glacial_intensity");
         let ecc = w.get("orbit.eccentricity");
         let orbit = (phys.year_days / 365.25).clamp(0.35, 3.);
-        let window = w.clock().solid.min(1.);
+        let window = w.clock().age.min(1.);
         self.relief.fill(0.);
         let mut tree = vec![0; n];
         let mut order = Vec::new();
@@ -140,7 +155,8 @@ impl Surface {
             } else {
                 1.
             };
-            let [_, mean] = phys.epoch(w, end);
+            let [_, epoch_mean] = phys.epoch(w, end);
+            let mean = epoch_mean + temp_offset_c;
             // Three idealized orbital bands. Long steps integrate the
             // cycle mean instead of aliasing it into slow plate motion.
             let phase = |period: f64| {
@@ -192,7 +208,11 @@ impl Surface {
                 let precip = supply * exp(((t - 12.) * 0.025).clamp(-3., 1.));
                 self.rain[i] = precip as f32;
                 let ice = (-t * 43.).clamp(0., 3200.) * (0.3 + 0.7 * supply);
-                let growth = (1. - ((t - 19.) / 30.).powi(2)).max(0.) * (precip * 2.).min(1.);
+                let growth = if mean > 95.0 {
+                    0.
+                } else {
+                    (1. - ((t - 19.) / 30.).powi(2)).max(0.) * (precip * 2.).min(1.)
+                };
                 if land > 0. && inventory > 0. {
                     self.ice[i] += (ice - self.ice[i])
                         * (1. - exp(-dt / if ice > self.ice[i] { 0.009 } else { 0.003 }));

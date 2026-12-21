@@ -20,6 +20,7 @@ pub struct Budget {
     pub enclosed_basins: usize,
     pub land_ice_m3: f64,
     pub snow_m3: f64,
+    pub steam_m3: f64,
     pub level_m: f64,
     pub coverage: f64,
 }
@@ -27,7 +28,7 @@ pub struct Budget {
 impl Budget {
     /// All reservoirs in liquid-equivalent m³. Enclosed seas are part of the ocean.
     pub fn accounted_m3(self) -> f64 {
-        self.ocean_m3 + self.lake_m3 + self.land_ice_m3 + self.snow_m3
+        self.ocean_m3 + self.lake_m3 + self.land_ice_m3 + self.snow_m3 + self.steam_m3
     }
 }
 
@@ -67,6 +68,7 @@ pub(crate) fn fill(z: &[f32], area: &[f32], target: f64, guess: f64) -> (f64, f6
 impl Planet {
     // Convert the descriptor's initial, ice-free wetted area to one fixed
     // volume. Quantiles are weighted by spherical cell area, not cell count.
+    #[allow(dead_code)]
     pub(crate) fn set_inventory(&mut self, fraction: f64) {
         let a = &self.mesh.area;
         let mut order: Vec<_> = (0..self.z.len()).collect();
@@ -83,48 +85,347 @@ impl Planet {
         self.reservoir = Some(basin(&self.z, a, level).0 * (self.phys.radius_km * 1000.).powi(2));
     }
 
-    // Approximate a graded continental profile relative to the provisional
-    // ice-free sea, before computing the final water and ice budgets.
+    // Build river-fed passive-margin sediment wedges relative to the provisional
+    // ice-free sea, sparing active subduction trenches and conserving solid volume.
     pub(crate) fn grade_margins(&mut self, myr: f64) {
         let volume = self.reservoir.unwrap_or_default();
         if volume <= 0. || myr <= 0. {
             return;
         }
+        let n = self.z.len();
         let area = &self.mesh.area;
+        let g = &self.mesh;
         let r2 = (self.phys.radius_km * 1000.).powi(2);
         let (datum, _) = fill(&self.z, area, volume / r2, self.water.level_m);
-        let response = 1. - libm::exp(-myr / 80.);
-        let mut removed = 0.;
-        let mut space = 0.;
-        let profile = |h: f64| {
-            if h > 0. {
-                -response * h * 0.83 / (1. + (h / 3400.).powi(4))
+        let response = 1. - libm::exp(-myr / 120.);
+
+        let mut h = vec![0.; n];
+        let mut h_f32 = vec![0.0f32; n];
+        let mut passive = vec![1.; n];
+        for i in 0..n {
+            let hi = self.z[i] as f64 - datum;
+            h[i] = hi;
+            h_f32[i] = hi as f32;
+            let has_slab = self.slab.get(i).copied().unwrap_or(0.) > 0.
+                || g.near(i)
+                    .any(|j| self.slab.get(j).copied().unwrap_or(0.) > 0.);
+            let arc = self.arc.get(i).copied().unwrap_or(0.) as f64;
+            let shield = self.shield.get(i).copied().unwrap_or(0.) as f64;
+            let stress = self.stress.get(i).map_or(0., |v| v.len());
+            let active = (arc * 1.4 + shield * 1.2 + (stress - 0.85).max(0.) * 0.35).clamp(0., 1.);
+            passive[i] = if has_slab {
+                0.05
             } else {
-                -h * response * 0.91 / (1. + (h / 1450.).powi(4))
+                (1.0 - 0.82 * active).clamp(0.12, 1.0)
+            };
+        }
+
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let flow = crate::flood::priority(&h_f32, |i| h[i] <= 0., |i| g.near(i));
+        // Compute geodesic offshore distance (km) from the coastline via deterministic Dijkstra.
+        let r_km = self.phys.radius_km;
+        let mut dist_km = vec![f64::INFINITY; n];
+        let mut pq = BinaryHeap::new();
+        for i in 0..n {
+            if h[i] > 0. {
+                continue;
             }
-        };
-        for (&z, &a) in self.z.iter().zip(area) {
-            let change = profile(z as f64 - datum) * a as f64;
-            removed += (-change).max(0.);
-            space += change.max(0.);
+            let mut d_min = f64::INFINITY;
+            for j in g.near(i) {
+                if h[j] > 0. {
+                    let dj = 0.5 * (g.p[i] - g.p[j]).len() * r_km;
+                    if dj < d_min {
+                        d_min = dj;
+                    }
+                }
+            }
+            if d_min.is_finite() {
+                dist_km[i] = d_min;
+                pq.push(Reverse((d_min.to_bits(), i)));
+            }
         }
-        let scale = (removed / space.max(1e-12)).min(1.);
-        for z in &mut self.z {
-            let h = *z as f64 - datum;
-            *z = (datum + h + profile(h) * if h < 0. { scale } else { 1. }) as f32;
+        let mut offshore_order = Vec::new();
+        while let Some(Reverse((bits, i))) = pq.pop() {
+            if bits != dist_km[i].to_bits() {
+                continue;
+            }
+            let di = dist_km[i];
+            if di >= 1200.0 {
+                continue;
+            }
+            offshore_order.push(i);
+            for j in g.near(i) {
+                if h[j] > 0. {
+                    continue;
+                }
+                let nd = di + (g.p[i] - g.p[j]).len() * r_km;
+                if nd < dist_km[j] && nd < 1200.0 {
+                    dist_km[j] = nd;
+                    pq.push(Reverse((nd.to_bits(), j)));
+                }
+            }
         }
+
+        let mut erod = vec![0.; n];
+        let mut sed_load = vec![0.; n];
+        let mut shelf_sed = vec![0.; n];
+        let mut cap = vec![0.; n];
+        let mut total_eroded = 0.;
+        let mut ocean_area = 0.;
+        for i in 0..n {
+            let ai = area[i] as f64;
+            if h[i] > 0. {
+                let e = response * passive[i] * h[i] * 0.44 / (1. + (h[i] / 3200.).powi(4));
+                erod[i] = e;
+                let vol = e * ai;
+                sed_load[i] = vol;
+                total_eroded += vol;
+            } else {
+                ocean_area += ai;
+            }
+        }
+        if total_eroded <= 1e-12 {
+            return;
+        }
+        let est_rise = (total_eroded * 0.75 / ocean_area.max(1e-12)).clamp(0., 180.);
+        for i in 0..n {
+            if h[i] > 0. {
+                continue;
+            }
+            let ai = area[i] as f64;
+            let d = -h[i];
+            if passive[i] <= 0.15 {
+                cap[i] = ((d - 25.).max(0.) * passive[i] / (1. + (d / 1800.).powi(2))) * ai;
+            } else if dist_km[i] < 1100.0 {
+                let w_shelf = 280.0 * passive[i];
+                let z_target = if dist_km[i] <= w_shelf {
+                    let u = dist_km[i] / w_shelf.max(1.);
+                    est_rise - 28.0 - 150.0 * u * u
+                } else {
+                    let u = ((dist_km[i] - w_shelf) / (1100.0 - w_shelf).max(1.)).clamp(0., 1.);
+                    (est_rise - 178.0) - 3000.0 * u * u
+                };
+                let eff = if dist_km[i] <= w_shelf && passive[i] > 0.35 {
+                    1.0
+                } else {
+                    passive[i]
+                };
+                cap[i] = ((z_target - h[i]).max(0.) * eff) * ai;
+            } else {
+                cap[i] = ((d - 200.).max(0.) * passive[i] * 0.15 / (1. + (d / 3600.).powi(2))) * ai;
+            }
+        }
+        for &i in flow.order.iter().rev() {
+            if h[i] <= 0. {
+                continue;
+            }
+            // Trap alluvial sediment in shallow continental depressions (up to 350 m)
+            // while preserving deep tectonic lakes (> 350 m).
+            if (flow.line[i] as f64) > h[i] + 1.0 {
+                let dep = ((flow.line[i] as f64 - h[i]).min(350.0) * area[i] as f64).max(0.);
+                let trap = sed_load[i].min(dep);
+                shelf_sed[i] += trap;
+                sed_load[i] -= trap;
+            }
+            let j = flow.receiver[i];
+            if j == i {
+                continue;
+            }
+            if h[j] <= 0. {
+                shelf_sed[j] += sed_load[i];
+            } else {
+                sed_load[j] += sed_load[i];
+            }
+        }
+        // Conservative longshore spreading over nearshore ocean cells.
+        let spacing_km = r_km * libm::sqrt(4. * std::f64::consts::PI / n as f64);
+        let longshore_sweeps = (libm::round(420.0 / spacing_km) as usize).clamp(3, 12);
+        let mut next = vec![0.; n];
+        for _ in 0..longshore_sweeps {
+            next.copy_from_slice(&shelf_sed);
+            for i in 0..n {
+                if h[i] > 0. || dist_km[i] > 280.0 || shelf_sed[i] <= 0. {
+                    continue;
+                }
+                let mut w_sum = 0.;
+                for j in g.near(i) {
+                    if h[j] <= 0.
+                        && cap[j] > 0.
+                        && dist_km[j] <= 280.0
+                        && dist_km[j] <= dist_km[i] + spacing_km * 0.40
+                    {
+                        w_sum += cap[j];
+                    }
+                }
+                if w_sum <= 0. {
+                    continue;
+                }
+                let give = shelf_sed[i] * 0.55;
+                next[i] -= give;
+                for j in g.near(i) {
+                    if h[j] <= 0.
+                        && cap[j] > 0.
+                        && dist_km[j] <= 280.0
+                        && dist_km[j] <= dist_km[i] + spacing_km * 0.40
+                    {
+                        next[j] += give * (cap[j] / w_sum);
+                    }
+                }
+            }
+            std::mem::swap(&mut shelf_sed, &mut next);
+        }
+        // Seaward clinoform progradation in increasing geodesic offshore distance order.
+        let mut placed = vec![0.; n];
+        let mut total_placed = 0.;
+        let mut distal_overflow = 0.;
+        let mut in_offshore = vec![false; n];
+        for &i in &offshore_order {
+            in_offshore[i] = true;
+            let p = shelf_sed[i].min(cap[i]);
+            placed[i] = p;
+            total_placed += p;
+            let excess = shelf_sed[i] - p;
+            if excess > 0. {
+                let mut w_sum = 0.;
+                for j in g.near(i) {
+                    if h[j] <= 0. && dist_km[j] > dist_km[i] && cap[j] > 0. {
+                        w_sum += cap[j];
+                    }
+                }
+                if w_sum > 0. {
+                    for j in g.near(i) {
+                        if h[j] <= 0. && dist_km[j] > dist_km[i] && cap[j] > 0. {
+                            shelf_sed[j] += excess * (cap[j] / w_sum);
+                        }
+                    }
+                } else {
+                    distal_overflow += excess;
+                }
+            }
+        }
+        for i in 0..n {
+            if h[i] > 0. {
+                placed[i] = shelf_sed[i];
+                total_placed += shelf_sed[i];
+            } else if !in_offshore[i] {
+                let p = shelf_sed[i].min(cap[i]);
+                placed[i] = p;
+                total_placed += p;
+                distal_overflow += (shelf_sed[i] - p).max(0.);
+            }
+        }
+        // Distal submarine-canyon turbidite routing: first fill passive slope/rise cells
+        // (< 1100 km offshore), then any remaining onto passive abyssal plains.
+        // Active subduction trenches (passive <= 0.5) remain starved.
+        if distal_overflow > 1e-12 {
+            let mut slope_cap = 0.;
+            for i in 0..n {
+                if h[i] < -200. && passive[i] > 0.5 && dist_km[i] < 1100.0 {
+                    slope_cap += (cap[i] - placed[i]).max(0.);
+                }
+            }
+            if slope_cap > 1e-12 {
+                let fill_frac = (distal_overflow / slope_cap).min(1.);
+                let mut used = 0.;
+                for i in 0..n {
+                    if h[i] < -200. && passive[i] > 0.5 && dist_km[i] < 1100.0 {
+                        let add = (cap[i] - placed[i]).max(0.) * fill_frac;
+                        placed[i] += add;
+                        total_placed += add;
+                        used += add;
+                    }
+                }
+                distal_overflow = (distal_overflow - used).max(0.);
+            }
+        }
+        if distal_overflow > 1e-12 {
+            let mut abyss_cap = 0.;
+            for i in 0..n {
+                if h[i] < -200. && passive[i] > 0.5 {
+                    abyss_cap += (cap[i] - placed[i]).max(0.);
+                }
+            }
+            if abyss_cap > 1e-12 {
+                let fill_frac = (distal_overflow / abyss_cap).min(1.);
+                for i in 0..n {
+                    if h[i] < -200. && passive[i] > 0.5 {
+                        let add = (cap[i] - placed[i]).max(0.) * fill_frac;
+                        placed[i] += add;
+                        total_placed += add;
+                    }
+                }
+            }
+        }
+        let accepted = (total_placed / total_eroded).min(1.);
+        for i in 0..n {
+            let ai = area[i] as f64;
+            let dz = (placed[i] - accepted * erod[i] * ai) / ai;
+            self.z[i] = (datum + h[i] + dz) as f32;
+        }
+    }
+
+    /// Physical water inventory (liquid-equivalent m³) derived from the
+    /// planet's volatile endowment rather than snapshotting initial relief.
+    pub(crate) fn target_volume_m3(&self, ocean_frac: f64) -> f64 {
+        if ocean_frac <= 0. {
+            return 0.;
+        }
+        let f = ocean_frac.clamp(0., 1.);
+        let gel_m =
+            (3200. * libm::pow(f, 1.35) + 950. * f) / libm::sqrt(self.phys.gravity_g.max(0.05));
+        let surface_m2 = 4. * std::f64::consts::PI * (self.phys.radius_km * 1000.).powi(2);
+        surface_m2 * gel_m
     }
 
     // At geological cadence, accumulation and melt equilibrate on each
     // exposed cell. The same inventory is used for every sampled age.
+    #[cfg(test)]
     pub(crate) fn equilibrate(&mut self, mean_temp_c: f64, dt: f64) {
+        self.equilibrate_with_steam(mean_temp_c, dt, 1.0);
+    }
+
+    // Like equilibrate(), but partitions the conserved planetary water inventory
+    // between uncondensed atmospheric steam and condensed liquid/ice/snow.
+    pub(crate) fn equilibrate_with_steam(&mut self, mean_temp_c: f64, dt: f64, liquid_frac: f64) {
         let r2 = (self.phys.radius_km * 1000.).powi(2);
         let a = &self.mesh.area;
         let area: f64 = a.iter().map(|&v| v as f64).sum();
-        let initial = *self
+        let total = *self
             .reservoir
             .get_or_insert_with(|| basin(&self.z, a, 0.).0 * r2);
-        let (open, _) = fill(&self.z, a, initial / r2, 0.);
+        let lf = liquid_frac.clamp(0., 1.);
+        let steam = total * (1. - lf);
+        let condensed = total - steam;
+        if condensed <= 1e-6 {
+            let zeros = vec![0.0f32; self.z.len()];
+            let (datum, _, _, _) = self.storage.solve(
+                &self.mesh,
+                &mut self.z,
+                0.,
+                0.,
+                dt,
+                &zeros,
+                mean_temp_c,
+                self.phys.thermal_gradient,
+            );
+            self.present_ice.fill(0.);
+            self.snow.fill(0.);
+            self.water = Budget {
+                total_m3: total,
+                ocean_m3: 0.,
+                lake_m3: 0.,
+                enclosed_m3: 0.,
+                enclosed_basins: 0,
+                land_ice_m3: 0.,
+                snow_m3: 0.,
+                steam_m3: steam,
+                level_m: datum,
+                coverage: 0.,
+            };
+            return;
+        }
+        let (open, _) = fill(&self.z, a, condensed / r2, 0.);
         // Short zonal transport pass. Windward condensation depletes
         // downwind vapour. Snow albedo strengthens local cooling.
         if self.upwind.is_empty() {
@@ -179,10 +480,10 @@ impl Planet {
             ice += a[i] as f64 * thickness;
             snow += a[i] as f64 * pack;
         }
-        let scale = (initial / r2 / ((ice * ICE + snow * SNOW) / WATER).max(1e-20)).min(1.);
+        let scale = (condensed / r2 / ((ice * ICE + snow * SNOW) / WATER).max(1e-20)).min(1.);
         ice *= scale * r2 * ICE / WATER;
         snow *= scale * r2 * SNOW / WATER;
-        let liquid = (initial - ice - snow).max(0.);
+        let liquid = (condensed - ice - snow).max(0.);
         let (level, wet, enclosed, enclosed_basins) = self.storage.solve(
             &self.mesh,
             &mut self.z,
@@ -198,13 +499,14 @@ impl Planet {
             self.snow[i] *= scale as f32;
         }
         self.water = Budget {
-            total_m3: initial,
+            total_m3: total,
             ocean_m3: liquid,
             lake_m3: 0.,
             enclosed_m3: (enclosed * r2).min(liquid),
             enclosed_basins,
             land_ice_m3: ice,
             snow_m3: snow,
+            steam_m3: steam,
             level_m: level,
             coverage: wet / area,
         };
@@ -431,5 +733,58 @@ mod tests {
         for b in &p.cycle {
             assert!((b.accounted_m3() - total).abs() < total * 1e-9);
         }
+    }
+
+    #[test]
+    fn river_fed_wedges_spare_active_trenches_and_conserve_volume() {
+        let w = World::parse(r#"{"schema_version":3,"master_seed":"wedge"}"#).unwrap();
+        let mut p = Planet::new(&w, true);
+        let n = p.z.len();
+        p.slab = vec![0.; n];
+        p.arc = vec![0.; n];
+        p.shield = vec![0.; n];
+        p.stress = vec![planet_math::V::default(); n];
+        let mut active_ocean = Vec::new();
+        let mut passive_ocean = Vec::new();
+        for (i, &pt) in p.mesh.p.iter().enumerate() {
+            p.z[i] = if pt.0 > 0. { 900. } else { -700. };
+            if pt.0 < 0. && pt.0 > -0.25 {
+                if pt.1 > 0.2 {
+                    p.slab[i] = 120.;
+                    active_ocean.push(i);
+                } else if pt.1 < -0.2 {
+                    passive_ocean.push(i);
+                }
+            }
+        }
+        let r2 = (p.phys.radius_km * 1000.).powi(2);
+        let vol = basin(&p.z, &p.mesh.area, 0.).0 * r2;
+        p.reservoir = Some(vol);
+        let before = p.z.clone();
+        p.grade_margins(500.);
+        let mut net = 0.;
+        let mut moved = 0.;
+        for i in 0..n {
+            let d = (p.z[i] as f64 - before[i] as f64) * p.mesh.area[i] as f64;
+            net += d;
+            moved += d.abs();
+        }
+        assert!(moved > 0.);
+        assert!(
+            net.abs() < 1e-4 * moved,
+            "volume conservation failed: net={net} moved={moved}"
+        );
+        let mean_dz = |list: &[usize]| {
+            list.iter()
+                .map(|&i| (p.z[i] - before[i]) as f64)
+                .sum::<f64>()
+                / list.len().max(1) as f64
+        };
+        let passive_gain = mean_dz(&passive_ocean);
+        let active_gain = mean_dz(&active_ocean);
+        assert!(
+            passive_gain > active_gain * 3.0,
+            "expected passive shelf wedge >> active trench fill: passive={passive_gain} active={active_gain}"
+        );
     }
 }

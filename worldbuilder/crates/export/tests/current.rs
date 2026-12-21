@@ -11,6 +11,62 @@ fn connected_local_river_at_two_spacings() {
     for _ in 0..4 {
         engine.advance();
     }
+    // Locate a real medium-discharge terrestrial reach whose channel fits
+    // inside a 256 m × 256 m local extract with exposed banks on both sides.
+    let mut candidates: Vec<_> = engine
+        .planet
+        .reaches
+        .iter()
+        .copied()
+        .filter(|(a, b, q, stage)| {
+            (350. ..=1800.).contains(q) && *stage == 0. && {
+                let p = (*a + *b).unit();
+                let (tri, w) = engine.planet.mesh.locate(p);
+                let z = (0..3)
+                    .map(|k| engine.planet.z[tri[k]] as f64 * w[k])
+                    .sum::<f64>();
+                z > 100.
+            }
+        })
+        .collect();
+    candidates.sort_by(|x, y| (x.2 - 700.).abs().total_cmp(&(y.2 - 700.).abs()));
+    assert!(
+        !candidates.is_empty(),
+        "expected at least one flowing terrestrial reach"
+    );
+    // Probe candidate reaches at 2048 m until we snap onto a wet channel pixel (not a bank).
+    let mut snapped = None;
+    for (a, b, _, _) in candidates.into_iter().take(12) {
+        let mid = (a + b).unit();
+        let [lat, lon] = mid.ll();
+        engine.world.extract.center_lat = lat;
+        engine.world.extract.center_lon = lon;
+        engine.world.extract.width_m = 2048.;
+        engine.world.extract.height_m = 2048.;
+        let probe = engine.stripe(5, 64, 64, 0, 64);
+        let mut best = None;
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = probe[y * 64 + x].v;
+                if v[WATER] > 0.1 && v[FLOW] > 100. {
+                    let d2 = (x as isize - 32).pow(2) + (y as isize - 32).pow(2);
+                    if best.is_none_or(|(bd, _, _)| d2 < bd) {
+                        best = Some((d2, x, y));
+                    }
+                }
+            }
+        }
+        if let Some((_, x, y)) = best {
+            let p = engine.frame().pixel(x as f64, y as f64, 64, 64);
+            snapped = Some(p.ll());
+            break;
+        }
+    }
+    let [lat, lon] = snapped.expect("expected a wet channel pixel in top 12 terrestrial reaches");
+    engine.world.extract.center_lat = lat;
+    engine.world.extract.center_lon = lon;
+    engine.world.extract.width_m = 256.;
+    engine.world.extract.height_m = 256.;
     for n in [64, 256] {
         let samples = engine.stripe(5, n, n, 0, n);
         let center = n * n / 2 + n / 2;

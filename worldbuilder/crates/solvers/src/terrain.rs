@@ -1844,6 +1844,7 @@ mod fixtures {
             order: vec![i + 1, i],
             line: vec![0.; n * n],
             receiver: (0..n * n).collect(),
+            dinf_dir: Vec::new(),
         };
         f.receiver[i] = i + 1;
         t.values[FLOW][i] = 350.;
@@ -2023,6 +2024,7 @@ mod fixtures {
             order: vec![j, i],
             line: vec![0.; n * n],
             receiver: (0..n * n).collect(),
+            dinf_dir: Vec::new(),
         };
         f.receiver[i] = j;
         t.values[FLOW][i] = 50.;

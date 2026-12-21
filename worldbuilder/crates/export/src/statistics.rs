@@ -342,6 +342,7 @@ pub fn statistics(p: &Planet) -> Value {
     result["lakes"] = json!(ranked);
     result["water"] = json!({
         "total_km3":p.water.total_m3/1e9,"ocean_km3":p.water.ocean_m3/1e9,
+        "steam_km3":p.water.steam_m3/1e9,
         "lake_pct":fraction(p.water.lake_m3,p.water.total_m3),
         "geometry_error_pct":fraction((p.water.ocean_m3-result["mean_depth"].as_f64().unwrap_or(0.)*result["sea"].as_f64().unwrap_or(0.)*1e6).abs(),p.water.total_m3),
         "lake_count":lakes.len(),"lake_area":lakes.iter().map(|b|b.area).sum::<f64>(),
@@ -368,6 +369,15 @@ pub fn statistics(p: &Planet) -> Value {
         "max_root":p.history.max_root_km,"deep_pct":fraction(p.history.deep_crust_km3,p.continental_km3),
         "steps":p.history.transport_steps,"correction":p.history.remap_correction_m,
         "surface_change":p.history.mean_surface_change_m,"impacts":p.formation.strikes.len(),
+        "magma_solid_myr":p.history.magma_solid_myr,
+        "ocean_rainout_myr":p.history.ocean_rainout_myr,
+        "tectonic_onset_myr":p.history.tectonic_onset_myr,
+        "tectonic_regime":p.history.tectonic_regime,
+        "craton_area_frac":p.history.craton_area_frac,
+        "late_impacts":p.history.late_impacts,
+        "core_progress":p.history.core_progress,
+        "arc_growth_km3":p.history.arc_growth_km3,
+        "fracture_area_frac":p.history.fracture_area_frac,
         "plumes":p.hotspots.len(),"age":p.history.age_myr
     });
     result

@@ -1,3 +1,6 @@
+import { livingLayers } from "../living/overlay";
+import { living } from "../living/session";
+import { livingLegend, livingOptions } from "../living/panel";
 import { app, full, view } from "../state/workbook";
 import { $ } from "../view";
 import { icon, icons, round, text, input, check } from "./common";
@@ -7,7 +10,7 @@ import { resetFor, refreshReset } from "../reset";
 const opacityDefaults = [...full.opacity];
 export function views() {
   const planet = app.step === 1,
-    sky = app.step === 2;
+    sky = app.step === 2 || app.step === 7;
   const section = planet ? app.mode === 2 : view.cut;
   const interior = $("interior");
   interior.hidden = !planet;
@@ -172,7 +175,7 @@ export function views() {
 }
 export function layers() {
   const names =
-    app.step === 1
+    app.step === 7 ? livingLayers : app.step === 1
       ? [
           "Surface",
           "Elevation & bathymetry",
@@ -315,8 +318,13 @@ export function layers() {
       .join("") +
     "</div>";
   const apply = () => {
-    legend();
-    (app.step < 3 ? full : view.terrain).u.layer.value = app.layer;
+    if (app.step === 7) {
+      living.layer();
+      livingLegend();
+    } else {
+      legend();
+      (app.step < 3 ? full : view.terrain).u.layer.value = app.layer;
+    }
     $("layers").classList.toggle("mapped", app.layer !== 0);
     $("layers").setAttribute(
       "aria-label",
@@ -331,6 +339,7 @@ export function layers() {
     if (app.step === 2) app.mode = app.layer === 7 ? 1 : 0;
     apply();
   };
+  if (app.step === 7) livingOptions(pop);
   apply();
   pop.insertAdjacentHTML("beforeend", "<small>Overlays</small>");
   function toggle(
@@ -356,7 +365,7 @@ export function layers() {
       label,
     );
   }
-  if (app.step < 3) {
+  if (view.orbital) {
     toggle(
       "grid",
       "Graticule",
@@ -427,7 +436,7 @@ export function layers() {
       "<p>The blue trace shows changing ice volume. Turn off Auto zoom to stay on the globe through the last million years. The drainage network shows the present.</p>",
     );
   }
-  if (app.step >= 3) {
+  if (!view.orbital) {
     pop.insertAdjacentHTML(
       "beforeend",
       '<label>Vertical exaggeration<input id="relief" type="range" min="0.1" max="6" step=".05" value="' +

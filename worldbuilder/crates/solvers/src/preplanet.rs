@@ -1,17 +1,21 @@
-//! Stage -1, origins.accretion.v1. Dimensionless cooling drives the
-//! surviving crust. Each frame carries cumulative basin relief in metres.
-use libm::{exp, sqrt};
+//! Stage -1, origins.accretion.v2. Continuous decaying bombardment catalogue
+//! spanning 0 → age_myr with exact prefix invariance for young worlds.
+use libm::{exp, pow, sqrt};
 use planet_core::World;
 use planet_math::*;
 pub const STEPS: usize = 12;
-// Exact per-impact chronology within each cooling interval. Times are
-// measured in intervals (0..STEPS-1). The sparse changes are pairs of
-// vertex index and signed metres, up to the exclusive offset 'end'.
+
+/// A scheduled impactor in the continuous bombardment chronology.
+/// `time_myr` is the exact physical time since disk clearing (`0.0..=age_myr`).
+/// `at` mirrors `time_myr` for compatibility with existing observers.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Strike {
     pub at: f64,
+    pub time_myr: f64,
     pub point: usize,
     pub radius: f64,
+    pub energy: f64,
+    pub water_share: f64,
     pub end: usize,
 }
 
@@ -22,172 +26,218 @@ pub struct Formation {
     pub relief: Vec<i16>,
     pub weakness: Vec<f32>,
 }
-pub fn accrete(w: &World, points: &[V]) -> Formation {
-    let seed = seed(&w.master_seed, "origins.accretion.v1", &[]);
-    let impact = w.get("origins.impactor") * w.get("origins.energy");
-    let flux = w.get("origins.bombardment");
-    let mut relief = vec![0i16; points.len() * STEPS];
-    let mut weakness = vec![0f32; points.len()];
-    let mut melt = Vec::new();
-    let mut strikes = Vec::new();
-    let mut changes = Vec::new();
-    let clock = seed ^ 0x7d37_f395_cade_a149;
-    // Build the catalogue on a fixed 100 Myr clock. A short recipe
-    // sees a prefix, never a compressed copy of the mature catalogue.
-    let elapsed = w.clock().origin / 100.;
-    let end = (STEPS - 1) as f64;
-    let giant_at = (1.1 + 0.8 * rand(clock, 256)) / end;
-    let molten = |t: f64| {
-        let hot = exp(-t * 6. / (0.8 + 0.2 * w.get("origins.al26")));
-        (hot * (1. - t)
-            + if t >= giant_at {
-                impact * exp(-9. * (t - giant_at))
-            } else {
-                0.
-            })
-        .min(1.)
-    };
-    for frame in 0..STEPS {
-        melt.push(molten(frame as f64 * elapsed / end) as f32);
-    }
-    let mut previous = 0;
-    for k in 2..STEPS {
-        // Round the cumulative count so fractional bombardment changes
-        // individual intervals instead of adding nine impacts at a time.
-        let count = |n: usize| libm::round(flux * 3. * n as f64) as usize;
-        let events = if k == 2 {
-            usize::from(impact > 0.)
-        } else {
-            count(k - 2) - count(k - 3)
-        };
-        for j in 0..events {
-            let id = k * 128 + j;
-            let date =
-                ((k - 1) as f64 + (j as f64 + 0.1 + 0.8 * rand(clock, id)) / events as f64) / end;
-            if date > elapsed {
-                break;
-            }
-            // Browser strike times are expressed in cooling sample indices.
-            let at = (date * end / elapsed).min(end);
-            let frame = libm::ceil(at) as usize;
-            while previous < frame {
-                let start = previous * points.len();
-                relief.copy_within(start..start + points.len(), start + points.len());
-                previous += 1;
-            }
-            let start = frame * points.len();
-            let solid = 1. - molten(date);
-            let point = (rand(seed, id) * points.len() as f64) as usize;
-            let center = points[point];
-            let radius = if k == 2 {
-                0.22 * sqrt(impact * 10.)
-            } else {
-                0.035 + 0.09 * rand(seed ^ 1, id)
-            };
-            for (i, p) in points.iter().enumerate() {
-                let d2 = 2. * (1. - center.dot(*p)).max(0.);
-                if d2 > radius * radius * 4. {
-                    continue;
-                }
-                let r = sqrt(d2) / radius;
-                let ring = |x: f64| exp(-95. * (r - x) * (r - x));
-                let dz = radius
-                    * 9200.
-                    * (-exp(-2.8 * r * r) + 0.4 * ring(1.) + 0.18 * ring(1.48) + 0.16 * ring(0.5));
-                let before = relief[start + i];
-                let after = before.saturating_add((dz * solid) as i16);
-                relief[start + i] = after;
-                if after != before {
-                    changes.extend([i as i32, i32::from(after) - i32::from(before)]);
-                }
-                weakness[i] = (weakness[i] + (ring(1.) + 0.4 * ring(1.48)) as f32).min(1.);
-            }
-            strikes.push(Strike {
-                at,
-                point,
-                radius,
-                end: changes.len(),
-            });
+
+/// Applies a single cratering impact directly to the live relief (metres) and
+/// lithospheric weakness (`0.0..=1.0`) fields. Relief excavation is damped on a
+/// molten magma ocean so early impacts relax quickly while late impacts carve
+/// crisp multi-ring basins.
+pub(crate) fn apply_impact(
+    points: &[V],
+    strike: &Strike,
+    melt_frac: f64,
+    relief: &mut [f64],
+    weakness: &mut [f64],
+) {
+    let center = points[strike.point];
+    let radius = strike.radius;
+    let max_d2 = radius * radius * 4.0;
+    let retain = 1.0 - 0.72 * melt_frac.clamp(0.0, 1.0);
+    for (i, p) in points.iter().enumerate() {
+        let d2 = 2.0 * (1.0 - center.dot(*p)).max(0.0);
+        if d2 > max_d2 {
+            continue;
         }
-    }
-    for frame in previous + 1..STEPS {
-        let start = frame * points.len();
-        relief.copy_within(start - points.len()..start, start);
-    }
-    Formation {
-        strikes,
-        changes,
-        melt,
-        relief,
-        weakness,
+        let r = sqrt(d2) / radius;
+        let ring = |x: f64| exp(-95.0 * (r - x) * (r - x));
+        let dz = radius
+            * 9200.0
+            * (-exp(-2.8 * r * r) + 0.4 * ring(1.0) + 0.18 * ring(1.48) + 0.16 * ring(0.5));
+        relief[i] = (relief[i] + dz * retain).clamp(-18000.0, 18000.0);
+        weakness[i] =
+            (weakness[i] + (ring(1.0) + 0.4 * ring(1.48)) * (0.4 + 0.6 * retain)).min(1.0);
     }
 }
-#[test]
-fn cooling_and_bombardment() {
-    let w = World::parse(r#"{"schema_version":3,"master_seed":"basins"}"#).unwrap();
-    let g = planet_topology::ico::Globe::new(4);
-    let f = accrete(&w, &g.p);
-    assert_eq!(f.relief, accrete(&w, &g.p).relief);
-    assert!(f.melt[0] > 0.99 && f.melt[STEPS - 1] < 0.01);
-    assert!(f.relief.iter().any(|&v| v < -500) && f.weakness.iter().any(|&v| v > 0.5));
+
+pub fn accrete(w: &World, points: &[V]) -> Formation {
+    let base_seed = seed(&w.master_seed, "origins.accretion.v1", &[]);
+    let clock_seed = base_seed ^ 0x7d37_f395_cade_a149;
+    let impact = w.get("origins.impactor") * w.get("origins.energy");
+    let flux = w.get("origins.bombardment");
+    let total_myr = w.clock().age;
+
+    if (impact <= 0.0 && flux <= 0.0) || points.is_empty() {
+        return Formation {
+            strikes: Vec::new(),
+            changes: Vec::new(),
+            melt: Vec::new(),
+            relief: Vec::new(),
+            weakness: Vec::new(),
+        };
+    }
+
+    let n = points.len();
+    let mut canonical: Vec<Strike> = Vec::new();
+
+    // Optional early giant/proto-lunar impact shortly after disk clearing.
+    if impact > 0.0 {
+        let t_giant = 2.0 + 10.0 * rand(clock_seed, 0x10_000);
+        let point = (rand(base_seed, 0x10_001) * n as f64) as usize;
+        let radius = (0.18 * sqrt(impact * 10.0)).clamp(0.08, 0.30);
+        let energy = pow(radius / 0.18, 2.5).clamp(0.15, 2.5);
+        canonical.push(Strike {
+            at: t_giant,
+            time_myr: t_giant,
+            point: point.min(n - 1),
+            radius,
+            energy,
+            water_share: 0.0,
+            end: 0,
+        });
+    }
+
+    // Continuous decaying bombardment across 0 → 1400 Myr:
+    //  1) Early accretion sweep (tau_1 = 35 Myr)
+    //  2) Slow residual clearing tail (tau_2 = 220 Myr)
+    //  3) Modest resonant late-heavy wave (~380–620 Myr)
+    let early_amp = 0.45 * (impact * 10.0).min(3.0) + 0.35 * flux;
+    let mut bin_idx = 0usize;
+    let mut t = 0.0;
+    while t < 1400.0 {
+        let dt_bin = if t < 120.0 { 1.0 } else { 4.0 };
+        let t_mid = t + 0.5 * dt_bin;
+        let lhb_arg = (t_mid - 490.0) / 110.0;
+        let rate = early_amp * exp(-t_mid / 35.0)
+            + flux * (0.042 * exp(-t_mid / 220.0) + 0.025 * exp(-lhb_arg * lhb_arg));
+        let p_hit = 1.0 - exp(-rate * dt_bin);
+        if rand(clock_seed, bin_idx) < p_hit {
+            let jitter = rand(clock_seed ^ 0x99a5_1f33, bin_idx);
+            let time_myr = t + jitter * dt_bin;
+            let point = ((rand(base_seed, bin_idx + 17) * n as f64) as usize).min(n - 1);
+            // Slightly larger basin-forming bodies early on, smaller tail later.
+            let size_u = rand(base_seed ^ 1, bin_idx + 31);
+            let radius = if time_myr < 100.0 {
+                0.055 + 0.145 * pow(size_u, 1.35)
+            } else {
+                0.040 + 0.105 * pow(size_u, 1.45)
+            };
+            let energy = pow(radius / 0.18, 2.5).clamp(0.03, 2.5);
+            canonical.push(Strike {
+                at: time_myr,
+                time_myr,
+                point,
+                radius,
+                energy,
+                water_share: 0.0,
+                end: 0,
+            });
+        }
+        t += dt_bin;
+        bin_idx += 1;
+    }
+
+    canonical.sort_by(|a, b| {
+        a.time_myr
+            .total_cmp(&b.time_myr)
+            .then(a.point.cmp(&b.point))
+    });
+    // Guarantee strictly increasing timestamps for deterministic replay lookups.
+    for i in 1..canonical.len() {
+        if canonical[i].time_myr <= canonical[i - 1].time_myr {
+            canonical[i].time_myr = canonical[i - 1].time_myr + 1e-4;
+        }
+        canonical[i].at = canonical[i].time_myr;
+    }
+
+    // Normalize water_share against the full canonical sequence so young worlds
+    // deliver the exact same absolute water per early impact as mature worlds.
+    let total_weight: f64 = canonical
+        .iter()
+        .map(|s| s.radius * s.radius * s.radius)
+        .sum::<f64>()
+        .max(1e-18);
+    for s in &mut canonical {
+        s.water_share = (s.radius * s.radius * s.radius) / total_weight;
+    }
+
+    // Exact prefix invariance: keep only strikes that have occurred by total_myr.
+    canonical.retain(|s| s.time_myr <= total_myr);
+
+    Formation {
+        strikes: canonical,
+        changes: Vec::new(),
+        melt: Vec::new(),
+        relief: Vec::new(),
+        weakness: Vec::new(),
+    }
 }
 
 #[test]
-fn seeded_impacts_reconstruct_every_cooling_interval() {
+fn continuous_bombardment_is_deterministic_and_extends_past_100_myr() {
     let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
     let g = planet_topology::ico::Globe::new(4);
     let first = accrete(&w, &g.p);
     let again = accrete(&w, &g.p);
     assert_eq!(first.strikes, again.strikes);
-    assert_eq!(first.changes, again.changes);
-    assert!(first.strikes.windows(2).all(|s| s[0].at < s[1].at));
-    let mut surface = vec![0i32; g.p.len()];
-    let mut start = 0;
-    for (k, frame) in first.relief.chunks_exact(g.p.len()).enumerate() {
-        for hit in first.strikes.iter().filter(|s| s.at.ceil() as usize == k) {
-            for pair in first.changes[start..hit.end].as_chunks::<2>().0 {
-                surface[pair[0] as usize] += pair[1];
-            }
-            start = hit.end;
-        }
-        assert!(surface.iter().zip(frame).all(|(&a, &b)| a == i32::from(b)));
-    }
-    assert_eq!(start, first.changes.len());
+    assert!(first.strikes.len() >= 20, "len={}", first.strikes.len());
+    assert!(first
+        .strikes
+        .windows(2)
+        .all(|s| s[0].time_myr < s[1].time_myr && s[0].at == s[0].time_myr));
+    let late = first.strikes.iter().filter(|s| s.time_myr > 100.0).count();
+    assert!(
+        late >= 6,
+        "expected >= 6 late strikes after 100 Myr, got {late}"
+    );
+    let water_sum: f64 = first.strikes.iter().map(|s| s.water_share).sum();
+    assert!((water_sum - 1.0).abs() < 1e-9, "water_sum={water_sum}");
+
+    // Seed sensitivity.
     w.master_seed = "second".into();
     let other = accrete(&w, &g.p);
-    assert_ne!(first.strikes[0].at, other.strikes[0].at);
+    assert_ne!(first.strikes[0].time_myr, other.strikes[0].time_myr);
     assert_ne!(first.strikes[0].point, other.strikes[0].point);
-    assert_ne!(first.strikes[1].radius, other.strikes[1].radius);
-    assert_ne!(first.weakness, other.weakness);
+
+    // Zero bombardment & impactor yields zero strikes.
     w.overrides.insert("origins.impactor".into(), 0.);
     w.overrides.insert("origins.bombardment".into(), 0.);
     let quiet = accrete(&w, &g.p);
     assert!(quiet.strikes.is_empty() && quiet.changes.is_empty());
-    assert!(quiet.relief.iter().all(|&h| h == 0));
 }
 
 #[test]
-fn young_world_replays_only_elapsed_impacts() {
+fn apply_impact_damps_relief_on_magma_ocean() {
+    let g = planet_topology::ico::Globe::new(5);
+    let strike = Strike {
+        at: 10.0,
+        time_myr: 10.0,
+        point: 0,
+        radius: 0.16,
+        energy: 0.8,
+        water_share: 1.0,
+        end: 0,
+    };
+    let (mut r_hot, mut w_hot) = (vec![0.0; g.p.len()], vec![0.0; g.p.len()]);
+    let (mut r_cold, mut w_cold) = (vec![0.0; g.p.len()], vec![0.0; g.p.len()]);
+    apply_impact(&g.p, &strike, 1.0, &mut r_hot, &mut w_hot);
+    apply_impact(&g.p, &strike, 0.0, &mut r_cold, &mut w_cold);
+    assert!(r_cold[0] < r_hot[0] * 2.0 && r_cold[0] < -500.0);
+    assert!(w_cold.iter().any(|&v| v > 0.5));
+}
+
+#[test]
+fn young_world_replays_exact_strike_prefix() {
     let mut w = World::parse(r#"{"schema_version":3,"master_seed":"atlas"}"#).unwrap();
     let g = planet_topology::ico::Globe::new(4);
     let all = accrete(&w, &g.p);
-    assert_eq!(all.strikes.len(), 28);
-    for age in [0., 0.02, 0.055, 0.10] {
+    for age in [0., 0.02, 0.10, 0.50] {
         w.overrides.insert("planet.age_gyr".into(), age);
         let part = accrete(&w, &g.p);
         let prefix: Vec<_> = all
             .strikes
             .iter()
-            .filter(|v| v.at <= age * 10. * (STEPS - 1) as f64)
+            .filter(|v| v.time_myr <= age * 1000.0)
+            .cloned()
             .collect();
-        assert_eq!(part.strikes.len(), prefix.len());
-        for (hit, expected) in part.strikes.iter().zip(prefix) {
-            assert_eq!(hit.point, expected.point);
-            assert!((hit.at * age * 10. - expected.at).abs() < 1e-10);
-        }
-        assert_eq!(part.changes, all.changes[..part.changes.len()]);
-        if age == 0. {
-            assert!(part.melt.iter().all(|&x| x == 1.));
-        }
+        assert_eq!(part.strikes, prefix);
     }
 }

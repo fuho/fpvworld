@@ -165,10 +165,15 @@ const steps = [
   "Inspect 80 km of glacial and coastal landforms.",
   "Explore a 10 km basin and rotate the extract.",
   "Simulate local ecology and export the selected area.",
+  "Explore settlements, trade and cultural change over 50,000 years.",
 ];
 function describe(el: HTMLElement) {
   const name = el.textContent?.trim() || el.getAttribute("aria-label") || "";
-  if (el.closest(".slider")) return;
+  if (el.closest(".slider") || el.closest(".living #controls")) return;
+  if (el.id === "next" && document.body.classList.contains("living")) {
+    el.title = "Return to Local Extract";
+    return;
+  }
   if (el.closest("#observatory,#report,#comparison")) {
     el.title ||=
       el.getAttribute("aria-label") ||

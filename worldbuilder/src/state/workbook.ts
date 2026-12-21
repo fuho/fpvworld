@@ -30,6 +30,7 @@ class WorkbookState {
   playing = false;
   stamp = 0;
   job = 0;
+  diskJob = 0;
   // A submitted job owns no pixels until its data reaches the viewport.
   visibleJob = -1;
   previewPass?: { stage: number; step: number };
@@ -54,3 +55,11 @@ class WorkbookState {
   stageKey = "";
 }
 export const app = new WorkbookState();
+export function shouldOpenSystemOnBoot(): boolean {
+  const params = new URLSearchParams(location.search);
+  return (
+    !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+    !params.has("replay") &&
+    !params.has("example")
+  );
+}

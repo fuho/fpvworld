@@ -9,6 +9,7 @@ planet-topology.workspace = true
 planet-core.workspace = true
 planet-solvers.workspace = true
 planet-export.workspace = true
+planet-living.workspace = true
 wasm-bindgen = "=0.2.122"
 [lib]
 crate-type = ["cdylib","rlib"]
@@ -18,4 +19,4 @@ wasm-opt = false
 version="1.3"
 optional=true
 [features]
-parallel=["dep:wasm-bindgen-rayon","planet-core/parallel"]
+parallel=["dep:wasm-bindgen-rayon","planet-core/parallel","planet-living/parallel"]

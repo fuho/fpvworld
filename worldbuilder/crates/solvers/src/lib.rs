@@ -1,4 +1,5 @@
 mod craters;
+pub mod disk;
 pub mod flood;
 pub mod global;
 pub mod history;

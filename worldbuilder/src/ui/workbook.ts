@@ -1,3 +1,4 @@
+import { livingPanel } from "../living/panel";
 import { refreshReset, resetFor } from "../reset";
 import { input } from "./common";
 import { $, format } from "../view";
@@ -47,7 +48,10 @@ export function render() {
   refreshReset(input("seed"));
   $("compression").hidden = app.step !== 6;
   $("origins").hidden = app.step !== 1;
-  $("sitePanel").hidden = app.step === 1;
+  const living = app.step === 7;
+  document.body.classList.toggle("living", living);
+  $("stats").hidden = living;
+  $("sitePanel").hidden = app.step === 1 || living;
   text(
     "guide",
     [
@@ -58,9 +62,10 @@ export function render() {
       "Inspect valley walls in Cutaway. Choose a 10 km basin for sediment transport.",
       "Drag the gold corners to resize the local map. Drag the round handle to rotate it.",
       "Test plant growth against flooding and soil loss. Export always uses the whole footprint.",
+      "Trace 50,000 years of settlement and trade. Click the globe to pin a center of detail.",
     ][app.step],
   );
-  text("counter", "Step 0" + app.step + " / 06");
+  text("counter", "Step 0" + app.step + " / 07");
   document.querySelector("h1")!.textContent = titles[app.step];
   $("steps").innerHTML = steps
     .slice(1)
@@ -87,6 +92,68 @@ export function render() {
       b.append(tag);
     });
   $("controls").replaceChildren();
+  if (living) livingPanel();
+  else workbookControls();
+  $("back").hidden = app.step === 1 || living;
+  $("next").innerHTML = living
+    ? icon("arrow-left") + "Local extract"
+    : app.step === 6
+      ? icon("download") + "Export bundle"
+      : "Next · " + steps[app.step + 1] + icon("arrow-right");
+  if (app.step === 6) {
+    const b = document.createElement("button");
+    b.id = "bake";
+    b.className = "primary";
+    b.style.cssText = "width:100%;margin-top:16px;height:38px";
+    b.onclick = () => {
+      if (app.zoomArea) leaveZoom(false);
+      app.baked = true;
+      run();
+    };
+    $("outputInfo").after(b);
+    outputInfo();
+  }
+
+  if (!living) folds();
+  $("previousFrame").title = "Previous · " + steps[app.step - 1];
+  $("nextFrame").title =
+    "Open " + steps[app.step + 1] + " at the selected footprint";
+  $("frameSize").title =
+    app.step === 5
+      ? "Drag corners to resize the map and the round handle to rotate."
+      : "Drag the rectangle to move the map.";
+  $("lock").hidden = app.step !== 1;
+  displayBudget();
+  text(
+    "help",
+    living
+      ? "Click to pin  ·  Drag to orbit  ·  Scroll to zoom"
+      : app.step === 1
+        ? "Drag to orbit  ·  Scroll to zoom"
+        : app.step === 5
+          ? "Corners resize  ·  Circle rotates"
+          : app.step === 6
+            ? "Drag to orbit  ·  Scroll to zoom"
+            : "Click to place focus  ·  Drag to orbit",
+  );
+  text(
+    "location",
+    format(
+      living
+        ? (view.livingFocus ?? view.focus[3])
+        : app.step < 3
+          ? view.focus[3]
+          : view.focus[app.step],
+    ),
+  );
+  stats();
+  views();
+  layers();
+  icons();
+  time();
+}
+
+function workbookControls() {
   if (app.step > 1) focusFields();
   else {
     $("controls").innerHTML = '<div id="jump"><small>Jump to</small></div>';
@@ -191,49 +258,4 @@ export function render() {
       }
     }
   }
-  $("back").hidden = app.step === 1;
-  $("next").innerHTML =
-    app.step === 6
-      ? icon("download") + "Export bundle"
-      : "Next · " + steps[app.step + 1] + icon("arrow-right");
-  if (app.step === 6) {
-    const b = document.createElement("button");
-    b.id = "bake";
-    b.className = "primary";
-    b.style.cssText = "width:100%;margin-top:16px;height:38px";
-    b.onclick = () => {
-      if (app.zoomArea) leaveZoom(false);
-      app.baked = true;
-      run();
-    };
-    $("outputInfo").after(b);
-    outputInfo();
-  }
-
-  folds();
-  $("previousFrame").title = "Previous · " + steps[app.step - 1];
-  $("nextFrame").title =
-    "Open " + steps[app.step + 1] + " at the selected footprint";
-  $("frameSize").title =
-    app.step === 5
-      ? "Drag corners to resize the map and the round handle to rotate."
-      : "Drag the rectangle to move the map.";
-  $("lock").hidden = app.step !== 1;
-  displayBudget();
-  text(
-    "help",
-    app.step === 1
-      ? "Drag to orbit  ·  Scroll to zoom"
-      : app.step === 5
-        ? "Corners resize  ·  Circle rotates"
-        : app.step === 6
-          ? "Drag to orbit  ·  Scroll to zoom"
-          : "Click to place focus  ·  Drag to orbit",
-  );
-  text("location", format(app.step < 3 ? view.focus[3] : view.focus[app.step]));
-  stats();
-  views();
-  layers();
-  icons();
-  time();
 }

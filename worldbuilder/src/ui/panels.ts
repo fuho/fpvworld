@@ -28,6 +28,11 @@ export function stats() {
     c.radius_km * 1000 * Math.sqrt((4 * Math.PI) / count);
   const cells = [sphereCell(163842), sphereCell(655362), ...c.spacing];
   document.querySelectorAll<HTMLElement>(".resolution").forEach((tag, i) => {
+    if (i === 6) {
+      tag.textContent = "50 ka → Present";
+      if (app.step === 7) $("counter").dataset.cell = tag.textContent;
+      return;
+    }
     const m = cells[i];
     tag.textContent =
       "≈ " + (m >= 1000 ? round(m / 1000, 1) + " km" : round(m, 1) + " m");
@@ -43,6 +48,7 @@ export function stats() {
         "Full local solve",
       ][i] + " · nominal cell spacing";
   });
+  if (app.step === 7) return;
   const metrics =
     app.step === 1
       ? [
@@ -89,7 +95,12 @@ export function stats() {
       Math.round(c.radius_km * 2).toLocaleString("en-US") + " km diameter",
     );
   if (app.step === 1) {
-    $("origins").innerHTML = origins(c, value, app.world.overrides);
+    $("origins").innerHTML = origins(
+      c,
+      value,
+      app.world.overrides,
+      app.info?.active_planet,
+    );
     if ($("jumpEnergy")) text("jumpEnergy", round(c.mean_temp_c, 1) + " °C");
   }
 }

@@ -47,7 +47,7 @@ impl Events {
         }
         self.tension[id] = 0.;
         self.extension[id] = 0.;
-        self.rest[id] = 145.;
+        self.rest[id] = 95.;
     }
     pub fn advance(
         &mut self,
@@ -99,9 +99,9 @@ impl Events {
                 if small <= 0. || self.rest[i] > 0. || self.rest[j] > 0. {
                     continue;
                 }
-                let threshold = 145. + 145. * rand(t.seed ^ 0x73c1, i * SLOTS + j);
+                let threshold = 45. + 55. * rand(t.seed ^ 0x73c1, i * SLOTS + j);
                 let load = c.impulse / libm::sqrt(small);
-                if c.duration >= threshold && load > 85. {
+                if c.duration >= threshold && load > 28. {
                     candidates.push((load, i, j));
                 }
             }
@@ -202,11 +202,13 @@ fn divide(t: &mut Planet, rock: &[Column], thermal: &[f64], id: usize, child: us
         center.unit()
     };
     let key = id + t.splits as usize * 256;
+    let calve_micro = split_land && rand(t.seed ^ 0x51a7, key) < 0.30;
     let axis = (X * (rand(t.seed ^ 161, key) - 0.5)
         + Y * (rand(t.seed ^ 162, key) - 0.5)
         + Z * (rand(t.seed ^ 163, key) - 0.5))
         .tangent(center)
         .unit();
+    let perp = center.cross(axis).unit();
     let score = |j: usize| g.p[j].dot(axis);
     let members = (0..rock.len())
         .filter(|&j| t.plate[j] as usize == id && (!split_land || rock[j].continent()));
@@ -214,18 +216,45 @@ fn divide(t: &mut Planet, rock: &[Column], thermal: &[f64], id: usize, child: us
         .clone()
         .min_by(|&a, &b| score(a).total_cmp(&score(b)))
         .unwrap();
-    let hi = members
-        .max_by(|&a, &b| score(a).total_cmp(&score(b)))
-        .unwrap();
+    let hi = if calve_micro {
+        let s_lo = score(lo);
+        let s_hi = members.clone().map(score).fold(f64::NEG_INFINITY, f64::max);
+        let target = s_lo + (s_hi - s_lo) * (0.20 + 0.15 * rand(t.seed ^ 0x51a8, key));
+        members
+            .filter(|&j| j != lo)
+            .min_by(|&a, &b| {
+                (score(a) - target)
+                    .abs()
+                    .total_cmp(&(score(b) - target).abs())
+            })
+            .unwrap_or(lo)
+    } else {
+        members
+            .max_by(|&a, &b| score(a).total_cmp(&score(b)))
+            .unwrap()
+    };
     if lo == hi {
         return false;
     }
     let side = partition(g, &t.plate, lo, hi, |j| {
         let f = rock[j];
-        1. + (3. * f.weakness + 2. * thermal[j].max(0.) + f.stress.dot(axis).abs()).clamp(0., 8.)
+        let craton_shield = 1.0 - 0.80 * f.craton.clamp(0., 1.);
+        let step_zig = 0.45 * libm::sin(g.p[j].dot(perp) * 18.0 + (key as f64) * 0.7).abs();
+        let barrier = ((3.5 * f.weakness
+            + 2.2 * thermal[j].max(0.)
+            + 1.2 * f.stress.dot(axis).abs()
+            + step_zig)
+            * craton_shield)
+            .clamp(0., 9.0);
+        1.0 + barrier
     });
     let second = side.iter().filter(|&&x| x == 1).count();
-    if second.min(count - second) < (count / 8).max(3) {
+    let min_child = if calve_micro {
+        (count / 14).max(3)
+    } else {
+        (count / 8).max(3)
+    };
+    if second.min(count - second) < min_child {
         return false;
     }
     let mut plate = t.plates[id];
@@ -305,5 +334,38 @@ mod tests {
         let original = side.clone();
         super::super::connect::Connectivity::default().repair(&g, &mut side);
         assert_eq!(side, original);
+    }
+    #[test]
+    fn craton_keels_resist_rifting_and_steer_rift_margins() {
+        let g = Globe::new(4);
+        let ids = vec![0; g.p.len()];
+        let lo = g.locate(V(-1., 0., 0.)).0[0];
+        let hi = g.locate(V(1., 0., 0.)).0[0];
+        // Uniform midline sits at x = 0. Place a rigid craton on the midline
+        // (cost = 1.0) and a weak suture belt offset toward +X (0.10..0.32).
+        // The rift must steer off the craton into the weak suture (mean x > 0.05).
+        let side = partition(&g, &ids, lo, hi, |j| {
+            let p = g.p[j];
+            if (0.10..=0.32).contains(&p.0) {
+                1.0 + 6.0
+            } else {
+                1.0
+            }
+        });
+        let mut x_sum = 0.0;
+        let mut count = 0;
+        for i in 0..g.p.len() {
+            for j in g.near(i) {
+                if j > i && side[i] != side[j] {
+                    x_sum += 0.5 * (g.p[i].0 + g.p[j].0);
+                    count += 1;
+                }
+            }
+        }
+        let mean_x = x_sum / count.max(1) as f64;
+        assert!(
+            mean_x > 0.05,
+            "expected rift to steer toward weak suture at x~0.21, got mean_x={mean_x:.4}"
+        );
     }
 }

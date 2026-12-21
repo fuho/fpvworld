@@ -92,7 +92,7 @@ const disk = async () => {
   try {
     return await (
       await navigator.storage.getDirectory()
-    ).getDirectoryHandle("worldbuilder-v7", { create: true });
+    ).getDirectoryHandle("worldbuilder-v8", { create: true });
   } catch {
     return null;
   }
@@ -134,6 +134,139 @@ async function persist() {
   }
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+function packLivingFrames(count: number): Blob[] {
+  const packed: Blob[] = [];
+  let prev: Uint8Array | undefined;
+  for (let i = 0; i < count; i++) {
+    const raw = studio.living_keyframe_bytes(i);
+    const delta = raw.slice();
+    if (i % 8 && prev && prev.length === delta.length) {
+      for (let k = 0; k < delta.length; k++) delta[k] ^= prev[k];
+    }
+    prev = raw;
+    packed.push(new Blob([deflateSync(delta, { level: 1 }) as Uint8Array<ArrayBuffer>]));
+  }
+  return packed;
+}
+async function runLiving(d: any) {
+  job = d.job;
+  const action = d.livingAction;
+  const wasm = await (moduleReady ??= boot(!d.preview && !d.single));
+  if (action === "run") {
+    const model = structuredClone(d.world);
+    const json = JSON.stringify(model);
+    if (!studio) {
+      studio = new wasm.Studio(json, !!d.preview);
+      send("metadata", JSON.parse(studio.metadata()));
+    }
+    const done = studio.update(json, !!d.preview);
+    studio.watch_globe(false);
+    for (let i = done; i < 4; i++) {
+      send("progress", {
+        message: [
+          "Moving plates",
+          "Folding strata",
+          "Solving climate",
+          "Routing rivers",
+        ][i],
+      });
+      studio.advance();
+      await tick();
+      if (latest) return;
+    }
+    send("progress", { message: "Evolving 50 ka → Present" });
+    const summaryJson = studio.run_living_macro(JSON.stringify(d.config ?? {}));
+    const summary = JSON.parse(summaryJson);
+    const positions = studio.living_topology_positions();
+    const meta = studio.living_topology_meta();
+    const icoIds = studio.living_topology_ico_ids();
+    const icoToNode = studio.living_topology_ico_to_node();
+    const triangles = studio.living_topology_triangles();
+    const seaLevelCurve = studio.living_sea_level_curve();
+    const packed = packLivingFrames(summary.frame_count);
+    const corridors = studio.living_corridors(summary.frame_count - 1, 220);
+    send(
+      "living_ready",
+      {
+        summary,
+        positions,
+        meta,
+        icoIds,
+        icoToNode,
+        triangles,
+        seaLevelCurve,
+        packed,
+        corridors,
+        memory: instance.buffer.byteLength,
+      },
+      [
+        positions.buffer,
+        meta.buffer,
+        icoIds.buffer,
+        icoToNode.buffer,
+        triangles.buffer,
+        seaLevelCurve.buffer,
+        corridors.buffer,
+      ],
+    );
+    return;
+  }
+  if (!studio) {
+    throw new Error("Initialize WorldBuilder before calling Living World action: " + action);
+  }
+  if (action === "config") {
+    send("living_config", { config: JSON.parse(studio.living_default_config()) });
+  } else if (action === "corridors") {
+    const corridors = studio.living_corridors(d.frameIdx ?? 0, d.maxSegs ?? 220);
+    send("living_corridors", { frameIdx: d.frameIdx ?? 0, corridors }, [corridors.buffer]);
+  } else if (action === "price") {
+    const prices = studio.living_price_field(d.frameIdx ?? 0, d.materialId ?? 0);
+    send(
+      "living_price",
+      { frameIdx: d.frameIdx ?? 0, materialId: d.materialId ?? 0, prices },
+      [prices.buffer],
+    );
+  } else if (action === "pinBaseline") {
+    const baseline = JSON.parse(studio.living_pin_baseline());
+    send("living_baseline", { baseline });
+  } else if (action === "clearBaseline") {
+    studio.living_clear_baseline();
+    send("living_baseline", { baseline: null });
+  } else if (action === "diff") {
+    const overlay = studio.living_diff_overlay(JSON.stringify(d.config ?? {}));
+    const summary = JSON.parse(studio.living_diff_summary());
+    send("living_diff", { overlay, summary }, [overlay.buffer]);
+  } else if (action === "centerDetail") {
+    const bundle = studio.living_center_detail(d.lat, d.lon, d.radius_m ?? 960);
+    send("living_center_detail", { lat: d.lat, lon: d.lon, bundle }, [bundle.buffer]);
+  } else if (action === "exportFpv") {
+    const span = d.span_m ?? 960;
+    const bundle = studio.living_center_detail(d.lat, d.lon, span);
+    const mapdoc = studio.living_export_mapdoc(d.lat, d.lon, span);
+    const colliders = studio.living_export_colliders(d.lat, d.lon, span);
+    send(
+      "living_export_fpv",
+      { lat: d.lat, lon: d.lon, span_m: span, bundle, mapdoc, colliders },
+      [bundle.buffer],
+    );
+  }
+}
+async function runDisk(d: any) {
+  const wasm = await (moduleReady ??= boot(!d.single));
+  const json = JSON.stringify(structuredClone(d.world));
+  if (!studio) {
+    studio = new wasm.Studio(json, false);
+    send("metadata", JSON.parse(studio.metadata()));
+  } else {
+    studio.update(json, false);
+  }
+  const summary = JSON.parse(studio.disk_summary());
+  const frames = studio.disk_frames();
+  postMessage(
+    { type: "disk", diskJob: d.diskJob, summary, frames },
+    { transfer: [frames.buffer] },
+  );
+}
 async function run(d: any) {
   job = d.job;
   lastFrame = -Infinity;
@@ -361,7 +494,9 @@ self.onmessage = async ({ data }) => {
     const task = latest;
     latest = null;
     try {
-      await run(task);
+      if (task.diskAction) await runDisk(task);
+      else if (task.livingAction) await runLiving(task);
+      else await run(task);
     } catch (err) {
       send("error", { message: String(err) });
     }

@@ -90,12 +90,18 @@ void main(){
  float detail=rough-.35;
  vec3 accretion=vec3(0.);
  if(pass==0 && layer==0 && molten>=0.){
-    // Illustrative cooling texture anchored to relief and melt, independent of wall time.
-    float cells=fb(n*7.+fb(n.zxy*4.+molten)*2.);
-    float fissure=fb(n*38.+cells*4.+molten);
-    float crust=smoothstep(.03,.36,.33-molten+z*.00014+.75*(cells-.5)+.46*(fissure-.5));
-    vec3 lava=mix(vec3(.88,.09,.006),vec3(1.,.82,.33),clamp(molten+.65*fissure-.25,0.,1.));
-    accretion=mix(lava,vec3(.25,.16,.13)*light*(.48+cells+detail),crust);
+    // Basaltic-slag cooling crust floating over convecting magma ocean fissures.
+    float cells=fb(n*6.+fb(n.zxy*3.6+molten*.6)*1.8);
+    float fissure=fb(n*26.+cells*3.4+molten*.4);
+    float fine=fb(n*62.+fissure*2.2);
+    float cracks=smoothstep(.42,.78,abs(cells-.5)*2.05+fissure*.38);
+    float openLava=clamp(molten*1.05-.22*cells-.30*cracks,0.,1.);
+    float crust=smoothstep(.08,.52,.58-molten*0.58+z*.00009+.52*(cells-.5)+.34*(fissure-.5));
+    float heat=clamp(openLava*.92+.28*fine,0.,1.);
+    vec3 magma=mix(vec3(.34,.04,.01),vec3(.92,.24,.03),smoothstep(.0,.55,heat));
+    magma=mix(magma,vec3(1.,.64,.18),smoothstep(.58,.98,heat));
+    vec3 slag=vec3(.13,.10,.095)*light*(.55+.55*fine+.35*cells+detail);
+    accretion=mix(magma,slag,crust);
  }
  float sea=lowstand;
  float depth=max(sea-z,0.);
@@ -208,19 +214,43 @@ type Budget = {
   snow_m3: number;
   ocean_m3: number;
   lake_m3: number;
+  steam_m3?: number;
   total_m3: number;
+  melt_frac?: number;
+  liquid_frac?: number;
+  core_progress?: number;
+  plate_mobility?: number;
+  regime?: number;
+  surface_temp_c?: number;
+  impacts_so_far?: number;
+  craton_area_frac?: number;
 };
 export class Globe {
   group = new T.Group();
   archive?: EpochStore;
   refined?: RefinedGlobe;
-  strikes: { at: number; point: number; radius: number; end: number }[] = [];
+  strikes: {
+    at: number;
+    time_myr?: number;
+    point: number;
+    radius: number;
+    energy?: number;
+    end: number;
+  }[] = [];
   changes = new Int32Array();
   impactHeight = new Int32Array();
   impactCount = 0;
   cooling = new Float32Array();
   genesis = -1;
   formationFraction = 1;
+  liveMelt = 0;
+  liveLiquid = 1;
+  liveCore = 1;
+  liveMobility = 1;
+  liveRegime = 3;
+  liveTemp = 15;
+  liveSteamFrac = 0;
+  liveAgeMyr = 0;
   surface = new T.BufferGeometry();
   u = uniforms({
     climateA: environment(),
@@ -266,6 +296,7 @@ export class Globe {
   shells: T.Mesh<T.BufferGeometry, T.ShaderMaterial>[] = [];
   frames: { year: number; data: Uint8Array; budget: Budget }[] = [];
   beforeYears = 0;
+  livingClimate?: { level: number; ice: number; thematic: boolean };
   recent: { before_yr: number; ice: number; rain: number; cover: number }[] =
     [];
   history?: {
@@ -325,8 +356,19 @@ export class Globe {
         | "vent_phase"
         | "spin_per_myr"
         | "continental_km3"
+        | "steam_m3"
+        | "melt_frac"
+        | "liquid_frac"
+        | "core_progress"
+        | "plate_mobility"
+        | "regime"
+        | "surface_temp_c"
+        | "impacts_so_far"
+        | "craton_area_frac"
       >,
     ) => a[k] + (b[k] - a[k]) * f;
+    const mixOpt = (aVal: number | undefined, bVal: number | undefined, fb: number) =>
+      (aVal ?? fb) + ((bVal ?? fb) - (aVal ?? fb)) * f;
     return {
       speed: climate ? 0 : mix("rms"),
       cover: climate ? 0 : mix("cover"),
@@ -339,6 +381,15 @@ export class Globe {
       snow: mix("snow_m3"),
       ocean: mix("ocean_m3"),
       lakes: mix("lake_m3"),
+      steam: mixOpt(a.steam_m3, b.steam_m3, 0),
+      melt: mixOpt(a.melt_frac, b.melt_frac, 0),
+      liquid: mixOpt(a.liquid_frac, b.liquid_frac, 1),
+      core: mixOpt(a.core_progress, b.core_progress, 1),
+      mobility: mixOpt(a.plate_mobility, b.plate_mobility, 1),
+      regime: Math.round(mixOpt(a.regime, b.regime, 3)),
+      surfaceTemp: climate
+        ? 0
+        : mixOpt(a.surface_temp_c, b.surface_temp_c, mix("mean_temp_c")),
       total: a.total_m3,
     };
   }
@@ -693,44 +744,36 @@ export class Globe {
   at(i: number) {
     return new T.Vector3().fromArray(this.points, i * 3);
   }
-  // Start from zero on each seek so reverse playback, a direct seek and
-  // a forward run all accumulate the same signed integer displacements.
-  private accretion() {
-    const end = this.cooling.length - 1;
-    const time = this.genesis * end;
-    const k = Math.min(end - 1, Math.floor(time));
-    const f = time - k;
-    this.u.molten.value = this.cooling[k] * (1 - f) + this.cooling[k + 1] * f;
-    this.impactHeight.fill(0);
+  private updateStrikes(ageMyr: number, totalMyr: number) {
     this.impactCount = 0;
     this.u.shock.value = 0;
-    let offset = 0;
+    let last: (typeof this.strikes)[number] | undefined;
     for (const strike of this.strikes) {
-      if (strike.at > time) break;
+      const t = strike.time_myr ?? strike.at;
+      if (t > ageMyr) break;
       this.impactCount++;
-      for (; offset < strike.end; offset += 2)
-        this.impactHeight[this.changes[offset]] += this.changes[offset + 1];
+      last = strike;
     }
-    const last = this.strikes[this.impactCount - 1];
-    if (last) {
-      const v = this.at(last.point);
-      this.u.impact.value.set(v.x, v.y, v.z, last.radius);
-      this.u.shock.value =
-        Math.max(0, 1 - (time - last.at) / 0.45) *
-        T.MathUtils.smoothstep(end - time, 0, 0.08);
+    if (last && this.points.length) {
+      const t = last.time_myr ?? last.at;
+      const dt = ageMyr - t;
+      const window = Math.max(8, totalMyr * 0.015);
+      if (dt >= 0 && dt <= window) {
+        const v = this.at(last.point);
+        this.u.impact.value.set(v.x, v.y, v.z, last.radius);
+        this.u.shock.value = Math.max(0, 1 - dt / window);
+      }
     }
   }
   setTime(t: number) {
     const len = this.frames.length;
     if (!len) return;
-    const pre = this.genesis >= 0 && this.cooling.length > 0;
-    if (pre) t = 0;
-    const age = t * this.frames[len - 1].year;
-    const high = Math.max(
-        0,
-        this.frames.findIndex((f) => f.year >= age),
-      ),
-      low = Math.max(0, high - 1);
+    const totalMyr = this.frames[len - 1].year;
+    const age = T.MathUtils.clamp(t, 0, 1) * totalMyr;
+    this.liveAgeMyr = age;
+    const found = this.frames.findIndex((f) => f.year >= age);
+    const high = found < 0 ? len - 1 : Math.max(0, found);
+    const low = Math.max(0, high - 1);
     const a = this.frames[low],
       b = this.frames[high];
     if (!a.data.length || !b.data.length) {
@@ -745,21 +788,50 @@ export class Globe {
       if (t < 1 && this.climateReady)
         this.archive.seek(Math.min(len - 1, high + 2));
     }
-    this.u.timeMix.value = (age - a.year) / Math.max(0.00001, b.year - a.year);
+    const f =
+      high === low
+        ? 0
+        : T.MathUtils.clamp(
+            (age - a.year) / Math.max(0.00001, b.year - a.year),
+            0,
+            1,
+          );
+    const lerp = (x: number, y: number) => x + (y - x) * f;
+    this.u.timeMix.value = f;
+    this.u.thermalMix.value = f;
+
+    this.liveMelt = lerp(a.budget.melt_frac ?? 0, b.budget.melt_frac ?? 0);
+    this.liveLiquid = lerp(a.budget.liquid_frac ?? 1, b.budget.liquid_frac ?? 1);
+    this.liveCore = lerp(
+      a.budget.core_progress ?? 1,
+      b.budget.core_progress ?? 1,
+    );
+    this.liveMobility = lerp(
+      a.budget.plate_mobility ?? 1,
+      b.budget.plate_mobility ?? 1,
+    );
+    this.liveTemp = lerp(
+      a.budget.surface_temp_c ?? a.budget.mean_temp_c,
+      b.budget.surface_temp_c ?? b.budget.mean_temp_c,
+    );
+    const steamA =
+      a.budget.total_m3 > 0 ? (a.budget.steam_m3 ?? 0) / a.budget.total_m3 : 0;
+    const steamB =
+      b.budget.total_m3 > 0 ? (b.budget.steam_m3 ?? 0) / b.budget.total_m3 : 0;
+    this.liveSteamFrac = lerp(steamA, steamB);
+    this.liveRegime = f < 0.5 ? (a.budget.regime ?? 3) : (b.budget.regime ?? 3);
+
+    this.u.molten.value = this.liveMelt > 0.002 ? this.liveMelt : -1;
+    this.u.solid.value = 1 - T.MathUtils.smoothstep(this.liveMelt, 0.02, 0.85);
+    if (this.constants?.outer_core) {
+      this.u.outerCore.value =
+        this.constants.outer_core * (0.45 + 0.55 * this.liveCore);
+    }
+    this.updateStrikes(age, totalMyr);
+
     const key =
-      low +
-      "-" +
-      high +
-      "-" +
-      this.mode +
-      "-" +
-      this.genesis +
-      "-" +
-      this.u.layer.value;
+      low + "-" + high + "-" + this.mode + "-" + this.u.layer.value;
     const u = this.u;
-    const formation = a.budget.formation;
-    const start = this.genesis * ((formation?.length ?? 1) - 1);
-    u.thermalMix.value = pre ? start % 1 : u.timeMix.value;
     if (key === this.last) return;
     for (const [texture, frame] of [
       [u.climateA.value, a],
@@ -773,17 +845,10 @@ export class Globe {
         (map.image.data as Uint8Array).set(bytes);
         map.needsUpdate = true;
       };
-      upload(
-        u.thermalA.value,
-        pre && formation ? formation[Math.floor(start)] : a.budget.mantle,
-      );
-      upload(
-        u.thermalB.value,
-        pre && formation ? formation[Math.ceil(start)] : b.budget.mantle,
-      );
+      upload(u.thermalA.value, a.budget.mantle);
+      upload(u.thermalB.value, b.budget.mantle);
     }
     this.last = key;
-    if (pre) this.accretion();
     for (const [name, frame] of [
       ["eraA", a],
       ["eraB", b],
@@ -800,11 +865,6 @@ export class Globe {
           slab,
         );
       }
-      if (pre) {
-        const mix = T.MathUtils.smoothstep(this.genesis * this.formationFraction, 0.25, 1);
-        for (let i = 0; i < attr.count; i++)
-          attr.setX(i, this.impactHeight[i] * (1 - mix) + attr.getX(i) * mix);
-      }
       attr.needsUpdate = true;
       this.refined?.refresh(name);
     }
@@ -815,7 +875,7 @@ export class Globe {
       ages.needsUpdate = true;
       this.refined?.refresh("ages");
     }
-    if (this.u.layer.value === 2 && !pre) this.arrows(b);
+    if (this.u.layer.value === 2 && this.liveMobility >= 0.08) this.arrows(b);
     if (this.mode) {
       this.curtains(a.data, b.data);
       // The modeled vent stays fixed. Use local plate motion to illustrate
@@ -832,7 +892,7 @@ export class Globe {
         ] as const) {
           const pole = frame.budget.poles[frame.data[6 * pipe.point + 3]];
           delta.set(0, 0, 0);
-          if (!pre && pole)
+          if (pole && this.liveMobility >= 0.05)
             delta
               .fromArray(pole)
               .cross(p)
@@ -1140,14 +1200,13 @@ export class Globe {
       inside = this.mode === 1,
       weather = step === 2;
     x.clock.value = time;
-    x.solid.value =
-      this.genesis < 0 ? 1 : T.MathUtils.smoothstep(this.genesis * this.formationFraction, 0.38, 0.99);
-    if (this.genesis < 0) {
-      x.molten.value = -1;
-      x.shock.value = 0;
-    }
+    const before = this.last;
+    const span = (this.frames.at(-1)?.year ?? 0) * 1e6;
+    this.setTime(
+      weather && span ? Math.max(0, 1 - this.beforeYears / span) : t,
+    );
     x.geologic.value =
-      this.genesis >= 0 || !this.climateReady
+      !this.climateReady
         ? 1
         : T.MathUtils.smoothstep(this.beforeYears, 1e6, 6e6);
     x.ice.value = weather
@@ -1158,8 +1217,16 @@ export class Globe {
     x.lowstand.value =
       this.previewSea +
       (x.ice.value > 0 ? (this.budget(2, 1 - x.ice.value)?.level ?? 0) : 0);
+    const living = step === 7 ? this.livingClimate : undefined;
+    if (living) {
+      x.ice.value = living.ice;
+      x.lowstand.value = living.level;
+    }
     x.cut.value = this.mode === 2;
     x.wideCut.value = this.section.wide;
+    const steamBoost =
+      this.liveSteamFrac *
+      (1 - T.MathUtils.smoothstep(this.liveMelt, 0.35, 0.85));
     x.clouds.value = this.clouds
       ? inside
         ? this.opacity[0]
@@ -1167,7 +1234,9 @@ export class Globe {
           ? 0.58
           : 0.42
       : 0;
-    x.clouds.value *= x.solid.value;
+    x.clouds.value = living?.thematic
+      ? 0
+      : Math.min(1, x.clouds.value * x.solid.value + steamBoost * 0.52);
     this.interior.visible = this.slabs.visible = inside || x.cut.value;
     this.section.walls.visible = x.cut.value;
     this.motion.visible =
@@ -1175,7 +1244,7 @@ export class Globe {
       this.vectors &&
       x.layer.value === 2 &&
       !x.cut.value &&
-      this.genesis < 0;
+      this.liveMobility >= 0.08;
     this.rivers.visible = weather && x.water.value && !x.dryWorld.value;
     this.drainage.visible =
       weather && x.layer.value === 7 && this.nodes.length > 0;
@@ -1205,11 +1274,12 @@ export class Globe {
         this.refined?.refresh("advances");
       }
     }
+    const oceanAlpha = Math.min(1, this.liveLiquid * 2.5);
     this.shells.forEach((m, i) => {
       m.visible =
         i === 0 ||
         (i === 1 &&
-          x.solid.value > 0 &&
+          this.liveLiquid > 0.002 &&
           x.water.value &&
           (!x.dryWorld.value || !!this.previewSea)) ||
         (i === 2 && inside) ||
@@ -1224,7 +1294,7 @@ export class Globe {
       )
         m.visible = false;
       m.material.uniforms.opacity.value =
-        (inside ? this.opacity[1] : 1) * (i === 1 ? x.solid.value : 1);
+        (inside ? this.opacity[1] : 1) * (i === 1 ? oceanAlpha : 1);
     });
     if (this.interior.children.length) {
       for (const i of [1, 2])
@@ -1232,11 +1302,6 @@ export class Globe {
           (this.interior.children[i] as T.Mesh).material as T.MeshBasicMaterial
         ).opacity = this.opacity[4 - i];
     }
-    const before = this.last;
-    const span = (this.frames.at(-1)?.year ?? 0) * 1e6;
-    this.setTime(
-      weather && span ? Math.max(0, 1 - this.beforeYears / span) : t,
-    );
     if (x.cut.value)
       this.section.update(
         this.surface,

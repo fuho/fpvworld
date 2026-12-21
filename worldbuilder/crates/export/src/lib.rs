@@ -72,6 +72,9 @@ impl Frame {
 }
 pub struct Engine {
     pub world: World,
+    pub effective_world: World,
+    pub disk: Option<planet_solvers::disk::DiskSystem>,
+    pub active_planet: Option<planet_solvers::disk::DiskPlanet>,
     pub planet: Planet,
     pub cache: Cache,
     pub completed: usize,
@@ -79,25 +82,56 @@ pub struct Engine {
 impl Engine {
     pub fn new(world: World, preview: bool) -> Self {
         validate_registry().expect("Invalid solver graph");
+        let (disk, effective_world, active_planet) =
+            if world.get("origins.planet_index").round() as i32 >= 0 {
+                let sys = planet_solvers::disk::simulate(&world);
+                let (eff, active) = planet_solvers::disk::resolve_world(&world, &sys);
+                (Some(sys), eff, active)
+            } else {
+                (None, world.clone(), None)
+            };
         Self {
-            planet: Planet::new(&world, preview),
+            planet: Planet::new(&effective_world, preview),
             world,
+            effective_world,
+            disk,
+            active_planet,
             cache: Cache::default(),
             completed: 0,
         }
     }
+    pub fn disk_system(&mut self) -> &planet_solvers::disk::DiskSystem {
+        let key = planet_solvers::disk::disk_cache_key(&self.world);
+        if self.disk.as_ref().is_none_or(|d| d.cache_key != key) {
+            self.disk = Some(planet_solvers::disk::simulate(&self.world));
+        }
+        self.disk.as_ref().unwrap()
+    }
     pub fn advance(&mut self) {
         if self.completed < 4 {
-            GLOBAL[self.completed].run(&self.world, &mut self.planet);
+            GLOBAL[self.completed].run(&self.effective_world, &mut self.planet);
             self.completed += 1
         }
     }
     pub fn configure(&mut self, w: World, preview: bool) {
+        let (new_disk, next_eff, next_active) = if w.get("origins.planet_index").round() as i32 >= 0
+        {
+            let key = planet_solvers::disk::disk_cache_key(&w);
+            let sys = if self.disk.as_ref().is_some_and(|d| d.cache_key == key) {
+                self.disk.clone().unwrap()
+            } else {
+                planet_solvers::disk::simulate(&w)
+            };
+            let (eff, active) = planet_solvers::disk::resolve_world(&w, &sys);
+            (Some(sys), eff, active)
+        } else {
+            (self.disk.clone(), w.clone(), None)
+        };
         if self.planet.preview != preview
-            || w.key(1, preview, None) != self.world.key(1, preview, None)
+            || next_eff.key(1, preview, None) != self.effective_world.key(1, preview, None)
         {
             // Climate edits reuse the completed geological epoch.
-            let mut geology = w.clone();
+            let mut geology = next_eff.clone();
             for param in PARAMS {
                 if [
                     "climate.",
@@ -116,26 +150,30 @@ impl Engine {
                 .any(|k| param.key.starts_with(k))
                 {
                     geology.overrides.remove(param.key);
-                    if let Some(&v) = self.world.overrides.get(param.key) {
+                    if let Some(&v) = self.effective_world.overrides.get(param.key) {
                         geology.overrides.insert(param.key.into(), v);
                     }
                 }
             }
-            geology.solvers = self.world.solvers.clone();
-            let updated = Physics::new(&w);
+            geology.solvers = self.effective_world.solvers.clone();
+            let updated = Physics::new(&next_eff);
             // Equal present temperatures alone do not guarantee equal ice
             // histories. Compare the early forcing as well.
             if self.completed >= 2
-                && updated.epoch(&w, 1_000_000.) == self.planet.phys.epoch(&self.world, 1_000_000.)
-                && self.world.get("orbit.eccentricity") == w.get("orbit.eccentricity")
-                && self.world.get("climate.glacial_intensity") == w.get("climate.glacial_intensity")
-                && self.world.get("orbit.axial_tilt_deg") == w.get("orbit.axial_tilt_deg")
+                && updated.epoch(&next_eff, 1_000_000.)
+                    == self.planet.phys.epoch(&self.effective_world, 1_000_000.)
+                && self.effective_world.get("orbit.eccentricity")
+                    == next_eff.get("orbit.eccentricity")
+                && self.effective_world.get("climate.glacial_intensity")
+                    == next_eff.get("climate.glacial_intensity")
+                && self.effective_world.get("orbit.axial_tilt_deg")
+                    == next_eff.get("orbit.axial_tilt_deg")
                 && self.planet.phys.year_days == updated.year_days
                 && self.planet.phys.thermal_gradient == updated.thermal_gradient
                 && self.planet.phys.mean_temp_c == updated.mean_temp_c
                 && self.planet.phys.flux == updated.flux
                 && self.planet.preview == preview
-                && geology.key(1, preview, None) == self.world.key(1, preview, None)
+                && geology.key(1, preview, None) == self.effective_world.key(1, preview, None)
             {
                 let t = &mut self.planet;
                 t.phys = updated;
@@ -174,10 +212,13 @@ impl Engine {
                 t.drainage_rank.clear();
                 self.completed = 2;
             } else {
-                self.planet = Planet::new(&w, preview);
+                self.planet = Planet::new(&next_eff, preview);
                 self.completed = 0;
             }
         }
+        self.disk = new_disk;
+        self.effective_world = next_eff;
+        self.active_planet = next_active;
         self.world = w;
     }
     pub fn frame(&self) -> Frame {
@@ -277,7 +318,9 @@ impl Engine {
                 let s = sample_cube(frame.cube.local(p), id, u, v, (n, stage), |addr, ix, iy| {
                     let data = tiles.entry(addr).or_insert_with(|| {
                         fifo.push_back(addr);
-                        let buf = self.cache.tile(&self.world, &self.planet, stage, addr);
+                        let buf = self
+                            .cache
+                            .tile(&self.effective_world, &self.planet, stage, addr);
                         if let Some(v) = stats.as_deref_mut() {
                             v.loads += 1;
                             v.vectors.capture(&frame, addr, &buf, n as u32)
@@ -394,7 +437,7 @@ impl Engine {
         let corners = [[-1., 1.], [1., 1.], [1., -1.], [-1., -1.]]
             .map(|[x, y]| f.north(x * f.width / 2., y * f.height / 2.));
         let vec = |V(x, y, z)| [x, y, z];
-        json!({"model_revision":"7.3.1","clock_myr":self.world.clock(),"history":self.planet.history,"late_climate":self.planet.recent,"biome_order":["dry","warm","cool","wetland"],"world":self.world,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
+        json!({"model_revision":"8.0.0","clock_myr":self.effective_world.clock(),"history":self.planet.history,"late_climate":self.planet.recent,"biome_order":["dry","warm","cool","wetland"],"world":self.world,"active_planet":self.active_planet,"water_budget":self.planet.water,"glacial_cycle":self.planet.cycle,"constants":self.planet.phys,"frame":{"R_cube":f.cube.matrix(),"center_lat":e.center_lat,"center_lon":e.center_lon,"heading_deg":e.heading_deg,"grid_w":w,"grid_h":h,"resolution_m":e.output_resolution_m,"pixel_width_m":e.width_m/w as f64,"pixel_height_m":e.height_m/h as f64,"sea_level_m":0,"elevation_min_m":stats.min,"elevation_max_m":stats.max,"north_vecs":corners,"uv_to_latlon":{"origin":vec(f.origin*f.r),"u":vec(f.u),"v":vec(f.v),"pixel_centers":true,"row_order":"north_to_south","projection":"normalize(origin + u * x_m + v * y_m)"}},"channels":channels,"byte_order":"little","blake3":FILES.iter().zip(hashes).collect::<BTreeMap<_,_>>()})
     }
 }
 pub struct Stats {
@@ -479,7 +522,7 @@ impl Engine {
             tier = self.planet.phys.parent(s, l, self.cache.interactive);
             let mut parents = BTreeSet::new();
             for id in ids {
-                let key = self.world.key(s, self.planet.preview, Some(id));
+                let key = self.effective_world.key(s, self.planet.preview, Some(id));
                 if self.cache.contains(&key) {
                     continue;
                 }

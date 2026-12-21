@@ -11,6 +11,7 @@ planet-topology = { path = "crates/topology" }
 planet-core = { path = "crates/core" }
 planet-solvers = { path = "crates/solvers" }
 planet-export = { path = "crates/export" }
+planet-living = { path = "crates/living" }
 [profile.release]
 opt-level = 3
 lto = "thin"

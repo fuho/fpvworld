@@ -1,3 +1,4 @@
+import { living } from "./living/session";
 import { full, app, view, cacheKey, histories } from "./state/workbook";
 import { $, titleSize, domain } from "./view";
 import {
@@ -18,6 +19,39 @@ import { time, stop, setDate } from "./timeline";
 import { positionReplay, restoreReplay } from "./review";
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
+let globeJob = -1;
+let diskListener: ((summary: any, frames: Float32Array) => void) | undefined;
+let diskWorker: Worker | undefined;
+export function onDisk(fn: (summary: any, frames: Float32Array) => void) {
+  diskListener = fn;
+}
+export function requestDisk(world = app.world) {
+  const id = ++app.diskJob;
+  const w = (diskWorker ??= (() => {
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = ({ data: d }) => {
+      if (d.type === "disk" && d.diskJob === app.diskJob) {
+        diskListener?.(d.summary, d.frames);
+      } else if (d.type === "error") {
+        notice(d.message);
+      }
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      diskWorker = undefined;
+      notice(e.message || "Formation worker failed to load");
+    };
+    return worker;
+  })());
+  w.postMessage({
+    diskAction: "simulate",
+    diskJob: id,
+    world,
+    single: true,
+  });
+}
 export function flushHistory() {
   if (app.liveHistory) {
     app.liveHistory = false;
@@ -67,10 +101,19 @@ export function connect(coarse: boolean) {
       view.terrain.setRocks(d.stacks, d.rocks);
       return;
     }
+    if (d.type === "disk") {
+      if (d.diskJob === app.diskJob) diskListener?.(d.summary, d.frames);
+      return;
+    }
     if (coarse ? !app.drag || d.job !== app.previewJob : d.job !== app.job)
       return;
+    if (!coarse && app.step === 7 && d.type.startsWith("living_")) {
+      living.receive(d);
+      return;
+    }
     if (d.type === "error") {
       if (coarse) return;
+      globeJob = -1;
       stop();
       view.interrupt();
       app.incoming = [];
@@ -244,11 +287,21 @@ export function connect(coarse: boolean) {
       flushHistory();
       view.reveal();
       progress("");
-      app.dirty = Math.max(app.dirty, app.step + 1);
+      globeJob = -1;
+      app.dirty = Math.max(app.dirty, app.step === 7 ? 3 : app.step + 1);
       app.info = { ...schema, ...d.info };
       app.visibleJob = d.job;
       app.previewPass = undefined;
       app.redraw = true;
+      if (app.step === 7) {
+        if (app.replay) {
+          const replay = app.replay;
+          app.replay = undefined;
+          restoreReplay(replay);
+        }
+        living.enter();
+        return;
+      }
       $("viewport").dataset.ready = String(app.step);
       $("viewport").dataset.threads = String(d.threads);
       $("viewport").dataset.memory = String(d.memory);
@@ -272,7 +325,11 @@ export function connect(coarse: boolean) {
   return w;
 }
 export function run(coarse = false, exporting = false) {
-  const modelStage = Math.max(1, app.step - 1);
+  const isLiving = app.step === 7;
+  // A globe already in flight must finish streaming its epochs. Replacing
+  // its job mid-stream would discard the topology before Step 7 can use it.
+  if (isLiving && globeJob === app.job && app.worker) return;
+  const modelStage = isLiving ? 1 : Math.max(1, app.step - 1);
   const id = coarse ? ++app.previewJob : ++app.job;
   if (!coarse) {
     clearTimeout(app.pending);
@@ -293,7 +350,12 @@ export function run(coarse = false, exporting = false) {
   const w = coarse
     ? (app.previewWorker ??= connect(true))
     : (app.worker ??= connect(false));
-  if (app.step > 2 && !exporting)
+  if (isLiving && full.climateReady && app.dirty > 2 && !app.replay) {
+    living.enter();
+    return;
+  }
+  if (!coarse && modelStage === 1) globeJob = id;
+  if (!view.orbital && !exporting)
     app.selectedArea =
       app.zoomArea ?? domain(app.step, view.focus, app.world.extract);
   w.postMessage({
@@ -303,13 +365,24 @@ export function run(coarse = false, exporting = false) {
     stage: exporting ? 5 : modelStage,
     drainage: app.step === 2,
     single: location.search.includes("single"),
-    domain: app.step > 2 && !exporting ? app.selectedArea : null,
+    domain: !view.orbital && !exporting ? app.selectedArea : null,
     preview: coarse,
     exporting,
     compress: input("compress").checked,
     bake: app.baked,
     histories: [...histories.keys()],
   });
+}
+export function resetWorker() {
+  stop();
+  view.interrupt();
+  app.incoming = [];
+  app.liveHistory = false;
+  full.previewSea = 0;
+  globeJob = -1;
+  app.worker?.terminate();
+  app.worker = undefined;
+  clearTimeout(app.pending);
 }
 export function bindWorkerClient() {
   $("cancel").onclick = () => {
@@ -319,6 +392,7 @@ export function bindWorkerClient() {
     app.liveHistory = false;
     full.previewSea = 0;
     ++app.job;
+    if (app.step === 7) living.leave();
     app.worker?.terminate();
     app.worker = undefined;
     progress("");

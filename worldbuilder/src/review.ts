@@ -5,7 +5,7 @@ import { api, observatory } from "./observatory";
 import { compare } from "./comparison";
 import { refreshReset } from "./reset";
 import { debugWand } from "./debug";
-import { app, view, full } from "./state/workbook";
+import { app, view, full, shouldOpenSystemOnBoot } from "./state/workbook";
 import { $ } from "./view";
 import { time, modelTime, setDate, axis } from "./timeline";
 import { views, layers } from "./ui/layers";
@@ -42,18 +42,16 @@ export function restoreReplay(r: any) {
   const cAxis = axis();
   setDate(
     r.beforeYears ??
-      (r.genesis >= 0
-        ? cAxis.age - r.genesis * (cAxis.age - cAxis.solid)
-        : (1 - legacy) *
-          [
-            0,
-            cAxis.solid,
-            1e5,
-            1e4,
-            1e4,
-            1e3,
-            value("detail.ecology_sim_years"),
-          ][step]),
+      (1 - legacy) *
+        [
+          0,
+          cAxis.age,
+          1e5,
+          1e4,
+          1e4,
+          1e3,
+          value("detail.ecology_sim_years"),
+        ][step],
   );
   input("autoScale").checked = r.autoScale ?? true;
   view.cut = d.cut;
@@ -112,10 +110,10 @@ export function startReview() {
       // During a solve the newest displayed sample has texture coordinate
       // 1 in an incomplete archive. Replay needs its full-history date.
       const year = liveHistory ? full.frames.at(-1)?.year : undefined;
-      const solid = axis().solid;
+      const age = axis().age;
       const before =
-        year === undefined ? app.before : Math.max(0, solid - year * 1e6);
-      const t = year === undefined || !solid ? modelTime() : 1 - before / solid;
+        year === undefined ? app.before : Math.max(0, age - year * 1e6);
+      const t = year === undefined || !age ? modelTime() : 1 - before / age;
       const globePreview = liveHistory && step !== 1;
       const shownStep = globePreview ? 1 : step;
       return {
@@ -241,5 +239,5 @@ export function loadReview() {
     view.focus = Array.from({ length: 7 }, () => ({ ...app.world.extract }));
     app.baked = true;
     go(6);
-  } else run();
+  } else if (!shouldOpenSystemOnBoot()) run();
 }

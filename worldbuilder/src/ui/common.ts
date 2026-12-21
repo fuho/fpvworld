@@ -85,6 +85,7 @@ export const steps = [
   "Regional",
   "Mesoscale",
   "Local extract",
+  "Living world",
 ];
 export const titles = [
   "",
@@ -94,4 +95,5 @@ export const titles = [
   "Regional landforms",
   "Mesoscale basin",
   "Local extract & ecology",
+  steps[7],
 ];

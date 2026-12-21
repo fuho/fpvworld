@@ -1,3 +1,4 @@
+import { living } from "./living/session";
 import { refreshReset, resetFor } from "./reset";
 import { startReview, loadReview } from "./review";
 import { outputInfo } from "./ui/panels";
@@ -7,7 +8,7 @@ import { $, Place, format, pointInArea } from "./view";
 import { site, riverSite } from "./site";
 import { fill, scope } from "./ui/panels";
 import { checkpoint, bindHistory } from "./state/history";
-import { run, connect, bindWorkerClient } from "./worker-client";
+import { run, connect, bindWorkerClient, resetWorker } from "./worker-client";
 import {
   stop,
   draw,
@@ -83,7 +84,7 @@ export function place(p: Place, heading?: number) {
 export let siteTimer = 0;
 export function refreshSite() {
   clearTimeout(siteTimer);
-  if (app.step < 2) return;
+  if (app.step < 2 || app.step === 7) return;
   const ready = $("viewport").dataset.ready === String(app.step);
   const map = view.terrain;
   $("sitePanel").hidden = false;
@@ -118,7 +119,8 @@ $("findRiver").onclick = () => {
   text("location", format(p));
   refreshSite();
 };
-view.onSelect = place;
+view.onSelect = (p, heading) =>
+  app.step === 7 ? living.pin(p) : place(p, heading);
 view.onResize = (width, height) => {
   const e = app.world.extract;
   const unit = e.output_resolution_m;
@@ -248,6 +250,11 @@ export function releaseDrag() {
 window.addEventListener("pointerup", releaseDrag);
 window.addEventListener("pointercancel", releaseDrag);
 export async function navigate(next: number) {
+  const sys = document.getElementById("system");
+  if (sys && !sys.hidden && $("viewport").dataset.ready !== "1") {
+    notice("Select a rocky planet and click Simulate first");
+    return;
+  }
   if (app.step === next) {
     if (!$("retry").hidden) run();
     return;
@@ -255,6 +262,10 @@ export async function navigate(next: number) {
   stop();
   clearTimeout(app.zoomTimer);
   const from = app.step;
+  if (from === 7 || next === 7) {
+    go(next);
+    return;
+  }
   if ((await view.align(next, modelTime())) && app.step === from) {
     const oldest =
       next === 1
@@ -269,6 +280,7 @@ export async function navigate(next: number) {
   }
 }
 export function go(next: number, aligned = false, cursor?: number) {
+  if (app.step === 7) living.leave();
   if (!aligned) view.interrupt();
   clearTimeout(app.zoomTimer);
   app.zoomArea = undefined;
@@ -365,10 +377,11 @@ document.onkeydown = (e) => {
 $("panel").onclick = () =>
   document.querySelector("aside")!.classList.toggle("show");
 $("next").onclick = () =>
-  app.step === 6 ? run(false, true) : navigate(app.step + 1);
+  app.step === 6 ? run(false, true) : navigate(app.step === 7 ? 6 : app.step + 1);
 $("back").onclick = () => navigate(app.step - 1);
 $("export").onclick = () => (app.step === 6 ? run(false, true) : navigate(6));
 $("reset").onclick = () => {
+  if (app.step === 7) return living.run(true);
   for (const p of app.params)
     if (scope(p) === app.step) delete app.world.overrides[p.key];
   if (app.info)
@@ -392,7 +405,17 @@ export function applySeed() {
   refreshReset(input("seed"));
   delete app.world.seed_override;
   invalidate(1);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !app.replay) {
+    resetWorker();
+    stop();
+    delete $("viewport").dataset.ready;
+    progress("");
+    full.frames = [];
+    window.dispatchEvent(new Event("wb:new-seed"));
+    return;
+  }
   go(1);
+  window.dispatchEvent(new Event("wb:new-seed"));
 }
 $("applySeed").onclick = applySeed;
 input("seed").onkeydown = (e) => {
@@ -463,6 +486,7 @@ resetFor(
   "timeline",
   () => {
     stop();
+    if (app.step === 7) return living.seek(Number(input("time").max));
     full.genesis = -1;
     setDate(0);
     app.redraw = true;

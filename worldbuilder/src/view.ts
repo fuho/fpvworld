@@ -55,6 +55,10 @@ export class View {
   globe = new Globe();
   terrain = new Terrain();
   step = 1;
+  livingFocus?: Place;
+  get orbital() {
+    return this.step <= 2 || this.step === 7;
+  }
   water = true;
   cut = false;
   slice = 0.72;
@@ -382,7 +386,7 @@ export class View {
   home(backToWeather = false) {
     this.flight++;
     const c = this.controls,
-      orbit = this.step <= 2;
+      orbit = this.orbital;
     this.camera.up.set(0, 1, 0);
     c.minDistance = orbit
       ? 1 + 900000 / this.radius
@@ -399,7 +403,7 @@ export class View {
     c.maxPolarAngle = orbit ? Math.PI : Math.PI * 0.49;
     c.target.set(0, 0, 0);
     const v = orbit
-      ? point(this.focus[3])
+      ? point(this.step === 7 && this.livingFocus ? this.livingFocus : this.focus[3])
       : new T.Vector3(0.34, 0.98, 1.08).normalize();
     this.camera.position
       .copy(v)
@@ -439,7 +443,7 @@ export class View {
       camera,
     );
     const p = new T.Vector3();
-    if (step <= 2)
+    if (step <= 2 || step === 7)
       return ray.ray.intersectSphere(new T.Sphere(new T.Vector3(), 1), p)
         ? ll(p)
         : null;
@@ -511,7 +515,7 @@ export class View {
     const hit = this.pick(v);
     if (hit && this.drag === "move")
       this.offset.setFromUnitVectors(point(hit), point(this.target()));
-    if (!this.drag && this.step < 3 && hit) {
+    if (!this.drag && this.orbital && hit) {
       this.drag = "globe";
       this.anchor.copy(point(hit));
     }
@@ -599,7 +603,7 @@ export class View {
     if (
       (!this.drag || this.drag === "globe") &&
       this.step >= 2 &&
-      this.step <= 5 &&
+      (this.step <= 5 || this.step === 7) &&
       this.coords(e).distanceTo(this.pointer) < 4
     ) {
       const p = this.pick(this.pointer);
@@ -625,9 +629,10 @@ export class View {
     bar.hidden =
       step === 1 ||
       step === 6 ||
+      step === 7 ||
       (step > 2 && !this.terrain.domain) ||
       (step === 2 && point(this.target()).dot(this.camera.position) < 1);
-    if (step === 1 || (step > 2 && !this.terrain.domain)) return;
+    if (step === 1 || step === 7 || (step > 2 && !this.terrain.domain)) return;
     const g = this.terrain,
       s = g.u.scale.value;
     const viewAt = (x: number, y: number) =>
@@ -757,7 +762,7 @@ export class View {
     this.lastClock = clock;
     this.controls.update();
     this.camera.updateMatrixWorld();
-    const orbit = this.step <= 2;
+    const orbit = this.orbital;
     this.globe.group.visible = orbit && !!this.globe.frames.length;
     this.terrain.group.visible = !orbit;
     this.stars.visible = orbit;
@@ -767,26 +772,42 @@ export class View {
       this.globe.section.orient(this.camera);
     if (orbit) this.globe.update(clock, t, this.step);
     else this.terrain.update(t, clock, this.cut, this.slice);
+    const g = this.globe;
     const status = $("impactStatus");
     const show =
-      this.step === 1 && this.globe.genesis >= 0 && u.molten.value >= 0;
+      this.step === 1 &&
+      (g.liveMelt > 0.01 ||
+        g.liveLiquid < 0.99 ||
+        g.liveRegime < 3 ||
+        u.shock.value > 0.02);
     if (status.hidden === show) status.hidden = !show;
     if (show) {
+      const hits = g.impactCount + " / " + g.strikes.length + " impacts";
       const label =
-        this.globe.impactCount +
-        " / " +
-        this.globe.strikes.length +
-        " impacts · " +
-        Math.round(100 * u.molten.value) +
-        "% melt";
+        g.liveRegime === 0
+          ? "Magma ocean · " + Math.round(g.liveMelt * 100) + "% melt · " + hits
+          : g.liveLiquid < 0.98 && !u.dryWorld.value
+            ? "Steam rainout · " +
+              Math.round(g.liveLiquid * 100) +
+              "% ocean · " +
+              hits
+            : g.liveRegime === 1
+              ? "Stagnant lid · " + hits
+              : g.liveRegime === 2
+                ? "Plume lid · Cratons forming · " + hits
+                : "Impact · " + hits;
       if (status.textContent !== label) status.textContent = label;
     }
     if (this.step === 1 && u.layer.value === 2) {
       const rate = document.getElementById("plateRate");
       const label =
-        this.globe.genesis >= 0
-          ? " · Initial plates"
-          : " · Mean speed ≈ " + this.globe.meanSpeed.toFixed(1) + " mm/yr";
+        g.liveRegime === 0
+          ? " · Magma ocean"
+          : g.liveRegime === 1
+            ? " · Stagnant lid"
+            : g.liveRegime === 2
+              ? " · Plume lid"
+              : " · Mean speed ≈ " + g.meanSpeed.toFixed(1) + " mm/yr";
       if (rate && rate.textContent !== label) rate.textContent = label;
     }
     this.overlay();

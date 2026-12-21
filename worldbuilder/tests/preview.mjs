@@ -21,9 +21,13 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(server.resolvedUrls.local[0]);
+  await page.waitForSelector('#leaveSystem, [data-ready="1"]', {
+    timeout: 150000,
+  });
+  if (await page.isVisible("#leaveSystem")) await page.click("#leaveSystem");
   await page.waitForSelector('[data-ready="1"]', { timeout: 150000 });
-  assert.equal(await page.title(), "WorldBuilder V7.3.1");
-  assert.equal(await page.innerText(".brand span"), "V7.3.1");
+  assert.equal(await page.title(), "WorldBuilder V8.0");
+  assert.equal(await page.innerText(".brand span"), "V8.0");
   const inbox = page.getByRole("button", { name: "Observatory", exact: true });
   await page.click("#layers");
   await page.click("#map1");

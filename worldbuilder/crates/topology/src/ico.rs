@@ -121,6 +121,80 @@ impl Globe {
             .take_while(|&&x| x != NONE)
             .map(|&x| x as usize)
     }
+    #[inline]
+    fn tri_weights(&self, tri: Tri, p: V) -> ([usize; 3], [f64; 3], f64) {
+        let idx = tri.map(|a| a as usize);
+        let [a, b, c] = idx.map(|i| self.p[i]);
+        let w = [p.dot(b.cross(c)), p.dot(c.cross(a)), p.dot(a.cross(b))];
+        let min = w[0].min(w[1]).min(w[2]);
+        (idx, w, min)
+    }
+    /// Exact 4-ary ancestor-climb + descend triangle locator seeded with the previous leaf.
+    /// Falls back to a full root-to-leaf search when crossing a base icosahedron face.
+    pub fn locate_hint(&self, p: V, hint_tri: u32) -> (u32, [usize; 3], [f64; 3]) {
+        let k = self.levels.len() - 1;
+        let leaf = &self.levels[k];
+        if (hint_tri as usize) < leaf.len() {
+            let (idx, w, min) = self.tri_weights(leaf[hint_tri as usize], p);
+            if min >= 0. {
+                let sum = w[0] + w[1] + w[2];
+                return (hint_tri, idx, w.map(|v| v / sum));
+            }
+            let mut anc = hint_tri as usize;
+            for level in (0..k).rev() {
+                anc >>= 2;
+                let (_, _, min_a) = self.tri_weights(self.levels[level][anc], p);
+                if min_a >= 0. {
+                    let mut id = anc;
+                    let mut result = ([0; 3], [0.; 3]);
+                    for lv in (level + 1)..=k {
+                        let start = id * 4;
+                        let mut best = f64::NEG_INFINITY;
+                        let tris = &self.levels[lv];
+                        for (j, &tri) in tris.iter().enumerate().skip(start).take(4) {
+                            let (idx, w, min_c) = self.tri_weights(tri, p);
+                            if min_c > best {
+                                best = min_c;
+                                id = j;
+                                result = (idx, w);
+                            }
+                            if min_c >= 0. {
+                                break;
+                            }
+                        }
+                    }
+                    let (idx, w) = result;
+                    let sum = w[0] + w[1] + w[2];
+                    return (id as u32, idx, w.map(|v| v / sum));
+                }
+            }
+        }
+        let mut id = 0;
+        let mut result = ([0; 3], [0.; 3]);
+        for (level, tris) in self.levels.iter().enumerate() {
+            let start = id * 4;
+            let mut best = f64::NEG_INFINITY;
+            for (j, &tri) in
+                tris.iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(if level == 0 { 20 } else { 4 })
+            {
+                let (idx, w, min) = self.tri_weights(tri, p);
+                if min > best {
+                    best = min;
+                    id = j;
+                    result = (idx, w);
+                }
+                if min >= 0. {
+                    break;
+                }
+            }
+        }
+        let (idx, w) = result;
+        let sum = w[0] + w[1] + w[2];
+        (id as u32, idx, w.map(|v| v / sum))
+    }
     pub fn locate(&self, p: V) -> ([usize; 3], [f64; 3]) {
         self.locate_level(p, self.levels.len() - 1)
     }
@@ -167,5 +241,29 @@ fn mesh() {
     for &p in g.p.iter().step_by(7) {
         let (t, w) = g.locate(p);
         assert!((g.p[t[0]] * w[0] + g.p[t[1]] * w[1] + g.p[t[2]] * w[2] - p).len() < 1e-10);
+    }
+}
+#[test]
+fn locate_hint_matches_locate() {
+    let g = Globe::new(5);
+    let leaf_len = g.tris().len() as u32;
+    for (idx, &p) in g.p.iter().enumerate().step_by(17) {
+        let (t_ref, w_ref) = g.locate(p);
+        let p_ref = g.p[t_ref[0]] * w_ref[0] + g.p[t_ref[1]] * w_ref[1] + g.p[t_ref[2]] * w_ref[2];
+        let near_hint = (idx as u32).min(leaf_len - 1);
+        let (tri_a, ta, wa) = g.locate_hint(p, near_hint);
+        let pa = g.p[ta[0]] * wa[0] + g.p[ta[1]] * wa[1] + g.p[ta[2]] * wa[2];
+        assert!((pa - p_ref).len() < 1e-12);
+        let (tri_b, tb, wb) = g.locate_hint(p, tri_a);
+        assert_eq!(tri_a, tri_b);
+        let pb = g.p[tb[0]] * wb[0] + g.p[tb[1]] * wb[1] + g.p[tb[2]] * wb[2];
+        assert!((pb - p_ref).len() < 1e-12);
+        let far_hint = (tri_a + leaf_len / 2) % leaf_len;
+        let (_, tc, wc) = g.locate_hint(p, far_hint);
+        let pc = g.p[tc[0]] * wc[0] + g.p[tc[1]] * wc[1] + g.p[tc[2]] * wc[2];
+        assert!((pc - p_ref).len() < 1e-12);
+        let (_, td, wd) = g.locate_hint(p, u32::MAX);
+        let pd = g.p[td[0]] * wd[0] + g.p[td[1]] * wd[1] + g.p[td[2]] * wd[2];
+        assert!((pd - p_ref).len() < 1e-12);
     }
 }

@@ -1,0 +1,21 @@
+[package]
+name = "planet-living"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+parallel = ["planet-core/parallel"]
+
+[dependencies]
+libm = { workspace = true }
+blake3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+planet-math = { workspace = true }
+planet-topology = { workspace = true }
+planet-core = { workspace = true }
+planet-solvers = { workspace = true }

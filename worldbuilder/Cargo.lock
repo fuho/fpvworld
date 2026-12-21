@@ -233,6 +233,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "planet-living"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "libm",
+ "planet-core",
+ "planet-math",
+ "planet-solvers",
+ "planet-topology",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "planet-math"
 version = "0.1.0"
 dependencies = [
@@ -267,6 +281,7 @@ dependencies = [
  "blake3",
  "planet-core",
  "planet-export",
+ "planet-living",
  "planet-solvers",
  "planet-topology",
  "serde_json",

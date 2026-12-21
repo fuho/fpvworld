@@ -5,6 +5,7 @@ pub struct Flow {
     pub order: Vec<usize>,
     pub receiver: Vec<usize>,
     pub line: Vec<f32>,
+    pub dinf_dir: Vec<planet_math::V>,
 }
 fn key(x: f32) -> u32 {
     let b = x.to_bits();
@@ -81,6 +82,7 @@ fn flood<I: Iterator<Item = usize>>(
         order,
         receiver,
         line,
+        dinf_dir: Vec::new(),
     }
 }
 #[test]

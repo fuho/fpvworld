@@ -19,6 +19,7 @@ export function origins(
   c: Constants,
   value: (key: string) => number,
   overrides: Record<string, number>,
+  activePlanet?: { label: string; kind: string; semi_major_au: number; in_habitable_zone?: boolean } | null,
 ) {
   const e = value("orbit.eccentricity"),
     a = value("orbit.distance_au");
@@ -66,11 +67,14 @@ export function origins(
   ]
     .filter(([key]) => key in overrides)
     .map(([, label]) => label);
-  return `<button id="openSystem" aria-controls="system">View star &amp; orbit ↗</button>
+  const activeLine = activePlanet
+    ? `<p><b>Active planet · ${activePlanet.label}</b> (${activePlanet.kind.replace("_", " ")}${activePlanet.in_habitable_zone ? " ★" : ""}, ${activePlanet.semi_major_au.toFixed(2)} AU)</p>`
+    : "";
+  return `<button id="openSystem" aria-controls="system">Solar system &amp; formation ↗</button>${activeLine}
   <details class="formation"><summary>Accretion · initial conditions</summary>
   <p>Iron ${fmt(100 * value("planet.core_iron_fraction"))}% · ocean ${fmt(100 * value("planet.ocean_frac"))}% · tilt ${fmt(value("orbit.axial_tilt_deg"))}° · day ${fmt(value("orbit.rotation_period_hr"))} h · heat ${fmt(value("planet.mantle_heat_mult"))}× · ${fmt(value("tectonics.plate_count"))} plates</p>
   <p>${pins.length ? "Pinned outputs · " + pins.join(", ") : "All six outputs follow Origin."}</p>
-  <p>Origin sets the initial heat, impact relief and weak zones inherited by Plates. The mantle evolves while the crust cools. Plate motion starts after formation. Use Jump to → Origin to edit these inputs. Editing a result pins it. Double-click its slider to derive it again.</p></details><div class="orbit-readout">
+  <p>Planetary evolution runs continuously from t = 0 through iron core segregation, magma ocean solidification, decaying bombardment, steam-to-ocean rainout, Archean craton nucleation, and emergent plate-tectonics onset. Use Jump to → Origin to edit these inputs. Editing a result pins it. Double-click its slider to derive it again.</p></details><div class="orbit-readout">
     <svg viewBox="0 0 80 74" width="80" height="74" role="img" aria-label="${desc}">
       <title>${desc}</title>
       <ellipse cx="40" cy="37" rx="30" ry="${radius * Math.sqrt(1 - e * e)}" fill="none" stroke="#648199" stroke-width="1.2"/>

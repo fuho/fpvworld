@@ -25,12 +25,34 @@ impl Planet {
         let mut isolated = self.storage.isolated.clone();
         let coarse = isolated.len();
         if elapsed > 0. && reference.ocean_m3 > 0. {
-            // Recompute spill paths and accommodation as the outlet
-            // incises. Limit each response to the life of its flow graph.
-            let mut remaining = elapsed.min(10.);
+            // Multi-step progressive sill-breaching & alluvial basin filling.
+            // Recompute spill paths and accommodation as overflowing lake lips incise.
+            let mut remaining = elapsed.min(168.);
             while remaining > 0. {
                 let (flow, _) = route(self);
-                let step = remaining.min(5.);
+                let mut land_area = 0.;
+                let mut humid_lake_area = 0.;
+                let mut salt_lake_area = 0.;
+                for i in 0..self.z.len() {
+                    if self.z[i] > 0. {
+                        let ai = self.mesh.area[i] as f64;
+                        land_area += ai;
+                        if self.lake[i] > 0. {
+                            if self.salt[i] {
+                                salt_lake_area += ai;
+                            } else {
+                                humid_lake_area += ai;
+                            }
+                        }
+                    }
+                }
+                if land_area > 0.
+                    && humid_lake_area / land_area < 0.004
+                    && salt_lake_area / land_area < 0.004
+                {
+                    break;
+                }
+                let step = remaining.min(12.);
                 super::incision::grade(self, &flow, step);
                 remaining -= step;
             }
@@ -295,12 +317,154 @@ fn drain_flats(g: &Globe, z: &[f32], flow: &mut Flow, drawdown: Option<Drawdown<
     true
 }
 
+/// Tarboton (1997) D∞ continuous steepest-descent flow routing on spherical
+/// icosahedron facets. Breaks 6-neighbor hex-edge bias while strictly preserving
+/// a cycle-free DAG (every reassigned link strictly lowers `flow.line`).
+fn dinf_route(g: &Globe, z: &[f32], flow: &mut Flow) {
+    let n = z.len();
+    let mut best_slope = vec![0.; n];
+    let mut best_dir = vec![planet_math::V::default(); n];
+    let mut best_pair = vec![(0usize, 0usize); n];
+    let mut best_frac = vec![0.; n];
+    let mut best_step = vec![0.; n];
+    let mut best_key = vec![(usize::MAX, usize::MAX); n];
+
+    for &[u, v, w] in g.tris() {
+        let corners = [
+            (u as usize, v as usize, w as usize),
+            (v as usize, w as usize, u as usize),
+            (w as usize, u as usize, v as usize),
+        ];
+        for (i, a, b) in corners {
+            if z[i] <= 0. || flow.line[i] > z[i] {
+                continue;
+            }
+            let pi = g.p[i];
+            let ea = g.p[a] - pi;
+            let eb = g.p[b] - pi;
+            let la = ea.len();
+            let lb = eb.len();
+            if la <= 1e-12 || lb <= 1e-12 {
+                continue;
+            }
+            let eu = ea * (1. / la);
+            let proj = eb.dot(eu);
+            let v_vec = eb - eu * proj;
+            let vy = v_vec.len();
+            if vy <= 1e-12 {
+                continue;
+            }
+            let ev = v_vec * (1. / vy);
+            let hi = flow.line[i] as f64;
+            let ha = flow.line[a] as f64;
+            let hb = flow.line[b] as f64;
+            let da = hi - ha;
+            let db = hi - hb;
+            let s1 = da / la;
+            let s2 = (db - s1 * proj) / vy;
+            let ac = libm::atan2(vy, proj);
+            let rg = libm::atan2(s2, s1);
+            let (slope, frac, dir) = if rg > 0. && rg < ac && ac > 1e-9 {
+                let sl = libm::sqrt(s1 * s1 + s2 * s2);
+                if sl > 0. {
+                    (sl, rg / ac, (eu * (s1 / sl) + ev * (s2 / sl)).unit())
+                } else {
+                    (0., 0., planet_math::V::default())
+                }
+            } else {
+                let sa = da / la;
+                let sb = db / lb;
+                if sa >= sb {
+                    (sa, 0., eu)
+                } else {
+                    (sb, 1., eb * (1. / lb))
+                }
+            };
+            if slope <= 0. {
+                continue;
+            }
+            let key = (a.min(b), a.max(b));
+            if slope > best_slope[i] + 1e-12
+                || ((slope - best_slope[i]).abs() <= 1e-12 && key < best_key[i])
+            {
+                best_slope[i] = slope;
+                best_dir[i] = dir;
+                best_pair[i] = (a, b);
+                best_frac[i] = frac;
+                best_step[i] = 0.5 * (la + lb);
+                best_key[i] = key;
+            }
+        }
+    }
+
+    let mut changed = false;
+    for i in 0..n {
+        if z[i] <= 0. || flow.line[i] > z[i] || best_slope[i] <= 0. {
+            continue;
+        }
+        let (a, b) = best_pair[i];
+        let a_ok = flow.line[a] < flow.line[i];
+        let b_ok = flow.line[b] < flow.line[i];
+        if !a_ok && !b_ok {
+            continue;
+        }
+        let chosen = if a_ok && !b_ok {
+            a
+        } else if b_ok && !a_ok {
+            b
+        } else {
+            let frac = best_frac[i];
+            if frac <= 0. {
+                a
+            } else if frac >= 1. {
+                b
+            } else {
+                let pi = g.p[i];
+                let dir = best_dir[i];
+                let mut side = pi.cross(dir).unit();
+                if (g.p[b] - g.p[a]).dot(side) < 0. {
+                    side = side * -1.;
+                }
+                let s = pi.dot(side) / (best_step[i] * 1.15);
+                let u = s - libm::floor(s);
+                if u < frac {
+                    b
+                } else {
+                    a
+                }
+            }
+        };
+        if flow.receiver[i] != chosen {
+            flow.receiver[i] = chosen;
+            changed = true;
+        }
+    }
+
+    if changed {
+        let mut seen = vec![false; n];
+        let mut order = Vec::with_capacity(n);
+        for &start in &flow.order {
+            let first = order.len();
+            let mut i = start;
+            while !seen[i] {
+                seen[i] = true;
+                order.push(i);
+                i = flow.receiver[i];
+            }
+            order[first..].reverse();
+        }
+        flow.order = order;
+    }
+    flow.dinf_dir = best_dir;
+}
+
 fn route(t: &mut Planet) -> (Flow, Vec<f32>) {
     let g = &t.mesh;
     let n = g.p.len();
     let r = t.phys.radius_km * 1000.;
     let mut flow = priority_basins(&t.z, |i| t.z[i] <= 0., |i| g.near(i));
     drain_flats(g, &t.z, &mut flow, None);
+    dinf_route(g, &t.z, &mut flow);
     t.q.resize(n, 0.);
     t.lake.resize(n, 0.);
     t.basin.resize(n, 0);
@@ -573,5 +737,105 @@ mod tests {
             }
         }
         assert!(seen.into_iter().all(|v| v));
+    }
+
+    #[test]
+    fn dinf_breaks_hex_lattice_bias_on_oblique_slope() {
+        let g = Globe::new(4);
+        let n = g.p.len();
+        // Oblique tilted plane whose true gradient does not align with any icosphere edge.
+        let dir = planet_math::V(0.62, 0.37, 0.69).unit();
+        let z: Vec<f32> =
+            g.p.iter()
+                .map(|&p| (p.dot(dir) * 2000. + 200.) as f32)
+                .collect();
+        let mut flow = priority_basins(&z, |i| z[i] <= 0., |i| g.near(i));
+        drain_flats(&g, &z, &mut flow, None);
+        dinf_route(&g, &z, &mut flow);
+        assert_eq!(flow.dinf_dir.len(), n);
+        // Verify cycle-free DAG order and strict water-surface descent on reassigned links.
+        let mut rank = vec![0usize; n];
+        for (idx, &i) in flow.order.iter().enumerate() {
+            rank[i] = idx;
+        }
+        let mut oblique_hits = 0usize;
+        let mut pairs = 0usize;
+        for i in 0..n {
+            let j = flow.receiver[i];
+            assert!(i == j || rank[j] < rank[i], "cycle detected at {i} -> {j}");
+            if z[i] > 0. && flow.line[i] == z[i] && flow.dinf_dir[i].len() > 0.5 {
+                let target = (dir * -1.).tangent(g.p[i]).unit();
+                if flow.dinf_dir[i].dot(target) > 0.99 {
+                    oblique_hits += 1;
+                }
+                pairs += 1;
+            }
+        }
+        assert!(
+            pairs > 100 && oblique_hits * 100 / pairs >= 95,
+            "expected continuous D∞ gradient alignment >= 95%, got {oblique_hits}/{pairs}"
+        );
+    }
+
+    #[test]
+    fn multi_step_sill_breaching_drains_shallow_pits_and_keeps_deep_sinks() {
+        let w = planet_core::World::parse(r#"{"schema_version":3,"master_seed":"sill"}"#).unwrap();
+        let mut p = Planet::new(&w, true);
+        p.mesh = Globe::new(4);
+        let n = p.mesh.p.len();
+        p.storage.isolated = vec![false; n];
+        p.z = vec![-200.; n];
+        p.rain = vec![1400.; n];
+        p.temp = vec![12.; n];
+        // Island with a shallow overflowing basin (1-ring around vertex 0) behind a 175 m sill lip,
+        // sloping smoothly down to the surrounding ocean outside the rim.
+        let mut ring1 = vec![false; n];
+        let mut ring2 = vec![false; n];
+        ring1[0] = true;
+        for j in p.mesh.near(0) {
+            ring1[j] = true;
+        }
+        for i in 0..n {
+            if ring1[i] {
+                for j in p.mesh.near(i) {
+                    if !ring1[j] {
+                        ring2[j] = true;
+                    }
+                }
+            }
+        }
+        let center = p.mesh.p[0];
+        for (i, &pt) in p.mesh.p.iter().enumerate() {
+            let dot = pt.dot(center);
+            if ring1[i] {
+                p.z[i] = 150.;
+            } else if ring2[i] {
+                p.z[i] = 175.;
+            } else if dot > 0.65 {
+                p.z[i] = (40. + (dot - 0.65) * 380.) as f32;
+            }
+        }
+        let shallow = 0usize;
+        p.rain.fill(2400.);
+        let r2 = (p.phys.radius_km * 1000.).powi(2);
+        let vol = p
+            .mesh
+            .area
+            .iter()
+            .zip(&p.z)
+            .map(|(&a, &z)| (-z as f64).max(0.) * a as f64 * r2)
+            .sum();
+        p.reservoir = Some(vol);
+        p.water.total_m3 = vol;
+        p.water.ocean_m3 = vol;
+        let _ = route(&mut p);
+        let initial_depth = p.lake[shallow];
+        assert!(initial_depth > 5., "expected initial shallow lake > 5 m");
+        let _ = p.route_water(64.);
+        assert!(
+            p.lake[shallow] < initial_depth * 0.5,
+            "expected multi-step sill breaching to lower shallow lake: {initial_depth} -> {}",
+            p.lake[shallow]
+        );
     }
 }

@@ -180,6 +180,19 @@ pub fn tectonic(t: &Planet, year: f64, data: &[u8]) {
     }
     meta["flux"] = t.epoch[0].into();
     meta["mean_temp_c"] = t.epoch[1].into();
+    meta["melt_frac"] = t.melt_frac.into();
+    meta["liquid_frac"] = t.liquid_frac.into();
+    meta["core_progress"] = t.core_progress.into();
+    meta["plate_mobility"] = t.plate_mobility.into();
+    meta["regime"] = t.tectonic_regime.into();
+    meta["surface_temp_c"] = t.surface_temp_c.into();
+    meta["impacts_so_far"] = t.impacts_so_far.into();
+    meta["craton_area_frac"] = t.history.craton_area_frac.into();
+    if let Some((pt, rad, hit_myr)) = t.last_strike {
+        meta["last_strike_point"] = pt.into();
+        meta["last_strike_radius"] = rad.into();
+        meta["last_strike_myr"] = hit_myr.into();
+    }
     // Express the instantaneous Euler poles in the same basis as the globe.
     // These are renderer observations only, never inputs to the solver.
     meta["vent_phase"] = serde_json::json!(&t.vent_phase);

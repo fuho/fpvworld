@@ -161,7 +161,7 @@ header {
 }
 nav {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0;
   background: var(--bar);
   padding: 0 12px;
@@ -1088,9 +1088,14 @@ footer button {
   pointer-events: none;
   color: #ffdca1;
   background: #101923db;
+  border: 1px solid #2b3c4b;
   border-radius: 6px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   font: 12px var(--mono);
+}
+#pastEnergy {
+  top: 106px;
+  color: #c7d9e6;
 }
 #legend {
   position: absolute;
@@ -1763,3 +1768,96 @@ button.resetValue:disabled {
 #clockPanel label { font-size:11px; display:flex; align-items:center; gap:4px; color:var(--dim); cursor:pointer; }
 #clockPanel input { margin:0; accent-color:var(--mint); }
 @media(max-width:680px){ #clockPanel #now {width:auto; font-size:10px;} #clockPanel label {font-size:10px;} }
+
+/* Living world */
+@media (min-width: 981px) and (max-width: 1160px) {
+  nav button { font-size: 11px; gap: 1px 5px }
+  nav b { width: 20px; height: 20px }
+  .resolution { font-size: 9px }
+}
+.living #clockPanel label,
+.living #undo, .living #redo { display: none }
+.living #controls { color: #b6c7d7; font-size: 12px }
+.lwRun, .lwActions, .lwHeading, .lwField, .lwPrior {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lwRun > *, .lwActions button:first-child { flex: 1 }
+.lwRun select, #material, #difference { padding: 7px; text-align: left; height: 34px }
+.lwRun button, .lwActions button { padding: 0 8px; font-size: 12px }
+.lwHeading { margin: 15px 0 9px }
+.lwHeading code { font: 10px var(--mono); color: #9fb6cc }
+#livingResults, .lwSection { margin-top: 14px; border-top: 1px solid var(--border) }
+#livingResults { border-bottom: 1px solid var(--border); padding-bottom: 14px }
+.lwMetrics {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 11px 6px;
+  color: #aabbca;
+  font-size: 11px;
+}
+.lwMetrics strong {
+  display: block;
+  margin-top: 3px;
+  font: 500 14px var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+}
+.lwPrior { height: 28px; color: #d7e1eb; display: grid; grid-template-columns: 102px 1fr 30px }
+.lwPrior input[type="range"] { margin: 0; min-width: 0 }
+.lwPrior output { text-align: right; color: #9ce5d2; font: 12px var(--mono) }
+.lwActions button, #showDiff, .lwPin button {
+  background: #1b2936;
+  border: 1px solid #324457;
+  color: var(--text);
+  height: 30px;
+}
+.lwActions button:hover, #showDiff:hover, .lwPin button:hover { background: #293d50 }
+#livingDiff, #livingPinList { margin-top: 9px; color: #9db1c4; line-height: 1.5 }
+#livingDiff .lwMetrics { grid-template-columns: 1.3fr 1.1fr 1fr }
+#livingDiff .lwMetrics div:last-child { grid-column: span 2 }
+#livingDiff strong { color: #9be0d0; font-size: 12px }
+#showDiff { width: 100%; margin-top: 10px; font-size: 12px }
+.lwPin .lwHeading button { padding: 0 6px; height: 22px }
+.lwPin code { color: #9be0d0; font-size: 12px }
+.living #controls .lwField { margin: 6px 0; color: #c3d0db; text-transform: capitalize }
+.lwField input[type=number] {
+  width: 10ch; border: 1px solid #303d4b; border-radius: 4px; background: #1b2531; padding: 4px; flex: none;
+}
+.living #controls h4 { color: var(--mint); margin: 18px 0 8px }
+.living #controls p { line-height: 1.55 }
+.living #legend i, .living #legend b {
+  display: inline-block;
+  vertical-align: middle;
+  width: 16px;
+  height: 2px;
+  background: var(--key);
+  margin: 0 5px 2px 9px;
+}
+.living #legend i:first-child { margin-left: 0 }
+.living #legend b { width: 7px; height: 7px; border-radius: 50% }
+.living #layer label:has(:disabled) { opacity: .6; cursor: default }
+.living #tools #layers span { max-width: 260px }
+#priceMaterial, #diffField { justify-content: space-between; margin-block: 4px }
+.living #ticks {
+  background: repeating-linear-gradient(90deg, #384953 0 1px, transparent 1px 5%);
+  height: 13px;
+}
+.living #labels { display: block; position: relative; height: 33px }
+.living #labels button { position: absolute; transform: translateX(-50%); height: 31px }
+.living #labels button:first-child { transform: none; text-align: left }
+.living #labels button:last-child { transform: translateX(-100%); text-align: right }
+.living #labels button:before {
+  content: ""; height: 13px; width: 1px; background: #8ba7ba;
+  position: absolute; left: 50%; top: -29px;
+}
+.living #labels button:first-child:before { left: 0 }
+.living #labels button:last-child:before { left: 100% }
+.living #labels button:disabled { opacity: .82 }
+@container (max-width:485px) {
+  .living #labels button:nth-child(2) { transform: none; text-align: left }
+  .living #labels button:nth-child(2):before { left: 0 }
+  .living #labels button span { display: block; font-size: 9px }
+}
