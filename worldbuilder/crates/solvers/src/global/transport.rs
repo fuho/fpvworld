@@ -168,6 +168,11 @@ pub struct Transport {
     nappe_dirty_seen: Vec<u32>,
     nappe_dirty_stamp: u32,
     snapshot_saved: bool,
+    relax_root: Vec<f64>,
+    relax_lower: Vec<f64>,
+    relax_next_lower: Vec<f64>,
+    relax_age_fac: Vec<f64>,
+    relax_stiff: Vec<f64>,
     changed_ext: Vec<bool>,
     ext_delta: Vec<ExtDelta>,
     changed_int: Vec<bool>,
@@ -403,6 +408,11 @@ impl Transport {
             nappe_dirty_seen: vec![0; n],
             nappe_dirty_stamp: 0,
             snapshot_saved: false,
+            relax_root: vec![0.; n],
+            relax_lower: vec![0.; n],
+            relax_next_lower: vec![0.; n],
+            relax_age_fac: vec![0.; n],
+            relax_stiff: vec![0.; n],
             changed_ext: vec![false; n],
             ext_delta: vec![ExtDelta::default(); n],
             changed_int: vec![false; n],
@@ -1499,43 +1509,98 @@ impl Transport {
         if dt <= 0. {
             return;
         }
-        for f in fields.iter_mut() {
+        let n = fields.len();
+        let mut any_hot = false;
+        for (i, f) in fields.iter_mut().enumerate() {
             f.ensure_layers();
             f.sync_root();
+            let stiff = 1. - 0.85 * f.craton.clamp(0., 1.);
+            self.relax_root[i] = f.root;
+            self.relax_lower[i] = f.lower_km;
+            self.relax_age_fac[i] = (f.age / 40.).clamp(0.04, 1.);
+            self.relax_stiff[i] = stiff;
+            if f.root > 34. && f.lower_km > 0. && stiff > 0.01 {
+                any_hot = true;
+            }
         }
-        let spacing2 = 4. * std::f64::consts::PI * radius * radius / fields.len() as f64;
+        let spacing2 = 4. * std::f64::consts::PI * radius * radius / n as f64;
         let rate = dt * 9500. / spacing2;
         let steps = (libm::ceil(rate) as usize).clamp(1, 24);
         let fraction = (rate / steps as f64).min(1.) / 7.;
         // Phase 1: lateral ductile lower-crustal flow under hot overthickened orogens (> 34 km).
         // Brittle upper crust stays locked below 46 km so cratons and coastlines remain razor-sharp.
-        for _ in 0..steps {
-            self.flux.fill(0.);
-            for (i, f) in fields.iter().enumerate() {
-                if f.root <= 34. || f.lower_km <= 0. {
-                    continue;
+        // Deterministic parallel-gather via `rows`: transfer(j -> i) at i is bit-identical to
+        // transfer(i -> j) at j, guaranteeing exact 1-thread == parallel parity and ~1e-16 conservation.
+        if any_hot {
+            for _ in 0..steps {
+                {
+                    let root = &self.relax_root;
+                    let lower = &self.relax_lower;
+                    let age_fac = &self.relax_age_fac;
+                    let stiff = &self.relax_stiff;
+                    rows(&mut self.relax_next_lower, 2048, |row, chunk| {
+                        let base = row * 2048;
+                        for (col, out) in chunk.iter_mut().enumerate() {
+                            let i = base + col;
+                            let root_i = root[i];
+                            let lower_i = lower[i];
+                            let stiff_i = stiff[i];
+                            let age_i = age_fac[i];
+                            let area_i = g.area[i] as f64;
+                            let mut df = 0.;
+                            if root_i > 34. && lower_i > 0. && stiff_i > 0.01 {
+                                let excess_i = (root_i - 34.).min(lower_i);
+                                for j in g.near(i) {
+                                    let mobility = (root[j] / 12.).clamp(0., 1.).powi(2)
+                                        * age_fac[j]
+                                        * stiff_i;
+                                    let transfer = excess_i.min((root_i - root[j]).max(0.))
+                                        * area_i
+                                        * fraction
+                                        * mobility;
+                                    df -= transfer;
+                                }
+                            }
+                            let mob_to_i = (root_i / 12.).clamp(0., 1.).powi(2) * age_i;
+                            for j in g.near(i) {
+                                let root_j = root[j];
+                                let lower_j = lower[j];
+                                let stiff_j = stiff[j];
+                                if root_j > 34. && lower_j > 0. && stiff_j > 0.01 {
+                                    let excess_j = (root_j - 34.).min(lower_j);
+                                    let mobility = mob_to_i * stiff_j;
+                                    let transfer = excess_j.min((root_j - root_i).max(0.))
+                                        * g.area[j] as f64
+                                        * fraction
+                                        * mobility;
+                                    df += transfer;
+                                }
+                            }
+                            *out = (lower_i + df / area_i).max(0.);
+                        }
+                    });
                 }
-                let stiffness = 1. - 0.85 * f.craton.clamp(0., 1.);
-                if stiffness <= 0.01 {
-                    continue;
-                }
-                let excess = (f.root - 34.).min(f.lower_km);
-                for j in g.near(i) {
-                    let mobility = (fields[j].root / 12.).clamp(0., 1.).powi(2)
-                        * (fields[j].age / 40.).clamp(0.04, 1.)
-                        * stiffness;
-                    let transfer = excess.min((f.root - fields[j].root).max(0.))
-                        * g.area[i] as f64
-                        * fraction
-                        * mobility;
-                    self.flux[i] -= transfer;
-                    self.flux[j] += transfer;
-                }
+                std::mem::swap(&mut self.relax_lower, &mut self.relax_next_lower);
+                let lower = &self.relax_lower;
+                let fields_ref: &[Column] = fields;
+                rows(&mut self.relax_root, 2048, |row, chunk| {
+                    let base = row * 2048;
+                    for (col, out) in chunk.iter_mut().enumerate() {
+                        let i = base + col;
+                        *out = fields_ref[i].upper_km + lower[i];
+                    }
+                });
             }
-            for (i, f) in fields.iter_mut().enumerate() {
-                f.lower_km = (f.lower_km + self.flux[i] / g.area[i] as f64).max(0.);
-                f.sync_root();
-            }
+            let lower = &self.relax_lower;
+            let root = &self.relax_root;
+            rows(fields, 2048, |row, chunk| {
+                let base = row * 2048;
+                for (col, f) in chunk.iter_mut().enumerate() {
+                    let i = base + col;
+                    f.lower_km = lower[i];
+                    f.root = root[i];
+                }
+            });
         }
         // Phase 2: fold-and-thrust nappe lateral escape for extreme collisional stacks (> 46 km).
         self.nappe_hot_ready = false;

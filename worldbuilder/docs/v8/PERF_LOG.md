@@ -100,6 +100,20 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
 - **Phase wins vs Run #0p:** `transport_advance` `47,244 → 30,436 ms` (`-35.6%`), `csr_merge` `13,890 → 6,288 ms` (`2.21×`), `sync_grid_deltas` `6,818 → 3,590 ms` (`1.90×`), `front_clean` `11,858 → 8,074 ms` (`-31.9%`), `project` `12,154 → 10,634 ms` (`-12.5%`).
 - **Next target:** `tectonics.step.relax` (`14,659 ms`, `21.1%` of parallel wall) → Commit 4 deterministic parallel-gather via `rows`.
 
+### Run #4 — Deterministic parallel-gather `Transport::relax` (1-thread)
+- **Parity fingerprint:** `z_hash=624d86168982ea24` · `plate_hash=b90cc6b4dd14b88b` · `sea=-1208.99m` · `z=[-5227.1,4447.4]m` · `land=18.21%` · `water_res=0.00e0` (**1-thread == parallel BIT-EXACT**; 1-ULP gather summation order change vs Run #0)
+- **Native wall / CPU / RSS:** **`98.43 s`** (`98.81 s` real, `97.75 s` user, `0.53 s` sys, `655.9 MB` max RSS, `1.52T` insns, `425.9B` cycles)
+- **Tests:** `103/103` `planet-solvers` tests passed.
+- **`atlas` full-res `v8_audit --full`:** `land=18.16%`, `med_land=521.1 m`, `low_500m=47.78%`, `shelf_200m=7.59%`, `lakes=3.59%` (`humid=2.10%`, `salt=1.50%`), `craton=20.95%`, `budget_err=6.34e-12`, `water_res=0.00e0`, `mantle_err=8.38e-14`, `uphill=0`, `bad_rank=0`, `mobile_lid=1/1` (all Milestone 4 gates passed).
+
+### Run #4p — Commit 4 (`--features parallel`)
+- **Parity fingerprint:** `z_hash=624d86168982ea24` · `plate_hash=b90cc6b4dd14b88b` · `sea=-1208.99m` · `land=18.21%` · `water_res=0.00e0` (**BIT-EXACT vs Run #4**)
+- **Native wall / CPU / RSS:** **`64.11 s`** (`64.56 s` real, `150.45 s` user, `60.41 s` sys, `671.3 MB` max RSS, `1.74T` insns, `892.7B` cycles)
+- **Delta vs Run #3p (parallel):** **`-5.52 s` (`-7.9%`)**; vs Run #0p: **`-23.08 s` (`-26.5%`)**; vs Run #0: **`-34.74 s` (`-35.1%`)**.
+- **Phase win vs Run #3p:** `tectonics.step.relax` `14,659 → 9,341 ms` (`-36.3%`!).
+- **Next target:** Commit 5 age-adaptive outer timestep `max_step` (`904` outer steps → ~`275` outer steps), gated behind 32-world preview + 3-world full-res Earth audits.
+
+
 
 
 
