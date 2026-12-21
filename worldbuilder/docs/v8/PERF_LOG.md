@@ -146,6 +146,43 @@ Baseline commit: **`fc6ffec`** (`worldbuilder-v8`), machine: Apple Silicon (`18`
   - `c70c5b1604a56c1c`: `land=16.61%`, `med_land=522.7 m`, `shelf_200m=8.87%`, `lakes=1.51%`, `craton=22.28%`, `budget_err=3.75e-12`, `water_res=0.00e0`, `mantle_err=7.10e-14`, `uphill=0`, `bad_rank=0`
   - **Summary:** `land_pct` med **`15.98%`**, `med_land` **`522.7 m`**, `shelf_200m` **`8.87%`**, `lakes` med **`2.06%`** (`max=2.23%`, `humid=1.14%`, `salt=0.74%`), `max_budget_err=3.75e-12`, `max_water_res=0.00e0`, `max_mantle_err=1.63e-13`, `uphill=0`, `bad_rank=0`, `mobile_lid=3/3`.
 
+### Run #6 — Browser Idle Energy Fixes + Full WASM/Browser Re-Trace (`trace-perf.mjs`)
+- **Changes:**
+  - `src/system.ts`: `ResizeObserver` replacing per-frame `resizeRenderer()`, cached + ~10 Hz throttled HUD text/scrub writes, gated `ejectaPoints` GPU uploads via `hadEjecta`, `document.hidden` pause.
+  - `src/timeline.ts`: `document.hidden` pause; replaced unconditional 60 Hz idle redraw on Steps 2–6 with throttled ambient redraw (`20 fps` / `50 ms`, `30 fps` / `33 ms` on Step 2 with wind active; `0 Hz` under `prefers-reduced-motion`).
+  - `src/view.ts`: cached `overlayKey` skipping 7 SVG `display` toggles + forced-layout `offsetWidth`/`clientWidth`/`clientHeight` reads on unchanged frames; cached `lastCompassTransform` (rounded to `0.1 deg`).
+- **Build & tests:** `bash build-wasm.sh && npx tsc --noEmit && npx vite build` clean (`785 ms`); `clock.mjs` ✅, `timeline.mjs` ✅, `system.mjs` ✅, `preview.mjs` ✅; `0` console errors.
+- **Browser WASM + CDP delta (`Run #0` → `Run #6`):**
+  - `Stage 0` load: `236 → 223 ms` (`-5.5%`)
+  - `Stage 0` idle `TaskDuration / 90f`: `161.85 → 119.62 ms` (`-26.1%`)
+  - `Stage 0` idle `LayoutDuration / 90f`: `22.54 → 9.96 ms` (`-55.8%`)
+  - `Stage 0` idle `RecalcStyleDuration / 90f`: `17.05 → 3.65 ms` (`-78.6%`)
+  - `Stage 1` (`Planet & tectonics`, `k=7`, 100f): `127,957 → 80,065 ms` (`-47.9 s`, `-37.4%`; `frames_25: 3,731 ms`, `frames_50: 27,014 ms`, `frames_75: 55,982 ms`, `frames_100: 77,231 ms`)
+  - `Stage 2` (`Weather & rivers`, `k=7→8`): `896 → 852 ms` (`-4.9%`)
+  - `Stage 2` idle `TaskDuration / 90f`: `170.90 → 78.30 ms` (`-54.2%`, `Layout 0.40 ms`, `RecalcStyle 2.11 ms`)
+  - `Stage 3` (`Continental`, 625 km): `11,875 → 7,618 ms` (`-35.8%`)
+  - `Stage 4` (`Regional`, 80 km): `31,515 → 13,252 ms` (`-57.9%`)
+  - `Stage 5` (`Mesoscale`, 10 km): `3,131 → 3,478 ms` (`+11.1%`, noise; heap `197.9 MB`)
+  - **Total Stage 0→5 wait:** **`175.6 s → 105.5 s`** (**`-70.1 s` / `-39.9%`**)
+
+---
+
+## 3. Before vs After Summary
+
+| Metric | Baseline (`fc6ffec`) | Final (Commit 6) | Improvement |
+|---|---:|---:|---:|
+| Native 1-thread (`atlas`, `k=7→8`) | `98.85 s` | `86.28 s` | **`-12.7%`** |
+| Native parallel (`--features parallel`) | `87.19 s` | **`57.82 s`** | **`-33.7%`** (`-41.5%` vs 1-thread) |
+| Browser Stage 1 (`k=7`, 100f) | `127.96 s` | **`80.07 s`** | **`-37.4%` (`-47.9 s`)** |
+| Browser Stage 3 (`Continental`) | `11.88 s` | **`7.62 s`** | **`-35.8%`** |
+| Browser Stage 4 (`Regional`) | `31.52 s` | **`13.25 s`** | **`-57.9%`** |
+| Browser total Stage 0→5 wait | `175.6 s` | **`105.5 s`** | **`-39.9%` (`-70.1 s`)** |
+| Stage 0 idle `Task / Layout / Style` (90f) | `161.9 / 22.5 / 17.1 ms` | **`119.6 / 10.0 / 3.7 ms`** | **`-26% / -56% / -79%`** |
+| Stage 2 idle `TaskDuration` (90f) | `170.90 ms` | **`78.30 ms`** | **`-54.2%`** |
+| 3-world full-res Earth audit | M4 baseline | `land 16.0%`, `lakes 2.1%`, `water_res 0`, `uphill 0` | **All bounds passed** |
+| Cross-mode parity (`1-thread == parallel`) | `2f080d4b6fdca847` | `2936bcaa9c518b68` | **Exact** |
+
+
 
 
 

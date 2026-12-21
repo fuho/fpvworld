@@ -186,6 +186,8 @@ export class View {
     this.returning = false;
   }
   flight = 0;
+  private overlayKey = "";
+  private lastCompassTransform = "";
   cover?: HTMLCanvasElement;
   get reducedMotion() {
     return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -613,6 +615,57 @@ export class View {
     this.controls.enabled = true;
   }
   overlay() {
+    const step = this.step;
+    const tgt = step === 1 || step === 7 ? undefined : this.target();
+    const e = this.camera.matrixWorld.elements;
+    const key =
+      step +
+      "|" +
+      (this.cut ? 1 : 0) +
+      "|" +
+      this.slice.toFixed(3) +
+      "|" +
+      this.canvas.width +
+      "x" +
+      this.canvas.height +
+      "|" +
+      (this.terrain.domain ? 1 : 0) +
+      "|" +
+      (tgt ? tgt.center_lat.toFixed(4) + "," + tgt.center_lon.toFixed(4) : "") +
+      "|" +
+      (step === 5
+        ? this.extract.width_m +
+          "," +
+          this.extract.height_m +
+          "," +
+          this.extract.heading_deg
+        : "") +
+      "|" +
+      e[0].toFixed(3) +
+      "," +
+      e[1].toFixed(3) +
+      "," +
+      e[2].toFixed(3) +
+      "," +
+      e[4].toFixed(3) +
+      "," +
+      e[5].toFixed(3) +
+      "," +
+      e[6].toFixed(3) +
+      "," +
+      e[8].toFixed(3) +
+      "," +
+      e[9].toFixed(3) +
+      "," +
+      e[10].toFixed(3) +
+      "," +
+      e[12].toFixed(3) +
+      "," +
+      e[13].toFixed(3) +
+      "," +
+      e[14].toFixed(3);
+    if (key === this.overlayKey) return;
+    this.overlayKey = key;
     this.polygon = [];
     const bar = $("frameNav");
     for (const id of [
@@ -625,7 +678,6 @@ export class View {
       "sectionGrip",
     ])
       svg(id).style.display = "none";
-    const step = this.step;
     bar.hidden =
       step === 1 ||
       step === 6 ||
@@ -812,18 +864,20 @@ export class View {
     }
     this.overlay();
     const compass = $("north").querySelector("svg")!;
-    compass.style.transform =
-      "rotate(" +
-      (orbit
-        ? (Math.atan2(
-            this.camera.matrixWorld.elements[1],
-            this.camera.matrixWorld.elements[5],
-          ) *
-            180) /
-          Math.PI
-        : (-this.controls.getAzimuthalAngle() * 180) / Math.PI -
-          (this.step === 6 ? this.extract.heading_deg : 0)) +
-      "deg)";
+    const deg = orbit
+      ? (Math.atan2(
+          this.camera.matrixWorld.elements[1],
+          this.camera.matrixWorld.elements[5],
+        ) *
+          180) /
+        Math.PI
+      : (-this.controls.getAzimuthalAngle() * 180) / Math.PI -
+        (this.step === 6 ? this.extract.heading_deg : 0);
+    const compassTransform = "rotate(" + deg.toFixed(1) + "deg)";
+    if (compassTransform !== this.lastCompassTransform) {
+      this.lastCompassTransform = compassTransform;
+      compass.style.transform = compassTransform;
+    }
     this.renderWithTelemetry();
     this.onPresented?.(this.camera);
   }

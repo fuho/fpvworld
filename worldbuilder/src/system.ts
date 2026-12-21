@@ -375,6 +375,26 @@ let speed = 1;
 let showGuides = true;
 let raf = 0;
 let lastNow = 0;
+let needsResize = true;
+let hadEjecta = false;
+let lastAgeText = "";
+let lastRateText = "";
+let lastPhaseText = "";
+let lastScrubStr = "";
+let lastHudMs = 0;
+let hudDirty = true;
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => {
+    needsResize = true;
+  }).observe(canvas);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    lastNow = performance.now();
+    needsResize = true;
+    hudDirty = true;
+  }
+});
 let selectedIdx = -1; // -1 = Star, 0..N-1 = planet index in summary.planets
 let hoveredIdx = -2; // -2 = none, -1 = star, >=0 = body id
 let activeKey = "";
@@ -1952,34 +1972,59 @@ function updateSceneFromTime(tMyr: number) {
       ei++;
     }
   }
-  for (; ei < EJECTA_COUNT; ei++) {
-    ejectaAlpha[ei] = 0;
+  if (ei > 0 || hadEjecta) {
+    for (; ei < EJECTA_COUNT; ei++) {
+      ejectaAlpha[ei] = 0;
+    }
+    ejectaPoints.geometry.attributes.position.needsUpdate = true;
+    ejectaPoints.geometry.attributes.color.needsUpdate = true;
+    ejectaPoints.geometry.attributes.aSize.needsUpdate = true;
+    ejectaPoints.geometry.attributes.aAlpha.needsUpdate = true;
+    hadEjecta = ei > 0;
   }
-  ejectaPoints.geometry.attributes.position.needsUpdate = true;
-  ejectaPoints.geometry.attributes.color.needsUpdate = true;
-  ejectaPoints.geometry.attributes.aSize.needsUpdate = true;
-  ejectaPoints.geometry.attributes.aAlpha.needsUpdate = true;
 
-  // Clock & rate HUD.
-  ageEl.textContent = formatAge(tMyr);
-  rateEl.textContent = paused ? "Paused" : formatRate(currentRateMyrPerSec(timelineS));
-  scrub.value = String(Math.min(PLAY_PREZERO_SEC, timelineS));
-  phaseEl.textContent =
-    tMyr < -74
-      ? "Protostellar nebula collapse"
-      : tMyr < -52
-        ? "Dust rings & clumping"
-        : tMyr < -26
-          ? "Pebble & giant accretion"
-          : tMyr < -4
-            ? "Giant impacts & clearing"
-            : tMyr <= 0
-              ? "Settled young system"
-              : "Live orbit · 1 yr / min";
+  // Clock & rate HUD (cached + throttled ~10 Hz while running to avoid 60 Hz layout churn).
+  const nowMs = performance.now();
+  if (hudDirty || paused || nowMs - lastHudMs >= 100) {
+    hudDirty = false;
+    lastHudMs = nowMs;
+    const ageText = formatAge(tMyr);
+    if (ageText !== lastAgeText) {
+      lastAgeText = ageText;
+      ageEl.textContent = ageText;
+    }
+    const rateText = paused ? "Paused" : formatRate(currentRateMyrPerSec(timelineS));
+    if (rateText !== lastRateText) {
+      lastRateText = rateText;
+      rateEl.textContent = rateText;
+    }
+    const scrubStr = String(Math.min(PLAY_PREZERO_SEC, timelineS));
+    if (scrubStr !== lastScrubStr) {
+      lastScrubStr = scrubStr;
+      scrub.value = scrubStr;
+    }
+    const phaseText =
+      tMyr < -74
+        ? "Protostellar nebula collapse"
+        : tMyr < -52
+          ? "Dust rings & clumping"
+          : tMyr < -26
+            ? "Pebble & giant accretion"
+            : tMyr < -4
+              ? "Giant impacts & clearing"
+              : tMyr <= 0
+                ? "Settled young system"
+                : "Live orbit · 1 yr / min";
+    if (phaseText !== lastPhaseText) {
+      lastPhaseText = phaseText;
+      phaseEl.textContent = phaseText;
+    }
+  }
 }
 
 function resizeRenderer() {
   if (!renderer) return;
+  needsResize = false;
   const w = Math.max(1, canvas.clientWidth);
   const h = Math.max(1, canvas.clientHeight);
   const dpr = Math.min(2, devicePixelRatio);
@@ -1994,9 +2039,14 @@ function resizeRenderer() {
 
 function loop(now: number) {
   if (panel.hidden || !renderer) return;
+  if (document.hidden) {
+    lastNow = now;
+    raf = requestAnimationFrame(loop);
+    return;
+  }
   const dt = Math.min(0.1, Math.max(0, (now - lastNow) / 1000));
   lastNow = now;
-  resizeRenderer();
+  if (needsResize) resizeRenderer();
 
   if (swooping) {
     const u = Math.min(1, (now - swoopStart) / 560);
@@ -2095,6 +2145,8 @@ function loop(now: number) {
 
 function startLoop() {
   cancelAnimationFrame(raf);
+  needsResize = true;
+  hudDirty = true;
   lastNow = performance.now();
   raf = requestAnimationFrame(loop);
 }

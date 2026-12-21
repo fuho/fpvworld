@@ -326,7 +326,13 @@ async function advance(next: number, before: number) {
 }
 let previewJob = -1;
 let nextPreview = 0;
+let nextAmbientDraw = 0;
 export function draw(ms: number) {
+  if (document.hidden) {
+    app.stamp = ms;
+    requestAnimationFrame(draw);
+    return;
+  }
   if (
     app.playing &&
     !crossing &&
@@ -373,15 +379,20 @@ export function draw(ms: number) {
       time();
       view.drawHistory(ms / 1000, app.step > 2 ? app.selectedArea : undefined);
     }
-  } else if (
-    !crossing &&
-    (app.redraw ||
-      app.playing ||
-      (app.step !== 1 && app.step !== 7) ||
-      view.drag)
-  ) {
-    app.redraw = false;
-    view.draw(modelTime(), ms / 1000);
+  } else if (!crossing) {
+    const urgent = app.redraw || app.playing || view.drag;
+    const ambient =
+      !urgent &&
+      app.step >= 2 &&
+      app.step <= 6 &&
+      !view.reducedMotion &&
+      ms >= nextAmbientDraw;
+    if (urgent || ambient) {
+      app.redraw = false;
+      const windActive = app.step === 2 && view.globe.wind;
+      nextAmbientDraw = ms + (windActive ? 33 : 50);
+      view.draw(modelTime(), ms / 1000);
+    }
   }
   requestAnimationFrame(draw);
 }
