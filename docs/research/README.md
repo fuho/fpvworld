@@ -36,6 +36,36 @@ For the full documentation index see [`docs/README.md`](../README.md).
 
 ## Research corpus
 
+### [living-world/](living-world/README.md)
+
+WorldBuilder Living World research program: turning WorldBuilder V6.1's abiotic planet pipeline into a deterministic, millennia-evolved world with resource genesis, living biosphere, human geography, civil infrastructure (roads, bridges, dams, quarries, cities), vernacular architecture grammars, and walk/drive/fly export for `oc_html_fpv_sim`.
+
+**Status:** Started `2026-12-19` — **Research & `C3` prototyping COMPLETE (Phases 0–5 + live WorldBuilder V7 `1154a9f`):** All **8 active tracks (`R1`, `R2`, `R3`, `R4`, `R5a`, `R6`, `R7`, `R8`)** passed **43/43** deterministic prototype + live-fixture tests (`living-world-phase0`, zero warnings). Only deferred `R5b` (dams/tunnels) & `W1–W4` `C4`/`C5` integration remain. Decisions: `LW-001`–`LW-022`.
+
+| File | Contents |
+|---|---|
+| [`living-world/README.md`](living-world/README.md) | Master program index, Hooks A–D pipeline map, `C0`–`C5` confidence rubric, progress dashboard, governance |
+| [`living-world/DECISIONS.md`](living-world/DECISIONS.md) | ADR-style decision & reasoning ledger (`LW-001`–`LW-022`, with User-Confirmed tenets) |
+| [`living-world/CONFIDENCE-AND-OPEN-QUESTIONS.md`](living-world/CONFIDENCE-AND-OPEN-QUESTIONS.md) | Subsystem confidence breakdown, open questions register (`Q-R1-01`…`Q-R8-03`), risk mitigations |
+| [`living-world/tracks/R1-geochemistry-and-materials.md`](living-world/tracks/R1-geochemistry-and-materials.md) | **Toy-Validated + Live V7 (`C3`)** Track `R1`: material & energy taxonomy, calibrated math, live `atlas` findings |
+| [`living-world/tracks/R2-living-biosphere.md`](living-world/tracks/R2-living-biosphere.md) | **Toy-Validated + Live V7 (`C3`)** Track `R2`: 5-PFT transfer function, timber ODE, obliquity, live `atlas`/`75°` |
+| [`living-world/tracks/R3-millennia-evolution.md`](living-world/tracks/R3-millennia-evolution.md) | **Toy-Validated + Live V7 (`C3`)** Track `R3`: generalized capability vector, evolving cultural traits, `10 kyr` `atlas` |
+| [`living-world/tracks/R4-transport-and-material-economics.md`](living-world/tracks/R4-transport-and-material-economics.md) | **Toy-Validated + Live V7 (`C3`)** Track `R4`: anisotropic cost field, Physarum evolution, $P_m(x, t)$, live divide |
+| [`living-world/tracks/R5a-navigability-earthworks.md`](living-world/tracks/R5a-navigability-earthworks.md) | **Toy-Validated + Live V7 (`C3`)** Track `R5a`: road grading, `AnthroMassLedger`, bridges, quarries, `R5b` hooks |
+| [`living-world/tracks/R6-settlement-morphology.md`](living-world/tracks/R6-settlement-morphology.md) | **Toy-Validated + Live V7 (`C3`)** Track `R6`: 4-fold tensor field, City-Core Frame, `24 B` parcels, moist-bank rural |
+| [`living-world/tracks/R7-architecture-and-engineering-grammars.md`](living-world/tracks/R7-architecture-and-engineering-grammars.md) | **Toy-Validated + Live V7 (`C3`)** Track `R7`: 7 structural systems, `20 B` IR, bridges, ruins, PBR coupling |
+| [`living-world/tracks/R8-visual-realization-and-sim-handoff.md`](living-world/tracks/R8-visual-realization-and-sim-handoff.md) | **Toy-Validated + Live V7 (`C3`)** Track `R8`: `WBLW_V1\0`, `8 KiB` cutout, `MapDoc` v2 adapter, Evolution diff |
+| [`living-world/tracks/BACKLOG-R2-R3-R5-R6-R7-R8.md`](living-world/tracks/BACKLOG-R2-R3-R5-R6-R7-R8.md) | Deferred `R5b` (heavy dams, reservoirs, canals, tunnels) charter (`R1`–`R8` all promoted) |
+| [`living-world/reports/phase0-r1-r4-validation.md`](living-world/reports/phase0-r1-r4-validation.md) | Phase 0 empirical validation report (`R1`/`R4` gates, exact metrics, BLAKE3 digests, bugs caught) |
+| [`living-world/reports/phase1-r2-and-atlas-validation.md`](living-world/reports/phase1-r2-and-atlas-validation.md) | Phase 1 empirical validation report (`R2` + live WorldBuilder V7 `1154a9f` `atlas` & `tilted-river`) |
+| [`living-world/reports/phase2-r3-evolution-validation.md`](living-world/reports/phase2-r3-evolution-validation.md) | Phase 2 empirical validation report (`R3` + live `10 kyr` `atlas` benchmark & slider sensitivity) |
+| [`living-world/reports/phase3-r7-grammars-validation.md`](living-world/reports/phase3-r7-grammars-validation.md) | Phase 3 empirical validation report (`R7` + live V7 pitch/PBR/megacity IR check) |
+| [`living-world/reports/phase4-r6-r5a-validation.md`](living-world/reports/phase4-r6-r5a-validation.md) | Phase 4 empirical validation report (`R6`/`R5a` gates — all 7 math tracks at `C3`) |
+| [`living-world/reports/phase5-r8-realization-and-c4-blueprint.md`](living-world/reports/phase5-r8-realization-and-c4-blueprint.md) | Phase 5 report (`R8`) + **`W1–W4` `C3 → C4` WorldBuilder V7+ integration blueprint** |
+| [`living-world/prototypes/phase0/Cargo.toml`](living-world/prototypes/phase0/Cargo.toml) | Standalone pure-Rust prototype crate (43 tests) + [`fixtures/`](living-world/prototypes/phase0/fixtures/MANIFEST.md) |
+
+---
+
 ### realism-gap/
 
 Physics fidelity deep-research: what the sim is missing vs. real quads, ranked
@@ -132,6 +162,18 @@ load a recording, A/B against the synth, match the spectra.
 Three CC0 Freesound items (677833, 524331, 383852/383904) are the only assets
 legally shippable as samples. DREGON is personal/academic use only. DroneAudioSet
 is MIT. Includes a `bbl2wav` → blackbox-to-audio pipeline pointer.
+
+---
+
+### [blood-lang-spike.md](blood-lang-spike.md) — Blood Language Rewrite Spike
+
+Empirical evaluation of rewriting FPVWorld / WorldBuilder in Blood
+(`anomalyco/blood` `0.0.24`), based on a ported 1 kHz flight-control vertical
+slice on branch `spike/blood-lang` (`f422e18`). **Verdict: do not rewrite** —
+bit-exact `f64` parity and ~22 ms/1M-step V8 WASM speed match Rust, and
+incremental builds are sub-100 ms, but single-threaded WASM blocks WorldBuilder,
+manual C-ABI marshaling replaces `wasm-bindgen`, and Blood is pre-alpha with
+known ownership-checker gaps and unaudited `blake3`.
 
 ---
 
