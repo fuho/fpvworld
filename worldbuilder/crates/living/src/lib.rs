@@ -328,6 +328,8 @@ impl LivingWorldEngine {
             &name,
             detail.span_m,
             detail.grid_n,
+            lat_deg,
+            lon_deg,
             detail.water_level_m,
             detail.datum_m,
             &detail.parcels,

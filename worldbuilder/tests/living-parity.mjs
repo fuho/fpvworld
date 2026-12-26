@@ -20,9 +20,12 @@ assert.equal(native.frame_count, 239, "expected 239 keyframes for [200, 50, 10] 
 assert.ok(native.changed_nodes > 0, "expected counterfactual diff to change nodes");
 
 const server = await createServer({
+  configFile: false,
+  worker: { format: "es" },
   server: {
     host: "127.0.0.1",
     port: 0,
+    strictPort: false,
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",

@@ -178,4 +178,92 @@ describe('Living World generators & town layout (Gate B.5)', () => {
     expect(layout.colliders.length).toBeGreaterThan(50);
     expect(allCollidersFinite(layout.colliders)).toBe(true);
   });
+
+  it('round-trips the canonical WorldBuilder export_mapdoc_v2 schema through fromJSON and layout', () => {
+    const n = 64;
+    const spanM = 960.0;
+    const spacingM = Math.round((spanM / (n - 1)) * 1000) / 1000; // 15.238
+    const widthM = Math.round(spacingM * (n - 1) * 1000) / 1000; // 959.994
+    const half = 0.5 * widthM;
+    const riverHalfW = 22.0;
+    const heights = [];
+    const zones = [];
+    for (let row = 0; row < n; row++) {
+      const wy = half - ((row + 0.5) / n) * widthM;
+      for (let col = 0; col < n; col++) {
+        const wx = ((col + 0.5) / n) * widthM - half;
+        const riverX = 0.14 * widthM * Math.sin(wy / (widthM * 0.35));
+        const d = Math.abs(wx - riverX);
+        if (d < riverHalfW) {
+          heights.push(-3.5 + 1.5 * (d / riverHalfW));
+          zones.push(2); // ZONE_WATER
+        } else {
+          heights.push(0.012 * (d * d) / widthM + 6.0 * Math.min(1, d / half));
+          zones.push(d < riverHalfW + 14.0 ? 3 : 0); // ZONE_GRAVEL : ZONE_GRASS
+        }
+      }
+    }
+    const exported = {
+      version: 2,
+      name: 'living--21.07_127.97',
+      width_m: widthM,
+      height_m: widthM,
+      spacing_m: spacingM,
+      cols: n,
+      rows: n,
+      water_level_m: -0.8,
+      datumOffsetM: 210.5,
+      origin: { lat: -21.066, lon: 127.974, alt_m: 210.5, x_m: 0.0, y_m: 0.0 },
+      heights,
+      zones,
+      objects: [
+        {
+          id: 'lw-bldg-1',
+          generator: 'living_world_building',
+          seed: 1,
+          x: 65.0,
+          y: 25.0,
+          z: 0.0,
+          yaw: 0.12,
+          scale: 1.0,
+          params: {
+            width_m: 12.0,
+            depth_m: 10.0,
+            floors: 2,
+            system: 2,
+            roof_kind: 1,
+            roof_pitch_deg: 28,
+            rock_id: 3,
+            wwr_pct: 18,
+            wall_rock_token: 3,
+            ruin_stage: 0,
+            flyable: false,
+          },
+        },
+        {
+          id: 'lw-bridge-main',
+          generator: 'living_world_bridge',
+          seed: 0,
+          x: 0.0,
+          y: 0.0,
+          z: 5.5,
+          yaw: -0.38,
+          scale: 1.0,
+          params: { span_m: 58.0, clearance_m: 6.5, perpendicular: true },
+        },
+      ],
+    };
+
+    const world = buildLivingWorldFromMapDoc(exported);
+    expect(world.terrain.cols).toBe(n);
+    expect(world.terrain.rows).toBe(n);
+    expect(world.terrain.heights.length).toBe(n * n);
+    expect(world.objects.some((o) => o.generator === 'living_world_building')).toBe(true);
+    expect(world.objects.some((o) => o.generator === 'living_world_bridge')).toBe(true);
+    expect(Number.isFinite(world.spawn.x) && Number.isFinite(world.spawn.y) && Number.isFinite(world.spawn.yaw_rad)).toBe(true);
+    const layout = buildCustomWorldLayout(world, world.terrain);
+    expect(layout.placedCount).toBeGreaterThan(10);
+    expect(layout.colliders.length).toBeGreaterThan(10);
+    expect(allCollidersFinite(layout.colliders)).toBe(true);
+  });
 });

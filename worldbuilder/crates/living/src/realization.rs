@@ -102,6 +102,8 @@ pub fn build_mapdoc_v2(
     name: &str,
     span_m: f64,
     grid_n: usize,
+    lat_deg: f64,
+    lon_deg: f64,
     water_level_m: f64,
     datum_m: f64,
     parcels: &[ParcelRecord],
@@ -111,7 +113,9 @@ pub fn build_mapdoc_v2(
     zones: &[u8],
 ) -> Value {
     let n = grid_n.max(8);
-    let half = 0.5 * span_m;
+    let spacing_m = round3(span_m / (n - 1) as f64).max(0.25);
+    let width_m = round3(spacing_m * (n - 1) as f64);
+    let half = 0.5 * width_m;
     let mut objects = Vec::with_capacity(parcels.len() + usize::from(bridge.is_some()));
 
     for (p, ir) in parcels.iter().zip(grammars.iter()) {
@@ -124,7 +128,8 @@ pub fn build_mapdoc_v2(
         let yaw = -(p.heading_deg as f64).to_radians();
         objects.push(json!({
             "id": format!("lw-bldg-{}", p.id),
-            "kind": "living_world_building",
+            "generator": "living_world_building",
+            "seed": (p.id & 0xFFFF_FFFF) as u32,
             "x": round3(px),
             "y": round3(py),
             "z": 0.0,
@@ -137,6 +142,8 @@ pub fn build_mapdoc_v2(
                 "system": ir.system,
                 "roof_kind": ir.roof_kind,
                 "roof_pitch_deg": ir.roof_pitch_deg,
+                "rock_id": ir.wall_rock_token,
+                "wwr_pct": ir.wwr_pct,
                 "wall_rock_token": ir.wall_rock_token,
                 "ruin_stage": ir.ruin_stage,
                 "flyable": (ir.flags & crate::grammars::FLAG_FLYABLE_OPENING) != 0
@@ -149,7 +156,8 @@ pub fn build_mapdoc_v2(
         let by = -br.center[1];
         objects.push(json!({
             "id": "lw-bridge-main",
-            "kind": "living_world_bridge",
+            "generator": "living_world_bridge",
+            "seed": 0u32,
             "x": round3(bx),
             "y": round3(by),
             "z": round3(br.deck_z_m - datum_m),
@@ -169,11 +177,20 @@ pub fn build_mapdoc_v2(
     json!({
         "version": 2,
         "name": name,
-        "gridSize": n,
-        "width": round3(span_m),
-        "height": round3(span_m),
-        "waterLevel": round3(water_level_m - datum_m),
+        "width_m": width_m,
+        "height_m": width_m,
+        "spacing_m": spacing_m,
+        "cols": n,
+        "rows": n,
+        "water_level_m": round3(water_level_m - datum_m),
         "datumOffsetM": round3(datum_m),
+        "origin": {
+            "lat": round5(lat_deg),
+            "lon": round5(lon_deg),
+            "alt_m": round3(datum_m),
+            "x_m": 0.0,
+            "y_m": 0.0
+        },
         "heights": h_out,
         "zones": z_out,
         "objects": objects
@@ -246,4 +263,9 @@ fn round3(v: f64) -> f64 {
 #[inline]
 fn round4(v: f64) -> f64 {
     libm::round(v * 10_000.0) / 10_000.0
+}
+
+#[inline]
+fn round5(v: f64) -> f64 {
+    libm::round(v * 100_000.0) / 100_000.0
 }

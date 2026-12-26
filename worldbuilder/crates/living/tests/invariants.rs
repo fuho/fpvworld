@@ -250,12 +250,30 @@ fn live_v71_preview_50ka_schedule_adapter_and_diff() {
     assert!(tv5.insolation_01(0, 0).is_some());
     assert!(tv5.biome_weights(0, 0).is_some());
 
-    // MapDoc v2 ZONE & North-up parity check.
+    // MapDoc v2 canonical map-doc.js schema, ZONE & North-up parity check.
     let mapdoc_json = engine
         .export_mapdoc_v2(&w, &planet, &mut cache, -21.066, 127.974, 960.0)
         .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&mapdoc_json).unwrap();
     assert_eq!(doc["version"], 2);
+    let cols = doc["cols"].as_u64().unwrap() as usize;
+    let rows = doc["rows"].as_u64().unwrap() as usize;
+    assert_eq!(cols, rows);
+    let width_m = doc["width_m"].as_f64().unwrap();
+    let height_m = doc["height_m"].as_f64().unwrap();
+    let spacing_m = doc["spacing_m"].as_f64().unwrap();
+    assert_eq!(width_m, height_m);
+    assert_eq!((width_m / spacing_m).round() as usize + 1, cols);
+    assert!(doc["water_level_m"].is_f64());
+    assert_eq!(doc["origin"]["lat"], -21.066);
+    assert_eq!(doc["origin"]["lon"], 127.974);
+    assert_eq!(doc["heights"].as_array().unwrap().len(), cols * rows);
+    let objects = doc["objects"].as_array().unwrap();
+    assert!(!objects.is_empty());
+    assert_eq!(objects[0]["generator"], "living_world_building");
+    assert!(objects[0]["seed"].is_u64());
+    assert!(objects[0]["params"]["rock_id"].is_u64());
+    assert!(objects[0]["params"]["wwr_pct"].is_u64());
     let zones = doc["zones"].as_array().unwrap();
     assert!(zones.iter().any(|z| z.as_u64() == Some(ZONE_WATER as u64)));
     assert!(zones.iter().any(|z| z.as_u64() == Some(ZONE_GRAVEL as u64)));
