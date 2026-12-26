@@ -156,7 +156,7 @@ void main(){
     }
     if(ghost && !water)col=mix(col,vec3(.78,1.,.95),1.-smoothstep(.2,1.3,abs(z-sea)/max(fwidth(z),1.)));
     float hgt=rock.x*.00095;
-    float rel=clamp((dFdx(hgt)*-.93+dFdy(hgt)*.82),-.31,.34);
+    float rel=clamp(dot(vec2(dFdx(hgt),dFdy(hgt)),-L.xy)*1.6,-.31,.34);
     col*=1.+rel;
  }
  if(pass==0 && layer==0 && molten>=0.)col=mix(accretion/max(light,.1),col,solid);
