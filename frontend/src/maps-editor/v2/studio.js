@@ -50,6 +50,7 @@ import { frameView, fitMap } from './views.js';
 import { previewStage, sketch, SHORT_DWELL, FULL_DWELL } from './preview.js';
 import { toolbar, workspace, showPanel } from './workspace.js';
 import { displayControls, applyVisibility } from './display.js';
+import { brushFootprint } from './footprint.js';
 import './studio.css';
 import './workspace.css';
 
@@ -2138,10 +2139,22 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   terrainView.cursor.set(p[0], -p[1], radius);
+  if (bake?.grid) {
+    const fp = brushFootprint(bake.grid, p[0], p[1], radius, {
+      layer,
+      strength,
+      falloff,
+      subtract,
+      physical: physical && Object.hasOwn(contacts, layer),
+      clearCover,
+    });
+    if ($('status').textContent !== fp.label) status(fp.label);
+  }
   if (stroke) dab(p);
 });
 canvas.addEventListener('pointerleave', () => {
   if (terrainView) terrainView.cursor.z = 0;
+  if (mode === 'brush' && !stroke && !busy) status('');
 });
 function finishStroke() {
   if (!stroke) return;

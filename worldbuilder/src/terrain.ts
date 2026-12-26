@@ -222,6 +222,7 @@ export class Terrain {
   clear() {
     release(this.group);
     this.textures.forEach((t) => t.dispose());
+    this.data = new Float32Array();
     this.spacing = 0;
     this.reduced = false;
     this.textures = [];

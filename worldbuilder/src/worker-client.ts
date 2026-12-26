@@ -19,6 +19,28 @@ import { time, stop, setDate, notifyLiveEra, resetLiveEra } from "./timeline";
 import { positionReplay, restoreReplay } from "./review";
 import { EpochStore } from "./archive";
 let archive: EpochStore | undefined;
+const MAX_HISTORY_BYTES = 48 * 1024 * 1024;
+const MAX_HISTORY_ENTRIES = 3;
+
+function historyBytes(frames: any[]): number {
+  let bytes = 0;
+  for (const f of frames) bytes += f?.vertices?.byteLength ?? 0;
+  return bytes;
+}
+
+function pruneHistories() {
+  let total = 0;
+  for (const frames of histories.values()) total += historyBytes(frames);
+  while (
+    histories.size > 1 &&
+    (histories.size > MAX_HISTORY_ENTRIES || total > MAX_HISTORY_BYTES)
+  ) {
+    const oldestKey = histories.keys().next().value!;
+    total -= historyBytes(histories.get(oldestKey)!);
+    histories.delete(oldestKey);
+  }
+}
+
 let globeJob = -1;
 type PrewarmState = {
   key: string;
@@ -394,11 +416,14 @@ export function connect(coarse: boolean) {
       if (!coarse) {
         if (app.replay && app.liveHistory) flushHistory();
         const key = cacheKey();
-        if (histories.has(key)) app.frames = histories.get(key)!;
-        else if (app.frames.length) {
+        if (histories.has(key)) {
+          const cached = histories.get(key)!;
+          histories.delete(key);
+          histories.set(key, cached);
+          app.frames = cached;
+        } else if (app.frames.length) {
           histories.set(key, app.frames);
-          if (histories.size > 6)
-            histories.delete(histories.keys().next().value!);
+          pruneHistories();
         }
       }
       view.terrain.show(d, app.selectedArea, coarse ? [] : app.frames);
@@ -491,6 +516,7 @@ export function run(coarse = false, exporting = false) {
       if (replayMsg) {
         if (pw.info) replayMsg({ type: "info", job: pw.job, info: pw.info });
         for (const f of pw.frames) replayMsg(f);
+        pw.frames.length = 0;
         if (pw.climate) replayMsg(pw.climate);
         if (pw.done) {
           replayMsg(pw.done);
@@ -555,6 +581,7 @@ export function resetWorker() {
   stop();
   view.interrupt();
   prewarm = undefined;
+  histories.clear();
   app.incoming = [];
   app.liveHistory = false;
   resetLiveEra();

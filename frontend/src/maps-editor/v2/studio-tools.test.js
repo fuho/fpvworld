@@ -4,6 +4,7 @@ import { defaults, limits, readRecipe, keyForTerrain, surfaceZones } from './rec
 import { parameters, tools } from './parameters.js';
 import { TerrainControls, dragAction } from './navigation.js';
 import { waters } from './water.js';
+import { brushFootprint, brushSampleKind } from './footprint.js';
 import { findArrival, arrivalInput } from '../../truck-arrival.js';
 
 it('documents every slider using its actual bounds and reset', () => {
@@ -139,3 +140,43 @@ it.each([
     expect(action(2, false, false, false)).toBe('pan');
   },
 );
+
+it('classifies and previews effective brush sample footprints before commit', () => {
+  const grid = { width: 1024, depth: 1024, spacing: 4, cols: 257, rows: 257 };
+
+  // 1. Cell-center dab with radius <= spacing / sqrt(2) hits 0 vertices.
+  const cellCenter = brushFootprint(grid, 2, 2, 2.5, { layer: 'raise', strength: 1, falloff: 1 });
+  expect(cellCenter.kind).toBe('sculpt');
+  expect(cellCenter.covered).toBe(0);
+  expect(cellCenter.zeroCoverage).toBe(true);
+  expect(cellCenter.label).toContain('0 grid samples');
+  expect(cellCenter.label).toContain(String(cellCenter.minGuaranteedRadiusM));
+
+  // 2. Exact-vertex dab with small radius covers 1 vertex at full weight.
+  const exactVertex = brushFootprint(grid, 0, 0, 2, { layer: 'raise', strength: 1, falloff: 1 });
+  expect(exactVertex.covered).toBe(1);
+  expect(exactVertex.zeroCoverage).toBe(false);
+  expect(exactVertex.maxWeight).toBeCloseTo(1, 6);
+  expect(exactVertex.peakDeltaM).toBeCloseTo(6, 6);
+  expect(exactVertex.nominalPeakM).toBeCloseTo(6, 6);
+
+  // 3. Near-edge dab shows attenuated peak vs nominal peak.
+  const nearEdge = brushFootprint(grid, 2, 2, 3, { layer: 'raise', strength: 1, falloff: 1 });
+  expect(nearEdge.covered).toBeGreaterThan(0);
+  expect(nearEdge.peakDeltaM).toBeLessThan(0.2);
+  expect(nearEdge.nominalPeakM).toBeCloseTo(6, 6);
+  expect(nearEdge.label).toContain('nominal +6.00 m');
+
+  // 4. Standard 18 m brush on 4 m grid covers many vertices.
+  const stdBrush = brushFootprint(grid, 10, -14, 18, { layer: 'forest', strength: 0.8, falloff: 1 });
+  expect(stdBrush.kind).toBe('mask');
+  expect(stdBrush.covered).toBeGreaterThan(50);
+  expect(stdBrush.zeroCoverage).toBe(false);
+
+  // 5. Color-atlas-only paint never flags 0 grid samples; physical traction paint does sample grid.
+  expect(brushSampleKind('meadow', { physical: false, clearCover: false })).toBe('paint');
+  expect(brushSampleKind('mud', { physical: true, clearCover: false })).toBe('mask');
+  const paintAtlas = brushFootprint(grid, 2, 2, 1, { layer: 'meadow', physical: false });
+  expect(paintAtlas.kind).toBe('paint');
+  expect(paintAtlas.zeroCoverage).toBe(false);
+});
