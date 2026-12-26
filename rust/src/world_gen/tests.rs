@@ -754,3 +754,88 @@ fn road_classes_reach_the_bake_with_off_grid_curves_and_fixed_decks() {
         assert!(free_angle, "{class} stayed on the lattice");
     }
 }
+
+#[test]
+fn shared_bridge_joints_do_not_raise_single_vertex_spires() {
+    let mut r = recipe();
+    r.relief = Some(1000.);
+    let mut g = Genesis::build(r);
+    g.advance(g.r.age);
+    g.finish();
+    let bake = g.plan(&g.r);
+    let p = index([-144., -204.]);
+    // The old connected-grade solve raised this dry sample by 647 metres.
+    assert_eq!(bake.graded[p], g.ground[p]);
+    let plan: serde_json::Value = serde_json::from_str(&bake.plan).unwrap();
+    let mut joints = Vec::new();
+    for road in plan["roads"].as_array().unwrap() {
+        for bridge in road["bridges"].as_array().unwrap() {
+            let top = bridge["top"].as_f64().unwrap() as f32;
+            for key in ["a", "b"] {
+                let i = index(serde_json::from_value(bridge[key].clone()).unwrap());
+                assert!(top <= g.ground[i] + 10.001);
+                if i == p {
+                    joints.push(top);
+                }
+            }
+        }
+    }
+    assert!(joints.len() >= 2 && joints.iter().all(|z| *z == joints[0]));
+    assert!(bake
+        .graded
+        .iter()
+        .zip(&g.ground)
+        .all(|(z, h)| (z - h).abs() <= 14.001));
+}
+
+#[test]
+fn disabled_features_skip_earthworks_and_scatter() {
+    let g = world();
+    let mut r = g.r.clone();
+    r.features.roads = false;
+    let bake = g.plan(&r);
+    let plan: serde_json::Value = serde_json::from_str(&bake.plan).unwrap();
+    for key in [
+        "roads", "houses", "sites", "tunnels", "culverts", "walls", "routes",
+    ] {
+        assert_eq!(plan[key], serde_json::json!([]));
+    }
+    assert_eq!(bake.graded, g.ground);
+    assert_eq!(g.plan_until(&r, false).graded, g.ground);
+    let mut wild = recipe();
+    wild.placement = "wilderness".into();
+    let other = g.plan(&wild);
+    assert_eq!(bake.trees, other.trees);
+    assert_eq!(bake.cover, other.cover);
+    r.features.roads = true;
+    r.features.buildings = false;
+    r.features.trees = false;
+    r.features.cover = false;
+    let bare = g.plan(&r);
+    let plan: serde_json::Value = serde_json::from_str(&bare.plan).unwrap();
+    assert!(bare.trees.is_empty() && bare.cover.is_empty());
+    assert!(!plan["roads"].as_array().unwrap().is_empty());
+    assert!(plan["houses"].as_array().unwrap().is_empty());
+    assert!(plan["rejects"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn dry_generation_skips_erosion_and_channels_but_keeps_sculpting() {
+    let mut r = recipe();
+    r.features.water = false;
+    r.sea = 100.;
+    r.strokes.push(Stroke {
+        layer: "raise".into(),
+        points: vec![[0., 0.]],
+        radius: 10.,
+        ..Default::default()
+    });
+    let mut g = Genesis::build(r);
+    let h = g.heights();
+    g.advance(8);
+    g.finish();
+    assert_eq!(h, g.original);
+    assert!((g.ground[LEN / 2] - h[LEN / 2] - 6.).abs() < 0.001);
+    assert!(g.rivers.is_empty() && g.flow.iter().all(|v| *v == 0.));
+    assert!(g.habitats(&g.r).iter().all(|e| !e.wet && e.flood == 0.));
+}

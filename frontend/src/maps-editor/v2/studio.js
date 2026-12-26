@@ -1,5 +1,6 @@
 import {
   worldPanel,
+  renderingPanel,
   paintPanel,
   settlementPanel,
   waypoints,
@@ -48,13 +49,14 @@ import { gateAt, scenic, markers, directions, transitions, optimizeOrder } from 
 import { frameView, fitMap } from './views.js';
 import { previewStage, sketch, SHORT_DWELL, FULL_DWELL } from './preview.js';
 import { toolbar, workspace, showPanel } from './workspace.js';
-import { visibility, displayControls, applyVisibility } from './display.js';
+import { displayControls, applyVisibility } from './display.js';
 import './studio.css';
 import './workspace.css';
 
 const $ = (id) => document.getElementById(id);
 const svg = (d) =>
   `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+let visibility = defaults.features;
 function cameraButtons(data, selected) {
   const list = ['Aerial', 'Map'];
   if (visibility.roads && data?.plan.roads.some((r) => r.bridges.length)) list.push('Bridge');
@@ -76,13 +78,15 @@ function cameraButtons(data, selected) {
     )
     .join('');
 }
-const stages = ['Terrain', 'Water', 'Flora', 'Towns', 'Paint', 'Race'];
+const stages = ['Terrain', 'Water', 'Flora', 'Towns', 'Paint', 'Rendering', 'Race'];
+const RACE = stages.indexOf('Race');
 const icons = [
   'M2 19L10 4l5 9 2-4 5 10H2M7 10l3 2 3-2',
   'M12 2C8 8 5 10 5 15a7 7 0 0 0 14 0c0-5-3-7-7-13M9 15q0 3 3 3',
   'M12 2l-6 9h3l-5 7h16l-5-7h3L12 2M12 18v4',
   'M3 11l9-8 9 8M5 10v11h14V10M10 21v-7h4v7',
   'M4 20q0-7 6-5l9-12 3 3-11 11q0 5-9 5zM10 15l2 2',
+  'M3 4h18v13H3zM8 21h8M12 17v4M7 12l3-4 3 3 2-2 3 4',
   'M5 22V3l14 3-14 7',
 ];
 const options = (list, current) =>
@@ -125,7 +129,7 @@ ${toolbar(svg)}
 <div id="steps"><button id="back"></button><span></span><button id="next"></button></div></aside>
 <div id="scene"><div id="start-marker" hidden>Start</div><div id="pins"></div>
 <div id="display"><div id="analysis" class="float">${svg('M2 8l10-5 10 5-10 5L2 8M2 12l10 5 10-5M2 16l10 5 10-5')}<select aria-label="Ground texture" title="Ground texture" id="layer">${options(overlays)}</select><div id="scale"></div><button id="clear-layer" aria-label="Return to landscape" title="Return to landscape" hidden>×</button></div>
-<div id="visibility" class="float" role="group" aria-label="Object visibility">${displayControls(svg)}</div>
+<div id="visibility" class="float" role="group" aria-label="Included world features">${displayControls(svg)}</div>
 <div class="report-tools"><button id="diagnostics" aria-controls="reports">${svg('M3 19V5M3 19h18M6 14l4-4 4 2 6-7')} Diagnostics</button><button id="review" hidden></button></div></div>
 <div id="compass" class="float">↑ N</div>
 <button id="compare" hidden></button>
@@ -157,7 +161,6 @@ controls.minDistance = 2;
 controls.maxDistance = 6000;
 controls.maxPolarAngle = Math.PI * 0.54;
 scene.background = new T.Color(0x1e2d32);
-scene.fog = new T.FogExp2(0xc9dce1, 0.00059);
 const sun = new T.DirectionalLight(0xffebce, 2.4);
 sun.position.set(-380, 560, 245);
 sun.castShadow = true;
@@ -243,6 +246,7 @@ let strength = 1,
   showRejects = false,
   chosenVia = 0,
   gridLines = 0,
+  chunkGrid = false,
   editBudget = 0;
 
 const knob = (k, value = recipe[k]) => control(k, value, recipe);
@@ -298,7 +302,7 @@ function available() {
       const key = el.dataset.key ?? el.dataset.exact;
       if (siteKeys.includes(key) && el !== document.activeElement) el.disabled = locked;
     }
-  if (stage === 5)
+  if (stage === RACE)
     for (const el of $('inspector').querySelectorAll('input,select')) el.disabled = locked;
   const flightWarning = report?.blocked || (report?.gates.length >= 2 && !report.canRace);
   const raceTab = $('stages').lastElementChild;
@@ -350,7 +354,7 @@ function available() {
     if (locked) reason = 'Waiting for the current landscape';
     else if (a === 'race' && !report.canRace) reason = 'Open Diagnostics for flight checks';
     else if (
-      stage === 5 &&
+      stage === RACE &&
       gate?.locked &&
       ['move', 'delete', 'earlier', 'later', 'regenerate'].includes(a)
     )
@@ -370,7 +374,7 @@ function available() {
     '[data-reset], [data-conflict], [data-via-action], [data-blocked]',
   ))
     el.disabled = locked;
-  if (stage === 5 && gate?.locked)
+  if (stage === RACE && gate?.locked)
     for (const el of $('inspector').querySelectorAll('.gate-fields input,[data-key=anchor]'))
       el.disabled = true;
   $('undo').disabled = !undo.length || !!gesture || compareMode;
@@ -384,7 +388,11 @@ function available() {
     $('save').disabled =
       !!gesture || compareMode || !!stroke;
   $('inspector').inert = compareMode;
-  $('pins').hidden = !!preview || compareMode || (stage === 5 && !visibility.gates);
+  $('visibility').inert =
+    $('terrain-only').disabled =
+    $('reset-display').disabled =
+      compareMode || !!gesture || !!stroke || flying;
+  $('pins').hidden = !!preview || compareMode || (stage === RACE && !visibility.gates);
   $('compare').hidden = !comparison;
   $('compare').textContent = compareMode ? 'Back to current' : 'Compare again';
 }
@@ -545,7 +553,7 @@ window.addEventListener('blur', () => {
 function rebuildFlowArrows() {
   dispose(flowMesh);
   flowMesh = null;
-  if (!showFlowArrows || !bake) return;
+  if (!visibility.water || !showFlowArrows || !bake) return;
   const { cols, spacing, width, depth } = bake.grid;
   const eligible = [];
   for (let i = 0; i < bake.flow.length; i++) {
@@ -647,8 +655,8 @@ function clearPreview() {
 function showLayer() {
   if (!terrainView) return;
   const active = $('layer').selectedIndex;
-  applyVisibility(terrainView, objects, active, flying);
-  if (staged) applyVisibility(staged.built.view, staged.built.objects, active);
+  applyVisibility(terrainView, objects, active, visibility);
+  if (staged) applyVisibility(staged.built.view, staged.built.objects, active, visibility);
   const legends = [
     '',
     '0–130 m',
@@ -675,30 +683,52 @@ function showLayer() {
   objects.group.visible = !preview;
   terrainView.lake.visible = !preview;
   if (gateMesh) gateMesh.visible = visibility.gates && !preview;
-  if (directionMesh) directionMesh.visible = visibility.gates && !preview && stage === 5 && !flying;
+  if (directionMesh)
+    directionMesh.visible = visibility.gates && !preview && stage === RACE && !flying;
   for (const mesh of [flowMesh, rejectMesh, diagnostic]) if (mesh) mesh.visible = !preview;
-  $('pins').hidden = !!preview || compareMode || (stage === 5 && !visibility.gates);
+  $('pins').hidden = !!preview || compareMode || (stage === RACE && !visibility.gates);
   sun.castShadow = !active;
   renderer.shadowMap.needsUpdate = true;
 }
 $('layer').onchange = showLayer;
-function setVisible(key, value) {
-  visibility[key] = value;
-  $('visibility').querySelector('[data-show=' + key + ']').checked = value;
-}
-function updateDisplay() {
+function syncFeatures(features) {
+  visibility = { ...features, buildings: features.roads && features.buildings };
+  for (const input of $('visibility').querySelectorAll('[data-show]')) {
+    const key = input.dataset.show;
+    input.checked = visibility[key];
+    input.disabled = key === 'buildings' && !visibility.roads;
+    if (key === 'buildings')
+      input.parentElement.title = input.disabled
+        ? 'Buildings need road frontage. Enable roads to restore them.'
+        : 'Include buildings in world generation';
+  }
   showLayer();
-  $('view').innerHTML = cameraButtons(bake, $('view').querySelector('.selected')?.dataset.action);
+  const view = $('view').querySelector('.selected')?.dataset.action;
+  if (
+    (!visibility.roads && ['Bridge', 'Tunnel'].includes(view)) ||
+    (!visibility.trees && view === 'Grove')
+  )
+    switchView('Aerial');
+  else $('view').innerHTML = cameraButtons(bake, view);
 }
-$('visibility').onchange = (e) => {
-  setVisible(e.target.dataset.show, e.target.checked);
-  updateDisplay();
-};
+function changeFeatures(changes) {
+  if (Object.entries(changes).every(([key, value]) => recipe.features[key] === value)) return;
+  remember();
+  Object.assign(recipe.features, changes);
+  clearTool();
+  generate();
+  inspector();
+  saveEdit();
+}
+$('visibility').onchange = ({ target }) =>
+  changeFeatures({ [target.dataset.show]: target.checked });
 for (const key of ['reset-display', 'terrain-only'])
-  $(key).onclick = () => {
-    for (const type of Object.keys(visibility)) setVisible(type, key === 'reset-display');
-    updateDisplay();
-  };
+  $(key).onclick = () =>
+    changeFeatures(
+      Object.fromEntries(
+        Object.keys(defaults.features).map((type) => [type, key === 'reset-display']),
+      ),
+    );
 $('clear-layer').onclick = () => {
   $('layer').selectedIndex = 0;
   showLayer();
@@ -716,7 +746,10 @@ function remember() {
 let requested;
 function generate(next = recipe, provisional = false) {
   stopDwells();
-  if (!provisional) fullId = null;
+  if (!provisional) {
+    fullId = null;
+    syncFeatures(next.features);
+  }
   if (!worker) connect();
   document.body.dataset.input = String(1 + Number(document.body.dataset.input || 0));
   const match = (other) => other && keyForBake(other) === keyForBake(next);
@@ -740,7 +773,7 @@ function generate(next = recipe, provisional = false) {
     displayed = structuredClone(next);
     refreshGates(next);
     if (!gesture && !compareMode) lastGood = displayed;
-    if (!gesture && !compareMode && stage === 5) inspector();
+    if (!gesture && !compareMode && stage === RACE) inspector();
     available();
     status('Landscape ready · cached');
     return;
@@ -881,8 +914,9 @@ function receive(data, reused) {
   bake = data;
   terrainView = built.view;
   objects = built.objects;
+  if (chunkGrid) gridLines = next.chunk;
   terrainView.metreGrid.value = gridLines;
-  if (next.suggest && !gesture && !compareMode) {
+  if (next.features.roads && next.suggest && !gesture && !compareMode) {
     recipe.sites = data.plan.sites.map((s) => ({
       ...siteDefaults,
       ...s,
@@ -946,10 +980,12 @@ function receive(data, reused) {
     `<b>${(data.trees.length / 6).toLocaleString('en-US')}</b> trees · <b>${houses.length}</b> ${houses.length === 1 ? 'house' : 'houses'}<br><b>${bridges}</b> ${bridges === 1 ? 'bridge' : 'bridges'} · <b>${tunnels.length}</b> tunnels<br>Worker <b>${data.ms.toFixed(0)} ms</b> · Bake <b>${ms.toFixed(0)} ms</b>`;
   status(data.fresh ? 'Landscape generated' : 'Settlements updated · terrain cached');
   busy = false;
-  const conflicts = lockConflicts(bake.plan, next.sites);
+  const conflicts = next.features.roads
+    ? lockConflicts(bake.plan, next.sites, next.features.buildings)
+    : [];
   if (conflicts.length) readout(conflicts.join(' '));
   delete document.body.dataset.pending;
-  if (!gesture && !compareMode && (stage === 3 || stage === 5)) inspector();
+  if (!gesture && !compareMode && (stage === 3 || stage === RACE)) inspector();
   if (compareMode && comparison) {
     const old = comparison.base;
     let area = 0;
@@ -972,7 +1008,7 @@ function receive(data, reused) {
         (report.issues.filter(Boolean).length - comparison.issues),
     );
   }
-  if (!gesture && stage !== 3 && stage !== 5) reports();
+  if (!gesture && stage !== 3 && stage !== RACE) reports();
   if (gesture && drag) schedulePreview(drag.key);
   rebuildFlowArrows();
   rebuildRejects();
@@ -1002,7 +1038,7 @@ controls.addEventListener('start', () => {
 });
 function shiftHistory(from, to) {
   if (!from.length || flying || gesture || compareMode) return;
-  if (stage === 5 || stage === 3) mode = 'orbit';
+  if (stage === RACE || stage === 3) mode = 'orbit';
   if (stroke) {
     cancelGesture();
     return;
@@ -1014,9 +1050,10 @@ function shiftHistory(from, to) {
   historyButtons();
   inspector();
   if (!busy && !failedRecipe && terrainView && keyForBake(prior) === keyForBake(recipe)) {
+    syncFeatures(recipe.features);
     terrainView.repaint(recipe.strokes);
     refreshGates();
-    if (stage === 5) inspector();
+    if (stage === RACE) inspector();
     status('Edit restored');
   } else generate();
   saveEdit();
@@ -1077,6 +1114,8 @@ function explicit(r = recipe) {
   return r.sites[selected];
 }
 function towns() {
+  if (!recipe.features.roads)
+    return '<h2>Settlements</h2><p>Enable Roads and bridges in the viewport to generate towns. Buildings need road frontage.</p>';
   const sites = currentSites();
   selected = Math.min(selected, Math.max(0, sites.length - 1));
   const site = sites[selected];
@@ -1133,7 +1172,7 @@ function refreshGates(r = recipe, inspection) {
   dispose(directionMesh);
   directionMesh = directions(report.gates);
   if (directionMesh) {
-    directionMesh.visible = visibility.gates && stage === 5;
+    directionMesh.visible = visibility.gates && stage === RACE;
     scene.add(directionMesh);
   }
   gateMesh = markers(report.gates, report.issues);
@@ -1144,7 +1183,7 @@ function refreshGates(r = recipe, inspection) {
   }
 }
 function racePanel() {
-  const gates = recipe.gates ?? [];
+  const gates = recipe.features.gates ? (recipe.gates ?? []) : [];
   chosenGate = Math.min(chosenGate, Math.max(0, gates.length - 1));
   const gate = gates.length && (report?.gates[chosenGate] ?? gates[chosenGate]);
   $('pins').innerHTML = gates
@@ -1183,9 +1222,9 @@ function reports() {
   const { ready, warnings, flags } = flightChecks(report, buttons);
   const sites = currentSites();
   const specific =
-    stage === 3
+    stage === 3 && recipe.features.roads
       ? settlementPanel(recipe, bake, sites, sites[selected], showRejects, buttons)
-      : stage === 1
+      : stage === 1 && recipe.features.water
         ? `<p id="balance">${waterBalance()}</p>${waterAudit(bake)}`
         : stage === 2
           ? `<p>${(bake.trees.length / 6).toLocaleString()} trees · ${(bake.cover.length / 4).toLocaleString()} ground cover clusters</p>`
@@ -1201,7 +1240,7 @@ function reports() {
     if (open.has(d.id || d.querySelector('summary').textContent)) d.open = true;
 }
 function toolHint() {
-  const subject = stage === 5 ? 'gate ' + (chosenGate + 1) : 'site ' + (selected + 1);
+  const subject = stage === RACE ? 'gate ' + (chosenGate + 1) : 'site ' + (selected + 1);
   const twoPoints = firstPoint ? 'Pick the end point' : 'Pick the first point';
   $('tool').querySelector('span').textContent =
     {
@@ -1210,7 +1249,7 @@ function toolHint() {
       trace: 'Pick a point to trace its watershed',
       inspect: 'Click the map to inspect the ground',
       add:
-        stage === 5
+        stage === RACE
           ? 'Click to place gate ' + ((recipe.gates?.length ?? 0) + 1)
           : 'Click dry land to add a site',
       move: 'Click to move ' + subject,
@@ -1222,7 +1261,7 @@ function toolHint() {
     }[mode] ?? '';
 }
 function inspector() {
-  if (directionMesh) directionMesh.visible = visibility.gates && stage === 5 && !flying;
+  if (directionMesh) directionMesh.visible = visibility.gates && stage === RACE && !flying;
   const panel = $('inspector');
   const sameStage = panel.dataset.stage === String(stage);
   const scroll = sameStage ? $('scroll').scrollTop : 0;
@@ -1238,10 +1277,10 @@ function inspector() {
   $('back').hidden = !stage;
   $('back').textContent = '← ' + stages[stage - 1];
   $('steps').querySelector('span').textContent = stage + 1 + ' / ' + stages.length;
-  $('next').textContent = stage === 5 ? 'Flight checks ↗' : 'Next · ' + stages[stage + 1] + ' →';
+  $('next').textContent = stage === RACE ? 'Flight checks ↗' : 'Next · ' + stages[stage + 1] + ' →';
   let body;
   if (stage === 0) body = worldPanel(recipe, bake, knob, options, buttons);
-  if (stage === 1)
+  if (stage === 1 && recipe.features.water)
     body = `<h2>Water & erosion</h2><p>Rain cuts through exposed strata. Higher flow widens streams and fills basins to their spillways.</p>
  ${knob('age')}${knob('rain')}${knob('flow')}${knob('sea')}
  <label>Outlets<select data-key="outlet">${options(['all', 'north', 'east', 'south', 'west'], recipe.outlet)}</select></label>
@@ -1249,6 +1288,9 @@ function inspector() {
  <div class="grid trio">${buttons(['trace', 'Flow arrows', 'section'], showFlowArrows ? 'Flow arrows' : '')}</div>
  <details><summary>Runoff & storage</summary>${knob('infiltration')}${knob('evaporation')}${knob('shadow')}${knob('flood_bias')}${knob('high_flow')}${knob('meander')}<h3>Local rainfall</h3>${buttons(['rainfall'])}</details>
  `;
+  if (stage === 1 && !recipe.features.water)
+    body =
+      '<h2>Water & erosion</h2><p>Enable Water in the viewport to generate erosion, rivers and lakes.</p>';
   if (stage === 2)
     body = `<h2>Plant ecology</h2><p>Soil, slope, shelter and water access favor different species. Use Paint for local changes.</p>
  ${knob('forest')}${knob('temperature')}${knob('regrowth')}${knob('transition')}
@@ -1268,7 +1310,8 @@ function inspector() {
       clearCover,
       physical,
     });
-  if (stage === 5) body = racePanel();
+  if (stage === 5) body = renderingPanel(recipe, knob);
+  if (stage === RACE) body = racePanel();
   panel.innerHTML = body;
   reports();
   panel.dataset.stage = stage;
@@ -1278,8 +1321,11 @@ function inspector() {
       button.classList.add('selected');
   }
   if (stage === 0)
-    $('inspector').querySelector('[data-key=grid]').value =
-      gridLines === recipe.chunk ? 'Chunk seams' : gridLines ? gridLines + ' m' : 'Off';
+    $('inspector').querySelector('[data-key=grid]').value = chunkGrid
+      ? 'Chunk seams'
+      : gridLines
+        ? gridLines + ' m'
+        : 'Off';
   if (sameStage)
     for (const d of panel.querySelectorAll('details')) if (open.has(sectionKey(d))) d.open = true;
   $('scroll').scrollTop = scroll;
@@ -1305,7 +1351,9 @@ function updateNavigation() {
   $('help').textContent =
     mode === 'orbit'
       ? bindings[controls.preset]
-      : 'Esc to finish · Right drag to pan · Scroll to zoom';
+      : 'Esc to finish · Alt + drag to orbit · Right drag to pan · ' +
+        (controls.preset === 'Trackpad' ? 'Pinch' : 'Scroll') +
+        ' to zoom';
 }
 function switchStage(index) {
   if (compareMode || flying || !stages[index]) return;
@@ -1331,12 +1379,12 @@ $('stages').onclick = (e) => {
   if (b) switchStage([...$('stages').children].indexOf(b));
 };
 $('review').onclick = () => {
-  switchStage(5);
+  switchStage(RACE);
   showPanel('reports');
 };
 $('back').onclick = () => switchStage(stage - 1);
 $('next').onclick = () => {
-  if (stage === 5) showPanel('reports');
+  if (stage === RACE) showPanel('reports');
   else switchStage(stage + 1);
 };
 $('pins').onclick = (e) => {
@@ -1348,7 +1396,7 @@ $('pins').onclick = (e) => {
     inspector();
     return;
   }
-  if (stage === 5) chosenGate = Number(e.target.dataset.index);
+  if (stage === RACE) chosenGate = Number(e.target.dataset.index);
   else {
     selected = Number(e.target.dataset.index);
     chosenVia = 0;
@@ -1356,6 +1404,7 @@ $('pins').onclick = (e) => {
   inspector();
 };
 function setValue(r, k, value) {
+  if (k === 'relief' && !value && r.relief) r.manualRelief = r.relief;
   if (k === 'aspect') delete r.island_radius;
   if (k === 'placement') {
     if (value === 'manual') explicit(r);
@@ -1423,6 +1472,11 @@ $('inspector').oninput = (e) => {
 $('inspector').onchange = (e) => {
   const el = e.target,
     k = el.dataset.exact ?? el.dataset.key;
+  if (el.id === 'drop-auto')
+    return update(
+      'relief',
+      el.checked ? 0 : +$('inspector').querySelector('[data-exact=relief]').value,
+    );
   if (!k) return;
   if (el.type === 'range' && (drag || !gesture)) return;
   if (!el.checkValidity() || (el.value === '' && k !== 'name')) {
@@ -1433,7 +1487,8 @@ $('inspector').onchange = (e) => {
     return;
   }
   if (k === 'grid') {
-    gridLines = el.value === 'Chunk seams' ? recipe.chunk : parseInt(el.value) || 0;
+    chunkGrid = el.value === 'Chunk seams';
+    gridLines = chunkGrid ? recipe.chunk : parseInt(el.value) || 0;
     if (terrainView) terrainView.metreGrid.value = gridLines;
     return;
   }
@@ -1443,7 +1498,7 @@ $('inspector').onchange = (e) => {
     inspector();
     return;
   }
-  if (stage === 5) {
+  if (stage === RACE) {
     if (k === 'gate') {
       mode = 'orbit';
       chosenGate = el.selectedIndex;
@@ -1706,9 +1761,9 @@ $('reports').onclick = $('inspector').onclick = async (e) => {
   if (
     button.closest('#reports') &&
     (button.dataset.conflict || ['repair', 'alternative'].includes(button.dataset.action)) &&
-    stage !== 5
+    stage !== RACE
   )
-    switchStage(5);
+    switchStage(RACE);
   if (button.dataset.conflict) return focusGate(+button.dataset.conflict);
   if (button.dataset.blocked) {
     const pt = bake?.plan?.drainage?.blocked?.[+button.dataset.blocked];
@@ -1763,7 +1818,7 @@ $('reports').onclick = $('inspector').onclick = async (e) => {
   }
   if (a === 'focus') {
     mode = 'orbit';
-    if (stage === 5) return focusGate(chosenGate);
+    if (stage === RACE) return focusGate(chosenGate);
     const { x, y } = currentSites()[selected];
     const h = sample(bake.ground, x, y);
     useCamera(perspective);
@@ -1809,7 +1864,7 @@ $('reports').onclick = $('inspector').onclick = async (e) => {
     );
     return;
   }
-  if (stage === 5) return editCourse(a);
+  if (stage === RACE) return editCourse(a);
   if (Object.hasOwn(palette, a) || masks.includes(a)) {
     layer = a;
     subtract = false;
@@ -1935,7 +1990,7 @@ function dab(p) {
   terrainView.paint({ ...stroke, points: prev ? [prev, p] : [p] }, renderer);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || mode === 'orbit' || flying) return;
+  if (e.defaultPrevented || e.button !== 0 || mode === 'orbit' || flying) return;
   if (busy || gesture || failedRecipe || !bake || compareMode)
     return status('Wait for a complete landscape before editing');
   const p = hit(e);
@@ -2028,7 +2083,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   const [x, y] = p;
-  if (stage === 5) {
+  if (stage === RACE) {
     if (mode !== 'move' && recipe.gates?.length >= 128) return status('Maximum of 128 gates');
     if (mode === 'move' && recipe.gates?.[chosenGate]?.locked)
       return status('Unlock this gate first');
@@ -2075,7 +2130,8 @@ canvas.addEventListener('pointerdown', (e) => {
   saveEdit();
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (busy || flying || !terrainView || mode !== 'brush') return;
+  if (controls.points.has(e.pointerId) || busy || flying || !terrainView || mode !== 'brush')
+    return;
   const p = hit(e);
   if (!p) {
     terrainView.cursor.z = 0;
@@ -2142,9 +2198,9 @@ $('fly').onclick = async () => {
   $('exit-flight').disabled = true;
   delete $('scene').dataset.flight;
   flying = true;
-  applyVisibility(terrainView, objects, 0, true);
+  applyVisibility(terrainView, objects, 0, visibility);
   if (gateMesh) gateMesh.visible = true;
-  scene.fog.density = 0.00059;
+  scene.fog = new T.FogExp2(0xc9dce1, 0.00059);
   if (directionMesh) directionMesh.visible = false;
   controls.enabled = false;
   document.body.classList.add('fly');
@@ -2154,12 +2210,13 @@ $('fly').onclick = async () => {
     $('scene'),
     () => {
       flying = false;
+      scene.fog = null;
       $('layer').selectedIndex = previousLayer;
       showLayer();
       terrainView.metreGrid.value = gridLines;
       terrainView.showCatchment.value = catchment;
       for (const mesh of overlaysToRestore) mesh.visible = true;
-      if (directionMesh) directionMesh.visible = visibility.gates && stage === 5;
+      if (directionMesh) directionMesh.visible = visibility.gates && stage === RACE;
       controls.enabled = true;
       document.body.classList.remove('fly');
     },
@@ -2191,13 +2248,10 @@ function animate(now) {
     sky.visible = !overhead;
     if (terrainView?.horizon) terrainView.horizon.visible = !overhead;
     if (staged?.built.view.horizon) staged.built.view.horizon.visible = !overhead;
-    // Keep high map views readable on large worlds.
-    scene.fog.density = overhead ? 0 : Math.min(0.00059, 0.5 / Math.max(1, camera.position.y));
     $('compass').style.transform = 'rotate(' + controls.getAzimuthalAngle() + 'rad)';
     renderer.render(scene, camera);
     const marker = $('start-marker');
-    marker.hidden =
-      stage !== 5 || !visibility.gates || !recipe.spawn || busy || compareMode || !bake;
+    marker.hidden = stage !== RACE || !recipe.spawn || busy || compareMode || !bake;
     if (!marker.hidden) {
       const { x, y } = recipe.spawn;
       pin.set(x, sample(bake.ground, x, y) + 1, -y).project(camera);
@@ -2206,10 +2260,10 @@ function animate(now) {
       marker.style.top = (1 - pin.y) * 50 + '%';
     }
     const labels = [];
-    if ((stage === 3 || stage === 5) && bake)
+    if ((stage === 3 || stage === RACE) && bake)
       for (const button of $('pins').children) {
         const i = button.dataset.index;
-        if (stage === 5) {
+        if (stage === RACE) {
           if (!(report?.gates[i] ?? recipe.gates?.[i])) continue;
           const [x, y, z] = (report?.gates[i] ?? recipe.gates[i]).center;
           pin.set(x, z, -y).project(camera);
@@ -2225,7 +2279,7 @@ function animate(now) {
         button.hidden = pin.z > 1 || pin.z < -1;
         button.style.left = (pin.x + 1) * 50 + '%';
         let offset = 0;
-        if (stage === 5 && !button.hidden) {
+        if (stage === RACE && !button.hidden) {
           const x = pin.x * canvas.width * 0.5,
             y = -pin.y * canvas.height * 0.5;
           while (labels.some(([a, b]) => Math.abs(a - x) < 24 && Math.abs(b - y + offset) < 24))

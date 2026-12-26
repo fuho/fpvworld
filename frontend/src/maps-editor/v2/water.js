@@ -57,6 +57,8 @@ export function waters({ ground, lakes, water, plan, grid }, recipe, grain) {
   const island = recipe.frame === 'island';
   const backdrop = island ? null : horizon(ground, grid);
   if (backdrop) group.add(backdrop);
+  if (recipe.features?.water === false)
+    return { lake: group, time: { value: 0 }, horizon: backdrop };
   // The receiver forest is already decomposed into spline reaches in Rust.
   // Splat those onto one shared surface. A junction has a single elevation
   // (the physics surface) and a flow vector blended by distance and discharge.

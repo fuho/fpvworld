@@ -10,14 +10,13 @@ export function displayControls(svg) {
   return Object.entries(types)
     .map(
       ([key, [name, path]]) =>
-        `<label class="object-toggle" title="${name}"><input type="checkbox" checked aria-label="${name}" data-show="${key}">${svg(path)}</label>`,
+        `<label class="object-toggle" title="Include ${name.toLowerCase()} in world generation"><input type="checkbox" checked aria-label="${name}" data-show="${key}">${svg(path)}</label>`,
     )
     .join('');
 }
-export const visibility = Object.fromEntries(Object.keys(types).map((key) => [key, true]));
-export function applyVisibility(view, objects, layer, all = false) {
+export function applyVisibility(view, objects, layer, features) {
   view.layer.value = layer;
-  view.showRoads.value = Number(all || visibility.roads);
-  view.waterMesh.visible = all || visibility.water;
-  for (const [key, group] of Object.entries(objects.groups)) group.visible = all || visibility[key];
+  view.showRoads.value = Number(features.roads);
+  if (view.waterMesh) view.waterMesh.visible = features.water;
+  for (const [key, group] of Object.entries(objects.groups)) group.visible = features[key];
 }

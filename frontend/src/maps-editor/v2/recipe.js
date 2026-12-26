@@ -5,6 +5,7 @@ export const N = 257,
   STEP = SIZE / (N - 1);
 export const defaults = {
   version: 2,
+  features: { water: true, roads: true, buildings: true, trees: true, cover: true, gates: true },
   generator: 3,
   width: 1024,
   origin: [0, 0],
@@ -104,7 +105,7 @@ export const limits = {
   sill: [-20, 20, 1],
   band: [4, 80, 1],
   dip: [-0.3, 0.3, 0.005],
-  relief: [0, 400, 1],
+  relief: [1, 1000, 1],
   shadow: [0, 1, 0.05],
   infiltration: [0, 1, 0.05],
   transition: [0, 1, 0.05],
@@ -190,6 +191,7 @@ export function keyForTerrain(r, upstream = false) {
   ];
   if (!upstream) keys.push('evaporation', 'flow', 'meander');
   return JSON.stringify([
+    r.features?.water !== false,
     ...keys.map((k) => r[k]),
     r.strokes.filter(
       (s) => visible(s) && (geology.includes(s.layer) || (!upstream && sculpt.includes(s.layer))),
@@ -233,7 +235,7 @@ export function attachGrid(bake, r) {
   const grid = gridSpec(r);
   if (grid.samples !== bake.ground.length) throw Error('Mismatched terrain dimensions');
   bake.grid = grid;
-  bake.sea = r.sea;
+  bake.sea = r.features?.water === false ? -100000 : r.sea;
   for (const v of Object.values(bake))
     if (ArrayBuffer.isView(v) && v.length === grid.samples) fields.set(v, grid);
   return bake;
@@ -247,6 +249,10 @@ export function readRecipe(json) {
   check(raw?.version === 2, 'version');
   check(raw.generator === undefined || raw.generator === 3, 'generator revision');
   const r = { ...structuredClone(defaults), ...raw };
+  check(r.features && typeof r.features === 'object' && !Array.isArray(r.features), 'features');
+  for (const [k, v] of Object.entries(r.features))
+    check(Object.hasOwn(defaults.features, k) && typeof v === 'boolean', 'features.' + k);
+  r.features = { ...defaults.features, ...r.features };
   if (raw.generator !== undefined) check(raw.placement !== undefined, 'placement');
   if (!raw.generator) {
     r.placement = raw.sites?.length ? 'manual' : 'automatic';
@@ -273,8 +279,13 @@ export function readRecipe(json) {
   check(Array.isArray(r.sites) && r.sites.length <= 12, 'sites');
   check(Array.isArray(r.strokes) && r.strokes.length <= 1024, 'strokes');
   for (const [k, bounds] of Object.entries(limits))
-    if (Object.hasOwn(defaults, k))
+    if (Object.hasOwn(defaults, k) && !(k === 'relief' && r.relief === 0))
       check(range(r[k], ...bounds) && (bounds[2] < 1 || Number.isInteger(r[k])), k);
+  check(
+    r.manualRelief === undefined ||
+      (Number.isInteger(r.manualRelief) && range(r.manualRelief, ...limits.relief)),
+    'manualRelief',
+  );
   check(r.suggest === undefined || typeof r.suggest === 'boolean', 'suggest');
   const ids = new Set();
   r.sites.forEach((s, i) => {
@@ -407,6 +418,8 @@ export function flightDoc(bake) {
 export function keyForBake(recipe) {
   return JSON.stringify({
     ...recipe,
+    features: { ...recipe.features, gates: undefined },
+    manualRelief: undefined,
     gates: undefined,
     spawn: undefined,
     strokes: recipe.strokes

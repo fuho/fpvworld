@@ -20,7 +20,7 @@ grid|Grid overlay|Display distance guides.|Use fixed metre intervals to measure 
 uplift|Uplift|Scale the height of raised terrain.|Increasing uplift makes hills and ridges taller before erosion.|Compare Elevation and Slope. A fixed Drop can rescale much of this effect.|×
 scale|Feature scale|Change the horizontal size of terrain features.|Larger values stretch the noise pattern into broader hills.|This preserves the map dimensions. Change Width and Depth to expand the actual flight area.|×
 ridge|Ridge intensity|Emphasize folded ridges.|More prominent folds create sharper divides between neighboring catchments.|Inspect the Flow overlay after each change because ridge crests redirect runoff.
-relief|Drop · 0 auto|Set the initial elevation span.|Zero keeps natural relief. A positive value rescales the highest and lowest bed elevations to this difference.|Erosion, sediment, sculpting and roads can change the final measured drop.|m
+relief|Drop · m|Set the initial elevation span.|Auto keeps natural relief. Turn Auto off to set the difference between the highest and lowest bed elevations from 1 to 1,000 metres.|Erosion, sediment, sculpting and roads can change the final measured drop.|m
 floor|Half floor|Widen the flat part of the valley.|This measures from the winding centerline to the start of the main side slope.|Increase it for more room to build. The central stream and small hills remain.|m
 wall|Wall run|Spread the valley walls horizontally.|Longer runs make the rise from valley floor to ridge more gradual.|A short run combined with high uplift can leave little buildable ground on the slopes.|m
 gradient|Rise / m|Tilt the valley along its length.|Positive values raise the northern end. Negative values reverse the tilt.|A value of 0.03 adds 30 m of height per kilometre north. Local ridges still divert streams.|m/m
@@ -37,6 +37,7 @@ dip|Dip · m/m|Tilt the rock layers.|This changes where resistant beds intersect
 resistance|Rock resistance|Limit erosion of hard bedrock.|Higher resistance reduces the amount streams can cut through hard layers.|Loose sediment can still move. Use more erosion passes to reveal resistant shelves.
 wind|Wind strength|Move loose sediment downwind.|The terrain simulation transfers soil in the selected wind direction during erosion.|At zero erosion passes there is no wind transport. Flight weather has separate settings.
 direction|Wind direction °|Rotate the prevailing wind.|This direction affects soil drift, slope exposure and rainfall shadows.|Compare the Wind exposure overlay on opposite sides of a ridge.|°
+@Rendering
 chunk|Chunk · m|Size the terrain rendering tiles.|Smaller tiles allow finer detail selection but add drawing overhead.|Use Chunk seams in Grid overlay to see where detail changes.|m
 detail|Detail · m|Set the close terrain detail distance.|A longer distance keeps more terrain at full resolution near the camera.|Reduce this on large maps if moving the camera feels slow.|m
 texture|Texture ×|Adjust terrain texture scale.|Changes the size of visible ground texture features.|Inspect from Grove or Launch height. Geometry and tire contact stay fixed.|×
@@ -107,8 +108,8 @@ locks|District locks|Track changes to a town across regeneration.|Lock Center ke
 pad|Start pad|Choose where free flight starts.|Place a custom pad on clear dry terrain or use the automatic choice. Set heading to point toward your route.|Launch view previews the starting direction. Remove conflicts in Diagnostics before launching.
 course|Course|Arrange a timed route through the world.|Create a scenic route or add gates one at a time. Use the pins to select gates and edit their order.|Choose Send to Race once at least two gates and the race start pass the flight checks.
 preset|Island tunnel preset|Replace the landscape with the tunnel example.|This loads island seed 1 and clears the current edits.|Save a checkpoint before trying the example to keep your current map available.
-layers|Map layers|Inspect one property of the generated map.|Choose an overlay for the ground. The object switches hide individual scenery groups.|Switch back to Landscape to see natural materials. Display switches do not alter the exported recipe.
-navigation|Navigation|Grab terrain and zoom around the pointer.|Left drag pans. Middle drag orbits around the picked terrain point. In Map it rotates the plan. Right drag pans while editing.|Choose View → Navigation for Maps, Blender, CAD or Trackpad. Pinch to zoom and drag two fingers to pan. Trackpad uses two-finger scroll to pan on both axes. With CAD use Shift and middle drag to orbit.
+layers|Map layers|Inspect one property of the generated map.|Choose an overlay for the ground. The viewport switches control which features are generated and saved. Disabling roads also disables buildings that require road frontage.|Disabled features have no collisions in flight. Enable them again to restore their settings.
+navigation|Navigation|Choose a preset under View → Navigation.|Trackpad uses drag to orbit, two fingers to pan and pinch to zoom. Maps uses drag to pan and middle drag to orbit. Blender uses left or middle drag to orbit and Shift to pan. CAD reverses these actions.|Mouse presets use scroll to zoom. While editing, Alt + drag orbits and right drag pans. In Map view orbit rotates the plan.
 `;
 export const parameters = {};
 let group;
@@ -139,6 +140,6 @@ for (const line of topics.trim().split('\n')) {
     units,
     group,
     bounds,
-    initial: tools[key]?.[3] ?? defaults[key] ?? siteDefaults[key],
+    initial: key === 'relief' ? 100 : (tools[key]?.[3] ?? defaults[key] ?? siteDefaults[key]),
   };
 }

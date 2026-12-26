@@ -73,3 +73,24 @@ it('round trips compact race gates and rejects malformed geometry', () => {
     expect(() => read([{ ...gate, ...bad }])).toThrow();
   expect(() => read(Array(129).fill(gate))).toThrow();
 });
+
+it('keeps auto drop in older recipes and accepts manual drops up to 1000 m', () => {
+  const read = (relief) => readRecipe(JSON.stringify({ ...defaults, relief, features: undefined }));
+  for (const relief of [0, 1, 400, 1000]) {
+    expect(read(relief).relief).toBe(relief);
+    expect(read(relief).features).toEqual(defaults.features);
+  }
+  for (const relief of [-1, 0.5, 1001]) expect(() => read(relief)).toThrow();
+});
+
+it('persists feature switches and only invalidates geology for water', () => {
+  const read = (features) => readRecipe(JSON.stringify({ ...defaults, features }));
+  expect(read({ roads: false }).features).toEqual({ ...defaults.features, roads: false });
+  expect(() => read({ roads: 1 })).toThrow();
+  for (const upstream of [true, false]) {
+    expect(keyForTerrain(read({ roads: false }), upstream)).toBe(keyForTerrain(defaults, upstream));
+    expect(keyForTerrain(read({ water: false }), upstream)).not.toBe(
+      keyForTerrain(defaults, upstream),
+    );
+  }
+});

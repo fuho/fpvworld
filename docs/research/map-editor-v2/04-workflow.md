@@ -1,5 +1,7 @@
 # World Studio v2 · From seed to flight
 
+> **Historical snapshot.** For the seven-stage editor, project storage, generation switches and measured zoom limits, see the [current map creation plan and precision audit](06-map-creation.md).
+
 **Workflow audit · 16 December 2026** · [100 proposed changes and delivery order](05-improvements.md) · [Measured map sequence](valley-42.png) · [Run the generator checks](workflow-probe.mjs)
 
 World Studio generates a complete landscape on entry. The six tabs let you edit that landscape in any order. They do **not** represent six successive saves. The main design problem is that an edit can change the ground beneath work you thought was finished. The app preserves a gate's coordinates, for example, even when a new mountain occupies those coordinates.

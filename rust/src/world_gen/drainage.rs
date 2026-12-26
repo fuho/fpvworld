@@ -218,6 +218,16 @@ impl Genesis {
             }
             self.refresh();
         }
+        if !self.r.features.water {
+            // Keep the dry raster contract for sampling, picking and physics.
+            self.water = self.ground.iter().map(|h| h - 1.).collect();
+            self.lakes.clone_from(&self.water);
+            self.receivers = (0..grid.len() as u32).collect();
+            self.flow = vec![0.; grid.len()];
+            self.balance = [0.; 5];
+            self.rivers.clear();
+            return;
+        }
         let d = flood(
             &self.ground,
             self.r.flow.unwrap_or(self.r.rain),

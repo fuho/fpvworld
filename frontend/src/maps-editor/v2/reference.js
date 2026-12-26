@@ -1,7 +1,7 @@
 import { parameters } from './parameters.js';
 import { registerWindow, openWindow } from '../../window-chrome.js';
 const $ = (id) => document.getElementById(id);
-const groups = ['frame', 'flow', 'forest', 'placement', 'brushSize', 'flight'];
+const groups = ['frame', 'flow', 'forest', 'placement', 'brushSize', 'render', 'flight'];
 const sections = {
   Relief: 'uplift',
   'Inspect terrain': 'inspect',
@@ -121,7 +121,7 @@ export function referencePane() {
       const info = [
         p.bounds && p.bounds.slice(0, 2).join(' – '),
         p.units,
-        p.initial != null ? 'Default ' + p.initial : '',
+        p.key === 'relief' ? 'Default Auto' : p.initial != null ? 'Default ' + p.initial : '',
       ]
         .filter(Boolean)
         .join(' · ');

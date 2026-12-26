@@ -149,7 +149,7 @@ export function spawnIssue(bake, colliders, { x, y, yaw_rad, z }) {
   }
 }
 export function preflight(bake, colliders, r) {
-  const gates = resolvedGates(bake, r.gates);
+  const gates = r.features?.gates === false ? [] : resolvedGates(bake, r.gates);
   const issues = gates.map((g) => gateIssue(bake, colliders, g) ?? null);
   const spawn = r.spawn ?? street(bake);
   const blocked = spawnIssue(bake, colliders, spawn);

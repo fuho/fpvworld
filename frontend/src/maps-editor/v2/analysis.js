@@ -272,9 +272,9 @@ export function district(plan, site, buildings) {
   for (let i = 0; i < json.length; i++) hash = Math.imul(hash ^ json.charCodeAt(i), 16777619);
   return entries.length + '-' + (hash >>> 0);
 }
-export function lockConflicts(plan, sites) {
+export function lockConflicts(plan, sites, buildings = true) {
   return sites.flatMap((s, i) =>
-    ['planLock', 'buildingLock'].flatMap((key) =>
+    (buildings ? ['planLock', 'buildingLock'] : ['planLock']).flatMap((key) =>
       s[key] && district(plan, s, key === 'buildingLock') !== s[key]
         ? [
             'Site ' +

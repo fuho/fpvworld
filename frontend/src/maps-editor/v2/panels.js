@@ -20,7 +20,6 @@ import { legs } from './course.js';
 import { escapeText } from './library.js';
 
 export function worldPanel(r, bake, knob, options, buttons) {
-  const g = gridSpec(r);
   return `<h2>Landscape</h2>
  <div class="dimensions"><span>${r.width} × ${r.depth} m · ${r.spacing} m grid</span><button data-action="resize">Resize</button></div>
  <label>Landform<select data-key="frame">${options(['valley', 'island', 'continental'], r.frame)}</select></label>
@@ -32,9 +31,12 @@ export function worldPanel(r, bake, knob, options, buttons) {
  <details><summary>Shape · metres</summary>${knob('relief')}
  ${r.frame === 'valley' ? knob('floor') + knob('wall') + knob('gradient') + knob('basin') + knob('basin_east') + knob('basin_north') + knob('basin_size') + knob('sill') : r.frame === 'island' ? knob('aspect') + knob('coast') + knob('shelf') : ''}</details>
  <details><summary>Geology & weathering</summary>${knob('band')}${knob('dip')}${knob('resistance')}${knob('wind')}${knob('direction')}</details>
- <details><summary>Rendering</summary><p>${g.cols} × ${g.rows} samples · ${g.cells.toLocaleString()} cells</p>${knob('chunk')}${knob('detail')}${knob('texture')}${knob('brushResolution')}<p id="paint-size">Paint atlas · ${atlasSize(r, r.brushResolution).width} × ${atlasSize(r, r.brushResolution).depth} px</p></details>
  <h3>Sculpt in Paint</h3><div class="grid trio">${buttons(['raise', 'flatten', 'spine'])}</div>
  <h3>Preset</h3><p>Replace the landscape and all edits with island seed 1.</p><button data-action="bore">Island tunnel preset</button>`;
+}
+export function renderingPanel(r, knob) {
+  const g = gridSpec(r);
+  return ` <h2>Rendering</h2><p>${g.cols} × ${g.rows} samples · ${g.cells.toLocaleString()} cells</p>${knob('chunk')}${knob('detail')}${knob('texture')}${knob('brushResolution')}<p id="paint-size">Paint atlas · ${atlasSize(r, r.brushResolution).width} × ${atlasSize(r, r.brushResolution).depth} px</p>`;
 }
 export function paintPanel(
   r,
@@ -90,7 +92,7 @@ export function settlementPanel(r, bake, sites, site, showRejects = false, butto
   if (plan.houses.length)
     body += `<p>${services.hubs} civic hubs · ${services.jobs} local jobs · ${services.served} / ${plan.houses.length} buildings within reach by road<br>${['core', 'infill', 'extension'].map((era) => plan.houses.filter((h) => h.era === era).length + ' ' + era).join(' · ')}${r.agriculture ? '<br>' + ['crop', 'pasture', 'woodland', 'orchard'].map((type) => fields.filter((f) => f.type === type).length + ' ' + type).join(' · ') : ''}</p>`;
   const audit = (bake.audit ??= auditRoutes(bake));
-  const conflicts = lockConflicts(plan, sites);
+  const conflicts = lockConflicts(plan, sites, r.features?.buildings);
   const candidates = plan.alternatives[plan.sites.findIndex((s) => s.id === site?.id)] ?? [];
   const classes = [...new Set(plan.roads.map((r) => r.class))]
     .map((c) => {
@@ -205,6 +207,10 @@ export function flightPanel(report, r, buttons, options, gate) {
  <details id="pad" ${blocked ? 'open' : ''}><summary>Start pad · ${r.spawn ? 'custom' : 'automatic'}</summary>
  <div class="grid">${buttons(['pad', 'auto pad'])}</div>
  ${r.spawn ? `<label>Pad heading °<input type="number" data-key="padYaw" step="any" value="${Math.round((r.spawn.yaw_rad * 180) / Math.PI)}"></label>` : ''}</details>
+ ${
+   r.features?.gates === false
+     ? '<p>Enable Race gates in the viewport to edit the course.</p>'
+     : `
  <h3>Course</h3>
  <button class="wide" data-action="scenic">Auto-route scenic course</button>
  <div class="grid">${buttons(['orbit', 'add', ...(gate ? ['move', 'delete'] : [])])}</div>
@@ -221,6 +227,8 @@ export function flightPanel(report, r, buttons, options, gate) {
  <label>Anchor<select data-key="anchor">${options(['absolute', 'terrain', 'water', 'bridge', 'bore'], gate.anchor ?? 'absolute')}</select></label>
  <div class="grid">${buttons([gate.locked ? 'unlock gate' : 'lock gate', 'insert', 'earlier', 'later', 'regenerate', 'reverse', ...(gates.length >= 3 ? ['optimize order'] : [])])}</div>`
      : '<p>Choose Add, then click the map to place gates in order. Or generate a route from the landscape.</p>'
+ }
+ `
  }
  `;
 }

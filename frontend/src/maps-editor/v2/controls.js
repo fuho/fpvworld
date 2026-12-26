@@ -54,6 +54,10 @@ export function knob(key, value, recipe = defaults) {
     bounds: [min, max, step],
     initial,
   } = parameters[key];
+  const drop = key === 'relief';
+  const auto = drop && (value ?? recipe.relief) === 0;
+  const disabled = auto ? 'disabled' : '';
+  if (auto) value = recipe.manualRelief ?? initial;
   const axis = key === 'basin_east' ? 0 : key === 'basin_north' ? 1 : null;
   const half = Math.ceil((axis === 0 ? recipe.width : recipe.depth) / 2);
   const center = axis == null ? 0 : -Math.round(recipe.origin[axis]);
@@ -62,7 +66,7 @@ export function knob(key, value, recipe = defaults) {
   const log = key === 'population',
     slider = (v) => sliderValue(key, v);
   value ??= initial;
-  return `<div class="knob"><div class="row"><span>${title}</span><input aria-label="${title} exact" type="number" step="${step}" min="${min}" max="${max}" value="${value}" data-exact="${key}"><button aria-label="Reset ${title}" title="Reset to ${initial}" data-reset="${key}" data-value="${initial}">↺</button></div><input aria-label="${title}" type="range" data-key="${key}" min="${log ? 0 : low}" max="${log ? 1000 : high}" step="${log ? 1 : step}" value="${slider(value)}" list="default-${key}"><datalist id="default-${key}"><option value="${slider(initial)}"></option></datalist>${log ? '<button data-reset="population" data-value="0">Deactivate · 0</button>' : ''}</div>`;
+  return `<div class="knob"><div class="row"><span>${title}</span>${drop ? `<label class="drop-auto" data-annotated="true">Auto<input type="checkbox" aria-label="Auto drop" id="drop-auto" ${auto ? 'checked' : ''}></label>` : ''}<input ${disabled} aria-label="${title} exact" type="number" step="${step}" min="${min}" max="${max}" value="${value}" data-exact="${key}"><button aria-label="Reset ${title}" title="Reset to ${drop ? 'Auto' : initial}" data-reset="${key}" data-value="${drop ? 0 : initial}">↺</button></div><input ${disabled} aria-label="${title}" type="range" data-key="${key}" min="${log ? 0 : low}" max="${log ? 1000 : high}" step="${log ? 1 : step}" value="${slider(value)}" list="default-${key}"><datalist id="default-${key}"><option value="${slider(initial)}"></option></datalist>${log ? '<button data-reset="population" data-value="0">Deactivate · 0</button>' : ''}</div>`;
 }
 export function readSlider(el) {
   return el.dataset.key === 'population' ? Math.round(10 ** (+el.value / 250)) : +el.value;

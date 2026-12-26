@@ -68,14 +68,16 @@ export function solidBox(x, y, z, width, height, depth, yaw) {
   return { type: 'box', center: [x, y, z], half: [width / 2, depth / 2, height / 2], yaw };
 }
 function batches(groups, brush, wind, recipe) {
-  const specs = {
-    box: new T.BoxGeometry(),
-    roof: gable(),
-    panel: windowPanel(),
-    grass: tuft(),
-    rock: new T.DodecahedronGeometry(1, 0),
-    flower: new T.OctahedronGeometry(1),
+  // Construct only the geometry used by this bake.
+  const shapes = {
+    box: () => new T.BoxGeometry(),
+    roof: gable,
+    panel: windowPanel,
+    grass: tuft,
+    rock: () => new T.DodecahedronGeometry(1, 0),
+    flower: () => new T.OctahedronGeometry(1),
   };
+  const specs = {};
   const buildings = {},
     infrastructure = {},
     distant = {};
@@ -103,7 +105,7 @@ function batches(groups, brush, wind, recipe) {
   function build() {
     const mat = new T.MeshLambertMaterial({ flatShading: true, side: T.DoubleSide });
     const trim = mat.clone();
-    trim.map = trimAtlas();
+    if (buildings.roof || buildings.panel) trim.map = trimAtlas();
     const grass = mat.clone();
     grass.onBeforeCompile = (shader) => {
       shader.uniforms.extent = { value: new T.Vector2(recipe.width, recipe.depth) };
@@ -124,23 +126,24 @@ function batches(groups, brush, wind, recipe) {
       `,
         );
     };
-    const foliage = foliageMaterial(wind, false, recipe.detail),
-      impostor = foliageMaterial(wind, true, recipe.detail);
+    let foliage, impostor;
     function attach(parent, batch) {
       for (const [type, list] of Object.entries(batch)) {
         const mesh = new T.InstancedMesh(
-          (specs[type] ??= tree(
-            type === 'shrub' ? 'oak' : type.replace('far-', ''),
-            type === 'shrub' || type.startsWith('far-'),
-          )),
+          (specs[type] ??=
+            shapes[type]?.() ??
+            tree(
+              type === 'shrub' ? 'oak' : type.replace('far-', ''),
+              type === 'shrub' || type.startsWith('far-'),
+            )),
           type === 'roof' || type === 'panel'
             ? trim
             : type === 'grass'
               ? grass
               : type.startsWith('far-')
-                ? impostor
+                ? (impostor ??= foliageMaterial(wind, true, recipe.detail))
                 : specs[type].attributes.color
-                  ? foliage
+                  ? (foliage ??= foliageMaterial(wind, false, recipe.detail))
                   : mat,
           list.length,
         );
@@ -162,6 +165,7 @@ function batches(groups, brush, wind, recipe) {
         [near, recipe.detail],
         [close, recipe.detail * 0.61],
       ]) {
+        if (!Object.keys(batchData).length) continue;
         const lod = new T.LOD();
         lod.position.set(cx, 42, cz);
         for (const [batch, dist] of [
@@ -185,7 +189,7 @@ export function scenery(bake, recipe, brush, grain, streets) {
   const breeze = {
     value: new T.Vector3(recipe.wind * Math.cos(angle), -recipe.wind * Math.sin(angle), 0),
   };
-  // Keep authoring visibility separate from the immutable physics layout.
+  // Group the generated features for immediate feedback during a rebuild.
   const groups = {};
   for (const key of ['roads', 'buildings', 'trees', 'cover']) {
     const child = new T.Group();
@@ -274,36 +278,37 @@ export function scenery(bake, recipe, brush, grain, streets) {
       radius: h * 0.018,
     });
   }
-  const runs = plan.roads.flatMap((r) => r.runs.flat());
-  let rockSeed = recipe.seed ^ 0x327be;
-  const randomRock = () =>
-    (rockSeed = (Math.imul(rockSeed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  for (let k = 0; k < bake.ground.length / 7; k++) {
-    const x = (randomRock() - 0.5) * recipe.width,
-      y = (randomRock() - 0.5) * recipe.depth;
-    const i =
-      Math.round((recipe.depth / 2 - y) / recipe.spacing) * bake.grid.cols +
-      Math.round((x + recipe.width / 2) / recipe.spacing);
-    const slope = bake.layers[8 * i + 6],
-      wet = bake.water[i] - bake.ground[i];
-    if ((slope < 0.44 && (wet < -0.55 || wet > 0.22)) || wet > 0.5) continue;
-    const r = 0.14 + 0.74 * Math.abs(Math.sin(i * 81)) * Math.min(1, slope + 0.25);
-    if (
-      runs.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 43) ||
-      plan.tunnels.some(({ entry, axis, length, approaches }) => {
-        const u = (x - entry[0]) * axis[0] + (y - entry[1]) * axis[1];
-        return (
-          u >= -approaches[0] &&
-          u <= length + approaches[1] &&
-          Math.abs((y - entry[1]) * axis[0] - (x - entry[0]) * axis[1]) < 8
-        );
-      })
-    )
-      continue;
-    target(forestTile(x, -y).close);
-    put('rock', x, at(x, y), -y, r * 1.35, r * 0.82, r, 0x928676, i, Math.cos(i));
+  if (recipe.features?.cover !== false) {
+    const runs = plan.roads.flatMap((r) => r.runs.flat());
+    let rockSeed = recipe.seed ^ 0x327be;
+    const randomRock = () =>
+      (rockSeed = (Math.imul(rockSeed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let k = 0; k < bake.ground.length / 7; k++) {
+      const x = (randomRock() - 0.5) * recipe.width,
+        y = (randomRock() - 0.5) * recipe.depth;
+      const i =
+        Math.round((recipe.depth / 2 - y) / recipe.spacing) * bake.grid.cols +
+        Math.round((x + recipe.width / 2) / recipe.spacing);
+      const slope = bake.layers[8 * i + 6],
+        wet = bake.water[i] - bake.ground[i];
+      if ((slope < 0.44 && (wet < -0.55 || wet > 0.22)) || wet > 0.5) continue;
+      const r = 0.14 + 0.74 * Math.abs(Math.sin(i * 81)) * Math.min(1, slope + 0.25);
+      if (
+        runs.some(([a, b]) => (x - a) ** 2 + (y - b) ** 2 < 43) ||
+        plan.tunnels.some(({ entry, axis, length, approaches }) => {
+          const u = (x - entry[0]) * axis[0] + (y - entry[1]) * axis[1];
+          return (
+            u >= -approaches[0] &&
+            u <= length + approaches[1] &&
+            Math.abs((y - entry[1]) * axis[0] - (x - entry[0]) * axis[1]) < 8
+          );
+        })
+      )
+        continue;
+      target(forestTile(x, -y).close);
+      put('rock', x, at(x, y), -y, r * 1.35, r * 0.82, r, 0x928676, i, Math.cos(i));
+    }
   }
-
   target();
   function frame([x, y], yaw) {
     const c = Math.cos(yaw),
@@ -535,6 +540,7 @@ export function scenery(bake, recipe, brush, grain, streets) {
     }
   }
   target(infrastructure);
+  const supported = new Set();
   for (const road of plan.roads)
     for (const bridge of road.bridges) {
       const { a, b, top } = bridge;
@@ -606,6 +612,18 @@ export function scenery(bake, recipe, brush, grain, streets) {
             );
         }
       }
+      // Two spans may meet over a lone dry sample without a graded approach.
+      // Share a support at that point, including when routes overlap.
+      for (const [end, u] of [
+        [a, -length / 2],
+        [b, length / 2],
+      ]) {
+        const key = String(end);
+        if (!supported.has(key) && top - soffitDepth > at(...end) + 0.2) {
+          piers.push(u);
+          supported.add(key);
+        }
+      }
       for (const u of piers) {
         const low = at(...point(u, 0)) - 2;
         const h = top - soffitDepth - low;
@@ -653,9 +671,9 @@ export function scenery(bake, recipe, brush, grain, streets) {
       );
     }
   }
-  ribbons(bake, groups.roads, frame, grain);
-  tunnels(plan, groups.roads, colliders, frame, grain);
-  understory(bake, groups.cover, brush, streets, breeze);
+  if (plan.roads.length) ribbons(bake, groups.roads, frame, grain);
+  if (plan.tunnels.length) tunnels(plan, groups.roads, colliders, frame, grain);
+  if (recipe.features?.cover !== false) understory(bake, groups.cover, brush, streets, breeze);
   build();
   return { group, groups, colliders, breeze };
 }

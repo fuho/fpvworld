@@ -76,3 +76,15 @@ it.each([2, 4, 8])(
     expect(bake.plan.roads).toEqual([]);
   },
 );
+
+it('excludes disabled features from the browser generator and flight checks', () => {
+  const features = { roads: false, water: false, trees: false, cover: false, gates: false };
+  const bare = replay({ features });
+  expect(bare.plan.roads).toEqual([]);
+  expect(bare.plan.houses).toEqual([]);
+  expect(bare.plan.rivers).toEqual([]);
+  expect(bare.water.every((h, i) => h < bare.ground[i])).toBe(true);
+  const gates = scenic(replay({}));
+  expect(gates.length).toBeGreaterThan(1);
+  expect(preflight(bare, [], { features, gates }).gates).toEqual([]);
+});

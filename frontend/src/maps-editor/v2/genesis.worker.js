@@ -35,7 +35,7 @@ self.onmessage = async ({ data: { id, recipe, cancel, previewStage, silent } }) 
       cacheKey = key;
     } else if (fresh) {
       work = new Genesis(json);
-      for (let i = 0; i < recipe.age; i += 4) {
+      for (let i = 0; recipe.features.water && i < recipe.age; i += 4) {
         work.advance(Math.min(4, recipe.age - i));
         if (!previewStage && !silent && recipe.age > 12) {
           const preview = work.heights();
@@ -70,6 +70,10 @@ self.onmessage = async ({ data: { id, recipe, cancel, previewStage, silent } }) 
       original = cached.heights();
     // Carry dry margins with graded banks, keeping all wet heights fixed.
     for (let i = 0; i < water.length; i++) {
+      if (!recipe.features.water) {
+        water[i] = lakes[i] = ground[i] - 1;
+        continue;
+      }
       if (lakes[i] <= original[i]) lakes[i] = Math.min(lakes[i], ground[i] - 0.05);
       if (water[i] <= original[i]) water[i] = Math.min(water[i], ground[i] - 0.01);
     }

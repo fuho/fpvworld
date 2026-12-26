@@ -50,6 +50,11 @@ function accessGraph(bake) {
 }
 export function districts(bake, r) {
   const { plan } = bake;
+  if (!plan.houses.length) {
+    plan.services = { served: 0, jobs: 0, hubs: 0 };
+    plan.fields = [];
+    return;
+  }
   const hubs = [];
   for (const site of plan.sites) {
     const controls = r.sites.find((s) => s.id === site.id) ?? site;
@@ -89,12 +94,12 @@ export function districts(bake, r) {
     jobs += h.jobs;
   }
   plan.services = { served, jobs, hubs: hubs.length };
-  plan.fields = r.agriculture ? fields(bake) : [];
+  plan.fields = r.agriculture ? fields(bake, r.features?.trees !== false) : [];
 }
 
 // Extend a field behind a frontage parcel along the same local axis. Reject
 // the whole rectangle if a sample touches a reserve, parcel or other owner.
-function fields(bake) {
+function fields(bake, treesEnabled) {
   const { plan, grid } = bake,
     occupied = new Set(),
     result = [];
@@ -157,7 +162,7 @@ function fields(bake) {
             ? 'crop'
             : 'pasture';
     const trees = [];
-    if (type === 'orchard')
+    if (treesEnabled && type === 'orchard')
       for (const u of [-3, 3]) for (let v = 13; v < 32; v += 5) trees.push(at(u, v));
     result.push({ points, type, owner: h.owner, trees, cells: [...ids] });
   }

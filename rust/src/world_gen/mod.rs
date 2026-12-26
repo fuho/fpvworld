@@ -160,7 +160,30 @@ fn default_style() -> String {
     "local".into()
 }
 #[derive(Deserialize, Clone)]
+#[serde(default)]
+struct Features {
+    water: bool,
+    roads: bool,
+    buildings: bool,
+    trees: bool,
+    cover: bool,
+}
+impl Default for Features {
+    fn default() -> Self {
+        Self {
+            water: true,
+            roads: true,
+            buildings: true,
+            trees: true,
+            cover: true,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
 struct Recipe {
+    #[serde(default)]
+    features: Features,
     #[serde(flatten)]
     grid: Grid,
     #[serde(default)]
@@ -279,6 +302,7 @@ impl Recipe {
             || r.aspect.is_some_and(|v| v <= 0.)
             || r.wall.is_some_and(|v| v <= 0.)
             || r.shelf.is_some_and(|v| v <= 0.)
+            || r.relief.is_some_and(|v| !(0. ..=1000.).contains(&v))
             || r.age > 48
             || r.sites.len() > 12
             || r.sites
@@ -356,7 +380,7 @@ impl Genesis {
         Ok(Self::build(Recipe::parse(json)?))
     }
     pub fn advance(&mut self, steps: u32) {
-        if !self.water.is_empty() {
+        if !self.r.features.water || !self.water.is_empty() {
             return;
         }
         for _ in 0..steps.min(48) {
@@ -509,8 +533,11 @@ impl Genesis {
                 *h = min + (*h - min) * target / (max - min).max(0.01);
             }
         }
-        let erosion = r.mask("erosion");
-        let rainfall = r.mask("rainfall");
+        let (erosion, rainfall) = if r.features.water {
+            (r.mask("erosion"), r.mask("rainfall"))
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut g = Self {
             rainfall,
             r,

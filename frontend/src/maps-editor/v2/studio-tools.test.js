@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import { defaults, limits, readRecipe, keyForTerrain, surfaceZones } from './recipe.js';
 import { parameters, tools } from './parameters.js';
-import { TerrainControls } from './navigation.js';
+import { TerrainControls, dragAction } from './navigation.js';
 import { waters } from './water.js';
 import { findArrival, arrivalInput } from '../../truck-arrival.js';
 
@@ -49,7 +49,9 @@ it.each([true, false])(
     ctrl.zoom(0.57, ctrl.pivot);
     expect(read().distanceTo(original)).toBeLessThan(0.001);
     const moved = original.add(new T.Vector2(35, 52));
+    const altitude = c.position.y;
     ctrl.pan(moved, ctrl.pivot);
+    expect(c.position.y).toBeCloseTo(altitude);
     ctrl.orbit(32, 16);
     expect(read().distanceTo(moved)).toBeLessThan(0.001);
   },
@@ -117,3 +119,23 @@ it('preserves road grip and lets explicit traction paint override a junction', (
     ),
   ]).toEqual([0, 0, 2, 2, 0, 0, 4, 1, 0, 0, 2, 4]);
 });
+
+it.each([
+  ['Maps', 'pan', 'orbit', 'pan'],
+  ['Trackpad', 'orbit', 'orbit', 'pan'],
+  ['Blender', 'orbit', 'orbit', 'pan'],
+  ['CAD', 'pan', 'pan', 'orbit'],
+])(
+  'supports %s navigation with and without a middle button',
+  (preset, primary, middle, shifted) => {
+    const action = (button, shiftKey = false, altKey = false, navigate = true) =>
+      dragAction(preset, { button, shiftKey, altKey }, navigate);
+    expect(action(0)).toBe(primary);
+    expect(action(1)).toBe(middle);
+    expect(action(1, true)).toBe(shifted);
+    expect(action(0, true)).toBe(shifted);
+    expect(action(0, false, false, false)).toBeUndefined();
+    expect(action(0, false, true, false)).toBe('orbit');
+    expect(action(2, false, false, false)).toBe('pan');
+  },
+);

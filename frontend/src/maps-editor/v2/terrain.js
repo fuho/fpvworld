@@ -189,9 +189,10 @@ export function terrain(bake, recipe) {
   geo.setAttribute('soil', new T.BufferAttribute(soil, 4));
   geo.setAttribute('study', new T.BufferAttribute(study, 4));
   geo.setAttribute('risk', new T.BufferAttribute(bake.risk, 1));
-  const streets = atlas(recipe, 0.75),
+  const empty = { width: 1, depth: 1 };
+  const streets = recipe.features?.roads === false ? atlas(empty, 1) : atlas(recipe, 0.75),
     brush = atlas(recipe, recipe.brushResolution),
-    cover = atlas(recipe, 1),
+    cover = atlas(recipe.features?.cover === false ? empty : recipe, 1),
     grain = grainMap();
   const { cols, rows, spacing } = bake.grid;
   const catchmentData = new Uint8Array(cols * rows);
@@ -206,7 +207,7 @@ export function terrain(bake, recipe) {
   catchmentTex.minFilter = T.LinearFilter;
   catchmentTex.needsUpdate = true;
   const showCatchment = { value: 0 };
-  roads(streets.ctx, bake.plan);
+  if (bake.plan.roads.length) roads(streets.ctx, bake.plan);
   const scratch = document.createElement('canvas'),
     source = new T.CanvasTexture(scratch);
   function upload(tex, s, renderer) {
@@ -232,7 +233,7 @@ export function terrain(bake, recipe) {
     if (s.hidden || !surface(s)) return;
     brush.ctx.globalCompositeOperation = s.layer === 'erase' ? 'destination-out' : 'source-over';
     line(brush.ctx, s.points, palette[s.layer], s.radius * 2);
-    if (s.clearCover) {
+    if (s.clearCover && recipe.features?.cover !== false) {
       line(cover.ctx, s.points, '#ffffff', s.radius * 2);
     }
   }

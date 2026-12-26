@@ -1,14 +1,30 @@
 import * as T from 'three';
 
 export const bindings = {
-  Trackpad: 'Two fingers to pan · Pinch to zoom · Middle drag to orbit',
-  Maps: 'Drag to pan · Middle drag to orbit · Scroll to zoom',
-  Blender: 'Alt + left or middle drag to orbit · Shift + middle to pan · Scroll to zoom',
-  CAD: 'Middle drag to pan · Shift + middle to orbit · Scroll to zoom',
+  Trackpad: 'Drag to orbit · Two fingers to pan · Pinch or Alt + scroll to zoom',
+  Maps: 'Drag to pan · Middle or Alt + drag to orbit · Scroll to zoom',
+  Blender: 'Left or middle drag to orbit · Shift + drag to pan · Scroll to zoom',
+  CAD: 'Left or middle drag to pan · Shift + drag to orbit · Scroll to zoom',
 };
+
+// Modified primary drags also work on machines without a middle button.
+// Reserve an unmodified primary press for the active editing tool.
+export function dragAction(preset, e, navigate) {
+  if (e.button === 2) return 'pan';
+  if (e.button !== 0 && e.button !== 1) return;
+  if (e.button === 0) {
+    if (e.altKey) return e.shiftKey ? 'pan' : 'orbit';
+    if (!navigate) return;
+    if (e.pointerType === 'touch' || preset === 'Maps') return 'pan';
+  }
+  if (preset === 'CAD') return e.shiftKey ? 'orbit' : 'pan';
+  return e.shiftKey ? 'pan' : 'orbit';
+}
+
 export class TerrainControls extends T.EventDispatcher {
   target = new T.Vector3();
   enabled = true;
+  navigate = true;
   points = new Map();
   constructor(object, canvas, land, select) {
     super();
@@ -33,14 +49,13 @@ export class TerrainControls extends T.EventDispatcher {
     };
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
-      if (!this.enabled || (!this.navigate && e.button === 0)) return;
-      const middle = e.button === 1;
-      const rotate =
-        (middle && (this.preset === 'CAD' ? e.shiftKey : !e.shiftKey)) ||
-        (this.preset === 'Blender' && e.button === 0 && e.altKey);
+      if (!this.enabled) return;
+      const action = dragAction(this.preset, e, this.navigate);
+      if (!action) return;
+      e.preventDefault();
       this.points.set(e.pointerId, new T.Vector2(e.clientX, e.clientY));
       canvas.setPointerCapture(e.pointerId);
-      this.start(rotate);
+      this.start(action === 'orbit');
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!this.points.has(e.pointerId) || !this.enabled) return;
@@ -66,12 +81,19 @@ export class TerrainControls extends T.EventDispatcher {
         this.dispatchEvent({ type: 'start' });
         const pos = new T.Vector2(e.clientX, e.clientY),
           pivot = this.pick(pos);
-        if (!e.ctrlKey && (this.preset === 'Trackpad' || e.deltaX || e.shiftKey)) {
+        // A slightly diagonal scroll is still zoom in mouse presets.
+        if (
+          !e.ctrlKey &&
+          !e.altKey &&
+          (this.preset === 'Trackpad' || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+        ) {
           this.pan(
             pos.sub(
               new T.Vector2(
                 e.shiftKey ? e.deltaX || e.deltaY : e.deltaX,
                 e.shiftKey ? 0 : e.deltaY,
+              ).multiplyScalar(
+                e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1,
               ),
             ),
             pivot,
@@ -90,6 +112,32 @@ export class TerrainControls extends T.EventDispatcher {
       },
       { passive: false },
     );
+    // Safari sends trackpad pinches as scale gestures instead of Ctrl+wheel.
+    let scale, anchor;
+    canvas.addEventListener(
+      'gesturestart',
+      (e) => {
+        if (!this.enabled) return;
+        e.preventDefault();
+        this.dispatchEvent({ type: 'start' });
+        scale = e.scale;
+        anchor = this.pick(new T.Vector2(e.clientX, e.clientY));
+      },
+      { passive: false },
+    );
+    canvas.addEventListener(
+      'gesturechange',
+      (e) => {
+        if (!this.enabled || !anchor || !(e.scale > 0)) return;
+        e.preventDefault();
+        this.zoom(scale / e.scale, anchor);
+        scale = e.scale;
+      },
+      { passive: false },
+    );
+    canvas.addEventListener('gestureend', () => {
+      anchor = null;
+    });
   }
   gesture() {
     const [a, b] = this.points.values();
@@ -135,7 +183,16 @@ export class TerrainControls extends T.EventDispatcher {
     );
   }
   pan(pos, pivot) {
-    const p = this.ray(pos).ray.intersectPlane(this.plane(pivot), new T.Vector3());
+    const ray = this.ray(pos).ray;
+    // Keep an aerial pan level. Near the horizon a horizontal plane
+    // becomes unstable, so use the screen plane for low, eye-level views.
+    const plane = this.plane(pivot);
+    if (pivot.y < ray.origin.y) {
+      const t = T.MathUtils.smoothstep(-ray.direction.y, 0.1, 0.35);
+      const n = plane.normal.lerp(new T.Vector3(0, -1, 0), t).normalize();
+      plane.setFromNormalAndCoplanarPoint(n, pivot);
+    }
+    const p = ray.intersectPlane(plane, new T.Vector3());
     if (!p) return;
     const shift = pivot.clone().sub(p);
     this.object.position.add(shift);
